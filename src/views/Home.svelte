@@ -1,8 +1,9 @@
 <script lang="ts">
   import Card from '../components/Card.svelte';
+  import Icon from '../components/Icon.svelte';
   import { ui } from '../lib/ui.svelte';
   import { player } from '../lib/player.svelte';
-  import { spotify, img, toItem } from '../lib/spotify';
+  import { spotify, img, toItem, entryTrack } from '../lib/spotify';
 
   let recent = $state<any[]>([]);
   let top = $state<any[]>([]);
@@ -21,10 +22,10 @@
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const quick = $derived(ui.playlists.slice(0, 8));
+  const quick = $derived(ui.playlists.slice(0, 6));
 
   async function playPlaylist(p: any) {
-    const tracks = (await spotify.playlistTracks(p.id)).map((x: any) => toItem(x.track)).filter(Boolean) as any[];
+    const tracks = (await spotify.playlistTracks(p.id)).map((x: any) => toItem(entryTrack(x))).filter(Boolean) as any[];
     player.playItems(tracks, 0, p.name, p.uri);
   }
   async function playAlbum(a: any) {
@@ -38,6 +39,8 @@
   <h1 class="greet">{greeting}{ui.me?.display_name ? `, ${ui.me.display_name.split(' ')[0]}` : ''}</h1>
   <div class="quick">
     <button class="q" onclick={() => ui.go({ name: 'liked' })}><span class="liked">♥</span><b>Liked Songs</b></button>
+    <button class="q" onclick={() => ui.go({ name: 'top' })}><span class="liked alt"><Icon name="chart" size={24} /></span><b>Your top music</b></button>
+    <button class="q" onclick={() => ui.go({ name: 'episodes' })}><span class="liked pod"><Icon name="podcast" size={24} /></span><b>Your Episodes</b></button>
     {#each quick as p (p.id)}
       <button class="q" onclick={() => ui.go({ name: 'playlist', id: p.id })} ondblclick={() => playPlaylist(p)}><img src={img(p.images, 64) ?? ''} alt="" /><b class="ellipsis">{p.name}</b></button>
     {/each}
@@ -98,4 +101,6 @@
   .q img, .liked { width: 60px; height: 60px; object-fit: cover; flex: none; }
   .liked { display: grid; place-items: center; background: linear-gradient(135deg, #4a2be0, #9fd7c8); color: #fff; font-size: 22px; }
   :root[data-layout='glass'] .liked { background: linear-gradient(135deg, var(--accent), #ff9f5a); }
+  .liked.alt { background: linear-gradient(135deg, #e8115b, #f59b23); }
+  .liked.pod { background: linear-gradient(135deg, #006450, #1db954); }
 </style>

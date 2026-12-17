@@ -14,7 +14,7 @@
       <div class="row">
         <div class="meta">
           <button class="t link ellipsis" onclick={() => item.album && ui.go({ name: 'album', id: item.album.id })}>{item.name}</button>
-          <div class="s">{#each item.artists as a, i}<button class="link" onclick={() => ui.go({ name: 'artist', id: a.id })}>{a.name}</button>{i < item.artists.length - 1 ? ', ' : ''}{/each}</div>
+          <div class="s">{#if item.show}<button class="link" onclick={() => ui.go({ name: 'show', id: item.show!.id })}>{item.show.name}</button>{/if}{#each item.artists as a, i}<button class="link" onclick={() => ui.go({ name: 'artist', id: a.id })}>{a.name}</button>{i < item.artists.length - 1 ? ', ' : ''}{/each}</div>
         </div>
         <button class="icon-btn" class:on={player.liked} aria-label="Like" onclick={() => player.toggleLike()}><Icon name={player.liked ? 'check' : 'plus'} /></button>
       </div>
@@ -26,7 +26,7 @@
         {@const next = player.queue.queue[0] ?? player.queue.upcoming[0]}
         <div class="next glass">
           <div class="nh"><b>Next in queue</b><button class="link dim" onclick={() => (ui.rightPanel = 'queue')}>Open queue</button></div>
-          <div class="nr"><img src={next.image ?? ''} alt="" /><div class="ellipsis"><div class="ellipsis">{next.name}</div><div class="dim ellipsis">{next.artists.map((a) => a.name).join(', ')}</div></div></div>
+          <div class="nr"><img src={next.image ?? ''} alt="" /><div class="ellipsis"><div class="ellipsis">{next.name}</div><div class="dim ellipsis">{next.artists.map((a) => a.name).join(', ') || next.show?.name}</div></div></div>
         </div>
       {/if}
     </div>

@@ -168,8 +168,7 @@ impl Grant {
             .await
             .map_err(|_| anyhow!("sign-in timed out"))??;
         let response: TokenResponse = self
-            .http
-            .post(TOKEN_URL)
+            .token_request()
             .form(&[
                 ("grant_type", "authorization_code"),
                 ("code", code.as_str()),
@@ -185,6 +184,20 @@ impl Grant {
             .await?;
         self.store(response)?;
         Ok(())
+    }
+
+    /// A POST to Spotify's token endpoint. PKCE needs no Client Secret; if
+    /// you saved one for your own app it is sent as HTTP Basic auth, which
+    /// Spotify also accepts. The playback grant never uses it.
+    fn token_request(&self) -> reqwest::RequestBuilder {
+        let request = self.http.post(TOKEN_URL);
+        if self.kind != Kind::Web {
+            return request;
+        }
+        match crate::secrets::get(crate::secrets::Secret::ClientSecret) {
+            Some(secret) => request.basic_auth(self.client_id(), Some(secret)),
+            None => request,
+        }
     }
 
     fn store(&self, response: TokenResponse) -> Result<String> {
@@ -208,8 +221,7 @@ impl Grant {
             .map_err(|_| anyhow!("not signed in"))?;
         let client_id = self.client_id();
         let response = self
-            .http
-            .post(TOKEN_URL)
+            .token_request()
             .form(&[
                 ("grant_type", "refresh_token"),
                 ("refresh_token", refresh.as_str()),

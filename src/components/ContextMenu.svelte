@@ -2,7 +2,7 @@
   import Icon from './Icon.svelte';
   import { ui, toast } from '../lib/ui.svelte';
   import { player } from '../lib/player.svelte';
-  import { spotify, idOf } from '../lib/spotify';
+  import { spotify, openUrlOf, kindOf } from '../lib/spotify';
   import { writeText } from '../lib/clipboard';
 
   const m = $derived(ui.menu);
@@ -23,6 +23,7 @@
 
   const close = () => (ui.menu = null);
   const first = $derived(m?.items[0]);
+  const episode = $derived(!!first && kindOf(first.uri) === 'episode');
   const owned = $derived(ui.playlists.filter((p) => p.owner?.id === ui.me?.id || p.collaborative));
 
   async function addTo(id: string, name: string) {
@@ -69,13 +70,16 @@
     {#if m.context?.owned && m.context.playlistId}
       <button role="menuitem" onclick={removeFromPlaylist}><Icon name="trash" size={16} />Remove from this playlist</button>
     {/if}
-    <button role="menuitem" onclick={() => { player.toggleLike(first); close(); }}><Icon name="heart" size={16} />Save to / remove from Liked Songs</button>
+    <button role="menuitem" onclick={() => { player.toggleLike(first); close(); }}><Icon name="heart" size={16} />{episode ? 'Save to / remove from Your Episodes' : 'Save to / remove from Liked Songs'}</button>
     <hr />
-    {#if first.artists[0]}<button role="menuitem" onclick={() => { ui.go({ name: 'artist', id: first.artists[0].id }); close(); }}><Icon name="user" size={16} />Go to artist</button>{/if}
+    {#if first.show}<button role="menuitem" onclick={() => { ui.go({ name: 'show', id: first.show!.id }); close(); }}><Icon name="album" size={16} />Go to podcast</button>{/if}
+    {#if first.artists.length > 1}
+      {#each first.artists as a}<button role="menuitem" onclick={() => { ui.go({ name: 'artist', id: a.id }); close(); }}><Icon name="user" size={16} /><span class="ellipsis">Go to {a.name}</span></button>{/each}
+    {:else if first.artists[0]}<button role="menuitem" onclick={() => { ui.go({ name: 'artist', id: first.artists[0].id }); close(); }}><Icon name="user" size={16} />Go to artist</button>{/if}
     {#if first.album}<button role="menuitem" onclick={() => { ui.go({ name: 'album', id: first.album!.id }); close(); }}><Icon name="album" size={16} />Go to album</button>{/if}
     <hr />
-    <button role="menuitem" onclick={() => { writeText(`https://open.spotify.com/track/${idOf(first.uri)}`); toast('Link copied'); close(); }}><Icon name="link" size={16} />Copy song link</button>
-    <button role="menuitem" onclick={() => { writeText(`${first.name} - ${first.artists.map((a) => a.name).join(', ')}`); toast('Copied'); close(); }}><Icon name="music" size={16} />Copy title and artists</button>
+    <button role="menuitem" onclick={() => { writeText(m.items.map((i) => openUrlOf(i.uri)).join('\n')); toast(m.items.length > 1 ? 'Links copied' : 'Link copied'); close(); }}><Icon name="link" size={16} />{episode ? 'Copy episode link' : 'Copy song link'}</button>
+    <button role="menuitem" onclick={() => { writeText(`${first.name} - ${first.artists.length ? first.artists.map((a) => a.name).join(', ') : first.show?.name ?? ''}`); toast('Copied'); close(); }}><Icon name="music" size={16} />Copy title and artists</button>
   </div>
 {/if}
 

@@ -6,12 +6,66 @@
   import { player } from '../lib/player.svelte';
   import { applyTheme, applyWindowEffect } from '../lib/theme';
   import { writeText as copyText } from '../lib/clipboard';
-  import type { AuthStatus, Settings } from '../lib/types';
+  import type { AuthStatus, SecretName, SecretStatus, Settings, SoloistStatus } from '../lib/types';
+  import type { AppInfo } from '../lib/backend';
+  import { events } from '../lib/backend';
+  import { onMount } from 'svelte';
 
   let { auth, onauthchange }: { auth: AuthStatus | null; onauthchange: () => void } = $props();
   let s = $state<Settings>({ ...(ui.settings as Settings) });
   let clientId = $state(ui.settings?.client_id ?? '');
   let busy = $state(false);
+  let secrets = $state<SecretStatus>({ client_secret: null, soloist_api_key: null });
+  let secretInput = $state<Record<SecretName, string>>({ client_secret: '', soloist_api_key: '' });
+  let soloist = $state<SoloistStatus | null>(null);
+  let info = $state<AppInfo | null>(null);
+  let deviceName = $state(ui.settings?.soloist_device_name ?? 'Spotidwid');
+
+  onMount(() => {
+    backend.secretStatus().then((r) => (secrets = r)).catch(() => {});
+    backend.soloistStatus().then((r) => (soloist = r)).catch(() => {});
+    backend.appInfo().then((r) => (info = r)).catch(() => {});
+    const off = events.soloistLog((line) => soloist && (soloist = { ...soloist, log: [...soloist.log, line].slice(-200) }));
+    const timer = setInterval(() => backend.soloistStatus().then((r) => (soloist = r)).catch(() => {}), 4000);
+    return () => { off.then((f) => f()); clearInterval(timer); };
+  });
+
+  const where = (src: SecretStatus[SecretName]) => (src === 'keyring' ? 'Saved in Windows Credential Manager' : src === 'env' ? 'Read from your .env file' : 'Not set');
+  async function saveSecret(name: SecretName, clear = false) {
+    try {
+      secrets = await backend.setSecret(name, clear ? '' : secretInput[name]);
+      secretInput[name] = '';
+      toast(clear ? 'Removed' : 'Saved securely');
+      if (name === 'client_secret') onauthchange();
+    } catch (e: any) { toast(String(e)); }
+  }
+  async function pickSoloist() {
+    const path = await open({ multiple: false, filters: [{ name: 'Spotify Soloist', extensions: ['exe', ''] }] });
+    if (typeof path === 'string') { await save({ soloist_path: path }, false); soloist = await backend.soloistStatus(); }
+  }
+  async function setEngine(engine: Settings['engine']) {
+    await save({ engine });
+    if (engine === 'librespot') {
+      await backend.soloistStop().catch(() => {});
+      if (player.remote?.soloist) await player.useDevice(null);
+      if (auth?.playback && !auth.engineReady) { try { await player.startEngine(); onauthchange(); } catch (e) { toast(String(e)); } }
+    }
+  }
+  async function startSoloist() {
+    await save({ soloist_device_name: deviceName.trim() || 'Spotidwid' });
+    await player.useSoloist();
+    soloist = await backend.soloistStatus();
+  }
+  async function stopSoloist() {
+    if (player.remote?.soloist) await player.useDevice(null).catch(() => {});
+    soloist = await backend.soloistStop();
+  }
+  async function clearCache(waveforms: boolean) {
+    const freed = await backend.clearCache(waveforms);
+    toast(`Freed ${(freed / 1048576).toFixed(0)} MB`);
+    info = await backend.appInfo();
+  }
+
   const audioChanged = $derived(ui.settings && (s.bitrate !== ui.settings.bitrate || s.normalisation !== ui.settings.normalisation || s.gapless !== ui.settings.gapless));
 
   async function save(patch: Partial<Settings>, quiet = true) {
@@ -73,6 +127,16 @@
       <input class="field mono" placeholder="Client ID (32 letters and numbers)" bind:value={clientId} spellcheck="false" />
       <button class="pill primary" onclick={saveClientId} disabled={clientId.trim() === (ui.settings?.client_id ?? '')}>Save</button>
     </div>
+    <details class="adv">
+      <summary>Client Secret (optional)</summary>
+      <p class="dim small">Spotidwid signs in with PKCE, which doesn't need your app's Client Secret. Only add it if your app is set up to require one. It is stored in Windows Credential Manager (or read from <code>SPOTIDWID_CLIENT_SECRET</code> in a <code>.env</code> file) and never shown again or saved in settings.json.</p>
+      <div class="row">
+        <input class="field mono" type="password" autocomplete="off" placeholder={secrets.client_secret ? '•••••••• (saved)' : 'Client Secret'} bind:value={secretInput.client_secret} spellcheck="false" />
+        <button class="pill" disabled={!secretInput.client_secret.trim()} onclick={() => saveSecret('client_secret')}>Save</button>
+        {#if secrets.client_secret === 'keyring'}<button class="pill" onclick={() => saveSecret('client_secret', true)}>Remove</button>{/if}
+      </div>
+      <p class="dim small">{where(secrets.client_secret)}</p>
+    </details>
     <div class="row status">
       <span class:ok={auth?.web}>{auth?.web ? '✓ Library connected' : 'Library not connected'}</span>
       <button class="pill" disabled={busy || !auth?.clientIdValid} onclick={() => signIn('web')}>{auth?.web ? 'Sign in again' : 'Sign in'}</button>
@@ -83,6 +147,49 @@
     </div>
     <p class="dim small">Playback needs Spotify Premium. Sign-ins are kept in Windows Credential Manager, never in plain files.</p>
     {#if auth?.web || auth?.playback}<button class="pill danger" onclick={signOut}>Sign out of everything</button>{/if}
+  </section>
+
+  <section class="glass box">
+    <h2>Playback engine</h2>
+    <label class="row"><span>Play music with</span>
+      <span class="seg">
+        <button class:on={s.engine === 'librespot'} onclick={() => setEngine('librespot')}>Built-in player</button>
+        <button class:on={s.engine === 'soloist'} onclick={() => setEngine('soloist')}>Spotify Soloist</button>
+      </span>
+    </label>
+    {#if s.engine === 'librespot'}
+      <p class="dim small">The built-in player (librespot) streams at up to 320 kbps, draws the live waveform and spectrum, and lets you edit the whole queue.</p>
+    {:else}
+      <p class="dim small">Spotify Soloist is Spotify's own Spotify Connect player for desktops. Spotidwid starts it in the background and plays to it like any other device, so the waveform, spectrum and queue reordering aren't available with it. Download Soloist from Spotify for Developers and create a Soloist API key there (needs Premium).</p>
+      <label class="row"><span>soloist.exe</span>
+        <span class="row tight">
+          <span class="dim small ellipsis wide" title={soloist?.binary ?? ''}>{soloist?.binary ?? (s.soloist_path ? 'File not found' : 'Not found next to Spotidwid or on PATH')}</span>
+          <button class="pill" onclick={pickSoloist}>Choose…</button>
+          {#if s.soloist_path}<button class="pill" onclick={async () => { await save({ soloist_path: '' }); soloist = await backend.soloistStatus(); }}>Reset</button>{/if}
+        </span>
+      </label>
+      <label class="row"><span>Device name</span><input class="field narrow" bind:value={deviceName} maxlength="60" onchange={() => save({ soloist_device_name: deviceName.trim() || 'Spotidwid' })} /></label>
+      <div class="row">
+        <span>Soloist API key</span>
+        <span class="row tight">
+          <input class="field mono narrow" type="password" autocomplete="off" placeholder={secrets.soloist_api_key ? '•••••••• (saved)' : 'Paste your API key'} bind:value={secretInput.soloist_api_key} spellcheck="false" />
+          <button class="pill" disabled={!secretInput.soloist_api_key.trim()} onclick={() => saveSecret('soloist_api_key')}>Save</button>
+          {#if secrets.soloist_api_key === 'keyring'}<button class="pill" onclick={() => saveSecret('soloist_api_key', true)}>Remove</button>{/if}
+        </span>
+      </div>
+      <p class="dim small">{where(secrets.soloist_api_key)}. You can also put <code>SOLOIST_API_KEY=...</code> in a <code>.env</code> file next to Spotidwid.exe. The key is never written to settings.json or shown in the log.</p>
+      <div class="row status">
+        <span class:ok={soloist?.running}>{soloist?.running ? `✓ Soloist is running as “${soloist.deviceName}”` : soloist?.error ?? 'Soloist is not running'}</span>
+        <span class="row tight">
+          {#if soloist?.running}<button class="pill" onclick={stopSoloist}>Stop</button>{/if}
+          <button class="pill primary" disabled={player.soloistStarting || !soloist?.binary || !secrets.soloist_api_key} onclick={startSoloist}>{player.soloistStarting ? 'Starting…' : soloist?.running ? 'Play here' : 'Start Soloist'}</button>
+        </span>
+      </div>
+      {#if soloist?.log.length}
+        <details class="adv"><summary>Soloist log</summary><pre class="log">{soloist.log.join('\n')}</pre></details>
+      {/if}
+      <p class="dim small">First time? Once Soloist is running, open Spotify on your phone, tap the devices button and choose “{deviceName || 'Spotidwid'}” once to pair it with your account. After that Spotidwid switches to it by itself.</p>
+    {/if}
   </section>
 
   <section class="glass box">
@@ -126,11 +233,42 @@
   </section>
 
   <section class="glass box">
+    <h2>Lyrics</h2>
+    <label class="row"><span>Lyrics source</span>
+      <span class="seg">{#each [['auto', 'Spotify, then LRCLIB'], ['spotify', 'Spotify'], ['lrclib', 'LRCLIB'], ['off', 'Off']] as [v, l]}<button class:on={s.lyrics_source === v} onclick={() => save({ lyrics_source: v as Settings['lyrics_source'] })}>{l}</button>{/each}</span>
+    </label>
+    <p class="dim small">Spotify's lyrics need the built-in player to be signed in. LRCLIB is a free, open lyrics database.</p>
+  </section>
+
+  <section class="glass box">
+    <h2>Behaviour</h2>
+    <label class="row"><span>Start on</span>
+      <span class="seg">{#each [['home', 'Home'], ['library', 'Library'], ['liked', 'Liked Songs'], ['last', 'Last page']] as [v, l]}<button class:on={s.start_page === v} onclick={() => save({ start_page: v as Settings['start_page'] })}>{l}</button>{/each}</span>
+    </label>
+    <label class="row"><span>Close button keeps Spotidwid playing in the tray</span><input type="checkbox" checked={s.close_to_tray} onchange={(e) => save({ close_to_tray: e.currentTarget.checked })} /></label>
+    <label class="row"><span>Notify me when the song changes (while in the background)</span><input type="checkbox" checked={s.notifications} onchange={(e) => save({ notifications: e.currentTarget.checked })} /></label>
+    <p class="dim small">The tray icon has play, pause, next and previous. Spotidwid also shows up in the Windows media overlay (volume flyout and lock screen), so media keys and headset buttons work too.</p>
+    {#if s.close_to_tray}<button class="pill quit" onclick={() => backend.quit()}>Quit Spotidwid now</button>{/if}
+  </section>
+
+  <section class="glass box">
+    <h2>Storage</h2>
+    <div class="row"><span>Downloaded audio and waveforms</span><span class="dim">{info ? `${(info.cacheBytes / 1048576).toFixed(0)} MB of up to 2 GB` : '…'}</span></div>
+    <div class="row tight left">
+      <button class="pill" onclick={() => clearCache(false)}>Clear audio cache</button>
+      <button class="pill" onclick={() => clearCache(true)}>Clear audio and waveforms</button>
+    </div>
+    {#if info}
+      <p class="dim small">Settings: <code>{info.configDir}</code><br />Cache: <code>{info.cacheDir}</code></p>
+    {/if}
+  </section>
+
+  <section class="glass box">
     <h2>Keyboard shortcuts</h2>
     <div class="keys">{#each shortcuts as [k, d]}<span class="kbd">{k}</span><span class="dim">{d}</span>{/each}</div>
   </section>
 
-  <p class="dim small">Spotidwid is a personal project, not made by or affiliated with Spotify or Apple.</p>
+  <p class="dim small">Spotidwid {info?.version ?? ''} · a personal project, not made by or affiliated with Spotify or Apple.</p>
 </div>
 
 <style>
@@ -154,6 +292,13 @@
   .seg button.on { background: var(--accent); color: var(--accent-text); }
   .primary { background: var(--accent); color: var(--accent-text); }
   .danger { align-self: flex-start; color: #ff6b6b; }
+  .quit { align-self: flex-start; }
+  .row.left { justify-content: flex-start; }
+  .narrow { width: 260px; flex: none !important; }
+  .wide { max-width: 320px; }
+  .adv summary { cursor: pointer; font-size: 14px; color: var(--text-dim); }
+  .adv[open] { display: flex; flex-direction: column; gap: 10px; }
+  .log { max-height: 220px; overflow: auto; font: 12px ui-monospace, Consolas, monospace; background: var(--surface-hover); padding: 10px; border-radius: 8px; white-space: pre-wrap; margin: 0; }
   .keys { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; align-items: center; font-size: 14px; }
   input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--accent); }
   input[type='color'] { width: 40px; height: 28px; border: none; background: none; }

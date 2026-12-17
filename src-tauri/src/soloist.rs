@@ -1,0 +1,223 @@
+//! Spotify Soloist as an alternative playback engine.
+//!
+//! Soloist is Spotify's own Spotify Connect player for desktops (Windows
+//! x86_64, Linux, Apple Silicon). Spotidwid starts it as a background process
+//! with your Soloist API key and a device name; Soloist then shows up as a
+//! Spotify Connect device, and the interface plays to it through the Web API
+//! just like any other device. Spotidwid does not bundle Soloist: download it
+//! from Spotify for Developers and point Settings at soloist.exe (or put it
+//! next to Spotidwid.exe or on PATH).
+use crate::secrets::{self, Secret};
+use anyhow::{anyhow, bail, Context, Result};
+use parking_lot::Mutex;
+use serde::Serialize;
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter};
+
+const LOG_LINES: usize = 200;
+
+#[cfg(windows)]
+const EXE: &str = "soloist.exe";
+#[cfg(not(windows))]
+const EXE: &str = "soloist";
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub running: bool,
+    pub binary: Option<String>,
+    pub device_name: String,
+    pub log: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Soloist {
+    child: Mutex<Option<Child>>,
+    log: Arc<Mutex<VecDeque<String>>>,
+    device_name: Mutex<String>,
+    error: Mutex<Option<String>>,
+}
+
+/// Where soloist.exe is: the path from Settings, else next to Spotidwid, else PATH.
+pub fn find_binary(configured: &str) -> Option<PathBuf> {
+    let configured = configured.trim().trim_matches('"');
+    if !configured.is_empty() {
+        let path = PathBuf::from(configured);
+        return path.is_file().then_some(path);
+    }
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+    {
+        let candidate = dir.join(EXE);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(EXE))
+            .find(|p| p.is_file())
+    })
+}
+
+/// Device names go on Soloist's command line, so keep them plain.
+pub fn clean_device_name(name: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
+    let name = name.trim();
+    if name.is_empty() {
+        "Spotidwid".into()
+    } else {
+        name.into()
+    }
+}
+
+impl Soloist {
+    fn push_log(log: &Mutex<VecDeque<String>>, line: String) {
+        let mut log = log.lock();
+        if log.len() >= LOG_LINES {
+            log.pop_front();
+        }
+        log.push_back(line);
+    }
+
+    pub fn is_running(&self) -> bool {
+        let mut child = self.child.lock();
+        match child.as_mut().map(|c| c.try_wait()) {
+            Some(Ok(None)) => true,
+            Some(Ok(Some(status))) => {
+                *self.error.lock() = Some(format!("Soloist stopped ({status})"));
+                *child = None;
+                false
+            }
+            Some(Err(_)) | None => false,
+        }
+    }
+
+    pub fn status(&self, configured_path: &str) -> Status {
+        Status {
+            running: self.is_running(),
+            binary: find_binary(configured_path).map(|p| p.display().to_string()),
+            device_name: self.device_name.lock().clone(),
+            log: self.log.lock().iter().cloned().collect(),
+            error: self.error.lock().clone(),
+        }
+    }
+
+    pub fn start(&self, app: &AppHandle, configured_path: &str, device_name: &str) -> Result<()> {
+        if self.is_running() {
+            return Ok(());
+        }
+        let binary = find_binary(configured_path).ok_or_else(|| {
+            anyhow!("Spotify Soloist wasn't found. Download it from Spotify for Developers, then choose soloist.exe in Settings → Playback engine.")
+        })?;
+        let key = secrets::get(Secret::SoloistApiKey)
+            .ok_or_else(|| anyhow!("Add your Soloist API key in Settings → Playback engine (or SOLOIST_API_KEY in a .env file)."))?;
+        let name = clean_device_name(device_name);
+        let mut command = Command::new(&binary);
+        command
+            .arg("--device-name")
+            .arg(&name)
+            .arg("--api-key")
+            .arg(&key)
+            .env("SOLOIST_API_KEY", &key)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(dir) = binary.parent() {
+            command.current_dir(dir);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command
+            .spawn()
+            .with_context(|| format!("couldn't start {}", binary.display()))?;
+        self.log.lock().clear();
+        *self.error.lock() = None;
+        *self.device_name.lock() = name.clone();
+        Self::push_log(
+            &self.log,
+            format!("Started {} as \"{name}\"", binary.display()),
+        );
+        for stream in [
+            child
+                .stdout
+                .take()
+                .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+            child
+                .stderr
+                .take()
+                .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let log = self.log.clone();
+            let app = app.clone();
+            let key = key.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    let line = secrets::redact(&line, Some(&key));
+                    Self::push_log(&log, line.clone());
+                    let _ = app.emit("soloist-log", line);
+                }
+            });
+        }
+        *self.child.lock() = Some(child);
+        // Notice quickly when it exits straight away (bad key, wrong file).
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        if !self.is_running() {
+            let tail: Vec<String> = self
+                .log
+                .lock()
+                .iter()
+                .rev()
+                .take(4)
+                .rev()
+                .cloned()
+                .collect();
+            bail!("Soloist stopped right after starting. {}", tail.join(" "));
+        }
+        Ok(())
+    }
+
+    pub fn stop(&self) {
+        if let Some(mut child) = self.child.lock().take() {
+            let _ = child.kill();
+            let _ = child.wait();
+            Self::push_log(&self.log, "Stopped".into());
+        }
+    }
+}
+
+impl Drop for Soloist {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_names_are_cleaned() {
+        assert_eq!(clean_device_name("  Desk\n"), "Desk");
+        assert_eq!(clean_device_name(""), "Spotidwid");
+        assert_eq!(clean_device_name(&"x".repeat(100)).len(), 60);
+    }
+
+    #[test]
+    fn missing_configured_binary_is_none() {
+        assert!(find_binary("/definitely/not/here/soloist.exe").is_none());
+    }
+}

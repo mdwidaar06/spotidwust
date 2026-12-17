@@ -3,8 +3,11 @@ mod analysis;
 mod auth;
 mod config;
 mod engine;
+mod media;
 mod queue;
+mod secrets;
 mod sink;
+mod soloist;
 
 use analysis::Analyzer;
 use auth::{Grant, Kind};
@@ -32,6 +35,7 @@ pub struct AppState {
     playback: Arc<Grant>,
     engine: tokio::sync::Mutex<Option<Arc<Engine>>>,
     analyzer: Arc<Analyzer>,
+    soloist: Arc<soloist::Soloist>,
 }
 
 impl AppState {
@@ -282,6 +286,172 @@ fn read_skin(path: String) -> CmdResult<tauri::ipc::Response> {
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+#[tauri::command]
+fn secret_status() -> secrets::Status {
+    secrets::status()
+}
+
+/// Saves (or, with an empty value, removes) a secret in the OS credential store.
+#[tauri::command]
+fn set_secret(state: State<'_, AppState>, name: String, value: String) -> CmdResult<secrets::Status> {
+    let secret = secrets::Secret::parse(&name).map_err(err)?;
+    secrets::set(secret, &value).map_err(err)?;
+    if secret == secrets::Secret::ClientSecret {
+        // The library sign-in has to be redone with (or without) the secret.
+        let id = state.settings.lock().client_id.clone();
+        state.web.set_client_id("");
+        state.web.set_client_id(id.trim());
+    }
+    Ok(secrets::status())
+}
+
+#[tauri::command]
+fn soloist_status(state: State<'_, AppState>) -> soloist::Status {
+    let path = state.settings.lock().soloist_path.clone();
+    state.soloist.status(&path)
+}
+
+#[tauri::command]
+async fn soloist_start(app: AppHandle, state: State<'_, AppState>) -> CmdResult<soloist::Status> {
+    let (path, name) = {
+        let s = state.settings.lock();
+        (s.soloist_path.clone(), s.soloist_device_name.clone())
+    };
+    let soloist = state.soloist.clone();
+    let worker_app = app.clone();
+    let worker_path = path.clone();
+    tauri::async_runtime::spawn_blocking(move || soloist.start(&worker_app, &worker_path, &name))
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+    Ok(state.soloist.status(&path))
+}
+
+#[tauri::command]
+fn soloist_stop(state: State<'_, AppState>) -> soloist::Status {
+    state.soloist.stop();
+    let path = state.settings.lock().soloist_path.clone();
+    state.soloist.status(&path)
+}
+
+#[tauri::command]
+fn media_update(app: AppHandle, now: media::NowPlaying) {
+    if let Some(tray) = app.tray_by_id("main") {
+        let tip = match (&now.title, &now.artist) {
+            (Some(t), Some(a)) if !a.is_empty() => format!("{t} · {a}"),
+            (Some(t), _) => t.clone(),
+            _ => "Spotidwid".into(),
+        };
+        // Windows limits tray tooltips to 127 characters.
+        let _ = tray.set_tooltip(Some(tip.chars().take(120).collect::<String>()));
+    }
+    media::update(&app, now);
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppInfo {
+    version: String,
+    config_dir: String,
+    cache_dir: String,
+    cache_bytes: u64,
+}
+
+fn dir_size(path: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else { return 0 };
+    entries
+        .flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => dir_size(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+#[tauri::command]
+fn app_info(app: AppHandle, state: State<'_, AppState>) -> AppInfo {
+    AppInfo {
+        version: app.package_info().version.to_string(),
+        config_dir: state.config_dir.display().to_string(),
+        cache_dir: state.cache_dir.display().to_string(),
+        cache_bytes: dir_size(&state.cache_dir.join("audio")) + dir_size(&state.cache_dir.join("waveforms")),
+    }
+}
+
+/// Deletes downloaded audio and saved waveforms. Safe while playing: files in
+/// use are skipped and the cache refills as you listen.
+#[tauri::command]
+fn clear_cache(state: State<'_, AppState>, waveforms: bool) -> u64 {
+    let mut dirs = vec![state.cache_dir.join("audio").join("files")];
+    if waveforms {
+        dirs.push(state.cache_dir.join("waveforms"));
+    }
+    let before: u64 = dirs.iter().map(|d| dir_size(d)).sum();
+    for dir in &dirs {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+            }
+        }
+    }
+    let after: u64 = dirs.iter().map(|d| dir_size(d)).sum();
+    before.saturating_sub(after)
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+pub(crate) fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let show = MenuItem::with_id(app, "show", "Show Spotidwid", true, None::<&str>)?;
+    let toggle = MenuItem::with_id(app, "toggle", "Play / pause", true, None::<&str>)?;
+    let next = MenuItem::with_id(app, "next", "Next", true, None::<&str>)?;
+    let previous = MenuItem::with_id(app, "previous", "Previous", true, None::<&str>)?;
+    let mini = MenuItem::with_id(app, "mini", "Mini player", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Spotidwid", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let separator2 = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&show, &separator, &toggle, &next, &previous, &mini, &separator2, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("Spotidwid")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main(app),
+            "quit" => app.exit(0),
+            "mini" => {
+                show_main(app);
+                let _ = app.emit("tray-mini", ());
+            }
+            action => {
+                let _ = app.emit("media-key", action.to_string());
+            }
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
 fn register_media_keys(app: &AppHandle) {
     use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
     let keys = [
@@ -305,18 +475,36 @@ fn register_media_keys(app: &AppHandle) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+/// Loads `.env` files without overriding variables that are already set. The
+/// first file to set a variable wins: next to Spotidwid.exe, then the
+/// settings folder, then the current folder (the repo when running from source).
+fn load_env_files(config_dir: Option<&std::path::Path>) {
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::Path::to_path_buf)) {
+        let _ = dotenvy::from_path(dir.join(".env"));
+    }
+    if let Some(dir) = config_dir {
+        let _ = dotenvy::from_path(dir.join(".env"));
+    }
     let _ = dotenvy::dotenv();
+}
+
+pub fn run() {
+    load_env_files(None);
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,librespot=warn")).try_init();
     tauri::Builder::default()
+        // Opening Spotidwid a second time brings the running window forward.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
+
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             let cache_dir = app.path().app_cache_dir()?;
             std::fs::create_dir_all(&config_dir)?;
             std::fs::create_dir_all(&cache_dir)?;
+            load_env_files(Some(&config_dir));
             let settings = Settings::load(&config_dir);
             let http = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
             let web = Arc::new(Grant::new(Kind::Web, settings.client_id.trim(), http.clone()));
@@ -330,9 +518,14 @@ pub fn run() {
                 playback,
                 engine: tokio::sync::Mutex::new(None),
                 analyzer: analyzer.clone(),
-
+                soloist: Arc::new(soloist::Soloist::default()),
             });
-            register_media_keys(app.handle());
+            // The OS media overlay gets the media keys when it is available;
+            // otherwise fall back to global shortcuts.
+            if !media::init(app.handle()) {
+                register_media_keys(app.handle());
+            }
+            build_tray(app.handle())?;
 
             // About 30 frames a second of visualizer data while music plays.
             let handle = app.handle().clone();
@@ -355,13 +548,20 @@ pub fn run() {
             });
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                if window.label() == "main" {
-                    let state = window.state::<AppState>();
-                    state.analyzer.flush();
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                let state = window.state::<AppState>();
+                if state.settings.lock().close_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
                 }
             }
+            tauri::WindowEvent::Destroyed if window.label() == "main" => {
+                let state = window.state::<AppState>();
+                state.analyzer.flush();
+                state.soloist.stop();
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             auth_status,
@@ -385,7 +585,23 @@ pub fn run() {
             waveform,
             spotify_lyrics,
             read_skin,
+            secret_status,
+            set_secret,
+            soloist_status,
+            soloist_start,
+            soloist_stop,
+            media_update,
+            app_info,
+            clear_cache,
+            quit_app,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Spotidwid");
+        .build(tauri::generate_context!())
+        .expect("error while starting Spotidwid")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                let state = app.state::<AppState>();
+                state.soloist.stop();
+                state.analyzer.flush();
+            }
+        });
 }

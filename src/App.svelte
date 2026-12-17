@@ -16,12 +16,15 @@
   import Playlist from './views/Playlist.svelte';
   import Album from './views/Album.svelte';
   import Artist from './views/Artist.svelte';
+  import Show from './views/Show.svelte';
+  import Episodes from './views/Episodes.svelte';
+  import Top from './views/Top.svelte';
   import Settings from './views/Settings.svelte';
   import NowPlaying from './views/NowPlaying.svelte';
   import Onboarding from './views/Onboarding.svelte';
   import WinampPlayer from './skins/WinampPlayer.svelte';
   import { parseWsz, disposeSkin, type Skin } from './skins/wsz';
-  import { backend } from './lib/backend';
+  import { backend, events } from './lib/backend';
   import { spotify } from './lib/spotify';
   import { player } from './lib/player.svelte';
   import { ui, toast } from './lib/ui.svelte';
@@ -38,11 +41,28 @@
   const needsSetup = $derived(loaded && (!auth?.clientIdValid || !auth?.web));
   const route = $derived(ui.route);
 
+  let startedSoloist = false;
   async function refreshAuth() {
     auth = await backend.authStatus();
     if (auth.web) await loadLibrary();
-    if (auth.playback && !auth.engineReady) {
+    const soloist = ui.settings?.engine === 'soloist';
+    if (soloist && auth.web && !startedSoloist) {
+      startedSoloist = true;
+      player.useSoloist();
+    } else if (!soloist && auth.playback && !auth.engineReady) {
       try { await player.startEngine(); auth = await backend.authStatus(); } catch (e) { toast(`Playback could not start: ${e}`); }
+    }
+  }
+
+  function openStartPage() {
+    const start = ui.settings?.start_page ?? 'home';
+    if (start === 'library') ui.route = { name: 'library' };
+    else if (start === 'liked') ui.route = { name: 'liked' };
+    else if (start === 'last') {
+      try {
+        const last = JSON.parse(localStorage.getItem('spotidwid:last-route') ?? 'null');
+        if (last && typeof last.name === 'string' && last.name !== 'nowplaying') ui.route = last;
+      } catch {}
     }
   }
   async function loadLibrary() {
@@ -58,7 +78,9 @@
         ui.settings = await backend.getSettings();
         applyTheme(ui.settings);
         applyWindowEffect(ui.settings.window_effect);
+        openStartPage();
         await player.init();
+        await events.trayMini(() => (ui.mini = true));
         await refreshAuth();
       } catch (e) { toast(String(e)); }
       loaded = true;
@@ -141,18 +163,20 @@
     <div class="title"><TitleBar /></div>
     <aside class="side"><Sidebar /></aside>
     <main class="main glass">
-      {#key JSON.stringify(route)}
+      {#key route.name === 'search' ? 'search' : JSON.stringify(route)}
         <div class="scroll">
           {#if route.name === 'home'}<Home />
           {:else if route.name === 'search'}<Search q={route.q ?? ''} />
-          {:else if route.name === 'library'}<Library />
+          {:else if route.name === 'library'}<Library tab={route.tab} />
           {:else if route.name === 'liked'}<Liked />
           {:else if route.name === 'playlist'}<Playlist id={route.id} />
           {:else if route.name === 'album'}<Album id={route.id} />
           {:else if route.name === 'artist'}<Artist id={route.id} />
           {:else if route.name === 'settings'}<Settings {auth} onauthchange={refreshAuth} />
           {:else if route.name === 'nowplaying'}<NowPlaying />
-          {:else}<p class="page-pad dim">Podcast pages are coming in a later version.</p>{/if}
+          {:else if route.name === 'show'}<Show id={route.id} />
+          {:else if route.name === 'episodes'}<Episodes />
+          {:else if route.name === 'top'}<Top />{/if}
         </div>
       {/key}
     </main>
@@ -165,7 +189,7 @@
     {/if}
     <footer class="bar"><PlayerBar bind:waveMode /></footer>
   </div>
-  {#if auth && !auth.playback}
+  {#if auth && !auth.playback && ui.settings?.engine !== 'soloist'}
     <div class="setup-hint glass">
       <span>Music plays on your other devices until you set up playback here.</span>
       <button class="pill primary" onclick={() => ui.go({ name: 'settings' })}>Set up</button>

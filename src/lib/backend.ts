@@ -1,7 +1,10 @@
 // Thin wrappers over the Rust commands and events.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { AuthStatus, ListName, PlayerState, QueueItem, QueueSnapshot, Repeat, Settings, VizFrame } from './types';
+import type { AuthStatus, ListName, PlayerState, QueueItem, QueueSnapshot, Repeat, SecretName, SecretStatus, Settings, SoloistStatus, VizFrame } from './types';
+
+export interface NowPlayingInfo { title: string | null; artist: string | null; album: string | null; cover: string | null; durationMs: number | null; positionMs: number | null; playing: boolean }
+export interface AppInfo { version: string; configDir: string; cacheDir: string; cacheBytes: number }
 
 export const backend = {
   authStatus: () => invoke<AuthStatus>('auth_status'),
@@ -28,6 +31,16 @@ export const backend = {
   waveform: (trackId: string) => invoke<number[]>('waveform', { trackId }),
   spotifyLyrics: (trackId: string) => invoke<string | null>('spotify_lyrics', { trackId }),
   readSkin: (path: string) => invoke<ArrayBuffer>('read_skin', { path }),
+  // Secrets are write-only from here: the interface learns whether one is set, never its value.
+  secretStatus: () => invoke<SecretStatus>('secret_status'),
+  setSecret: (name: SecretName, value: string) => invoke<SecretStatus>('set_secret', { name, value }),
+  soloistStatus: () => invoke<SoloistStatus>('soloist_status'),
+  soloistStart: () => invoke<SoloistStatus>('soloist_start'),
+  soloistStop: () => invoke<SoloistStatus>('soloist_stop'),
+  mediaUpdate: (now: NowPlayingInfo) => invoke<void>('media_update', { now }),
+  appInfo: () => invoke<AppInfo>('app_info'),
+  clearCache: (waveforms: boolean) => invoke<number>('clear_cache', { waveforms }),
+  quit: () => invoke<void>('quit_app'),
 };
 
 export const events = {
@@ -36,4 +49,9 @@ export const events = {
   viz: (cb: (f: VizFrame) => void): Promise<UnlistenFn> => listen<VizFrame>('viz', (e) => cb(e.payload)),
   mediaKey: (cb: (action: string) => void): Promise<UnlistenFn> => listen<string>('media-key', (e) => cb(e.payload)),
   playerError: (cb: (msg: string) => void): Promise<UnlistenFn> => listen<string>('player-error', (e) => cb(e.payload)),
+  mediaSeek: (cb: (ms: number) => void): Promise<UnlistenFn> => listen<number>('media-seek', (e) => cb(e.payload)),
+  mediaSeekBy: (cb: (ms: number) => void): Promise<UnlistenFn> => listen<number>('media-seek-by', (e) => cb(e.payload)),
+  mediaVolume: (cb: (v: number) => void): Promise<UnlistenFn> => listen<number>('media-volume', (e) => cb(e.payload)),
+  trayMini: (cb: () => void): Promise<UnlistenFn> => listen('tray-mini', () => cb()),
+  soloistLog: (cb: (line: string) => void): Promise<UnlistenFn> => listen<string>('soloist-log', (e) => cb(e.payload)),
 };

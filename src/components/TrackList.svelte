@@ -104,6 +104,7 @@
           <span class="name ellipsis" class:accent={current}>{t.name}</span>
           <span class="sub ellipsis">
             {#if t.explicit}<span class="e">E</span>{/if}
+            {#if t.show}<button class="link" onclick={(e) => { e.stopPropagation(); ui.go({ name: 'show', id: t.show!.id }); }}>{t.show.name}</button>{/if}
             {#each t.artists as a, ai}<button class="link" onclick={(e) => { e.stopPropagation(); ui.go({ name: 'artist', id: a.id }); }}>{a.name}</button>{ai < t.artists.length - 1 ? ', ' : ''}{/each}
           </span>
         </span>

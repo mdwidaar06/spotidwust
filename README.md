@@ -8,12 +8,19 @@ Built with a Rust core (Tauri 2 + librespot) and a Svelte interface, so it start
 
 ## What it does
 
-- **Plays music on this computer** at up to 320 kbps through librespot, with gapless playback and optional volume normalisation. Your computer also shows up as a Spotify Connect device called *Spotidwid*.
+- **Plays music on this computer** at up to 320 kbps through librespot, with gapless playback and optional volume normalisation.
+- **Or plays through Spotify Soloist**, Spotify's own Spotify Connect player for desktops, if you prefer (Settings → Playback engine).
 - **Controls your other devices** (phone, speakers, the Spotify app) and moves playback between them.
 - **A real, editable queue.** Drag songs to reorder them, drag between *Next in queue* and *Next from* the current playlist, remove songs, clear the queue, jump to any song. Shuffle, repeat one and repeat all.
-- **Your whole library:** Home, Search (songs, artists, albums, playlists), Liked Songs, playlists, albums, artists, followed artists, saved podcasts list.
-- **Playlists:** create, rename, change the description, drag to reorder songs, add or remove songs, follow and unfollow. Drag a song onto a playlist in the sidebar to add it.
-- **Like and save** songs, albums and artists. Right-click any song for queue, playlist, artist, album and copy-link actions.
+- **Your whole library:** Home, Liked Songs, playlists, albums, followed artists, podcasts and Your Episodes, with filter and sort.
+- **Search** for songs, artists, albums, playlists, podcasts and episodes, with a top result, *Show more* paging, recent searches, and pasted `open.spotify.com` links opening straight away.
+- **Artist pages:** popular songs, latest release, the full discography (albums, singles and EPs, compilations, appears on), follow, play or shuffle everything.
+- **Podcasts:** show pages with every episode, newest or oldest first, resume points, follow, play episodes, save episodes.
+- **Your top music:** top artists and songs for the last 4 weeks, 6 months or year.
+- **Playlists:** create, rename, change the description and cover picture, make public, private or collaborative, delete, drag to reorder, sort, add or remove songs, search for songs to add, follow and unfollow. Drag a song onto a playlist in the sidebar to add it.
+- **Like and save** songs, albums, artists, podcasts and episodes. Right-click any song for queue, playlist, artist, album and copy-link actions.
+- **Sleep timer** (5 to 90 minutes, or the end of the song).
+- **Tray icon and the Windows media overlay:** play, pause and skip from the tray, the volume flyout, the lock screen, media keys and headset buttons; optionally keep playing in the tray when you close the window, and get a notification when the song changes.
 - **Lyrics** from Spotify where available, otherwise synced lyrics from LRCLIB. Click a line to jump there.
 - **Waveform seek bar** drawn from the audio as it plays (and remembered next time), plus a spectrum analyser and an oscilloscope.
 - **Full-screen Now Playing** with a moving album-art backdrop, big lyrics and visualisers.
@@ -27,8 +34,14 @@ Built with a Rust core (Tauri 2 + librespot) and a Svelte interface, so it start
 - **No lossless.** Spotify only sends lossless audio to its own apps. 320 kbps Ogg Vorbis is the best any third-party player gets.
 - **You need your own Spotify developer app** (free, about two minutes, steps below). Apps in Spotify's Development Mode only work for your own account and the few accounts you add under *User Management* in the dashboard.
 - **Queue editing works when music plays on this computer.** On other devices Spotify's Web API only lets apps add to the queue, not reorder it.
-- **Some Spotify features are closed to new developer apps:** Spotify-made playlists like Discover Weekly and Daily Mix, recommendations, and Spotify's own audio analysis. That's why the waveform is built from the sound itself and fills in as a song plays the first time.
-- **Not yet:** Soloist playback, podcast episode playback, Windows Media Player `.wmz` skins, MilkDrop visualisations, macOS builds.
+- **Some Spotify features are closed to new developer apps:** Spotify-made playlists like Discover Weekly and Daily Mix, recommendations, related artists, browse categories and Spotify's own audio analysis. In February 2026 Spotify also removed artist top tracks and new releases for new apps and renamed several endpoints. Spotidwid tries the current endpoints first and falls back to the older ones, builds *Popular* from search when it has to, and hides sections Spotify won't answer. The waveform is built from the sound itself and fills in as a song plays the first time.
+- **Spotidwid doesn't appear in your phone's device list** when it uses the built-in player; control it from the computer. (With Soloist it does, as a Spotify Connect device.)
+- **With Soloist** the waveform, spectrum and queue reordering aren't available, because the audio is played by Soloist rather than Spotidwid.
+- **Not yet:** Windows Media Player `.wmz` skins, MilkDrop visualisations, macOS builds.
+
+## Setting up on Windows
+
+**Step-by-step instructions, including troubleshooting: [SETUP-WINDOWS.md](SETUP-WINDOWS.md).** The short version follows.
 
 ## Set up your Spotify developer app
 
@@ -38,7 +51,18 @@ Built with a Rust core (Tauri 2 + librespot) and a Svelte interface, so it start
 4. Tick **Web API**, agree to Spotify's developer terms, and save.
 5. Open the app's **Settings** and copy the **Client ID**.
 
-Paste the Client ID into Spotidwid's welcome screen (or later under **Settings → Spotify account**). It's saved only on your computer. If you build it yourself you can instead put it in a `.env` file in the repo folder as `SPOTIDWID_CLIENT_ID=...` (see `.env.example`).
+Paste the Client ID into Spotidwid's welcome screen (or later under **Settings → Spotify account**). It's saved only on your computer. You can instead put it in a `.env` file as `SPOTIDWID_CLIENT_ID=...` (see `.env.example`).
+
+### Secrets stay on your computer
+
+Spotidwid doesn't need your app's Client Secret (it signs in with PKCE). If you want to use one anyway, or you use the Soloist engine and need its API key, enter them in **Settings** (saved in Windows Credential Manager, never shown again) or in a `.env` file next to `Spotidwid.exe`, in `%APPDATA%\com.dwidar.spotidwid\`, or in the repo folder when running from source:
+
+```
+SPOTIDWID_CLIENT_SECRET=...
+SOLOIST_API_KEY=...
+```
+
+`.env` is in `.gitignore`. Secrets are never written to `settings.json`, logs or the repository.
 
 Then:
 
@@ -61,7 +85,7 @@ You need:
 - [Node.js 22](https://nodejs.org)
 - WebView2 (already on Windows 10 and 11)
 
-Then in a terminal:
+Then in a terminal (or run `scripts\setup-windows.ps1`, which installs everything with winget and builds):
 
 ```powershell
 git clone https://github.com/mdwidaar06/Spotidwid.git
@@ -95,15 +119,18 @@ The first build compiles librespot and takes a few minutes; later builds are qui
 ```
 src-tauri/src
   auth.rs      two PKCE sign-ins (your app for the Web API, the player for streaming), tokens in the OS keyring
+  secrets.rs   optional Client Secret and Soloist API key: OS keyring or .env, never in settings
+  soloist.rs   starts and stops Spotify Soloist as an alternative playback engine
+  media.rs     Windows media overlay / MPRIS / Now Playing integration
   engine.rs    librespot session and player, preloading, transport, events to the UI
   queue.rs     the editable queue: Next in queue, context, shuffle, repeat (unit-tested)
   sink.rs      taps decoded audio on its way to the speakers
   analysis.rs  waveform peaks (cached per song), 64-band spectrum, oscilloscope
-  lib.rs       Tauri commands, media keys, settings
+  lib.rs       Tauri commands, tray icon, media keys, settings
 src
   lib/         Web API client, player store, navigation, themes
   components/  title bar, sidebar, player bar, queue, lyrics, track list, menus
-  views/       Home, Search, Library, Playlist, Album, Artist, Liked Songs, Now Playing, Settings
+  views/       Home, Search, Library, Playlist, Album, Artist, Show, Your Episodes, Top, Liked Songs, Now Playing, Settings
   skins/       .wsz loader and the Winamp-style mini player
   viz/         waveform, spectrum and oscilloscope
 ```

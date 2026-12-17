@@ -10,6 +10,8 @@ export type Route =
   | { name: 'album'; id: string }
   | { name: 'artist'; id: string }
   | { name: 'show'; id: string }
+  | { name: 'episodes' }
+  | { name: 'top' }
   | { name: 'settings' }
   | { name: 'nowplaying' };
 
@@ -28,6 +30,7 @@ class Ui {
 
   go(route: Route) {
     if (JSON.stringify(route) === JSON.stringify(this.route)) return;
+    try { localStorage.setItem('spotidwid:last-route', JSON.stringify(route)); } catch {}
     this.back = [...this.back, this.route].slice(-50);
     this.forward = [];
     this.route = route;
@@ -65,4 +68,5 @@ export const fmt = (ms: number) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 };
 
-export const artistsText = (item: { artists: { name: string }[] } | null | undefined) => item?.artists.map((a) => a.name).join(', ') ?? '';
+export const artistsText = (item: { artists: { name: string }[]; show?: { name: string } | null } | null | undefined) =>
+  item ? (item.artists.length ? item.artists.map((a) => a.name).join(', ') : item.show?.name ?? '') : '';

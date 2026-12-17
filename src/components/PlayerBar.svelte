@@ -4,6 +4,7 @@
   import Waveform from '../viz/Waveform.svelte';
   import Spectrum from '../viz/Spectrum.svelte';
   import DevicesMenu from './DevicesMenu.svelte';
+  import SleepMenu from './SleepMenu.svelte';
   import { player } from '../lib/player.svelte';
   import { ui, fmt } from '../lib/ui.svelte';
 
@@ -25,8 +26,9 @@
         <img src={item.image ?? ''} alt="" />
       </button>
       <div class="meta">
-        <button class="t ellipsis link" onclick={() => item.album && ui.go({ name: 'album', id: item.album.id })}>{item.name}</button>
+        <button class="t ellipsis link" onclick={() => (item.show ? ui.go({ name: 'show', id: item.show.id }) : item.album && ui.go({ name: 'album', id: item.album.id }))}>{item.name}</button>
         <div class="s ellipsis">
+          {#if item.show}<button class="link" onclick={() => ui.go({ name: 'show', id: item.show!.id })}>{item.show.name}</button>{/if}
           {#each item.artists as a, i}<button class="link" onclick={() => ui.go({ name: 'artist', id: a.id })}>{a.name}</button>{i < item.artists.length - 1 ? ', ' : ''}{/each}
         </div>
       </div>
@@ -60,6 +62,7 @@
   <div class="right">
     {#if player.isLocal && player.playing}<div class="mini-spec" aria-hidden="true"><Spectrum bars={10} /></div>{/if}
     {#if player.isLocal}<button class="icon-btn" class:on={waveMode} aria-label="Waveform" title="Waveform or plain bar" onclick={() => (waveMode = !waveMode)}><Icon name="wave" size={18} /></button>{/if}
+    <SleepMenu />
     <button class="icon-btn" class:on={ui.rightPanel === 'nowplaying'} aria-label="Now playing view" onclick={() => panel('nowplaying')}><Icon name="music" size={18} /></button>
     <button class="icon-btn" class:on={ui.rightPanel === 'lyrics'} aria-label="Lyrics" title="Lyrics (Ctrl+Shift+L)" onclick={() => panel('lyrics')}><Icon name="lyrics" size={18} /></button>
     <button class="icon-btn" class:on={ui.rightPanel === 'queue'} aria-label="Queue" title="Queue (Ctrl+Shift+Q)" onclick={() => panel('queue')}><Icon name="queue" size={18} /></button>
@@ -72,7 +75,7 @@
     <button class="icon-btn" aria-label="Full screen now playing" onclick={() => ui.go({ name: 'nowplaying' })}><Icon name="expand" size={16} /></button>
   </div>
   {#if player.remote}
-    <div class="remote">Playing on {player.remote.name}</div>
+    <div class="remote">Playing on {player.remote.name}{player.remote.soloist ? ' (Soloist)' : ''}</div>
   {/if}
 </footer>
 

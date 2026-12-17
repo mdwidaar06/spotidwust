@@ -1,7 +1,8 @@
 <script lang="ts">
   import { player } from '../lib/player.svelte';
   import { backend } from '../lib/backend';
-  import { idOf } from '../lib/spotify';
+  import { idOf, kindOf } from '../lib/spotify';
+  import { ui } from '../lib/ui.svelte';
 
   let { big = false }: { big?: boolean } = $props();
   type Line = { t: number | null; text: string };
@@ -18,15 +19,17 @@
     loading = true;
     lines = [];
     source = '';
+    const pref = ui.settings?.lyrics_source ?? 'auto';
+    if (pref === 'off' || kindOf(item.uri) === 'episode') { loading = false; source = pref === 'off' ? 'off' : ''; return; }
     try {
-      const raw = await backend.spotifyLyrics(idOf(item.uri)).catch(() => null);
+      const raw = pref === 'lrclib' ? null : await backend.spotifyLyrics(idOf(item.uri)).catch(() => null);
       if (raw) {
         const data = JSON.parse(raw);
         const synced = data?.lyrics?.syncType === 'LINE_SYNCED';
         lines = (data?.lyrics?.lines ?? []).map((l: any) => ({ t: synced ? Number(l.startTimeMs) : null, text: l.words === '♪' ? '♪' : l.words }));
         if (lines.length) source = 'Spotify';
       }
-      if (!lines.length) {
+      if (!lines.length && pref !== 'spotify') {
         const q = new URLSearchParams({ track_name: item.name, artist_name: item.artists[0]?.name ?? '', album_name: item.album?.name ?? '', duration: String(Math.round(item.durationMs / 1000)) });
         const res = await fetch(`https://lrclib.net/api/get?${q}`);
         if (res.ok) {
@@ -68,7 +71,7 @@
   {#if loading}
     <p class="dim">Looking for lyrics…</p>
   {:else if !lines.length}
-    <p class="dim">{player.item ? "No lyrics found for this song." : 'Play a song to see its lyrics.'}</p>
+    <p class="dim">{source === 'off' ? 'Lyrics are turned off in Settings.' : player.item ? "No lyrics found for this song." : 'Play a song to see its lyrics.'}</p>
   {:else}
     {#each lines as line, i}
       <button data-i={i} class="line" class:on={i === active} class:past={i < active} disabled={line.t === null} onclick={() => line.t !== null && player.seek(line.t)}>{line.text}</button>

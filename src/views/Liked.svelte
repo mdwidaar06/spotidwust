@@ -3,7 +3,7 @@
   import TrackList from '../components/TrackList.svelte';
   import { ui, toast } from '../lib/ui.svelte';
   import { player } from '../lib/player.svelte';
-  import { spotify, toItem } from '../lib/spotify';
+  import { spotify, toItem, entryTrack } from '../lib/spotify';
   import type { QueueItem } from '../lib/types';
 
   let tracks = $state<QueueItem[]>([]);
@@ -14,7 +14,7 @@
 
   $effect(() => {
     spotify.likedTracks().then((items) => {
-      const rows = items.map((x: any) => ({ item: toItem(x.track), at: x.added_at })).filter((r: any) => r.item);
+      const rows = items.map((x: any) => ({ item: toItem(entryTrack(x)), at: x.added_at })).filter((r: any) => r.item);
       tracks = rows.map((r: any) => r.item);
       added = rows.map((r: any) => r.at);
     }).catch((e) => toast(e.message)).finally(() => (loading = false));

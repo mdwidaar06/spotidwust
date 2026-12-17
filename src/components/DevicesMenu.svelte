@@ -1,10 +1,13 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import { player, type Device } from '../lib/player.svelte';
+  import { ui } from '../lib/ui.svelte';
   let { onclose }: { onclose: () => void } = $props();
   $effect(() => { player.refreshDevices(); });
   const icon = (d: Device) => (d.type === 'Smartphone' ? 'phone' : d.type === 'Computer' ? 'computer' : 'speaker');
   async function pick(d: Device | null) { await player.useDevice(d); onclose(); }
+  async function soloist() { const ok = await player.useSoloist(); if (ok) onclose(); }
+  const soloistOn = $derived(ui.settings?.engine === 'soloist');
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
@@ -14,7 +17,12 @@
   <button class="dev" class:on={!player.remote} onclick={() => pick(null)}>
     <Icon name="computer" /> <span><b>This computer</b><small>Spotidwid · built-in player · full queue editing</small></span>
   </button>
-  {#each player.devices.filter((d) => !d.name.startsWith('Spotidwid')) as d (d.id)}
+  {#if soloistOn}
+    <button class="dev" class:on={!!player.remote?.soloist} disabled={player.soloistStarting} onclick={soloist}>
+      <Icon name="speaker" /> <span><b>This computer · Spotify Soloist</b><small>{player.soloistStarting ? 'Starting Soloist…' : "Spotify's own player · Spotify Connect"}</small></span>
+    </button>
+  {/if}
+  {#each player.devices.filter((d) => !d.soloist) as d (d.id)}
     <button class="dev" class:on={player.remote?.id === d.id} onclick={() => pick(d)}>
       <Icon name={icon(d)} /> <span><b>{d.name}</b><small>{d.type}{d.volume !== null ? ` · ${d.volume}%` : ''}</small></span>
     </button>

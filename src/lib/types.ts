@@ -7,6 +7,8 @@ export interface QueueItem {
   name: string;
   artists: Named[];
   album?: Named | null;
+  /** Set for podcast episodes instead of artists and album. */
+  show?: Named | null;
   image?: string | null;
   durationMs: number;
   explicit?: boolean;
@@ -59,6 +61,29 @@ export interface Settings {
   engine: 'librespot' | 'soloist';
   skin_path: string | null;
   window_effect: 'mica' | 'acrylic' | 'none';
+  /** Path to soloist.exe; empty means look next to Spotidwid and on PATH. */
+  soloist_path: string;
+  soloist_device_name: string;
+  close_to_tray: boolean;
+  notifications: boolean;
+  start_page: 'home' | 'library' | 'liked' | 'last';
+  last_route: string | null;
+  lyrics_source: 'auto' | 'spotify' | 'lrclib' | 'off';
+}
+
+export type SecretName = 'client_secret' | 'soloist_api_key';
+
+export interface SecretStatus {
+  client_secret: 'keyring' | 'env' | null;
+  soloist_api_key: 'keyring' | 'env' | null;
+}
+
+export interface SoloistStatus {
+  running: boolean;
+  binary: string | null;
+  deviceName: string;
+  log: string[];
+  error: string | null;
 }
 
 export interface AuthStatus {

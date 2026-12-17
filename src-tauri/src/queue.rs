@@ -19,6 +19,9 @@ pub struct Item {
     pub artists: Vec<Named>,
     #[serde(default)]
     pub album: Option<Named>,
+    /// Podcast episodes carry their show here instead of artists and album.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show: Option<Named>,
     #[serde(default)]
     pub image: Option<String>,
     #[serde(default)]
@@ -346,7 +349,7 @@ mod tests {
     use super::*;
 
     fn item(n: &str) -> Item {
-        Item { uid: 0, uri: format!("spotify:track:{n}"), name: n.into(), artists: vec![], album: None, image: None, duration_ms: 1000, explicit: false }
+        Item { uid: 0, uri: format!("spotify:track:{n}"), name: n.into(), artists: vec![], album: None, show: None, image: None, duration_ms: 1000, explicit: false }
     }
 
     #[test]

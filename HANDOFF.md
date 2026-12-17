@@ -1,24 +1,30 @@
 # Handoff notes
 
-State of Spotidwid when it moved to Claude Code (17 Dec 2026).
+State of Spotidwid on 17 Dec 2026 (v0.2.0).
 
 ## Done and checked
-- Rust core (`src-tauri/src`): two PKCE sign-ins (user's Client ID for the Web API on `http://127.0.0.1:8989/login`; librespot playback client on port 8898), refresh tokens in the OS keyring, settings in `settings.json`, librespot 0.8 player at up to 320 kbps with preloading/gapless, editable queue (`queue.rs`, 3 unit tests), audio tap feeding waveform peaks (cached per song), 64-band spectrum and oscilloscope, media keys, `.wsz` file reading. `cargo check` clean, `cargo test --lib` passes.
-- Svelte UI (`src`): Liquid Glass and Classic layouts (light/dark, accent colour, Mica/Acrylic/solid), title bar, sidebar library with drag-to-playlist, Home, Search, Library, Liked Songs, Playlist (edit, reorder, follow), Album, Artist, Settings (Client ID, sign-ins, quality, look, skin picker, shortcuts), Onboarding, full-screen Now Playing, queue panel with drag between lists, lyrics (Spotify then LRCLIB), devices menu (Spotify Connect), context menu, keyboard shortcuts, Winamp mini player with `.wsz` skins (6 vitest tests), waveform/spectrum/oscilloscope.
-- `npm run check` (svelte-check): 0 errors. `npm run build`: builds. `npx tauri build --debug --no-bundle` builds on Linux and the UI renders (onboarding, glass and classic layouts were screenshot-checked with demo data).
-- README with setup and honest limits, MIT licence, credits, GitHub Actions Windows installer workflow (`.github/workflows/build.yml`).
+- Rust core (`src-tauri/src`): two PKCE sign-ins (your Client ID for the Web API on `http://127.0.0.1:8989/login`; librespot playback client on port 8898), refresh tokens in the OS keyring, settings in `settings.json`, librespot 0.8 player at up to 320 kbps with preloading/gapless, editable queue (`queue.rs`), audio tap feeding waveform peaks (cached per song), 64-band spectrum and oscilloscope, `.wsz` file reading.
+- v0.2.0 added:
+  - `secrets.rs`: optional Client Secret (sent as Basic auth on token requests for the Web grant only) and the Soloist API key. Read from Windows Credential Manager, else `SPOTIDWID_CLIENT_SECRET` / `SOLOIST_API_KEY` from the environment. `.env` is loaded from next to the exe, then `%APPDATA%\com.dwidar.spotidwid\`, then the current folder. The interface can set or clear a secret and learn where it came from, never read it. Never written to settings.json; redacted from the Soloist log.
+  - `soloist.rs`: Spotify Soloist engine. Finds `soloist.exe` (Settings path, next to Spotidwid, PATH), starts it with `--device-name` and `--api-key`, no console window, captures its output, stops it on exit. The UI then finds the Connect device by name and plays to it through the Web API (`player.useSoloist()`).
+  - `media.rs`: Windows media overlay (SMTC) / MPRIS via souvlaki on the main thread; falls back to global media-key shortcuts if unavailable. Tray icon with play/pause/next/previous/mini player/quit; optional close-to-tray. Single instance. Notifications on song change (optional).
+  - Web API layer (`src/lib/spotify.ts`) handles Spotify's February 2026 changes: tries `/me/library` (uris in the query, 40 per call), `/playlists/{id}/items`, `POST /me/playlists` first and falls back to the old endpoints, remembering which works. Playlist entries accept `item` or `track`. Artist top tracks fall back to a search for the artist's songs. Removed sections (new releases, related artists) are hidden when Spotify refuses.
+  - UI: artist page (popular, latest release, discography incl. appears on, shuffle everything, follow, copy link); search (all types incl. podcasts and episodes, top result, show more paging, recent searches, pasted Spotify links); podcast show pages, Your Episodes, episode playback and saving; Your top music; library sort/filter; playlist cover upload, public/collaborative, delete, sort, "find songs to add"; sleep timer; settings for engine, secrets, lyrics source, start page, tray, notifications, cache size and clearing, version.
+  - `SETUP-WINDOWS.md` and `scripts/setup-windows.ps1`.
+- Checks run here (Linux): `npm run check` 0 errors/warnings, `npx vitest run` 10 tests, `cargo test --lib` 7 tests, `npm run build`, and `cargo check --lib --target x86_64-pc-windows-gnu` (compiles the Windows-only SMTC/HWND and CREATE_NO_WINDOW code). The new pages were screenshot-checked in a browser with mocked Tauri and Spotify responses, both layouts.
 
 ## Not yet tested
-- Nothing has been run against a real Spotify account yet: sign-in, playback, queue sync, Web API calls and lyrics all need a real test on Windows with Premium.
-- The Windows build has not run yet; the first push starts the Actions workflow, so check it for Windows-only compile errors.
-- Mini player window resizing and Mica/Acrylic switching only matter on Windows.
+- Nothing has been run against a real Spotify account. Sign-in, playback, the 2026 endpoint fallbacks, Soloist and lyrics all need a real test on Windows with Premium.
+- Soloist: only the launch flags (`--device-name`, `--api-key`) are taken from Spotify's docs; developer.spotify.com wasn't reachable from the build machine, so its WebSocket API isn't used. If Soloist needs extra flags (pairing mode, bind address), add them in `soloist.rs`.
+- The full Windows MSVC build/installer runs in GitHub Actions (`.github/workflows/build.yml`).
+- Tray, SMTC overlay, notifications and Mica/Acrylic only matter on Windows.
 
 ## Left to do
-- Soloist playback engine (settings has an `engine` field; nothing behind it).
-- Podcast pages and episode playback (Library lists saved shows only).
 - Windows Media Player `.wmz` skins, MilkDrop visualisations.
-- Spotify-made playlists (Discover Weekly etc.) and recommendations are closed to new developer apps; nothing to do unless Spotify reopens them.
-- Polish: queue reorder only works for local playback (Web API limit); remote devices only get add-to-queue.
+- Spotidwid as a Spotify Connect receiver for the built-in player (librespot-connect) so it shows on phones; would need the queue to sync with Connect state.
+- Spotify-made playlists (Discover Weekly etc.), recommendations, related artists and browse categories are closed to new developer apps.
+- Queue reorder only works for local playback (Web API limit); remote devices and Soloist only get add-to-queue.
+- Episode resume: playback starts at 0; `play_context` could take a start position from `resume_point`.
 
 ## Build
 ```
@@ -27,5 +33,5 @@ npm run tauri dev      # live reload
 npm run tauri build    # installer in src-tauri/target/release/bundle
 ```
 Checks: `npm run check`, `npx vitest run`, `cargo test --manifest-path src-tauri/Cargo.toml --lib`.
-Linux needs: libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev libasound2-dev pkg-config.
+Linux needs: libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev libasound2-dev libdbus-1-dev pkg-config.
 Note: `vergen` is pinned to 9.0.6 in Cargo.lock (newer versions break librespot-core 0.8's build script). TypeScript stays on 5.x because svelte-check refuses 7.
