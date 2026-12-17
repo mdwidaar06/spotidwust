@@ -869,6 +869,9 @@ impl App {
                 return panel;
             }
             Message::Clock => {
+                if let Some(task) = self.demo_ended() {
+                    return task;
+                }
                 self.update_media();
                 return self.follow_lyrics();
             }
@@ -877,6 +880,9 @@ impl App {
                 self.viz_step(&[], &[]);
             }
             Message::Viz if self.demo => {
+                if let Some(task) = self.demo_ended() {
+                    return task;
+                }
                 let t = self.started.elapsed().as_secs_f32();
                 let mut target = [0.0; 64];
                 crate::demo::spectrum(t, &mut target);

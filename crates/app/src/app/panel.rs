@@ -797,6 +797,36 @@ impl App {
         Some(item.map(|i| self.demo_play(i)).unwrap_or_else(Task::none))
     }
 
+    /// Demo mode has no engine to finish a song, so at its end this starts the next one,
+    /// or the same one again on repeat one, and stops after the last.
+    pub(super) fn demo_ended(&mut self) -> Option<Task<Message>> {
+        if !self.demo || !self.player.playing {
+            return None;
+        }
+        let duration = self.player.item.as_ref()?.duration_ms;
+        if duration == 0 || self.position_ms() < duration {
+            return None;
+        }
+        let q = self.panel.demo_queue.as_mut()?;
+        q.repeat = self.player.repeat;
+        let next = q.next(true);
+        self.queue = q.snapshot();
+        Some(match next {
+            Some(item) => {
+                // The sleep timer can stop at the end of the song in demo mode too.
+                let old = self.player.clone();
+                let play = self.demo_play(item);
+                Task::batch([play, self.controls_after_player(&old)])
+            }
+            None => {
+                let old = self.player.clone();
+                self.player.playing = false;
+                self.player.position_ms = duration;
+                self.after_player_change(&old)
+            }
+        })
+    }
+
     fn demo_play(&mut self, item: Item) -> Task<Message> {
         self.set_palette(crate::demo::palette_for(&item));
         crate::demo::play(self, item, 0);
