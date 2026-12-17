@@ -68,6 +68,8 @@ pub enum Icon {
     List,
     ListPlus,
     Lock,
+    PanelLeftClose,
+    PanelLeftOpen,
     Users,
     X,
 }
@@ -134,6 +136,8 @@ impl Icon {
             Icon::List => include_str!("../../assets/icons/list.svg"),
             Icon::ListPlus => include_str!("../../assets/icons/list-plus.svg"),
             Icon::Lock => include_str!("../../assets/icons/lock.svg"),
+            Icon::PanelLeftClose => include_str!("../../assets/icons/panel-left-close.svg"),
+            Icon::PanelLeftOpen => include_str!("../../assets/icons/panel-left-open.svg"),
             Icon::Users => include_str!("../../assets/icons/users.svg"),
             Icon::X => include_str!("../../assets/icons/x.svg"),
             Icon::SquarePlay => include_str!("../../assets/icons/square-play.svg"),

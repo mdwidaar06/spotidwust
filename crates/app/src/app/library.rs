@@ -16,6 +16,8 @@ use std::time::Duration;
 /// Rows in Your Library, the sidebar and search result lists.
 pub const ENTRY_HEIGHT: f32 = 56.0;
 pub const SIDEBAR_ROW: f32 = 44.0;
+/// Sidebar rows when Your Library is collapsed: a 48 px cover each.
+pub const SIDEBAR_ROW_NARROW: f32 = 56.0;
 
 // --- Entries: playlists, albums, artists, podcasts ---------------------------
 
@@ -731,10 +733,32 @@ impl App {
         }
     }
 
+    /// The sidebar shows icons and covers only: past the middle of its glide.
+    pub fn sidebar_narrow(&self) -> bool {
+        self.motion.side.value > 0.5
+    }
+
+    pub fn sidebar_row(&self) -> f32 {
+        if self.sidebar_narrow() {
+            SIDEBAR_ROW_NARROW
+        } else {
+            SIDEBAR_ROW
+        }
+    }
+
+    /// The sidebar swapped names for covers or back: keep the same playlist
+    /// at the top and load covers for the rows now on screen.
+    pub(super) fn sidebar_relayout(&mut self, was_narrow: bool) -> Task<Message> {
+        let old = if was_narrow { SIDEBAR_ROW_NARROW } else { SIDEBAR_ROW };
+        let y = self.library.sidebar.offset / old * self.sidebar_row();
+        self.library.sidebar.offset = y;
+        Task::batch([op::scroll_to(super::panel::sidebar_id(), AbsoluteOffset { x: 0.0, y }), self.entry_covers()])
+    }
+
     /// Covers for the entry rows on screen in Library, the sidebar and search.
     pub(super) fn entry_covers(&mut self) -> Task<Message> {
         let mut urls: Vec<String> = Vec::new();
-        let side = self.library.sidebar.window(self.library.playlists().len(), SIDEBAR_ROW);
+        let side = self.library.sidebar.window(self.library.playlists().len(), self.sidebar_row());
         urls.extend(self.library.playlists()[side].iter().filter_map(Entry::thumb));
         match self.page {
             Page::Library => {

@@ -148,17 +148,19 @@ pub struct Motion {
     pub palette: [Spring; 6],
     /// Visualiser strength (fades in/out with playback).
     pub viz: Spring,
+    /// Sidebar width: 0 open, 1 collapsed to icons and covers.
+    pub side: Spring,
 }
 
 impl Motion {
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz]
+        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz, &mut self.side]
             .into_iter()
             .chain(self.album.iter_mut())
             .chain(self.palette.iter_mut())
     }
     pub fn moving(&self) -> bool {
-        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz];
+        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz, &self.side];
         s.iter().any(|s| !s.settled()) || self.album.iter().chain(&self.palette).any(|s| !s.settled())
     }
 }
@@ -281,6 +283,8 @@ pub enum Message {
     SetAlbumColors(bool),
     SetLook(crate::prefs::Look),
     SetSeekStyle(crate::prefs::SeekStyle),
+    /// Your Library collapsed to icons and covers, or open.
+    SetSidebarCollapsed(bool),
     SetCloseToTray(bool),
     SetNotifications(bool),
     SignOut,
@@ -360,6 +364,8 @@ impl App {
                 album: rose.map(Spring::new),
                 palette: [0.55, 0.2, 0.75, 0.95, 0.45, 0.3].map(Spring::new),
                 viz: Spring::new(0.0),
+                // Close to critically damped: a width that overshoots looks loose.
+                side: Spring::with(if prefs.sidebar_collapsed { 1.0 } else { 0.0 }, 320.0, 34.0),
             },
             visible: true,
             focused: true,
@@ -780,11 +786,17 @@ impl App {
             }
             Message::Frame(now) => {
                 let dt = self.motion.clock.tick(now);
+                let narrow = self.sidebar_narrow();
                 for s in self.motion.springs() {
                     s.step(dt);
                 }
                 self.sync_scene();
-                return self.panel_frame();
+                let panel = self.panel_frame();
+                if self.sidebar_narrow() != narrow {
+                    // Halfway through the glide the sidebar swaps names for covers.
+                    return Task::batch([panel, self.sidebar_relayout(narrow)]);
+                }
+                return panel;
             }
             Message::Clock => {
                 self.update_media();
@@ -1124,6 +1136,20 @@ impl App {
                 self.prefs.seek_style = style;
                 self.save_prefs();
             }
+            Message::SetSidebarCollapsed(collapsed) => {
+                let was = self.sidebar_narrow();
+                self.prefs.sidebar_collapsed = collapsed;
+                let target = if collapsed { 1.0 } else { 0.0 };
+                if self.motion_on() {
+                    self.motion.side.set(target);
+                } else {
+                    self.motion.side.snap(target);
+                }
+                self.save_prefs();
+                if self.sidebar_narrow() != was {
+                    return self.sidebar_relayout(was);
+                }
+            }
             Message::SetCloseToTray(on) => {
                 if let Err(e) = self.core.update_settings(|s| s.close_to_tray = on) {
                     self.toast(e.to_string());
@@ -1292,6 +1318,7 @@ impl App {
                 "f" | "F" if mods.shift() => return self.update(Message::Panel(Pnl::Full(!self.panel.full))),
                 "k" | "l" => return Task::batch([self.update(Message::Go(Page::Search)), op::focus(Search::input_id())]),
                 "," => return self.update(Message::Go(Page::Settings)),
+                "b" | "B" if !mods.shift() => return self.update(Message::SetSidebarCollapsed(!self.prefs.sidebar_collapsed)),
                 "/" => self.shortcuts = !self.shortcuts,
                 _ => {}
             },
