@@ -1,0 +1,709 @@
+//! The Spotify Web API, ported from the Tauri app's `src/lib/spotify.ts`.
+//!
+//! Responses stay as `serde_json::Value`: Spotify's objects are large, change
+//! shape (the February 2026 changes renamed fields), and each screen reads a
+//! handful of fields. Helpers below turn tracks and episodes into queue
+//! `Item`s and pick image sizes.
+//!
+//! Spotify reshaped the Web API for new developer apps in February 2026: one
+//! `/me/library` for saving and following, `/playlists/{id}/items` instead of
+//! `/tracks`, `POST /me/playlists`. Older apps may still be on the previous
+//! endpoints, so each such call tries the new shape first and remembers
+//! whichever works (`either`).
+use crate::auth::Grant;
+use crate::queue::{Item, Named};
+use parking_lot::Mutex;
+use reqwest::{Method, StatusCode};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+const BASE: &str = "https://api.spotify.com/v1";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiError {
+    /// HTTP status, or 0 when the request never got an answer.
+    pub status: u16,
+    pub message: String,
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.status == 0 {
+            write!(f, "{}", self.message)
+        } else {
+            write!(f, "{} ({})", self.message, self.status)
+        }
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+impl ApiError {
+    fn net(e: impl std::fmt::Display) -> Self {
+        Self { status: 0, message: e.to_string() }
+    }
+    /// The endpoint doesn't exist (any more) for this app.
+    pub fn gone(&self) -> bool {
+        matches!(self.status, 400 | 403 | 404 | 405 | 410 | 501)
+    }
+}
+
+pub type ApiResult<T> = Result<T, ApiError>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    New,
+    Old,
+}
+
+pub enum Body {
+    Json(Value),
+    /// A JPEG, base64 without the data: prefix (playlist covers).
+    Jpeg(String),
+}
+
+/// Saveable kinds, as they appear in URIs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Track,
+    Album,
+    Artist,
+    Playlist,
+    Show,
+    Episode,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Track => "track",
+            Kind::Album => "album",
+            Kind::Artist => "artist",
+            Kind::Playlist => "playlist",
+            Kind::Show => "show",
+            Kind::Episode => "episode",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Kind> {
+        Some(match s {
+            "track" => Kind::Track,
+            "album" => Kind::Album,
+            "artist" => Kind::Artist,
+            "playlist" => Kind::Playlist,
+            "show" => Kind::Show,
+            "episode" => Kind::Episode,
+            _ => return None,
+        })
+    }
+    fn old_library(self) -> &'static str {
+        match self {
+            Kind::Track => "/me/tracks",
+            Kind::Album => "/me/albums",
+            Kind::Show => "/me/shows",
+            Kind::Episode => "/me/episodes",
+            Kind::Artist => "/me/following",
+            Kind::Playlist => "",
+        }
+    }
+}
+
+pub struct WebApi {
+    http: reqwest::Client,
+    grant: Arc<Grant>,
+    routes: Mutex<HashMap<String, Route>>,
+}
+
+type Query<'a> = &'a [(&'a str, String)];
+
+impl WebApi {
+    pub fn new(http: reqwest::Client, grant: Arc<Grant>) -> Self {
+        Self { http, grant, routes: Mutex::new(HashMap::new()) }
+    }
+
+    /// One request, with a token refresh on 401 and waiting out 429s.
+    pub async fn call(&self, method: Method, path: &str, query: Query<'_>, body: Option<&Body>) -> ApiResult<Value> {
+        let url = if path.starts_with("http") { path.to_string() } else { format!("{BASE}{path}") };
+        for attempt in 0..3 {
+            if attempt > 0 {
+                self.grant.invalidate();
+            }
+            let token = self.grant.token().await.map_err(ApiError::net)?;
+            let mut request = self.http.request(method.clone(), &url).bearer_auth(token);
+            if !query.is_empty() {
+                request = request.query(query);
+            }
+            request = match body {
+                Some(Body::Json(v)) => request.json(v),
+                Some(Body::Jpeg(b64)) => request.header("Content-Type", "image/jpeg").body(b64.clone()),
+                None => request,
+            };
+            let response = request.send().await.map_err(ApiError::net)?;
+            let status = response.status();
+            if status == StatusCode::UNAUTHORIZED && attempt == 0 {
+                continue;
+            }
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                let wait = response
+                    .headers()
+                    .get("Retry-After")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(1);
+                tokio::time::sleep(Duration::from_secs(wait.min(10))).await;
+                continue;
+            }
+            if status == StatusCode::NO_CONTENT || status == StatusCode::ACCEPTED {
+                return Ok(Value::Null);
+            }
+            let text = response.text().await.map_err(ApiError::net)?;
+            if !status.is_success() {
+                let message = serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
+                    .unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string());
+                return Err(ApiError { status: status.as_u16(), message });
+            }
+            if text.trim().is_empty() {
+                return Ok(Value::Null);
+            }
+            return serde_json::from_str(&text).map_err(ApiError::net);
+        }
+        Err(ApiError { status: 429, message: "Spotify is busy, try again in a moment".into() })
+    }
+
+    pub async fn get(&self, path: &str, query: Query<'_>) -> ApiResult<Value> {
+        self.call(Method::GET, path, query, None).await
+    }
+
+    /// Follows `next` links up to `max` items. `key` picks a nested page
+    /// (`artists` for followed artists).
+    pub async fn pages(&self, path: &str, query: Query<'_>, max: usize, key: Option<&str>) -> ApiResult<Vec<Value>> {
+        let mut q: Vec<(&str, String)> = vec![("limit", "50".into())];
+        q.extend(query.iter().filter(|(k, _)| *k != "limit").cloned());
+        let mut page = self.get(path, &q).await?;
+        let mut out = Vec::new();
+        loop {
+            let mut body = match key {
+                Some(k) => page[k].take(),
+                None => page,
+            };
+            if let Some(items) = body["items"].as_array_mut() {
+                out.extend(items.drain(..).filter(|v| !v.is_null()));
+            }
+            let next = body["next"].as_str().map(str::to_string);
+            match next {
+                Some(next) if out.len() < max => page = self.get(&next, &[]).await?,
+                _ => break,
+            }
+        }
+        out.truncate(max);
+        Ok(out)
+    }
+
+    async fn either<T, F1, F2, Fut1, Fut2>(&self, key: &str, fresh: F1, old: F2) -> ApiResult<T>
+    where
+        F1: FnOnce() -> Fut1,
+        F2: FnOnce() -> Fut2,
+        Fut1: Future<Output = ApiResult<T>>,
+        Fut2: Future<Output = ApiResult<T>>,
+    {
+        let known = self.routes.lock().get(key).copied();
+        if known == Some(Route::Old) {
+            return old().await;
+        }
+        match fresh().await {
+            Ok(v) => {
+                self.routes.lock().insert(key.to_string(), Route::New);
+                Ok(v)
+            }
+            Err(e) if known == Some(Route::New) || !e.gone() => Err(e),
+            Err(_) => {
+                let v = old().await?;
+                self.routes.lock().insert(key.to_string(), Route::Old);
+                Ok(v)
+            }
+        }
+    }
+
+    // --- Saving and following ---------------------------------------------
+
+    /// Saves (or follows) anything: songs, albums, artists, playlists, shows, episodes.
+    pub async fn library_set(&self, kind: Kind, ids: &[String], save: bool) -> ApiResult<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let method = if save { Method::PUT } else { Method::DELETE };
+        let key = format!("library-{}", kind.as_str());
+        self.either(
+            &key,
+            || async {
+                for part in ids.chunks(40) {
+                    let uris = part.iter().map(|id| format!("spotify:{}:{id}", kind.as_str())).collect::<Vec<_>>().join(",");
+                    self.call(method.clone(), "/me/library", &[("uris", uris)], None).await?;
+                }
+                Ok(())
+            },
+            || async {
+                match kind {
+                    Kind::Playlist => {
+                        for id in ids {
+                            self.call(method.clone(), &format!("/playlists/{id}/followers"), &[], None).await?;
+                        }
+                    }
+                    Kind::Artist => {
+                        for part in ids.chunks(50) {
+                            let body = Body::Json(json!({ "ids": part }));
+                            self.call(method.clone(), "/me/following", &[("type", "artist".into())], Some(&body)).await?;
+                        }
+                    }
+                    _ => {
+                        for part in ids.chunks(50) {
+                            self.call(method.clone(), kind.old_library(), &[("ids", part.join(","))], None).await?;
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    pub async fn library_has(&self, kind: Kind, ids: &[String]) -> ApiResult<Vec<bool>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let key = format!("library-has-{}", kind.as_str());
+        let bools = |v: Value| v.as_array().map(|a| a.iter().map(|b| b.as_bool().unwrap_or(false)).collect::<Vec<_>>()).unwrap_or_default();
+        self.either(
+            &key,
+            || async {
+                let mut out = Vec::new();
+                for part in ids.chunks(40) {
+                    let uris = part.iter().map(|id| format!("spotify:{}:{id}", kind.as_str())).collect::<Vec<_>>().join(",");
+                    out.extend(bools(self.get("/me/library/contains", &[("uris", uris)]).await?));
+                }
+                Ok(out)
+            },
+            || async {
+                let mut out = Vec::new();
+                match kind {
+                    Kind::Playlist => {
+                        for id in ids {
+                            let v = self.get(&format!("/playlists/{id}/followers/contains"), &[]).await;
+                            out.push(v.map(|v| bools(v).first().copied().unwrap_or(false)).unwrap_or(false));
+                        }
+                    }
+                    Kind::Artist => {
+                        for part in ids.chunks(50) {
+                            let q = [("type", "artist".to_string()), ("ids", part.join(","))];
+                            out.extend(bools(self.get("/me/following/contains", &q).await?));
+                        }
+                    }
+                    _ => {
+                        for part in ids.chunks(50) {
+                            let path = format!("{}/contains", kind.old_library());
+                            out.extend(bools(self.get(&path, &[("ids", part.join(","))]).await?));
+                        }
+                    }
+                }
+                Ok(out)
+            },
+        )
+        .await
+    }
+
+    // --- Library and catalogue --------------------------------------------
+
+    pub async fn me(&self) -> ApiResult<Value> {
+        self.get("/me", &[]).await
+    }
+    pub async fn playlists(&self) -> ApiResult<Vec<Value>> {
+        self.pages("/me/playlists", &[], 1000, None).await
+    }
+    pub async fn playlist(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/playlists/{id}"), &[("additional_types", "track,episode".into())]).await
+    }
+    pub async fn playlist_items(&self, id: &str, max: usize) -> ApiResult<Vec<Value>> {
+        let q = [("additional_types", "track,episode".to_string())];
+        let new_path = format!("/playlists/{id}/items");
+        let old_path = format!("/playlists/{id}/tracks");
+        self.either(
+            "playlist-items",
+            || self.pages(&new_path, &q, max, None),
+            || self.pages(&old_path, &q, max, None),
+        )
+        .await
+    }
+    pub async fn liked_tracks(&self, max: usize) -> ApiResult<Vec<Value>> {
+        self.pages("/me/tracks", &[], max, None).await
+    }
+    pub async fn saved_albums(&self) -> ApiResult<Vec<Value>> {
+        self.pages("/me/albums", &[], 2000, None).await
+    }
+    pub async fn followed_artists(&self) -> ApiResult<Vec<Value>> {
+        self.pages("/me/following", &[("type", "artist".into())], 2000, Some("artists")).await
+    }
+    pub async fn saved_shows(&self) -> ApiResult<Vec<Value>> {
+        self.pages("/me/shows", &[], 500, None).await
+    }
+    pub async fn saved_episodes(&self) -> ApiResult<Vec<Value>> {
+        self.pages("/me/episodes", &[], 500, None).await
+    }
+    pub async fn album(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/albums/{id}"), &[]).await
+    }
+    pub async fn album_tracks(&self, id: &str) -> ApiResult<Vec<Value>> {
+        self.pages(&format!("/albums/{id}/tracks"), &[], 500, None).await
+    }
+    pub async fn artist(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/artists/{id}"), &[]).await
+    }
+    /// Popular songs. The top-tracks endpoint is closed to many new apps, so
+    /// fall back to searching the artist's name and keeping songs that credit them.
+    pub async fn artist_top_tracks(&self, id: &str, name: Option<&str>) -> ApiResult<Vec<Value>> {
+        match self.get(&format!("/artists/{id}/top-tracks"), &[]).await {
+            Ok(v) => {
+                if let Some(t) = v["tracks"].as_array().filter(|t| !t.is_empty()) {
+                    return Ok(t.clone());
+                }
+            }
+            Err(e) if !e.gone() => return Err(e),
+            Err(_) => {}
+        }
+        let name = match name {
+            Some(n) => n.to_string(),
+            None => self.artist(id).await?["name"].as_str().unwrap_or_default().to_string(),
+        };
+        let q = [("q", format!("artist:\"{name}\"")), ("type", "track".into()), ("limit", "50".into())];
+        let r = self.get("/search", &q).await?;
+        Ok(credited_top(r["tracks"]["items"].as_array().cloned().unwrap_or_default(), id))
+    }
+    pub async fn artist_albums(&self, id: &str) -> ApiResult<Vec<Value>> {
+        let q = [("include_groups", "album,single,compilation,appears_on".to_string())];
+        self.pages(&format!("/artists/{id}/albums"), &q, 400, None).await
+    }
+    pub async fn show(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/shows/{id}"), &[]).await
+    }
+    pub async fn show_episodes(&self, id: &str, max: usize) -> ApiResult<Vec<Value>> {
+        self.pages(&format!("/shows/{id}/episodes"), &[], max, None).await
+    }
+    pub async fn episode(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/episodes/{id}"), &[]).await
+    }
+    pub async fn track(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/tracks/{id}"), &[]).await
+    }
+    pub async fn search(&self, q: &str, types: &str, limit: u32, offset: u32) -> ApiResult<Value> {
+        let q = [("q", q.to_string()), ("type", types.to_string()), ("limit", limit.to_string()), ("offset", offset.to_string())];
+        self.get("/search", &q).await
+    }
+    pub async fn recently_played(&self) -> ApiResult<Value> {
+        self.get("/me/player/recently-played", &[("limit", "50".into())]).await
+    }
+    pub async fn top_tracks(&self, range: &str, limit: u32) -> ApiResult<Value> {
+        self.get("/me/top/tracks", &[("limit", limit.to_string()), ("time_range", range.to_string())]).await
+    }
+    pub async fn top_artists(&self, range: &str, limit: u32) -> ApiResult<Value> {
+        self.get("/me/top/artists", &[("limit", limit.to_string()), ("time_range", range.to_string())]).await
+    }
+    pub async fn new_releases(&self) -> ApiResult<Value> {
+        self.get("/browse/new-releases", &[("limit", "20".into())]).await
+    }
+
+    // --- Playlist editing -------------------------------------------------
+
+    pub async fn create_playlist(&self, user_id: &str, name: &str, description: &str, public: bool) -> ApiResult<Value> {
+        let body = Body::Json(json!({ "name": name, "description": description, "public": public }));
+        let old_path = format!("/users/{user_id}/playlists");
+        self.either(
+            "create-playlist",
+            || self.call(Method::POST, "/me/playlists", &[], Some(&body)),
+            || self.call(Method::POST, &old_path, &[], Some(&body)),
+        )
+        .await
+    }
+    /// Any of name, description, public, collaborative.
+    pub async fn update_playlist(&self, id: &str, changes: Value) -> ApiResult<()> {
+        self.call(Method::PUT, &format!("/playlists/{id}"), &[], Some(&Body::Json(changes))).await.map(drop)
+    }
+    /// A JPEG, base64 without the data: prefix, under 256 KB.
+    pub async fn upload_playlist_cover(&self, id: &str, jpeg_base64: String) -> ApiResult<()> {
+        self.call(Method::PUT, &format!("/playlists/{id}/images"), &[], Some(&Body::Jpeg(jpeg_base64))).await.map(drop)
+    }
+    pub async fn add_to_playlist(&self, id: &str, uris: &[String], position: Option<usize>) -> ApiResult<()> {
+        for (i, part) in uris.chunks(100).enumerate() {
+            let mut body = json!({ "uris": part });
+            if let Some(p) = position {
+                body["position"] = json!(p + i * 100);
+            }
+            let body = Body::Json(body);
+            let new_path = format!("/playlists/{id}/items");
+            let old_path = format!("/playlists/{id}/tracks");
+            self.either(
+                "playlist-add",
+                || self.call(Method::POST, &new_path, &[], Some(&body)),
+                || self.call(Method::POST, &old_path, &[], Some(&body)),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+    pub async fn remove_from_playlist(&self, id: &str, uris: &[String], snapshot: Option<&str>) -> ApiResult<()> {
+        let list: Vec<Value> = uris.iter().map(|u| json!({ "uri": u })).collect();
+        let fresh = Body::Json(json!({ "items": list, "snapshot_id": snapshot }));
+        let old = Body::Json(json!({ "tracks": list, "snapshot_id": snapshot }));
+        let new_path = format!("/playlists/{id}/items");
+        let old_path = format!("/playlists/{id}/tracks");
+        self.either(
+            "playlist-remove",
+            || self.call(Method::DELETE, &new_path, &[], Some(&fresh)),
+            || self.call(Method::DELETE, &old_path, &[], Some(&old)),
+        )
+        .await
+        .map(drop)
+    }
+    pub async fn reorder_playlist(&self, id: &str, range_start: usize, insert_before: usize) -> ApiResult<()> {
+        let body = Body::Json(json!({ "range_start": range_start, "insert_before": insert_before, "range_length": 1 }));
+        let new_path = format!("/playlists/{id}/items");
+        let old_path = format!("/playlists/{id}/tracks");
+        self.either(
+            "playlist-reorder",
+            || self.call(Method::PUT, &new_path, &[], Some(&body)),
+            || self.call(Method::PUT, &old_path, &[], Some(&body)),
+        )
+        .await
+        .map(drop)
+    }
+
+    // --- Spotify Connect (other devices) ----------------------------------
+
+    pub async fn devices(&self) -> ApiResult<Vec<Value>> {
+        Ok(self.get("/me/player/devices", &[]).await?["devices"].as_array().cloned().unwrap_or_default())
+    }
+    pub async fn playback(&self) -> ApiResult<Value> {
+        self.get("/me/player", &[("additional_types", "track,episode".into())]).await
+    }
+    pub async fn transfer(&self, device_id: &str, play: bool) -> ApiResult<()> {
+        let body = Body::Json(json!({ "device_ids": [device_id], "play": play }));
+        self.call(Method::PUT, "/me/player", &[], Some(&body)).await.map(drop)
+    }
+    pub async fn remote_play(&self, device_id: &str, body: Option<Value>) -> ApiResult<()> {
+        let body = body.map(Body::Json);
+        self.call(Method::PUT, "/me/player/play", &[("device_id", device_id.to_string())], body.as_ref()).await.map(drop)
+    }
+    pub async fn remote(&self, method: Method, action: &str, query: Query<'_>) -> ApiResult<()> {
+        self.call(method, &format!("/me/player/{action}"), query, None).await.map(drop)
+    }
+    pub async fn remote_queue(&self) -> ApiResult<Value> {
+        self.get("/me/player/queue", &[]).await
+    }
+}
+
+/// Songs from an artist search that credit the artist, most popular first,
+/// one per title, at most ten.
+fn credited_top(tracks: Vec<Value>, artist_id: &str) -> Vec<Value> {
+    let mut credited: Vec<Value> = tracks
+        .into_iter()
+        .filter(|t| t["artists"].as_array().is_some_and(|a| a.iter().any(|a| a["id"] == artist_id)))
+        .collect();
+    credited.sort_by_key(|t| std::cmp::Reverse(t["popularity"].as_i64().unwrap_or(0)));
+    let mut seen = std::collections::HashSet::new();
+    credited
+        .into_iter()
+        .filter(|t| seen.insert(t["name"].as_str().unwrap_or_default().to_lowercase()))
+        .take(10)
+        .collect()
+}
+
+/// The image closest to `size` px wide (at least that size when there is one).
+pub fn img(images: &Value, size: u32) -> Option<String> {
+    let mut list: Vec<&Value> = images.as_array()?.iter().collect();
+    if list.is_empty() {
+        return None;
+    }
+    list.sort_by_key(|i| i["width"].as_u64().unwrap_or(0));
+    let pick = list
+        .iter()
+        .find(|i| i["width"].as_u64().unwrap_or(640) >= size as u64)
+        .unwrap_or(list.last().unwrap());
+    pick["url"].as_str().map(str::to_string)
+}
+
+/// A smaller copy of a Spotify album cover, for thumbnails: decoding a
+/// 300 px cover for a 40 px row wastes memory. Other images are unchanged.
+pub fn thumb(url: &str, px: u32) -> String {
+    let code = match px {
+        0..=64 => "4851",
+        65..=300 => "1e02",
+        _ => "b273",
+    };
+    const MARK: &str = "/image/ab67616d0000";
+    if let Some(at) = url.find(MARK) {
+        let start = at + MARK.len();
+        if let Some(old) = url.get(start..start + 4) {
+            if matches!(old, "4851" | "1e02" | "b273") {
+                return format!("{}{code}{}", &url[..start], &url[start + 4..]);
+            }
+        }
+    }
+    url.to_string()
+}
+
+/// The track (or episode) inside a playlist or library entry. Spotify renamed
+/// `track` to `item` in 2026; accept both.
+pub fn entry_track(entry: &Value) -> &Value {
+    if !entry["item"].is_null() {
+        &entry["item"]
+    } else {
+        &entry["track"]
+    }
+}
+
+fn named(v: &Value) -> Option<Named> {
+    Some(Named { id: v["id"].as_str().unwrap_or_default().to_string(), name: v["name"].as_str()?.to_string() })
+}
+
+/// A track or episode object as a queue item. `album` overrides the album
+/// (album pages list tracks without one) or the show for episodes.
+pub fn to_item(track: &Value, album: Option<&Value>) -> Option<Item> {
+    let uri = track["uri"].as_str()?;
+    if track["is_local"].as_bool() == Some(true) && track["id"].is_null() {
+        return None;
+    }
+    let name = track["name"].as_str().unwrap_or_default().to_string();
+    let duration_ms = track["duration_ms"].as_u64().unwrap_or(0) as u32;
+    let explicit = track["explicit"].as_bool().unwrap_or(false);
+    if track["type"] == "episode" || uri.starts_with("spotify:episode:") {
+        let show = album.unwrap_or(&track["show"]);
+        let images = if track["images"].as_array().is_some_and(|a| !a.is_empty()) { &track["images"] } else { &show["images"] };
+        return Some(Item {
+            uid: 0,
+            uri: uri.to_string(),
+            name,
+            artists: Vec::new(),
+            album: None,
+            show: named(show),
+            image: img(images, 300),
+            duration_ms,
+            explicit,
+        });
+    }
+    let album = album.unwrap_or(&track["album"]);
+    Some(Item {
+        uid: 0,
+        uri: uri.to_string(),
+        name,
+        artists: track["artists"].as_array().map(|a| a.iter().filter_map(named).collect()).unwrap_or_default(),
+        album: named(album),
+        show: None,
+        image: img(&album["images"], 300),
+        duration_ms,
+        explicit,
+    })
+}
+
+pub fn id_of(uri: &str) -> &str {
+    uri.rsplit(':').next().unwrap_or("")
+}
+
+pub fn kind_of(uri: &str) -> &str {
+    uri.split(':').nth(1).unwrap_or("")
+}
+
+pub fn open_url_of(uri: &str) -> String {
+    format!("https://open.spotify.com/{}/{}", kind_of(uri), id_of(uri))
+}
+
+/// A pasted open.spotify.com link or spotify: URI as (kind, id).
+pub fn parse_spotify_link(text: &str) -> Option<(Kind, String)> {
+    let t = text.trim();
+    let valid_id = |id: &str| id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric());
+    if let Some(rest) = t.strip_prefix("spotify:") {
+        let (kind, id) = rest.split_once(':')?;
+        let kind = Kind::parse(kind)?;
+        return valid_id(id).then(|| (kind, id.to_string()));
+    }
+    let at = t.find("open.spotify.com/")? + "open.spotify.com/".len();
+    let mut parts = t[at..].split('/').filter(|p| !p.is_empty());
+    let mut kind = parts.next()?;
+    if kind.starts_with("intl-") {
+        kind = parts.next()?;
+    }
+    let kind = Kind::parse(kind)?;
+    let id: String = parts.next()?.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+    valid_id(&id).then_some((kind, id))
+}
+
+/// Total item count of a playlist object, whichever shape Spotify sent.
+pub fn playlist_count(p: &Value) -> u64 {
+    p["items"]["total"].as_u64().or_else(|| p["tracks"]["total"].as_u64()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_links() {
+        let id = "4uLU6hMCjMI75M1A2tKUQC";
+        assert_eq!(parse_spotify_link(&format!("spotify:track:{id}")), Some((Kind::Track, id.into())));
+        assert_eq!(
+            parse_spotify_link(&format!("https://open.spotify.com/intl-de/album/{id}?si=abc")),
+            Some((Kind::Album, id.into()))
+        );
+        assert_eq!(parse_spotify_link("https://open.spotify.com/user/x"), None);
+        assert_eq!(parse_spotify_link("spotify:track:short"), None);
+    }
+
+    #[test]
+    fn thumbs_swap_size_code() {
+        let url = "https://i.scdn.co/image/ab67616d0000b273abcdef";
+        assert_eq!(thumb(url, 64), "https://i.scdn.co/image/ab67616d00004851abcdef");
+        assert_eq!(thumb("https://example.com/x.jpg", 64), "https://example.com/x.jpg");
+    }
+
+    #[test]
+    fn picks_image_size() {
+        let images = json!([{ "url": "big", "width": 640 }, { "url": "small", "width": 64 }, { "url": "mid", "width": 300 }]);
+        assert_eq!(img(&images, 300).as_deref(), Some("mid"));
+        assert_eq!(img(&images, 1000).as_deref(), Some("big"));
+        assert_eq!(img(&json!([]), 64), None);
+    }
+
+    #[test]
+    fn entries_accept_item_or_track() {
+        assert_eq!(entry_track(&json!({ "item": { "uri": "a" } }))["uri"], "a");
+        assert_eq!(entry_track(&json!({ "track": { "uri": "b" } }))["uri"], "b");
+    }
+
+    #[test]
+    fn tracks_and_episodes_become_items() {
+        let t = json!({
+            "uri": "spotify:track:x", "name": "Song", "duration_ms": 1000, "explicit": true,
+            "artists": [{ "id": "a1", "name": "Artist" }],
+            "album": { "id": "al", "name": "Album", "images": [{ "url": "c", "width": 300 }] }
+        });
+        let item = to_item(&t, None).unwrap();
+        assert_eq!(item.artists[0].name, "Artist");
+        assert_eq!(item.image.as_deref(), Some("c"));
+        let e = json!({ "uri": "spotify:episode:e", "name": "Ep", "show": { "id": "s", "name": "Show", "images": [] } });
+        assert_eq!(to_item(&e, None).unwrap().show.unwrap().name, "Show");
+        assert!(to_item(&json!({ "uri": "spotify:local:x", "is_local": true }), None).is_none());
+    }
+
+    #[test]
+    fn top_tracks_fallback_keeps_credited_unique() {
+        let tracks = vec![
+            json!({ "name": "A", "popularity": 10, "artists": [{ "id": "me" }] }),
+            json!({ "name": "a", "popularity": 50, "artists": [{ "id": "me" }] }),
+            json!({ "name": "B", "popularity": 90, "artists": [{ "id": "other" }] }),
+        ];
+        let top = credited_top(tracks, "me");
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0]["popularity"], 50);
+    }
+}
