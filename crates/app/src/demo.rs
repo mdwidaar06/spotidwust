@@ -131,6 +131,22 @@ pub fn spectrum(t: f32, out: &mut [f32; 64]) {
     }
 }
 
+/// A moving wave for the demo's oscilloscope: a bass line, a melody and a
+/// little air, swelling with the same beat as the demo spectrum.
+pub fn scope(t: f32) -> Vec<f32> {
+    use std::f32::consts::TAU;
+    let beat = 0.55 + 0.35 * (t * 7.3).sin().abs();
+    (0..256)
+        .map(|i| {
+            let x = i as f32 / 256.0;
+            let bass = (TAU * (x * 2.0 + t * 0.9)).sin() * 0.55;
+            let melody = (TAU * (x * 7.0 - t * 1.7)).sin() * 0.25;
+            let air = (TAU * (x * 23.0 + t * 5.0)).sin() * 0.08;
+            ((bass + melody + air) * beat).clamp(-1.0, 1.0)
+        })
+        .collect()
+}
+
 /// The gradient colours of the playing demo song's cover: its own amber with
 /// a warm red and a violet, like a real cover's palette.
 pub fn album_palette() -> [Rgb; 3] {

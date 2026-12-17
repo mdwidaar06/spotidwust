@@ -1,7 +1,7 @@
 //! Pages: Home, Liked Songs, Settings, onboarding.
 use super::{icon, icon_filled, tracklist, BOLD, SEMIBOLD};
 use crate::app::{App, Message, Page};
-use crate::prefs::{Look, Performance, SeekStyle};
+use crate::prefs::{Look, Performance, SeekStyle, VizStyle};
 use crate::ui::icons::Icon;
 use crate::ui::theme;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, toggler, Space};
@@ -202,7 +202,7 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                     Look::ALL.iter().map(|l| (l.label(), Message::SetLook(*l))).collect(),
                     Look::ALL.iter().position(|l| *l == app.prefs.look).unwrap_or(0)
                 )),
-                setting("Performance", "Low turns off blur, drift and visualisers. Rich adds blur detail and 60 fps.", segmented(
+                setting("Performance", "Low turns off blur, drift and the ambient visualisers. Rich adds blur detail and 60 fps.", segmented(
                     "seg-performance",
                     Performance::ALL.iter().map(|p| (p.label(), Message::SetPerformance(*p))).collect(),
                     Performance::ALL.iter().position(|p| *p == app.prefs.performance).unwrap_or(1)
@@ -218,6 +218,15 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                     )
                 ),
                 setting("Visualiser behind the player", "Drawn only while music plays and the window is visible.", switch(app.prefs.visualiser, Message::SetVisualiser)),
+                setting(
+                    "Spectrum style",
+                    "The spectrum in the Now Playing panel and the full-screen view.",
+                    segmented(
+                        "seg-viz",
+                        VizStyle::ALL.iter().map(|v| (v.label(), Message::Panel(crate::app::Pnl::VizStyle(*v)))).collect(),
+                        VizStyle::ALL.iter().position(|v| *v == app.prefs.viz_style).unwrap_or(2)
+                    )
+                ),
                 setting("Use album colours", "Highlights, buttons, toggles and panels take the colour of the album that's playing.", switch(app.prefs.album_colors, Message::SetAlbumColors)),
                 setting("Pulse with the bass", "The album gradient swells and glows with the music (Glass look, motion on).", switch(app.prefs.pulse, Message::SetPulse)),
             ]

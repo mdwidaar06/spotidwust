@@ -2,7 +2,7 @@
 //! full-screen Now Playing view.
 use super::{icon, icon_button, icon_filled, time, tip_for, BOLD, SEMIBOLD};
 use crate::app::library::{Lib, Payload, Target};
-use crate::app::panel::{self as p, LyricsGeom, Pnl};
+use crate::app::panel::{self as p, LyricsGeom, Pnl, Tab};
 use crate::app::{App, Message, Page, Sid};
 use crate::prefs::Panel;
 use crate::ui::grab::grab;
@@ -357,6 +357,17 @@ fn now_playing(app: &App) -> Element<'_, Message> {
     let meta = row![column![name, text(artists(item)).size(theme::T_LABEL).color(theme::DIM)].spacing(theme::S1).width(Length::Fill), heart].spacing(theme::S2).align_y(Alignment::Start);
 
     let mut body = column![big_cover(app, inner, 12.0), meta].spacing(theme::S4).padding([0.0, theme::S2]);
+    let quality = (!app.panel.quality.is_empty() && !app.demo).then(|| text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::FAINT));
+    if app.panel_spectrum() {
+        let spectrum = container(super::viz::spectrum(&app.panel.viz.levels, &app.panel.viz.peaks, 32, app.prefs.viz_style, theme::accent())).height(60).width(Length::Fill);
+        let mut block = column![spectrum].spacing(theme::S1 + 2.0);
+        if let Some(q) = quality {
+            block = block.push(q);
+        }
+        body = body.push(block);
+    } else if let Some(q) = quality {
+        body = body.push(q);
+    }
     // What plays next, with a way into the queue.
     if let Some(next) = q.queue.first().or(q.upcoming.first()) {
         let card = column![
@@ -374,9 +385,6 @@ fn now_playing(app: &App) -> Element<'_, Message> {
             border: Border { radius: theme::RADIUS_SM.into(), ..Border::default() },
             ..Default::default()
         }));
-    }
-    if !app.panel.quality.is_empty() && !app.demo {
-        body = body.push(text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::FAINT));
     }
     column![header(title, None), scrollable(body.push(Space::new().height(theme::S3))).style(theme::scroll).height(Length::Fill)].into()
 }
@@ -397,7 +405,20 @@ pub fn full(app: &App) -> Element<'_, Message> {
     .spacing(theme::S5)
     .width(p::full_art_width(inner));
     let left = container(left).center_y(Length::Fill);
-    let right = container(lyrics_body(app, geom)).width(Length::Fill).height(Length::Fill);
+    let tabs = super::pages::segmented(
+        "seg-full-tab",
+        Tab::ALL.iter().map(|t| (t.label(), m(Pnl::Tab(*t)))).collect(),
+        Tab::ALL.iter().position(|t| *t == app.panel.tab).unwrap_or(0),
+    );
+    let content = match app.panel.tab {
+        Tab::Lyrics => lyrics_body(app, geom),
+        Tab::Spectrum => super::viz::spectrum(&app.panel.viz.levels, &app.panel.viz.peaks, 72, app.prefs.viz_style, theme::accent()),
+        Tab::Scope => super::viz::scope(&app.panel.viz.scope, theme::accent(), true),
+    };
+    let right = column![container(tabs).height(p::FULL_TABS - theme::S3).center_y(p::FULL_TABS - theme::S3), container(content).width(Length::Fill).height(Length::Fill)]
+        .spacing(theme::S3)
+        .width(Length::Fill)
+        .height(Length::Fill);
     let body = container(row![left, right].spacing(p::FULL_GAP)).padding(p::FULL_PAD).width(Length::Fill).height(Length::Fill);
     let close = container(icon_button(Icon::ChevronDown, "Close (Esc)", m(Pnl::Full(false)), false)).padding(theme::S3);
     let shade = container(stack![body, close]).width(Length::Fill).height(Length::Fill).style(|_| container::Style {

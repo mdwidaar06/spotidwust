@@ -3,6 +3,7 @@
 mod library;
 mod pages;
 mod panel;
+mod viz;
 mod player;
 mod tracklist;
 

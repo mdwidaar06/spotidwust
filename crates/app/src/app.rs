@@ -784,10 +784,15 @@ impl App {
                 self.update_media();
                 return self.follow_lyrics();
             }
+            Message::Viz if !self.player.playing => {
+                // Paused: only the visualisers on screen move, settling to rest.
+                self.viz_step(&[], &[]);
+            }
             Message::Viz if self.demo => {
                 let t = self.started.elapsed().as_secs_f32();
                 let mut target = [0.0; 64];
                 crate::demo::spectrum(t, &mut target);
+                self.viz_step(&target, &crate::demo::scope(t));
                 for (out, v) in self.scene.spectrum.iter_mut().zip(target) {
                     *out = if v > *out { *out * 0.4 + v * 0.6 } else { *out * 0.86 + v * 0.14 };
                 }
@@ -797,6 +802,7 @@ impl App {
             }
             Message::Viz => {
                 let frame = self.core.viz_frame();
+                self.viz_step(&frame.spectrum, &frame.scope);
                 for (out, v) in self.scene.spectrum.iter_mut().zip(&frame.spectrum) {
                     // Rise fast, fall slowly: reads as liquid rather than jittery.
                     *out = if *v > *out { *out * 0.4 + v * 0.6 } else { *out * 0.86 + v * 0.14 };
@@ -1313,8 +1319,10 @@ impl App {
         }
         let perf = self.prefs.performance;
         let viz_on = (self.prefs.visualiser || self.pulse_on()) && perf.viz_fps() > 0 && self.player.playing;
-        if viz_on {
-            subs.push(time::every(Duration::from_millis(1000 / perf.viz_fps())).map(|_| Message::Viz));
+        // The visualisers on screen also keep frames coming, and after a pause until their bars have fallen.
+        let viz_fps = if viz_on { perf.viz_fps() } else { 0 }.max(self.viz_rate());
+        if let Some(ms) = 1000u64.checked_div(viz_fps) {
+            subs.push(time::every(Duration::from_millis(ms)).map(|_| Message::Viz));
         } else if self.player.playing {
             // The seek bar and the clock.
             subs.push(time::every(Duration::from_millis(250)).map(|_| Message::Clock));

@@ -102,6 +102,29 @@ impl SeekStyle {
     }
 }
 
+/// How the spectrum visualisers draw their bars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum VizStyle {
+    Bars,
+    /// Bars over a faded reflection.
+    Mirror,
+    /// Mirrored, with a soft glow.
+    #[default]
+    Glow,
+}
+
+impl VizStyle {
+    pub const ALL: [VizStyle; 3] = [VizStyle::Bars, VizStyle::Mirror, VizStyle::Glow];
+    pub fn label(self) -> &'static str {
+        match self {
+            VizStyle::Bars => "Bars",
+            VizStyle::Mirror => "Mirrored",
+            VizStyle::Glow => "Glow",
+        }
+    }
+}
+
 /// The panel on the right of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -136,6 +159,8 @@ pub struct Prefs {
     /// Accent and panels follow the colours of the album that's playing.
     pub album_colors: bool,
     pub seek_style: SeekStyle,
+    /// The spectrum in the Now Playing panel and the full view.
+    pub viz_style: VizStyle,
     pub window: Option<Geometry>,
     pub last_page: Option<String>,
     /// Scroll offset per page, in px.
@@ -157,6 +182,7 @@ impl Default for Prefs {
             pulse: true,
             album_colors: false,
             seek_style: SeekStyle::Wave,
+            viz_style: VizStyle::Glow,
             window: None,
             last_page: None,
             scroll: HashMap::new(),
