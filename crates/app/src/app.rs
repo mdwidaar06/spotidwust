@@ -1320,7 +1320,7 @@ pub fn nav_index(page: Page) -> f32 {
 fn hwnd_of(w: &dyn window::Window) -> Option<usize> {
     #[cfg(windows)]
     {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use raw_window_handle::RawWindowHandle;
         if let Ok(handle) = w.window_handle() {
             if let RawWindowHandle::Win32(h) = handle.as_raw() {
                 return Some(h.hwnd.get() as usize);

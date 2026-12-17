@@ -106,12 +106,17 @@ jobs:
             # Absolute path: makensis runs this from a temporary folder to sign the uninstaller.
             SIGN_WIN="pwsh -NoProfile -File $(cygpath -m "$GITHUB_WORKSPACE/packaging/sign-windows.ps1") %1"
           fi
-          jq --arg v "$VERSION" --arg id "${APPLE_SIGNING_IDENTITY:-}" --arg win "$SIGN_WIN" --arg os "$RUNNER_OS" '
-            .version = $v
+          # Paths become absolute. cargo-packager runs from the config's folder, and on Windows
+          # that folder is a \\?\ path, which relative paths and cmd.exe don't always cope with.
+          ROOT="$GITHUB_WORKSPACE"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then ROOT="$(cygpath -m "$GITHUB_WORKSPACE")"; fi
+          jq --arg v "$VERSION" --arg id "${APPLE_SIGNING_IDENTITY:-}" --arg win "$SIGN_WIN" --arg os "$RUNNER_OS" --arg root "$ROOT" '
+            walk(if type == "string" and startswith("../") then $root + "/" + .[3:] else . end)
+            | .version = $v
             | if $win != "" then .windows.signCommand = $win else . end
             | if $os == "macOS" then
                 (if $id != "" then .macos.signingIdentity = $id else . end)
-                | .beforePackagingCommand = {script: "bash packaging/build-macos-universal.sh", dir: ".."}
+                | .beforePackagingCommand = "bash ../packaging/build-macos-universal.sh"
               else . end' packaging/packager.json > packaging/ci.json
           cat packaging/ci.json
 

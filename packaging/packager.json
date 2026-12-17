@@ -15,10 +15,7 @@
   "licenseFile": "../LICENSE",
   "outDir": "../dist",
   "binariesDir": "../target/release",
-  "beforePackagingCommand": {
-    "script": "cargo build --release --locked -p spotidwid",
-    "dir": ".."
-  },
+  "beforePackagingCommand": "cargo build --release --locked -p spotidwid --manifest-path ../Cargo.toml",
   "binaries": [
     {
       "path": "spotidwid",

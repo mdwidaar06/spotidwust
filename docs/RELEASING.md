@@ -99,7 +99,7 @@ Gatekeeper asks people to confirm the first launch.
 cargo install cargo-packager --locked --version 0.11.8
 cargo packager -c packaging/packager.json -f deb,appimage    # Linux
 cargo packager -c packaging/packager.json -f nsis            # Windows
-bash packaging/package-macos.sh packaging/packager.json      # macOS (universal; needs both Rust targets)
+bash packaging/package-macos.sh packaging/packager.json      # macOS (for this Mac's chip; CI builds the universal app)
 ```
 
 The files go to `dist/`. cargo-packager reads every path in `packaging/packager.json` relative to
