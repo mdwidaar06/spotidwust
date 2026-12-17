@@ -4,10 +4,11 @@
 //!
 //! One window, two modes. In mini mode the window becomes exactly the classic
 //! player's size (275×116, with the 275×116 playlist under it) times a whole
-//! number, 1×, 2× or 3×, so every skin pixel stays crisp. It stays on top and
-//! can't be resized, and leaving puts the window back as it was. A `.wsz` skin
-//! draws it from its sprite sheets; without one it wears Spotidwid's own
-//! built-in look.
+//! number of the screen's pixels, so every skin pixel stays crisp: 1×, 2× or
+//! 3×, times the system's scale (125 %, 150 %...) rounded to a whole number.
+//! It stays on top and can't be resized, and leaving puts the window back as
+//! it was. A `.wsz` skin draws it from its sprite sheets; without one it
+//! wears Spotidwid's own built-in look.
 //!
 //! Redraws: the marquee ticks only while the title scrolls, music plays and
 //! the window is visible. The visualiser runs only while it's showing and
@@ -34,6 +35,11 @@ pub const PL_H: f32 = 116.0;
 pub const PL_ROW: f32 = 11.0;
 pub const PL_HEAD: f32 = 12.0;
 pub const PL_PAD: f32 = 1.0;
+/// A skin's own playlist (pledit.bmp): rows of 13 px from y = 23, as many
+/// whole ones as fit (4 at the classic size), as in Winamp.
+pub const SKIN_ROW: f32 = 13.0;
+pub const SKIN_ROWS_TOP: f32 = 23.0;
+pub const SKIN_ROWS: usize = 4;
 /// The right-click menu, in window pixels.
 pub const MENU_W: f32 = 188.0;
 pub const MENU_ROW: f32 = 16.0;
@@ -60,11 +66,21 @@ pub enum Part {
     Playlist,
 }
 
-/// The main window's controls.
+/// The main window's controls (and a skin's playlist's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Control {
-    /// The little button top left: load a skin.
+    /// The little button top left, and a skin's "O": the menu.
     Options,
+    Menu,
+    /// A skin's "A": always on top.
+    OnTop,
+    /// A skin's "I": what's playing.
+    Info,
+    /// A skin's "D": double size.
+    Double,
+    /// A skin's playlist: window shade and close.
+    PlShade,
+    PlClose,
     Minimize,
     Shade,
     Close,
@@ -110,6 +126,14 @@ pub enum Mini {
     BuiltIn,
     /// The marquee moves on.
     Tick,
+    /// The system's scale for the window (125 % is 1.25).
+    Rescaled(f32),
+    /// The window is dragged from the main window or the playlist, which
+    /// takes the keyboard (and a skin's lit title bar).
+    Drag(Part),
+    /// A skin's playlist scrolled by whole rows, or to a place (0..1).
+    Scroll(i32),
+    ScrollTo(f32),
 }
 
 impl From<Mini> for Message {
@@ -144,6 +168,13 @@ pub struct MiniState {
     /// The playlist's scroll offset and visible height, in window pixels.
     pub pl_offset: f32,
     pub pl_height: f32,
+    /// A skin's playlist: the first row shown, and window shade.
+    pub pl_top: usize,
+    pub pl_shaded: bool,
+    /// On top of other windows (a skin's "A" turns it off).
+    pub on_top: bool,
+    /// The system's scale, kept between visits (0 until it's known).
+    os_scale: f32,
     saved: Option<Saved>,
     /// The size last asked of the window.
     applied: Option<Size>,
@@ -156,7 +187,7 @@ pub struct MiniState {
 
 impl MiniState {
     fn fresh() -> Self {
-        Self { open: true, playlist: true, ..Self::default() }
+        Self { open: true, playlist: true, on_top: true, ..Self::default() }
     }
 
     /// The visualiser is on screen.
@@ -205,9 +236,35 @@ pub fn row_text(item: &Item) -> String {
 /// Text that follows the title: the marquee loops with this gap.
 pub const MARQUEE_GAP: &str = "  ***  ";
 
+/// The zoom for a size (1×, 2× or 3×) at the system's scale: whole screen
+/// pixels per skin pixel (the nearest, so 2× at 125 % is 3), and what that is
+/// in the window's logical pixels. A window `n` skin pixels wide is then
+/// exactly `n` × zoom screen pixels wide: nothing is cut off or blurred.
+pub fn zoom(scale: u8, os: f32) -> (u32, f32) {
+    let os = if os.is_finite() && os > 0.0 { os } else { 1.0 };
+    let device = (scale.clamp(1, 3) as f32 * os).round().max(1.0) as u32;
+    (device, device as f32 / os)
+}
+
 impl App {
+    /// Logical pixels per skin pixel (see `zoom`).
     pub fn mini_scale(&self) -> f32 {
-        self.prefs.mini_scale.clamp(1, 3) as f32
+        zoom(self.prefs.mini_scale, self.mini.os_scale).1
+    }
+
+    /// The skin has its own playlist (pledit.bmp).
+    pub fn mini_skinned_playlist(&self) -> bool {
+        self.mini.skin.as_ref().is_some_and(|s| s.sprite("pledit").is_some())
+    }
+
+    /// Rows in the playlist: the song playing, then what's next.
+    pub fn mini_display_rows(&self) -> usize {
+        usize::from(self.mini_current().is_some()) + self.mini_rows_len()
+    }
+
+    /// How far a skin's playlist can scroll, in rows.
+    pub fn mini_max_top(&self) -> usize {
+        self.mini_display_rows().saturating_sub(SKIN_ROWS)
     }
 
     /// The skin has its own font (text.bmp), which fits 31 characters in the
@@ -255,7 +312,12 @@ impl App {
         let s = self.mini_scale();
         let m = &self.mini;
         let main = if m.shaded { SHADE_H } else { H };
-        let mut height = (main + if m.playlist { PL_H } else { 0.0 }) * s;
+        let playlist = match (m.playlist, m.pl_shaded && self.mini_skinned_playlist()) {
+            (false, _) => 0.0,
+            (true, true) => SHADE_H,
+            (true, false) => PL_H,
+        };
+        let mut height = (main + playlist) * s;
         if m.menu.is_some() {
             // A short window (shaded, no playlist) grows while the menu is open.
             height = height.max(MENU_H);
@@ -341,7 +403,7 @@ impl App {
                     Some(path) => self.mini_load(path.to_string_lossy().into_owned()),
                     None => Task::none(),
                 };
-                Task::batch([self.mini_level(window::Level::AlwaysOnTop), load])
+                Task::batch([self.mini_level(self.mini_top_level()), load])
             }
             Mini::SkinLoaded(path, result) => {
                 if self.mini.loading.as_deref() != Some(path.as_str()) {
@@ -373,6 +435,24 @@ impl App {
                 }
                 Task::none()
             }
+            Mini::Drag(part) => {
+                self.mini.focus = part;
+                self.update(Message::Drag)
+            }
+            Mini::Rescaled(os) => {
+                if os.is_finite() && os > 0.0 {
+                    self.mini.os_scale = os;
+                }
+                Task::none()
+            }
+            Mini::Scroll(by) => {
+                self.mini.pl_top = (self.mini.pl_top as i64 + by as i64).clamp(0, self.mini_max_top() as i64) as usize;
+                Task::none()
+            }
+            Mini::ScrollTo(f) => {
+                self.mini.pl_top = (f.clamp(0.0, 1.0) * self.mini_max_top() as f32).round() as usize;
+                Task::none()
+            }
             Mini::Tick => {
                 let title = self.mini_title();
                 let key = crate::view::key_of(&title);
@@ -395,7 +475,7 @@ impl App {
         }
         let saved = Saved { geometry: self.geometry, maximized: self.maximized, size: self.window_size };
         let skin = (self.mini.skin.take(), self.mini.skin_path.take());
-        self.mini = MiniState { saved: Some(saved), skin: skin.0, skin_path: skin.1, ..MiniState::fresh() };
+        self.mini = MiniState { saved: Some(saved), skin: skin.0, skin_path: skin.1, os_scale: self.mini.os_scale, ..MiniState::fresh() };
         // Overlays of the big window don't come along.
         self.menu = None;
         self.drag = None;
@@ -408,6 +488,8 @@ impl App {
             .chain(window::set_resizable(id, false))
             .chain(window::resize(id, size))
             .chain(window::set_level(id, window::Level::AlwaysOnTop));
+        // The size above assumed the scale of the last visit; this one fixes it if that changed.
+        let os = window::scale_factor(id).map(|os| Message::Mini(Mini::Rescaled(os)));
         let skin = match self.prefs.mini_skin.clone() {
             Some(path) if self.mini.skin_path.as_deref() != Some(path.as_str()) => {
                 self.mini.skin = None;
@@ -421,7 +503,7 @@ impl App {
                 Task::none()
             }
         };
-        Task::batch([window, skin])
+        Task::batch([window, os, skin])
     }
 
     fn mini_exit(&mut self) -> Task<Message> {
@@ -430,7 +512,7 @@ impl App {
         }
         let saved = self.mini.saved.take();
         // The skin's pictures aren't needed in the big window.
-        self.mini = MiniState::default();
+        self.mini = MiniState { os_scale: self.mini.os_scale, ..MiniState::default() };
         let Some(id) = self.window else { return Task::none() };
         let geometry = saved.and_then(|s| s.geometry);
         let size = geometry.map(|g| Size::new(g.width, g.height)).or(saved.map(|s| s.size)).unwrap_or(Size::new(1280.0, 820.0));
@@ -449,11 +531,19 @@ impl App {
         task
     }
 
-    /// The mini player's window level (it's always on top, but for dialogs).
+    /// The mini player's window level (on top of other windows, but under dialogs).
     fn mini_level(&self, level: window::Level) -> Task<Message> {
         match self.window {
             Some(id) if self.mini.open => window::set_level(id, level),
             _ => Task::none(),
+        }
+    }
+
+    fn mini_top_level(&self) -> window::Level {
+        if self.mini.on_top {
+            window::Level::AlwaysOnTop
+        } else {
+            window::Level::Normal
         }
     }
 
@@ -487,8 +577,26 @@ impl App {
 
     fn mini_click(&mut self, control: Control) -> Task<Message> {
         let has_item = self.player.item.is_some();
+        let s = self.mini_scale();
         match control {
-            Control::Options | Control::Eject => return self.mini_update(Mini::LoadSkin),
+            // Winamp's main menu opens under its button.
+            Control::Options => self.mini.menu = Some(Point::new(6.0 * s, 12.0 * s)),
+            Control::Menu => self.mini.menu = Some(Point::new(18.0 * s, 25.0 * s)),
+            Control::OnTop => {
+                self.mini.on_top = !self.mini.on_top;
+                return self.mini_level(self.mini_top_level());
+            }
+            Control::Info => {
+                if let Some(item) = &self.player.item {
+                    let album = item.album.as_ref().map(|a| format!(" · {}", a.name)).unwrap_or_default();
+                    let text = format!("{}{album}", row_text(item));
+                    self.toast(text);
+                }
+            }
+            Control::Double => return self.mini_update(Mini::Scale(if self.prefs.mini_scale == 1 { 2 } else { 1 })),
+            Control::PlShade => self.mini.pl_shaded = !self.mini.pl_shaded,
+            Control::PlClose => self.mini.playlist = false,
+            Control::Eject => return self.mini_update(Mini::LoadSkin),
             Control::Minimize => return self.update(Message::Minimize),
             Control::Shade => self.mini.shaded = !self.mini.shaded,
             Control::Close => return self.mini_exit(),
@@ -606,9 +714,18 @@ impl App {
         let next = (self.mini.selected.map_or(-1, |i| i as i64) + by).clamp(0, n as i64 - 1) as usize;
         self.mini.selected = Some(next);
         // Keep it on screen.
+        let index = next + usize::from(self.mini_current().is_some());
+        if self.mini_skinned_playlist() {
+            let top = &mut self.mini.pl_top;
+            if index < *top {
+                *top = index;
+            } else if index >= *top + SKIN_ROWS {
+                *top = index + 1 - SKIN_ROWS;
+            }
+            return Task::none();
+        }
         let s = self.mini_scale();
         let row = PL_ROW * s;
-        let index = next + usize::from(self.mini_current().is_some());
         let top = PL_PAD * s + index as f32 * row;
         let height = if self.mini.pl_height > 0.0 { self.mini.pl_height } else { (PL_H - PL_HEAD - 2.0) * s };
         let offset = self.mini.pl_offset;
@@ -644,6 +761,28 @@ pub fn playlist_id() -> iced::widget::Id {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_lands_on_whole_screen_pixels() {
+        for os in [1.0f32, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {
+            let mut last = 0;
+            for scale in 1..=3 {
+                let (device, logical) = zoom(scale, os);
+                assert!(device > last, "{scale}× at {os} must be bigger than the size below it");
+                last = device;
+                // Every size the window takes comes out as whole screen pixels.
+                for skin_px in [275.0f32, 116.0, 232.0, 130.0, 14.0] {
+                    let screen = skin_px * logical * os;
+                    assert!((screen - screen.round()).abs() < 1e-3, "{skin_px} px at {scale}× and {os}: {screen}");
+                    assert_eq!(screen.round() as u32, skin_px as u32 * device);
+                }
+            }
+        }
+        assert_eq!(zoom(1, 1.0), (1, 1.0));
+        assert_eq!(zoom(2, 1.25), (3, 2.4));
+        assert_eq!(zoom(1, 1.5).0, 2);
+        assert_eq!(zoom(9, f32::NAN), (3, 3.0));
+    }
 
     #[test]
     fn durations_read_like_the_tauri_app() {

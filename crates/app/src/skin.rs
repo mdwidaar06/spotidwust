@@ -19,6 +19,9 @@ const MAX_TOTAL: u64 = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 1024;
 /// Sprite sheets are small; anything bigger than this isn't one.
 const MAX_SIDE: u32 = 4096;
+/// The sheets the mini player draws (the main window and the playlist). Skins
+/// carry more (the equalizer, the media library, pictures), which are skipped.
+pub const SHEETS: [&str; 13] = ["main", "cbuttons", "titlebar", "text", "numbers", "nums_ex", "playpaus", "monoster", "posbar", "volume", "balance", "shufrep", "pledit"];
 
 /// A decoded sprite sheet, RGBA.
 pub struct Sprite {
@@ -148,7 +151,7 @@ pub fn parse_wsz(bytes: &[u8], name: Option<&str>) -> Result<Skin, String> {
     let mut images = HashMap::new();
     for (base, _) in &by_name {
         let Some((key, ext)) = base.rsplit_once('.') else { continue };
-        if !(ext == "bmp" || ext == "png") || key.is_empty() || images.contains_key(key) {
+        if !(ext == "bmp" || ext == "png") || !SHEETS.contains(&key) || images.contains_key(key) {
             continue;
         }
         // Prefer the .bmp when both exist, and use the .png if the .bmp is broken.
@@ -252,18 +255,17 @@ fn byte(n: i64) -> u8 {
     n.clamp(0, 255) as u8
 }
 
-/// "#00FF00", "00ff00" or "#abc"; anything else is the fallback.
+/// "#00FF00", "00ff00" or "#abc"; anything else is the fallback. Winamp
+/// reads only the first six digits, and some skins have more ("#00FF0000").
 fn colour(value: Option<&String>, fallback: Rgb) -> Rgb {
     let Some(v) = value else { return fallback };
     let hex = v.trim();
     let hex = hex.strip_prefix('#').unwrap_or(hex);
-    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return fallback;
-    }
+    let len = hex.bytes().take_while(u8::is_ascii_hexdigit).count();
     let digit = |i: usize| u8::from_str_radix(&hex[i..i + 1], 16).unwrap_or(0);
-    match hex.len() {
-        6 => [digit(0) * 16 + digit(1), digit(2) * 16 + digit(3), digit(4) * 16 + digit(5)],
-        3 => [digit(0) * 17, digit(1) * 17, digit(2) * 17],
+    match len {
+        6.. => [digit(0) * 16 + digit(1), digit(2) * 16 + digit(3), digit(4) * 16 + digit(5)],
+        3 if hex.len() == 3 => [digit(0) * 17, digit(1) * 17, digit(2) * 17],
         _ => fallback,
     }
 }
@@ -306,15 +308,18 @@ const ROW0: &str = "abcdefghijklmnopqrstuvwxyz\"@";
 const ROW1: &str = "0123456789….:()-'!_+\\/[]^&%,=$#";
 const ROW2: &str = "ÅÖÄ?*";
 
-/// Where a character's glyph sits in text.bmp. Unknown characters are a space.
+/// Where a character's glyph sits in text.bmp: letters in either case, digits
+/// and the punctuation the sheet has, with look-alikes for the rest (as in
+/// Winamp and Webamp), accented letters as the plain letter. Anything else is
+/// a space.
 pub fn glyph(ch: char) -> (u32, u32) {
     let pos = |row: &str, c: char| row.chars().position(|r| r == c).map(|i| i as u32 * 5);
     if let Some(x) = ch.to_uppercase().next().and_then(|up| pos(ROW2, up)) {
         return (x, 12);
     }
     let c = match ch {
-        '<' | '{' => '(',
-        '>' | '}' => ')',
+        '<' | '{' => '[',
+        '>' | '}' => ']',
         ';' => ':',
         '`' | '’' | '‘' => '\'',
         '“' | '”' => '"',
@@ -437,6 +442,7 @@ impl Pixmap {
         }
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub fn blit(&mut self, src: &Sprite, sx: i32, sy: i32, w: i32, h: i32, dx: i32, dy: i32) {
         let all = self.bounds();
@@ -488,7 +494,8 @@ mod tests {
         let zip = zip_of(&[
             ("Skin/MAIN.BMP", &main),
             ("Skin/CButtons.bmp", &small),
-            ("Skin/extra.png", &png),
+            ("Skin/text.png", &png),
+            ("Skin/EQMAIN.BMP", &small),
             ("__MACOSX/Skin/._main.bmp", b"junk"),
             ("viscolor.txt", vis.as_bytes()),
             ("pledit.txt", PLEDIT.as_bytes()),
@@ -497,7 +504,8 @@ mod tests {
         assert_eq!(skin.name, "Test");
         let mut keys: Vec<&str> = skin.images.keys().map(String::as_str).collect();
         keys.sort();
-        assert_eq!(keys, ["cbuttons", "extra", "main"]);
+        // Sheets the player doesn't draw (the equalizer here) aren't decoded.
+        assert_eq!(keys, ["cbuttons", "main", "text"]);
         let main = skin.sprite("main").expect("main");
         assert_eq!((main.w, main.h), (275, 116));
         assert_eq!(&main.px[..4], &[10, 20, 30, 255]);
@@ -566,6 +574,63 @@ mod tests {
         let p = parse_pledit("[Other]\nNormal=#123456\n[Text]\nNormal=#0f0 ; green\nFont=Arial\nfont=Tahoma");
         assert_eq!(p.normal, [0, 255, 0]);
         assert_eq!(p.font.as_deref(), Some("Arial"));
+        // Winamp reads the first six digits of longer colours, and ignores broken ones.
+        let p = parse_pledit("[Text]\nNormal=#00FF0080\nCurrent=12345\nNormalBG=zz0000");
+        assert_eq!(p.normal, [0, 255, 0]);
+        assert_eq!(p.current, DEFAULT_PLEDIT.current);
+        assert_eq!(p.normal_bg, DEFAULT_PLEDIT.normal_bg);
+    }
+
+    /// An 8-bit, run-length encoded BMP (as Winamp's own base skin has):
+    /// `rows` from the top, as palette indices.
+    fn bmp_rle8(w: u32, palette: &[[u8; 3]], rows: &[&[u8]]) -> Vec<u8> {
+        let mut data = Vec::new();
+        for row in rows.iter().rev() {
+            for &index in row.iter() {
+                data.extend([1, index]);
+            }
+            data.extend([0, 0]);
+        }
+        data.extend([0, 1]);
+        let offset = 14 + 40 + palette.len() as u32 * 4;
+        let mut out = Vec::new();
+        out.extend(b"BM");
+        out.extend((offset + data.len() as u32).to_le_bytes());
+        out.extend([0u8; 4]);
+        out.extend(offset.to_le_bytes());
+        out.extend(40u32.to_le_bytes());
+        out.extend((w as i32).to_le_bytes());
+        out.extend((rows.len() as i32).to_le_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(8u16.to_le_bytes());
+        out.extend(1u32.to_le_bytes()); // BI_RLE8
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend([0u8; 8]);
+        out.extend((palette.len() as u32).to_le_bytes());
+        out.extend([0u8; 4]);
+        for c in palette {
+            out.extend([c[2], c[1], c[0], 0]);
+        }
+        out.extend(data);
+        out
+    }
+
+    #[test]
+    fn reads_real_world_quirks() {
+        // Run-length encoded 8-bit sheets, Windows paths with a folder that has
+        // a space in it, mixed-case names, and no pledit.txt or viscolor.txt.
+        let main = bmp_rle8(3, &[[0, 0, 0], [255, 0, 0], [0, 0, 255]], &[&[1, 2, 1], &[2, 1, 2]]);
+        let zip = zip_of(&[("Zaxon Remake\\Main.BMP", &main), ("Zaxon Remake\\NUMBERS.bmp", &bmp(108, 13, [1, 2, 3]))]);
+        let skin = parse_wsz(&zip, Some("ZaxonRemake1-0.WSZ")).expect("skin");
+        assert_eq!(skin.name, "ZaxonRemake1-0");
+        let main = skin.sprite("main").expect("main");
+        assert_eq!((main.w, main.h), (3, 2));
+        assert_eq!(&main.px[..8], &[255, 0, 0, 255, 0, 0, 255, 255], "the top row comes first");
+        assert_eq!(&main.px[12..16], &[0, 0, 255, 255]);
+        assert!(skin.sprite("numbers").is_some());
+        assert!(skin.sprite("nums_ex").is_none());
+        assert_eq!(skin.pledit, DEFAULT_PLEDIT);
+        assert_eq!(skin.viscolor, DEFAULT_VISCOLOR);
     }
 
     #[test]
@@ -587,6 +652,12 @@ mod tests {
         assert_eq!(glyph('é'), glyph('e'));
         assert_eq!(glyph(' '), (150, 0));
         assert_eq!(glyph('漢'), (150, 0));
+        // Look-alikes, as in Webamp: <> and {} are square brackets.
+        assert_eq!(glyph('['), (110, 6));
+        assert_eq!(glyph('<'), (110, 6));
+        assert_eq!(glyph('}'), (115, 6));
+        assert_eq!(glyph('ö'), (5, 12));
+        assert_eq!(glyph('Ç'), glyph('c'));
     }
 
     #[test]
@@ -606,3 +677,4 @@ mod tests {
         assert_eq!(at(&pm, 0, 1), [0, 0, 0, 0]);
     }
 }
+

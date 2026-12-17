@@ -4,10 +4,14 @@
 //!
 //! With a skin, the main window is composed at 1× from the skin's sprite
 //! sheets on the CPU (it's tiny) and shown with nearest-neighbour scaling, so
-//! the pixel art stays crisp. It's composed again only when something on it
-//! changed. Without a skin it wears Spotidwid's own built-in look, drawn as
-//! vectors like the Tauri app's CSS, so it's crisp at any scale too. Clicks
-//! are mapped back to skin pixels (the cursor divided by the scale).
+//! the pixel art stays crisp, at Winamp's (and Webamp's) positions, in the
+//! skin's own letters (text.bmp) and digits (numbers.bmp or nums_ex.bmp).
+//! The skin's playlist window (pledit.bmp) is in `playlist`. Without a skin
+//! it wears Spotidwid's own built-in look, drawn as vectors like the Tauri
+//! app's CSS, so it's crisp at any scale too. Clicks are mapped back to skin
+//! pixels (the cursor divided by the scale).
+mod playlist;
+
 use super::icon;
 use crate::app::mini::{self, Control, Mini, Part, VizMode, H, MARQUEE_GAP, MENU_H, MENU_ROW, MENU_SEP, MENU_W, PL_H, PL_HEAD, PL_PAD, PL_ROW, SHADE_H, W};
 use crate::app::{App, Message};
@@ -47,7 +51,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let main = canvas::Canvas::new(Main { app, s }).width(W * s).height(main_h * s);
     let mut col = column![main];
     if app.mini.playlist {
-        col = col.push(playlist(app, s));
+        col = col.push(if app.mini_skinned_playlist() { playlist::view(app, s) } else { playlist(app, s) });
     }
     let base = container(col).width(Length::Fill).height(Length::Fill).style(|_| container::Style { background: Some(Background::Color(Color::BLACK)), ..container::Style::default() });
     let mut layers = stack![base];
@@ -66,7 +70,14 @@ fn toasts(app: &App) -> Option<Element<'_, Message>> {
     if app.toasts.is_empty() {
         return None;
     }
-    let list = column(app.toasts.iter().map(|t| container(text(t.as_str()).size(12)).padding([6, 10]).width(Length::Fill).style(theme::card).into())).spacing(4);
+    let card = |_: &Theme| container::Style {
+        background: Some(Background::Color(hex(0x1b1d21))),
+        border: Border { color: alpha(Color::WHITE, 0.14), width: 1.0, radius: 3.0.into() },
+        shadow: Shadow { color: alpha(Color::BLACK, 0.5), offset: Vector::new(0.0, 2.0), blur_radius: 6.0 },
+        text_color: Some(hex(0xe6e9ee)),
+        ..container::Style::default()
+    };
+    let list = column(app.toasts.iter().map(|t| container(text(t.as_str()).size(12)).padding([6, 10]).width(Length::Fill).style(card).into())).spacing(4);
     Some(container(mouse_area(list).on_press(Message::DismissToast)).padding(8).width(Length::Fill).height(Length::Fill).align_bottom(Length::Fill).into())
 }
 
@@ -89,6 +100,8 @@ enum Slide {
 /// Everything the main window shows, worked out once per draw.
 struct Model<'a> {
     shaded: bool,
+    /// The title bar is lit: the window has focus, and with a skin's
+    /// playlist, the main window was clicked last (as in Winamp).
     focused: bool,
     playing: bool,
     item: Option<&'a Item>,
@@ -116,6 +129,9 @@ struct Model<'a> {
     scope: &'a [f32],
     /// The built-in look's display colour: the accent.
     lcd: Color,
+    /// A skin's clutter bar: double size and always on top are on.
+    double: bool,
+    on_top: bool,
 }
 
 impl<'a> Model<'a> {
@@ -129,9 +145,6 @@ impl<'a> Model<'a> {
         };
         let at = position_drag.map(|f| f * duration).unwrap_or(app.position_ms() as f32);
         let stopped = app.mini_stopped();
-        let ms = if app.mini.remaining { (duration - at).max(0.0) } else { at };
-        let sec = (ms / 1000.0).floor() as u32;
-        let (m, ss) = (sec / 60 % 100, sec % 60);
         let state_now = if app.player.playing {
             PlayState::Play
         } else if item.is_none() || stopped {
@@ -148,14 +161,15 @@ impl<'a> Model<'a> {
             }
             _ => String::new(),
         };
+        let skin_playlist = app.mini.playlist && app.mini_skinned_playlist();
         Model {
             shaded: app.mini.shaded,
-            focused: app.focused,
+            focused: app.focused && (!skin_playlist || app.mini.focus == Part::Main),
             playing: app.player.playing,
             item,
             show_time: item.is_some() && !stopped,
             remaining: app.mini.remaining,
-            digits: [m / 10, m % 10, ss / 10, ss % 10],
+            digits: time_digits(app, at),
             state: state_now,
             marquee: marquee(app),
             kbps,
@@ -164,7 +178,7 @@ impl<'a> Model<'a> {
             volume_drag: volume_drag.is_some(),
             position: position_drag.unwrap_or(if duration > 0.0 { (app.position_ms() as f32 / duration).clamp(0.0, 1.0) } else { 0.0 }),
             position_drag: position_drag.is_some(),
-            thumb: duration > 0.0 && item.is_some(),
+            thumb: duration > 0.0 && item.is_some() && state_now != PlayState::Stop,
             playlist: app.mini.playlist,
             shuffle: app.player.shuffle,
             repeat: app.player.repeat,
@@ -175,12 +189,24 @@ impl<'a> Model<'a> {
             peaks: &app.panel.viz.peaks,
             scope: &app.panel.viz.scope,
             lcd: theme::accent(),
+            double: app.prefs.mini_scale >= 2,
+            on_top: app.mini.on_top,
         }
     }
 
     fn pressed(&self, c: Control) -> bool {
         self.pressed == Some(c)
     }
+}
+
+/// The time displays' digits (mm:ss) at a place in the song, elapsed or
+/// remaining.
+fn time_digits(app: &App, at_ms: f32) -> [u32; 4] {
+    let duration = app.player.item.as_ref().map_or(0, |i| i.duration_ms) as f32;
+    let ms = if app.mini.remaining { (duration - at_ms).max(0.0) } else { at_ms };
+    let sec = (ms / 1000.0).floor() as u32;
+    let (m, ss) = (sec / 60 % 100, sec % 60);
+    [m / 10, m % 10, ss / 10, ss % 10]
 }
 
 /// The marquee's visible text: the title, or a window onto it as it scrolls.
@@ -209,6 +235,13 @@ enum Hit {
     Empty,
 }
 
+/// A skin's window shade: the tiny transport (x, width), as in Winamp.
+const SHADE_TRANSPORT: [(Control, f32, f32); 6] =
+    [(Control::Prev, 169.0, 7.0), (Control::Play, 176.0, 10.0), (Control::Pause, 186.0, 9.0), (Control::Stop, 195.0, 9.0), (Control::Next, 204.0, 10.0), (Control::Eject, 215.0, 10.0)];
+
+/// A skin's clutter bar, left of the display: its buttons from the top (y, height).
+const CLUTTER: [(Control, f32, f32); 5] = [(Control::Menu, 25.0, 8.0), (Control::OnTop, 33.0, 7.0), (Control::Info, 40.0, 7.0), (Control::Double, 47.0, 8.0), (Control::Visualiser, 55.0, 7.0)];
+
 const TITLE_BUTTONS: [(f32, Control); 4] = [(6.0, Control::Options), (244.0, Control::Minimize), (254.0, Control::Shade), (264.0, Control::Close)];
 
 /// The transport row: control, box (x, y, w, h).
@@ -229,11 +262,29 @@ const BUTTONS: [(Control, f32, f32, f32, f32); 5] = [
     (Control::Repeat, 210.0, 89.0, 28.0, 15.0),
 ];
 
-fn hit(p: Point, shaded: bool) -> Hit {
+/// What's under a point of the main window. A skin has more to click: the
+/// clutter bar, and the transport, position bar and time of window shade.
+fn hit(p: Point, shaded: bool, skinned: bool) -> Hit {
     let inside = |x: f32, y: f32, w: f32, h: f32| p.x >= x && p.x < x + w && p.y >= y && p.y < y + h;
     for (x, c) in TITLE_BUTTONS {
         if inside(x, 3.0, 9.0, 9.0) {
             return Hit::Control(c);
+        }
+    }
+    if shaded && skinned {
+        for (c, x, w) in SHADE_TRANSPORT {
+            if inside(x, 2.0, w, 10.0) {
+                return Hit::Control(c);
+            }
+        }
+        if inside(226.0, 4.0, 17.0, 7.0) {
+            return Hit::Position;
+        }
+        if inside(127.0, 4.0, 30.0, 6.0) {
+            return Hit::Control(Control::Time);
+        }
+        if inside(79.0, 5.0, 38.0, 5.0) {
+            return Hit::Control(Control::Visualiser);
         }
     }
     if p.y < SHADE_H {
@@ -241,6 +292,9 @@ fn hit(p: Point, shaded: bool) -> Hit {
     }
     if shaded {
         return Hit::Empty;
+    }
+    if skinned && inside(10.0, 22.0, 8.0, 43.0) {
+        return CLUTTER.into_iter().find(|(_, y, h)| p.y >= *y && p.y < y + h).map_or(Hit::Inert, |(c, _, _)| Hit::Control(c));
     }
     for (c, x, y, w, h) in TRANSPORT.into_iter().chain(BUTTONS) {
         if inside(x, y, w, h) {
@@ -259,13 +313,25 @@ fn hit(p: Point, shaded: bool) -> Hit {
     Hit::Empty
 }
 
-/// The thumb's centre follows the pointer.
-fn position_at(x: f32) -> f32 {
-    ((x - 16.0 - 14.5) / (248.0 - 29.0)).clamp(0.0, 1.0)
+/// The thumb's centre follows the pointer: 29 px on the 248 px bar, or 3 px
+/// on window shade's 17 px one.
+fn position_at(x: f32, shaded: bool) -> f32 {
+    let f = if shaded { (x - 226.0 - 1.5) / 14.0 } else { (x - 16.0 - 14.5) / 219.0 };
+    f.clamp(0.0, 1.0)
 }
 
-fn volume_at(x: f32) -> f32 {
-    ((x - 107.0 - 7.0) / (68.0 - 14.0)).clamp(0.0, 1.0)
+/// The 14 px thumb travels 51 px with a skin (Winamp's slider is 65 px
+/// wide on the 68 px background), and over the whole well in the built-in look.
+fn volume_at(x: f32, skinned: bool) -> f32 {
+    ((x - 107.0 - 7.0) / volume_travel(skinned)).clamp(0.0, 1.0)
+}
+
+fn volume_travel(skinned: bool) -> f32 {
+    if skinned {
+        51.0
+    } else {
+        54.0
+    }
 }
 
 // --- The main window's canvas ---------------------------------------------------------
@@ -314,7 +380,8 @@ fn live_key(m: &Model, s: f32, skin: bool) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (skin, m.shaded, m.focused, m.playing, m.show_time, m.remaining, m.digits, m.thumb, m.playlist, m.shuffle).hash(&mut h);
     (m.state, m.repeat as u8, m.pressed, m.hover, m.item.map(|i| i.name.as_str()), &m.marquee, &m.kbps, m.khz).hash(&mut h);
-    (snap(m.volume * 54.0, s).to_bits(), snap(m.position * 219.0, s).to_bits(), [m.lcd.r, m.lcd.g, m.lcd.b, m.lcd.a].map(f32::to_bits)).hash(&mut h);
+    (snap(m.volume * volume_travel(skin), s).to_bits(), snap(m.position * 219.0, s).to_bits(), [m.lcd.r, m.lcd.g, m.lcd.b, m.lcd.a].map(f32::to_bits)).hash(&mut h);
+    (m.double, m.on_top).hash(&mut h);
     h.finish()
 }
 
@@ -343,6 +410,7 @@ impl canvas::Program<Message> for Main<'_> {
         use canvas::Action;
         let s = self.s;
         let shaded = self.app.mini.shaded;
+        let skinned = self.app.mini.skin.is_some();
         // Skin pixels, also outside the window while a slider is dragged.
         let local = cursor.position().map(|p| Point::new((p.x - bounds.x) / s, (p.y - bounds.y) / s));
         let inside = cursor.is_over(bounds);
@@ -353,17 +421,17 @@ impl canvas::Program<Message> for Main<'_> {
                 let p = local?;
                 let focus = mini.focus != Part::Main;
                 let redraw_or_focus = || if focus { message(Mini::Focus(Part::Main)) } else { Action::request_redraw().and_capture() };
-                match hit(p, shaded) {
+                match hit(p, shaded, skinned) {
                     Hit::Control(c) => {
                         state.pressed = Some(c);
                         Some(redraw_or_focus())
                     }
-                    Hit::Position if self.app.player.item.as_ref().is_some_and(|i| i.duration_ms > 0) => {
-                        state.drag = Some(Slide::Position(position_at(p.x)));
+                    Hit::Position if self.app.player.item.as_ref().is_some_and(|i| i.duration_ms > 0) && !self.app.mini_stopped() => {
+                        state.drag = Some(Slide::Position(position_at(p.x, shaded)));
                         Some(redraw_or_focus())
                     }
                     Hit::Volume => {
-                        state.drag = Some(Slide::Volume(volume_at(p.x)));
+                        state.drag = Some(Slide::Volume(volume_at(p.x, skinned)));
                         Some(redraw_or_focus())
                     }
                     Hit::Title => {
@@ -373,17 +441,17 @@ impl canvas::Program<Message> for Main<'_> {
                         if click.kind() == click::Kind::Double {
                             Some(message(Mini::Click(Control::Shade)))
                         } else {
-                            Some(Action::publish(Message::Drag).and_capture())
+                            Some(message(Mini::Drag(Part::Main)))
                         }
                     }
                     Hit::Position | Hit::Inert => Some(redraw_or_focus()),
-                    Hit::Empty => Some(Action::publish(Message::Drag).and_capture()),
+                    Hit::Empty => Some(message(Mini::Drag(Part::Main))),
                 }
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 if let Some(c) = state.pressed.take() {
                     // A click counts when it's let go over the same control.
-                    let over = inside && local.is_some_and(|p| hit(p, shaded) == Hit::Control(c));
+                    let over = inside && local.is_some_and(|p| hit(p, shaded, skinned) == Hit::Control(c));
                     return Some(if over { message(Mini::Click(c)) } else { Action::request_redraw() });
                 }
                 match state.drag.take() {
@@ -396,19 +464,19 @@ impl canvas::Program<Message> for Main<'_> {
                 let p = local?;
                 match &mut state.drag {
                     Some(Slide::Position(f)) => {
-                        *f = position_at(p.x);
+                        *f = position_at(p.x, shaded);
                         return Some(Action::request_redraw());
                     }
                     Some(Slide::Volume(v)) => {
-                        *v = volume_at(p.x);
+                        *v = volume_at(p.x, skinned);
                         return Some(message(Mini::Volume(*v, false)));
                     }
                     None => {}
                 }
-                if mini.skin.is_some() {
+                if skinned {
                     return None;
                 }
-                let hover = match hit(p, shaded) {
+                let hover = match hit(p, shaded, skinned) {
                     Hit::Control(c) if inside && hovers(c) => Some(c),
                     _ => None,
                 };
@@ -428,7 +496,7 @@ impl canvas::Program<Message> for Main<'_> {
             }
             iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) if inside && !shaded => {
                 let p = local?;
-                if hit(p, shaded) != Hit::Volume {
+                if hit(p, shaded, skinned) != Hit::Volume {
                     return None;
                 }
                 let y = match delta {
@@ -477,110 +545,184 @@ impl canvas::Program<Message> for Main<'_> {
 
 // --- Skins: the 1× picture -------------------------------------------------------------
 
-/// The main window from the skin's sprite sheets, at 1×. Missing sheets leave
-/// main.bmp showing, as in the Tauri app.
-fn compose(skin: &Skin, m: &Model) -> Pixmap {
-    let height = if m.shaded { SHADE_H } else { H } as u32;
-    let mut pm = Pixmap::new(W as u32, height);
-    pm.fill(Rect::new(0, 0, W as i32, height as i32), [0, 0, 0, 255]);
-    let mut put = |key: &str, sx: i32, sy: i32, w: i32, h: i32, dx: i32, dy: i32| {
-        if let Some(sheet) = skin.sprite(key) {
-            pm.blit(sheet, sx, sy, w, h, dx, dy);
+/// A 1× picture being composed from a skin's sprite sheets. A sheet the
+/// skin doesn't have draws nothing, so main.bmp shows, as in Winamp; a sheet
+/// that's too small draws what it has.
+pub(super) struct Sheet<'a> {
+    skin: &'a Skin,
+    pm: Pixmap,
+}
+
+impl<'a> Sheet<'a> {
+    fn new(skin: &'a Skin, w: f32, h: f32, background: [u8; 4]) -> Self {
+        let mut pm = Pixmap::new(w as u32, h as u32);
+        pm.fill(Rect::new(0, 0, w as i32, h as i32), background);
+        Sheet { skin, pm }
+    }
+
+    /// Copies `(x, y, w, h)` of a sheet to `at`.
+    fn put(&mut self, key: &str, src: (i32, i32, i32, i32), at: (i32, i32)) {
+        self.put_clip(key, src, at, Rect::new(0, 0, self.pm.w as i32, self.pm.h as i32));
+    }
+
+    fn put_clip(&mut self, key: &str, (sx, sy, w, h): (i32, i32, i32, i32), (dx, dy): (i32, i32), clip: Rect) {
+        if let Some(sheet) = self.skin.sprite(key) {
+            self.pm.blit_clip(sheet, sx, sy, w, h, dx, dy, clip);
         }
+    }
+
+    /// The skin's 5×6 letters (text.bmp), one every 5 px, cut off at `clip`.
+    fn text(&mut self, s: &str, (x, y): (i32, i32), clip: Rect) {
+        for (i, ch) in s.chars().enumerate() {
+            let (gx, gy) = crate::skin::glyph(ch);
+            self.put_clip("text", (gx as i32, gy as i32, 5, 6), (x + i as i32 * 5, y), clip);
+        }
+    }
+
+    fn fill(&mut self, r: Rect, rgb: [u8; 3]) {
+        self.pm.fill(r, [rgb[0], rgb[1], rgb[2], 255]);
+    }
+
+    fn done(self) -> Pixmap {
+        self.pm
+    }
+}
+
+/// Winamp's little time display (window shade, a skin's playlist): a minus
+/// or a space, then the digits, in text.bmp's letters; spaces when stopped.
+fn mini_time(c: &mut Sheet, time: Option<(bool, [u32; 4])>, (x, y): (i32, i32)) {
+    let chars: [char; 5] = match time {
+        Some((remaining, d)) => {
+            let digit = |d: u32| char::from_digit(d, 10).unwrap_or(' ');
+            [if remaining { '-' } else { ' ' }, digit(d[0]), digit(d[1]), digit(d[2]), digit(d[3])]
+        }
+        None => [' '; 5],
     };
-    let pr = |c: Control, by: i32| if m.pressed(c) { by } else { 0 };
-
-    if !m.shaded {
-        put("main", 0, 0, 275, 116, 0, 0);
+    for (ch, dx) in chars.into_iter().zip([1, 7, 12, 20, 25]) {
+        c.text(&ch.to_string(), (x + dx, y), Rect::new(x, y, 31, 6));
     }
-    // Title bar and its buttons.
+}
+
+/// The main window from the skin's sprite sheets, at 1×, where Winamp (and
+/// Webamp) put each part.
+fn compose(skin: &Skin, m: &Model) -> Pixmap {
+    let height = if m.shaded { SHADE_H } else { H };
+    let mut c = Sheet::new(skin, W, height, [0, 0, 0, 255]);
+    let pr = |ctl: Control, by: i32| if m.pressed(ctl) { by } else { 0 };
+    let stopped = m.state == PlayState::Stop;
+
     if m.shaded {
-        put("titlebar", 27, 29, 275, 14, 0, 0);
+        // Window shade has its own strip, lit while the window has focus.
+        c.put("titlebar", (27, if m.focused { 29 } else { 42 }, 275, 14), (0, 0));
     } else {
-        put("titlebar", 27, if m.focused { 0 } else { 15 }, 275, 14, 0, 0);
+        c.put("main", (0, 0, 275, 116), (0, 0));
+        c.put("titlebar", (27, if m.focused { 0 } else { 15 }, 275, 14), (0, 0));
     }
-    put("titlebar", 0, pr(Control::Options, 9), 9, 9, 6, 3);
-    put("titlebar", 9, pr(Control::Minimize, 9), 9, 9, 244, 3);
-    put("titlebar", pr(Control::Shade, 9), if m.shaded { 27 } else { 18 }, 9, 9, 254, 3);
-    put("titlebar", 18, pr(Control::Close, 9), 9, 9, 264, 3);
+    c.put("titlebar", (0, pr(Control::Options, 9), 9, 9), (6, 3));
+    c.put("titlebar", (9, pr(Control::Minimize, 9), 9, 9), (244, 3));
+    c.put("titlebar", (pr(Control::Shade, 9), if m.shaded { 27 } else { 18 }, 9, 9), (254, 3));
+    c.put("titlebar", (18, pr(Control::Close, 9), 9, 9), (264, 3));
+
     if m.shaded {
-        return pm;
+        // The visualiser, the time, the tiny transport (part of the strip)
+        // and the position bar, whose thumb changes along the way.
+        let palette = skin.viscolor.map(|c| [c[0], c[1], c[2], 255]);
+        draw_vis_small(&mut c.pm, 79, 5, &palette, m);
+        mini_time(&mut c, m.show_time.then_some((m.remaining, m.digits)), (127, 4));
+        c.put("titlebar", (0, 36, 17, 7), (226, 4));
+        if m.thumb {
+            let sx = match m.position {
+                p if p <= 0.33 => 17,
+                p if p >= 0.66 => 23,
+                _ => 20,
+            };
+            c.put("titlebar", (sx, 36, 3, 7), (226 + (m.position * 14.0).round() as i32, 4));
+        }
+        return c.done();
     }
 
-    // Play state.
-    put("playpaus", if m.playing { 36 } else { 39 }, 0, 3, 9, 24, 28);
+    // The clutter bar: always on top and double size light up, the others while pressed.
+    c.put("titlebar", (304, 0, 8, 43), (10, 22));
+    for (i, (ctl, y, h)) in CLUTTER.into_iter().enumerate() {
+        let lit = match ctl {
+            Control::OnTop => m.on_top,
+            Control::Double => m.double,
+            _ => false,
+        };
+        if lit || m.pressed(ctl) {
+            c.put("titlebar", (304 + i as i32 * 8, 22 + y as i32, 8, h as i32), (10, y as i32));
+        }
+    }
+
+    // Play state, and the "working" light while it plays.
+    if m.playing {
+        c.put("playpaus", (36, 0, 3, 9), (24, 28));
+    }
     let ps = match m.state {
         PlayState::Play => 0,
         PlayState::Pause => 9,
         PlayState::Stop => 18,
     };
-    put("playpaus", ps, 0, 9, 9, 26, 28);
+    c.put("playpaus", (ps, 0, 9, 9), (26, 28));
 
-    // Time: nums_ex.bmp when the skin has it, numbers.bmp otherwise.
+    // Time, hidden while stopped: nums_ex.bmp when the skin has it, numbers.bmp otherwise.
     let nums = if skin.sprite("nums_ex").is_some() { "nums_ex" } else { "numbers" };
-    if m.show_time && m.remaining {
-        if nums == "nums_ex" {
-            put(nums, 99, 0, 9, 13, 36, 26);
-        } else {
-            put(nums, 20, 6, 5, 1, 39, 32);
-        }
-    }
-    for (i, x) in [48, 60, 78, 90].into_iter().enumerate() {
-        let sx = if m.show_time { m.digits[i] as i32 * 9 } else { 90 };
-        put(nums, sx, 0, 9, 13, x, 26);
-    }
-
-    // Marquee, kbps and kHz in the skin's own font.
-    if let Some(font) = skin.sprite("text") {
-        let mut glyphs = |s: &str, x: i32, y: i32, clip: Rect| {
-            for (i, ch) in s.chars().enumerate() {
-                let (gx, gy) = crate::skin::glyph(ch);
-                pm.blit_clip(font, gx as i32, gy as i32, 5, 6, x + i as i32 * 5, y, clip);
+    if m.show_time {
+        if m.remaining {
+            if nums == "nums_ex" {
+                c.put(nums, (99, 0, 9, 13), (38, 26));
+            } else {
+                c.put(nums, (20, 6, 5, 1), (38, 32));
             }
-        };
-        glyphs(&m.marquee, 111, 27, Rect::new(111, 27, 154, 6));
-        let all = Rect::new(0, 0, W as i32, H as i32);
-        glyphs(&m.kbps, 111, 43, all);
-        glyphs(m.khz, 156, 43, all);
+        }
+        for (i, x) in [48, 60, 78, 90].into_iter().enumerate() {
+            c.put(nums, (m.digits[i] as i32 * 9, 0, 9, 13), (x, 26));
+        }
     }
 
-    let mut put = |key: &str, sx: i32, sy: i32, w: i32, h: i32, dx: i32, dy: i32| {
-        if let Some(sheet) = skin.sprite(key) {
-            pm.blit(sheet, sx, sy, w, h, dx, dy);
-        }
-    };
-    put("monoster", 29, 12, 27, 12, 212, 41);
-    put("monoster", 0, if m.playing { 0 } else { 12 }, 29, 12, 239, 41);
+    // Marquee, kbps and kHz in the skin's own letters.
+    c.text(&m.marquee, (111, 27), Rect::new(111, 27, 154, 6));
+    if !stopped {
+        c.text(&m.kbps, (111, 43), Rect::new(111, 43, 15, 6));
+        c.text(m.khz, (156, 43), Rect::new(156, 43, 10, 6));
+    }
 
-    // Volume: 28 backgrounds, then the thumb.
-    put("volume", 0, (m.volume * 27.0).round() as i32 * 15, 68, 13, 107, 57);
-    put("volume", if m.volume_drag { 0 } else { 15 }, 422, 14, 11, 107 + (m.volume * 54.0).round() as i32, 58);
-    // Balance: shown, centred.
-    put("balance", 9, 0, 38, 13, 177, 57);
-    put("balance", 15, 422, 14, 11, 189, 58);
+    // Stereo lights up while a song is loaded.
+    c.put("monoster", (29, 12, 27, 12), (212, 41));
+    c.put("monoster", (0, if stopped { 12 } else { 0 }, 29, 12), (239, 41));
 
-    put("shufrep", 0, 61, 23, 12, 219, 58);
-    put("shufrep", 23, if m.playlist { 73 } else { 61 }, 23, 12, 242, 58);
+    // Volume: 28 backgrounds, then the thumb, which travels 51 px.
+    let frame = ((m.volume * 28.0).round() as i32 - 1).max(0);
+    c.put("volume", (0, frame * 15, 68, 13), (107, 57));
+    c.put("volume", (if m.volume_drag { 0 } else { 15 }, 422, 14, 11), (107 + (m.volume * 51.0).round() as i32, 58));
+    // Balance, centred. Without balance.bmp Winamp uses volume.bmp.
+    let balance = if skin.sprite("balance").is_some() { "balance" } else { "volume" };
+    c.put(balance, (9, 0, 38, 13), (177, 57));
+    c.put(balance, (15, 422, 14, 11), (189, 58));
 
-    put("posbar", 0, 0, 248, 10, 16, 72);
+    // The equalizer (not here) and playlist toggles.
+    c.put("shufrep", (0, 61, 23, 12), (219, 58));
+    c.put("shufrep", (23 + pr(Control::Playlist, 46), if m.playlist { 73 } else { 61 }, 23, 12), (242, 58));
+
+    c.put("posbar", (0, 0, 248, 10), (16, 72));
     if m.thumb {
-        put("posbar", if m.position_drag { 278 } else { 248 }, 0, 29, 10, 16 + (m.position * 219.0).round() as i32, 72);
+        c.put("posbar", (if m.position_drag { 278 } else { 248 }, 0, 29, 10), (16 + (m.position * 219.0).round() as i32, 72));
     }
 
     let cb = [(Control::Prev, 0), (Control::Play, 23), (Control::Pause, 46), (Control::Stop, 69)];
-    for (i, (c, sx)) in cb.into_iter().enumerate() {
-        put("cbuttons", sx, pr(c, 18), 23, 18, 16 + i as i32 * 23, 88);
+    for (i, (ctl, sx)) in cb.into_iter().enumerate() {
+        c.put("cbuttons", (sx, pr(ctl, 18), 23, 18), (16 + i as i32 * 23, 88));
     }
-    put("cbuttons", 92, pr(Control::Next, 18), 22, 18, 108, 88);
-    put("cbuttons", 114, pr(Control::Eject, 16), 22, 16, 136, 89);
+    c.put("cbuttons", (92, pr(Control::Next, 18), 22, 18), (108, 88));
+    c.put("cbuttons", (114, pr(Control::Eject, 16), 22, 16), (136, 89));
 
     let on = |b: bool| if b { 30 } else { 0 };
-    put("shufrep", 28, on(m.shuffle) + pr(Control::Shuffle, 15), 47, 15, 164, 89);
-    put("shufrep", 0, on(m.repeat != Repeat::Off) + pr(Control::Repeat, 15), 28, 15, 210, 89);
+    c.put("shufrep", (28, on(m.shuffle) + pr(Control::Shuffle, 15), 47, 15), (164, 89));
+    c.put("shufrep", (0, on(m.repeat != Repeat::Off) + pr(Control::Repeat, 15), 28, 15), (210, 89));
 
     let palette = skin.viscolor.map(|c| [c[0], c[1], c[2], 255]);
-    draw_vis(&mut pm, 24, 43, &palette, m);
-    pm
+    draw_vis(&mut c.pm, 24, 43, &palette, m);
+    c.done()
 }
 
 /// What a skin can't draw: the marquee without text.bmp, and the "1" of
@@ -591,8 +733,10 @@ fn skin_extras(p: &mut Painter, m: &Model, has_font: bool) {
     }
     if !has_font {
         p.clip(111.0, 25.0, 154.0, 9.0, |p| p.text(&m.marquee, 111.0, 25.0, 7.0, hex(0x00e000), MONO, TextAlign::Left, alignment::Vertical::Top, Some(9.0)));
-        p.text(&m.kbps, 111.0, 42.0, 6.0, Color::WHITE, SANS, TextAlign::Left, alignment::Vertical::Top, Some(8.0));
-        p.text(m.khz, 156.0, 42.0, 6.0, Color::WHITE, SANS, TextAlign::Left, alignment::Vertical::Top, Some(8.0));
+        if m.state != PlayState::Stop {
+            p.text(&m.kbps, 111.0, 42.0, 6.0, Color::WHITE, SANS, TextAlign::Left, alignment::Vertical::Top, Some(8.0));
+            p.text(m.khz, 156.0, 42.0, 6.0, Color::WHITE, SANS, TextAlign::Left, alignment::Vertical::Top, Some(8.0));
+        }
     }
     if m.repeat == Repeat::Track {
         for (dx, dy) in [(-0.5, 0.0), (0.5, 0.0), (0.0, -0.5), (0.0, 0.5)] {
@@ -679,6 +823,36 @@ fn draw_vis(pm: &mut Pixmap, ox: i32, oy: i32, pal: &[[u8; 4]; 24], m: &Model) {
                     pm.fill(Rect::new(ox + x as i32, oy + yy, 1, 1), c);
                 }
                 prev = y;
+            }
+        }
+        VizMode::Off => {}
+    }
+}
+
+/// Window shade's visualiser, 38×5: a bar a pixel wide for each of 37
+/// bands, in five of the skin's colours (as Winamp picks them), or the
+/// oscilloscope. No peaks and no grid here.
+fn draw_vis_small(pm: &mut Pixmap, ox: i32, oy: i32, pal: &[[u8; 4]; 24], m: &Model) {
+    pm.fill(Rect::new(ox, oy, 38, 5), pal[0]);
+    if !m.playing {
+        return;
+    }
+    const ROWS: [usize; 5] = [4, 8, 11, 14, 17];
+    match m.viz {
+        VizMode::Spectrum => {
+            for (x, level) in bands_to(m.levels, 37).into_iter().enumerate() {
+                let height = (level.clamp(0.0, 1.0) * 5.0).round() as i32;
+                for row in 5 - height..5 {
+                    pm.fill(Rect::new(ox + x as i32, oy + row, 1, 1), pal[ROWS[row as usize]]);
+                }
+            }
+        }
+        VizMode::Scope => {
+            let n = m.scope.len();
+            for x in 0..38 {
+                let v = if n > 0 { m.scope[x * n / 38] } else { 0.0 };
+                let y = ((2.0 - v * 2.5).round() as i32).clamp(0, 4);
+                pm.fill(Rect::new(ox + x as i32, oy + y, 1, 1), pal[18 + (y - 2).unsigned_abs() as usize]);
             }
         }
         VizMode::Off => {}
@@ -1052,20 +1226,46 @@ struct PlColors {
     font: Font,
 }
 
-/// A skin's playlist font, by name. Font names must live for the whole run,
-/// so each one is kept once.
-fn font_named(name: &str) -> Font {
-    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
-    let name = match names.iter().find(|n| **n == name) {
-        Some(n) => *n,
-        None => {
-            let kept: &'static str = Box::leak(name.to_string().into_boxed_str());
-            names.push(kept);
-            kept
-        }
+/// A skin's playlist font, by the name in its pledit.txt: that font when
+/// the system has it, else one made to match it (Liberation Sans for Arial,
+/// Liberation Serif for Times New Roman...), else Arial or a look-alike, as
+/// Winamp and Webamp fall back, else the default sans. Worked out once per
+/// name (font names must live for the whole run, so each is kept once).
+pub(super) fn skin_font(name: Option<&str>) -> Font {
+    static FONTS: std::sync::Mutex<Vec<(String, Font)>> = std::sync::Mutex::new(Vec::new());
+    let name = name.unwrap_or_default().trim();
+    let mut fonts = FONTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, font)) = fonts.iter().find(|(n, _)| n == name) {
+        return *font;
+    }
+    let installed = installed_families();
+    let font = font_for(name, &installed).map_or(Font::DEFAULT, |family| Font::with_name(Box::leak(family.into_boxed_str())));
+    fonts.push((name.to_string(), font));
+    font
+}
+
+/// The font families the system has.
+fn installed_families() -> Vec<String> {
+    let Ok(mut fonts) = iced::advanced::graphics::text::font_system().write() else { return Vec::new() };
+    let mut names: Vec<String> = fonts.raw().db().faces().flat_map(|face| face.families.iter().map(|(name, _)| name.clone())).collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// The installed family to use for a skin's font (see `skin_font`), as the
+/// system spells it.
+fn font_for(name: &str, installed: &[String]) -> Option<String> {
+    let lower = name.to_lowercase();
+    let alike: &[&str] = match lower.as_str() {
+        "arial" | "helvetica" | "arial narrow" | "ms sans serif" | "microsoft sans serif" => &["Liberation Sans", "Arimo", "Helvetica", "Nimbus Sans", "FreeSans"],
+        "times new roman" | "times" | "ms serif" => &["Liberation Serif", "Tinos", "Times", "Nimbus Roman", "FreeSerif", "DejaVu Serif"],
+        "courier new" | "courier" => &["Liberation Mono", "Cousine", "Nimbus Mono PS", "FreeMono", "DejaVu Sans Mono"],
+        "tahoma" | "verdana" | "segoe ui" | "lucida sans" | "lucida sans unicode" | "lucida grande" => &["Tahoma", "Verdana", "DejaVu Sans", "Segoe UI"],
+        _ => &[],
     };
-    Font::with_name(name)
+    let wanted = std::iter::once(name).chain(alike.iter().copied()).chain(["Arial", "Liberation Sans", "Arimo", "Helvetica", "FreeSans"]);
+    wanted.filter(|w| !w.is_empty()).find_map(|w| installed.iter().find(|i| i.eq_ignore_ascii_case(w)).cloned())
 }
 
 /// A top-to-bottom gradient background.
@@ -1112,7 +1312,7 @@ fn playlist(app: &App, s: f32) -> Element<'_, Message> {
             normal: rgb(k.pledit.normal),
             current: rgb(k.pledit.current),
             selected: rgb(k.pledit.selected_bg),
-            font: k.pledit.font.as_deref().map(font_named).unwrap_or(SANS),
+            font: skin_font(k.pledit.font.as_deref()),
         },
         None => PlColors { normal: theme::TEXT, current: theme::accent(), selected: alpha(Color::WHITE, 0.12), font: SANS },
     };
@@ -1299,25 +1499,40 @@ mod tests {
 
     #[test]
     fn hit_testing_finds_the_controls() {
-        assert_eq!(hit(Point::new(7.0, 4.0), false), Hit::Control(Control::Options));
-        assert_eq!(hit(Point::new(266.0, 8.0), true), Hit::Control(Control::Close));
-        assert_eq!(hit(Point::new(100.0, 6.0), false), Hit::Title);
-        assert_eq!(hit(Point::new(50.0, 95.0), false), Hit::Control(Control::Play));
-        assert_eq!(hit(Point::new(140.0, 95.0), false), Hit::Control(Control::Eject));
-        assert_eq!(hit(Point::new(120.0, 62.0), false), Hit::Volume);
-        assert_eq!(hit(Point::new(200.0, 76.0), false), Hit::Position);
-        assert_eq!(hit(Point::new(230.0, 62.0), false), Hit::Inert);
-        assert_eq!(hit(Point::new(50.0, 95.0), true), Hit::Empty);
-        assert_eq!(hit(Point::new(150.0, 112.0), false), Hit::Empty);
+        for skinned in [false, true] {
+            assert_eq!(hit(Point::new(7.0, 4.0), false, skinned), Hit::Control(Control::Options));
+            assert_eq!(hit(Point::new(266.0, 8.0), true, skinned), Hit::Control(Control::Close));
+            assert_eq!(hit(Point::new(100.0, 6.0), false, skinned), Hit::Title);
+            assert_eq!(hit(Point::new(50.0, 95.0), false, skinned), Hit::Control(Control::Play));
+            assert_eq!(hit(Point::new(140.0, 95.0), false, skinned), Hit::Control(Control::Eject));
+            assert_eq!(hit(Point::new(120.0, 62.0), false, skinned), Hit::Volume);
+            assert_eq!(hit(Point::new(200.0, 76.0), false, skinned), Hit::Position);
+            assert_eq!(hit(Point::new(230.0, 62.0), false, skinned), Hit::Inert);
+            assert_eq!(hit(Point::new(50.0, 95.0), true, skinned), Hit::Empty);
+            assert_eq!(hit(Point::new(150.0, 112.0), false, skinned), Hit::Empty);
+        }
+        // A skin's clutter bar and window shade's own controls.
+        assert_eq!(hit(Point::new(13.0, 26.0), false, true), Hit::Control(Control::Menu));
+        assert_eq!(hit(Point::new(13.0, 50.0), false, true), Hit::Control(Control::Double));
+        assert_eq!(hit(Point::new(13.0, 50.0), false, false), Hit::Empty);
+        assert_eq!(hit(Point::new(180.0, 6.0), true, true), Hit::Control(Control::Play));
+        assert_eq!(hit(Point::new(180.0, 6.0), true, false), Hit::Title);
+        assert_eq!(hit(Point::new(230.0, 7.0), true, true), Hit::Position);
+        assert_eq!(hit(Point::new(140.0, 7.0), true, true), Hit::Control(Control::Time));
     }
 
     #[test]
     fn sliders_follow_the_thumb_centre() {
-        assert_eq!(position_at(16.0), 0.0);
-        assert!((position_at(16.0 + 14.5 + 219.0 / 2.0) - 0.5).abs() < 1e-6);
-        assert_eq!(position_at(400.0), 1.0);
-        assert_eq!(volume_at(114.0), 0.0);
-        assert_eq!(volume_at(168.0), 1.0);
+        assert_eq!(position_at(16.0, false), 0.0);
+        assert!((position_at(16.0 + 14.5 + 219.0 / 2.0, false) - 0.5).abs() < 1e-6);
+        assert_eq!(position_at(400.0, false), 1.0);
+        assert_eq!(position_at(227.5, true), 0.0);
+        assert_eq!(position_at(241.5, true), 1.0);
+        // Winamp's volume thumb travels 51 px; the built-in look's the whole well.
+        assert_eq!(volume_at(114.0, true), 0.0);
+        assert_eq!(volume_at(165.0, true), 1.0);
+        assert_eq!(volume_at(168.0, false), 1.0);
+        assert!(volume_at(165.0, false) < 1.0);
     }
 
     #[test]

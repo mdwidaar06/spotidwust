@@ -746,6 +746,7 @@ impl App {
                     }
                 }
                 window::Event::CloseRequested => return self.update(Message::Close),
+                window::Event::Rescaled(os) => return self.mini_update(Mini::Rescaled(os)),
                 _ => {}
             },
             Message::Minimized(m) => {
