@@ -1,6 +1,6 @@
 //! The panel on the right (queue, lyrics, the song playing) and the
 //! full-screen Now Playing view.
-use super::{icon, icon_button, icon_filled, time, tip_for, BOLD, SEMIBOLD};
+use super::{icon, icon_button, time, tip_for, BOLD, SEMIBOLD};
 use crate::app::library::{Lib, Payload, Target};
 use crate::app::panel::{self as p, LyricsGeom, Pnl, Tab};
 use crate::app::{App, Message, Page, Sid};
@@ -336,16 +336,8 @@ fn now_playing(app: &App) -> Element<'_, Message> {
         Some(id) => tip_for(mouse_area(name).on_press(Message::Go(Page::Album(id))).interaction(iced::mouse::Interaction::Pointer), "Go to album"),
         None => name.into(),
     };
-    let heart: Element<'_, Message> = if item.uri.starts_with("spotify:track:") {
-        let liked = app.liked_current;
-        let glyph = if liked { icon_filled(Icon::Heart, theme::ICON_PLAYER, theme::accent()) } else { icon(Icon::Heart, theme::ICON_PLAYER, theme::DIM) };
-        tip_for(
-            button(container(glyph).center(Length::Fill)).width(32).height(32).padding(0).style(theme::row_button(false)).on_press(Message::ToggleLike),
-            if liked { "Remove from Liked Songs" } else { "Save to Liked Songs" },
-        )
-    } else {
-        Space::new().into()
-    };
+    // The add button: saves to Liked Songs, then picks playlists.
+    let heart = super::save_in::current_button(app, theme::ICON_PLAYER + 2.0, theme::accent());
     let meta = row![column![name, text(artists(item)).size(theme::T_LABEL).color(theme::DIM)].spacing(theme::S1).width(Length::Fill), heart].spacing(theme::S2).align_y(Alignment::Start);
 
     let mut body = column![big_cover(app, inner, 12.0), meta].spacing(theme::S4).padding([0.0, theme::S2]);

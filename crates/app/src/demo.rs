@@ -108,8 +108,11 @@ pub fn fill(app: &mut App) {
     queue.play_context(app.home.items.clone(), 2, Some("Recently played".into()), None);
     queue.add(vec![list[54].clone(), list[61].clone(), list[81].clone()]);
     app.queue = queue.snapshot();
-    app.liked.items = list;
-    app.liked.name = Some("Liked Songs".into());
+    // Every third song is in Liked Songs, so rows show both the add button and the tick.
+    for (i, item) in list.iter().enumerate() {
+        app.saving.known.insert(item.uri.clone(), i % 3 == 0);
+    }
+    app.saving.total = Some(liked_songs().len() as u64);
     let item = queue.current().cloned().unwrap_or_default();
     app.panel.demo_queue = Some(queue);
     let at = item.duration_ms * 37 / 100;
@@ -125,7 +128,6 @@ pub fn fill(app: &mut App) {
 pub fn play(app: &mut App, item: Item, position_ms: u32) {
     app.waveform = if item.uri.starts_with("spotify:episode:") { Vec::new() } else { waveform(item.duration_ms) };
     app.waveform_track = item.track_id().to_string();
-    app.liked_current = app.liked.items.iter().any(|i| i.uri == item.uri);
     app.player.position_ms = position_ms;
     app.player.playing = true;
     app.anchor = std::time::Instant::now();
@@ -315,6 +317,24 @@ fn artist_json(i: usize) -> serde_json::Value {
         "name": artist,
         "images": [{ "url": format!("demo://cover/{}", (i + 3) % 6), "width": 300 }],
     })
+}
+
+/// The demo's Liked Songs: every third song, newest first.
+fn liked_songs() -> Vec<Item> {
+    items().into_iter().step_by(3).collect()
+}
+
+/// Liked Songs as the Web API sends it: each song with when it was saved, newest first.
+pub fn liked_entries() -> Vec<serde_json::Value> {
+    let now = chrono::Utc::now();
+    liked_songs()
+        .iter()
+        .enumerate()
+        .map(|(k, item)| {
+            let added = now - chrono::Duration::hours(30 * k as i64 + 3);
+            serde_json::json!({ "added_at": added.to_rfc3339(), "track": track_json(item) })
+        })
+        .collect()
 }
 
 /// A demo song as the Web API would send it.

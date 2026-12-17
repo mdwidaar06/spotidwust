@@ -5,7 +5,7 @@ use crate::prefs::{Look, Performance, SeekStyle, VizStyle};
 use crate::ui::icons::Icon;
 use crate::ui::theme;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, toggler, Space};
-use iced::{gradient, Alignment, Background, Border, Color, Element, Length, Radians};
+use iced::{Alignment, Background, Border, Color, Element, Length};
 use spotidwid_core::auth::Kind;
 
 /// Page padding: Spotify-like, a little tighter at the top.
@@ -50,32 +50,6 @@ pub fn home(app: &App) -> Element<'_, Message> {
     .align_y(Alignment::End);
     let tiles = container(super::browse::home_tiles()).padding(iced::Padding { top: 0.0, ..HEADER });
     column![container(top).padding(HEADER), tiles, tracklist::list(app, Page::Home, &app.home)].into()
-}
-
-pub fn liked(app: &App) -> Element<'_, Message> {
-    let art = container(icon_filled(Icon::Heart, 40.0, Color::WHITE)).center(112).style(|_| container::Style {
-        background: Some(Background::Gradient(
-            gradient::Linear::new(Radians(2.4))
-                .add_stop(0.0, Color::from_rgb8(0x4f, 0x2d, 0xf5))
-                .add_stop(1.0, Color::from_rgb8(0xc6, 0xb8, 0xf7))
-                .into(),
-        )),
-        border: Border { radius: theme::RADIUS_SM.into(), ..Border::default() },
-        shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.35), offset: iced::Vector::new(0.0, 8.0), blur_radius: 24.0 },
-        ..container::Style::default()
-    });
-    let count = app.liked.items.len();
-    let top = row![
-        art,
-        column![
-            header("PLAYLIST", "Liked Songs".into(), if app.liked.loading { "Loading…".into() } else { format!("{count} songs") }),
-            play_pill("Play", (count > 0).then_some(Message::PlayRow(Page::Liked, 0))),
-        ]
-        .spacing(theme::S3)
-    ]
-    .spacing(theme::S5)
-    .align_y(Alignment::End);
-    column![container(top).padding(HEADER), tracklist::list(app, Page::Liked, &app.liked)].into()
 }
 
 fn step<'a>(n: u32, done: bool, title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {

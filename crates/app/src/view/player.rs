@@ -8,7 +8,7 @@ use crate::gfx::glass::{self, Mode};
 use crate::ui::icons::Icon;
 use crate::ui::slider::slider;
 use crate::ui::theme;
-use iced::widget::{button, column, container, image, mouse_area, row, text, Space};
+use iced::widget::{button, column, container, image, mouse_area, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow, Vector};
 use spotidwid_core::queue::Repeat;
 use spotidwid_core::Transport;
@@ -37,18 +37,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
             None => i.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "),
         })
         .unwrap_or_else(|| if app.auth.engine_ready { "Pick something to play".into() } else { "Playback isn't set up yet".into() });
-    let heart_scale = app.motion.heart.value.max(0.3);
-    let heart_color = if theme::clean() { theme::TEXT } else { album };
-    let heart: Element<'_, Message> = if item.is_some() {
-        let size = theme::ICON_PLAYER * heart_scale;
-        let (i, c) = if app.liked_current { (icon_filled(Icon::Heart, size, heart_color), true) } else { (icon(Icon::Heart, size, theme::DIM), false) };
-        tip_for(
-            super::bead("heart", 16.0, c, button(container(i).center(Length::Fill)).width(32).height(32).padding(0).style(|_, _| button::Style::default()).on_press(Message::ToggleLike)),
-            if app.liked_current { "Remove from Liked Songs" } else { "Save to Liked Songs" },
-        )
-    } else {
-        Space::new().into()
-    };
+    let heart = save_button(app);
     let left = row![
         cover,
         column![
@@ -180,6 +169,13 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         m => m,
     };
     glass::glass(1, mode, app.scene, content).into()
+}
+
+/// The add button for the song playing: saves it to Liked Songs, and once it
+/// is saved opens the Save in picker. In Glass the tick takes the album's colour.
+pub fn save_button(app: &App) -> Element<'_, Message> {
+    let color = if theme::clean() { theme::accent() } else { theme::rgb(app.scene.album) };
+    super::save_in::current_button(app, theme::ICON_PLAYER, color)
 }
 
 fn transport_button<'a>(i: Icon, tip: &'a str, message: Message) -> Element<'a, Message> {

@@ -28,6 +28,7 @@ pub mod controls;
 pub mod browse;
 pub mod library;
 pub mod panel;
+pub mod saving;
 
 pub use controls::Ctl;
 pub use browse::Browse;
@@ -37,6 +38,9 @@ pub use panel::Pnl;
 use panel::PanelState;
 
 pub const ROW_HEIGHT: f32 = 48.0;
+/// How far the play button leans toward the pointer, at most (px).
+const MAGNET_X: f32 = 2.0;
+const MAGNET_Y: f32 = 1.0;
 
 /// A Spotify id (22 base62 characters), stored inline so `Page` stays `Copy`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -211,12 +215,12 @@ pub struct App {
     /// Seek preview while dragging the seek bar (0..1).
     pub seeking: Option<f32>,
     pub volume_preview: Option<f32>,
-    pub liked_current: bool,
     pub page: Page,
     pub back: Vec<Page>,
     pub forward: Vec<Page>,
     pub home: TrackList,
-    pub liked: TrackList,
+    /// Which songs are in Liked Songs, and the Save in picker.
+    pub saving: saving::Saving,
     pub library: Library,
     pub search: Search,
     /// Playlist and album pages visited this session.
@@ -290,7 +294,8 @@ pub enum Message {
     // Data
     Me(Result<Value, String>),
     Recent(Result<Vec<Item>, String>),
-    Liked(Result<Vec<Item>, String>),
+    /// The Save in picker and the add buttons.
+    Save(saving::Save),
     Cover(String, Option<covers::Loaded>),
     AlbumColor(String, Option<covers::Loaded>),
     LikedCurrent(String, bool),
@@ -378,12 +383,11 @@ impl App {
             waveform_track: String::new(),
             seeking: None,
             volume_preview: None,
-            liked_current: false,
             page,
             back: Vec::new(),
             forward: Vec::new(),
             home: TrackList::default(),
-            liked: TrackList::default(),
+            saving: saving::Saving::default(),
             library: Library::default(),
             search: Search::default(),
             collections: Default::default(),
@@ -402,8 +406,9 @@ impl App {
             motion: Motion {
                 clock: Clock::default(),
                 nav: Spring::new(nav_index(page)),
-                play_x: Spring::new(0.0),
-                play_y: Spring::new(0.0),
+                // Critically damped: the lean settles without overshooting.
+                play_x: Spring::with(0.0, 300.0, 35.0),
+                play_y: Spring::with(0.0, 300.0, 35.0),
                 play_scale: Spring::bouncy(1.0),
                 heart: Spring::bouncy(1.0),
                 album: rose.map(Spring::new),
@@ -470,9 +475,8 @@ impl App {
     pub fn list(&self, page: Page) -> Option<&TrackList> {
         match page {
             Page::Home => Some(&self.home),
-            Page::Liked => Some(&self.liked),
             Page::Search => Some(&self.search.songs),
-            Page::Playlist(_) | Page::Album(_) => self.collections.get(&page).map(|c| &c.list),
+            Page::Playlist(_) | Page::Album(_) | Page::Liked => self.collections.get(&page).map(|c| &c.list),
             Page::Artist(_) | Page::Show(_) | Page::Episodes | Page::Top => self.browse_list(page),
             _ => None,
         }
@@ -481,9 +485,8 @@ impl App {
     fn list_mut(&mut self, page: Page) -> Option<&mut TrackList> {
         match page {
             Page::Home => Some(&mut self.home),
-            Page::Liked => Some(&mut self.liked),
             Page::Search => Some(&mut self.search.songs),
-            Page::Playlist(_) | Page::Album(_) => self.collections.get_mut(&page).map(|c| &mut c.list),
+            Page::Playlist(_) | Page::Album(_) | Page::Liked => self.collections.get_mut(&page).map(|c| &mut c.list),
             Page::Artist(_) | Page::Show(_) | Page::Episodes | Page::Top => self.browse_list_mut(page),
             _ => None,
         }
@@ -518,7 +521,10 @@ impl App {
             .iter()
             .filter_map(|i| i.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64)))
             .collect();
-        Task::batch(urls.iter().map(|u| self.cover(u, 64)).collect::<Vec<_>>())
+        let mut tasks: Vec<Task<Message>> = urls.iter().map(|u| self.cover(u, 64)).collect();
+        // The add buttons on these rows need to know which songs are in Liked Songs.
+        tasks.push(self.ask_liked(page));
+        Task::batch(tasks)
     }
 
     fn load_page(&mut self, page: Page) -> Task<Message> {
@@ -529,7 +535,7 @@ impl App {
         match page {
             Page::Library => Task::batch([self.update(Message::Lib(Lib::Tab(self.library.tab))), self.entry_covers()]),
             Page::Search => Task::batch([op::focus(Search::input_id()), self.entry_covers()]),
-            Page::Playlist(_) | Page::Album(_) => self.load_collection(page),
+            Page::Playlist(_) | Page::Album(_) | Page::Liked => self.load_collection(page),
             Page::Artist(_) | Page::Show(_) | Page::Episodes | Page::Top => self.load_browse(page),
             Page::Home if self.home.items.is_empty() && !self.home.loading => {
                 self.home.loading = true;
@@ -554,16 +560,6 @@ impl App {
                     Message::Recent,
                 );
                 Task::batch([me, recent])
-            }
-            Page::Liked if self.liked.items.is_empty() && !self.liked.loading => {
-                self.liked.loading = true;
-                Task::perform(
-                    async move {
-                        let entries = core.web.liked_tracks(10_000).await.map_err(err)?;
-                        Ok(entries.iter().filter_map(|e| spotidwid_core::web::to_item(spotidwid_core::web::entry_track(e), None)).collect())
-                    },
-                    Message::Liked,
-                )
             }
             _ => Task::none(),
         }
@@ -622,7 +618,7 @@ impl App {
                     let key = small.clone();
                     tasks.push(Task::perform(covers::fetch(http, small, 64), move |l| Message::AlbumColor(key.clone(), l)));
                 }
-                if self.auth.web && !item.uri.starts_with("spotify:episode:") {
+                if self.auth.web && item.uri.starts_with("spotify:track:") && !self.saving.known.contains_key(&item.uri) {
                     let core = self.core.clone();
                     let id = track.clone();
                     tasks.push(Task::perform(
@@ -1023,16 +1019,6 @@ impl App {
                 }
                 return self.visible_covers(Page::Home);
             }
-            Message::Liked(r) => {
-                self.liked.loading = false;
-                self.liked.name = Some("Liked Songs".into());
-                self.liked.uri = Some("spotify:collection:tracks".into());
-                match r {
-                    Ok(items) => self.liked.items = items,
-                    Err(e) => self.liked.error = Some(e),
-                }
-                return self.visible_covers(Page::Liked);
-            }
             Message::Cover(url, loaded) => self.covers.put(url, loaded),
             Message::AlbumColor(url, loaded) => {
                 if let Some(l) = &loaded {
@@ -1045,10 +1031,9 @@ impl App {
                 self.covers.put(url, loaded);
             }
             Message::LikedCurrent(track, liked) => {
-                if track == self.waveform_track {
-                    self.liked_current = liked;
-                }
+                self.saving.known.insert(format!("spotify:track:{track}"), liked);
             }
+            Message::Save(msg) => return self.save_update(msg),
             Message::Transport(action) => {
                 // Answer at once; the engine confirms with a state event.
                 match action {
@@ -1105,23 +1090,8 @@ impl App {
             }
             Message::ToggleLike => {
                 let Some(item) = self.player.item.clone() else { return Task::none() };
-                self.liked_current = !self.liked_current;
-                if self.motion_on() {
-                    self.motion.heart.value = 0.6;
-                    self.motion.heart.kick(9.0);
-                }
-                let save = self.liked_current;
-                let core = self.core.clone();
-                let id = item.track_id().to_string();
-                if save {
-                    self.liked.items.insert(0, item);
-                } else {
-                    self.liked.items.retain(|i| i.track_id() != id);
-                }
-                return Task::perform(
-                    async move { core.web.library_set(spotidwid_core::web::Kind::Track, &[id], save).await.map_err(err) },
-                    Message::Done,
-                );
+                let save = !self.liked_now();
+                return self.set_liked(vec![item], save, true);
             }
             Message::PlayRow(page, index) => {
                 if let Some(list) = self.list_mut(page) {
@@ -1159,12 +1129,13 @@ impl App {
                 }
             }
             Message::PlayHover(point) => {
-                // Magnetic play button: it leans toward the pointer.
-                let (x, y) = point.map(|p| ((p.x - 24.0) * 0.2, (p.y - 20.0) * 0.12)).unwrap_or((0.0, 0.0));
+                // The play button leans a touch toward the pointer: half the Tauri app's pull,
+                // at most 2 px, without wobble.
+                let (x, y) = point.map(|p| ((p.x - 24.0) * 0.1, (p.y - 20.0) * 0.06)).unwrap_or((0.0, 0.0));
                 if self.motion_on() {
-                    self.motion.play_x.set(x.clamp(-4.0, 4.0));
-                    self.motion.play_y.set(y.clamp(-2.0, 2.0));
-                    self.motion.play_scale.set(if point.is_some() { 1.06 } else { 1.0 });
+                    self.motion.play_x.set(x.clamp(-MAGNET_X, MAGNET_X));
+                    self.motion.play_y.set(y.clamp(-MAGNET_Y, MAGNET_Y));
+                    self.motion.play_scale.set(if point.is_some() { 1.03 } else { 1.0 });
                 }
             }
             Message::PlayPress => return self.update(Message::Transport(Transport::Toggle)),
@@ -1231,7 +1202,7 @@ impl App {
             Message::SignOut => {
                 let core = self.core.clone();
                 self.home = TrackList::default();
-                self.liked = TrackList::default();
+                self.saving = saving::Saving::default();
                 self.library = Library::default();
                 self.search = Search::default();
                 self.collections.clear();
@@ -1326,6 +1297,8 @@ impl App {
             Key::Named(Named::ArrowLeft) if ctrl => return self.transport(Transport::Previous),
             Key::Named(Named::ArrowRight) if mods.shift() => return self.external(Ext::SeekBy(10_000)),
             Key::Named(Named::ArrowLeft) if mods.shift() => return self.external(Ext::SeekBy(-10_000)),
+            // Alt Shift B saves the song playing, as in Spotify.
+            Key::Character(c) if mods.alt() && mods.shift() && c.eq_ignore_ascii_case("b") => return self.update(Message::ToggleLike),
             Key::Named(Named::ArrowLeft) if mods.alt() => return self.update(Message::Back),
             Key::Named(Named::ArrowRight) if mods.alt() => return self.update(Message::Forward),
             Key::Named(Named::ArrowUp) if ctrl => {
@@ -1368,7 +1341,13 @@ impl App {
                 }
             }
             Key::Named(Named::Escape) => {
-                if self.drag.take().is_some() || self.menu.take().is_some() || self.edit.take().is_some() || std::mem::take(&mut self.shortcuts) || self.close_popover() {
+                if self.drag.take().is_some()
+                    || self.saving.picker.take().is_some()
+                    || self.menu.take().is_some()
+                    || self.edit.take().is_some()
+                    || std::mem::take(&mut self.shortcuts)
+                    || self.close_popover()
+                {
                     return Task::none();
                 }
                 if self.panel.full {
@@ -1481,10 +1460,9 @@ pub fn nav_index(page: Page) -> f32 {
         Page::Home => 0.0,
         Page::Search => 1.0,
         Page::Library => 2.0,
-        Page::Liked => 3.0,
-        Page::Settings => 4.0,
-        // Playlist and album pages are marked in the sidebar's playlist list.
-        Page::Playlist(_) | Page::Album(_) | Page::Artist(_) | Page::Show(_) => 99.0,
+        Page::Settings => 3.0,
+        // Liked Songs, playlist and album pages are marked in the sidebar's playlist list.
+        Page::Liked | Page::Playlist(_) | Page::Album(_) | Page::Artist(_) | Page::Show(_) => 99.0,
         // Your Episodes and top music have no sidebar entry: nothing is marked.
         Page::Episodes | Page::Top => 99.0,
     }

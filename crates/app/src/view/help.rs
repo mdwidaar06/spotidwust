@@ -18,6 +18,7 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
             ("Ctrl Shift M", "Mute"),
             ("Ctrl S", "Shuffle"),
             ("Ctrl R", "Repeat"),
+            ("Alt Shift B", "Save the song to Liked Songs"),
         ],
     ),
     (
@@ -37,6 +38,7 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
             ("Middle-click", "Mute (volume button)"),
             ("Wheel", "Move a slider"),
             ("Drag", "Add to a playlist or the queue"),
+            ("+ beside a song", "Save it, then pick playlists"),
         ],
     ),
 ];

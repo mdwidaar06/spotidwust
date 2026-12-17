@@ -9,6 +9,7 @@ mod help;
 mod panel;
 mod viz;
 mod player;
+mod save_in;
 mod tracklist;
 
 use crate::app::library::{Lib, Target};
@@ -133,6 +134,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if let Some(menu) = library::menu(app) {
         layers = layers.push(menu);
     }
+    if let Some(picker) = save_in::picker(app) {
+        layers = layers.push(picker);
+    }
     if let Some(editor) = library::editor(app) {
         layers = layers.push(editor);
     }
@@ -235,8 +239,8 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     // Past the middle of the glide the names go and only icons and covers stay.
     let narrow = app.sidebar_narrow();
     let width = (SIDEBAR - (SIDEBAR - SIDEBAR_NARROW) * app.motion.side.value).clamp(SIDEBAR_NARROW - 8.0, SIDEBAR + 8.0);
-    let items: [(Page, Icon, &str); 4] =
-        [(Page::Home, Icon::House, "Home"), (Page::Search, Icon::Search, "Search"), (Page::Library, Icon::LibraryBig, "Your Library"), (Page::Liked, Icon::Heart, "Liked Songs")];
+    // Liked Songs is a playlist, pinned at the top of Your playlists below.
+    let items: [(Page, Icon, &str); 3] = [(Page::Home, Icon::House, "Home"), (Page::Search, Icon::Search, "Search"), (Page::Library, Icon::LibraryBig, "Your Library")];
     let nav_button = |page: Page, i: Icon, label: &'static str| -> Element<'_, Message> {
         let selected = app.page == page;
         let color = if selected { theme::TEXT } else { theme::DIM };
@@ -264,20 +268,17 @@ fn sidebar(app: &App) -> Element<'_, Message> {
                 ..Default::default()
             })
             .on_press(Message::Go(page));
-        let b: Element<'_, Message> = if narrow { tip_side(b, label) } else { b.into() };
-        if page == Page::Liked {
-            // Drop songs on Liked Songs to save them.
-            let target = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Liked));
-            let b = container(b).style(move |_| drop_style(target));
-            return mouse_area(b).on_enter(Message::Lib(Lib::DropEnter(Target::Liked))).on_exit(Message::Lib(Lib::DropLeave(Target::Liked))).into();
+        if narrow {
+            tip_side(b, label)
+        } else {
+            b.into()
         }
-        b
     };
     let list = column(items.into_iter().map(|(p, i, l)| nav_button(p, i, l))).spacing(NAV_GAP);
 
     // The selector glides between items on a spring (Apple Music style).
     let pos = app.motion.nav.value;
-    let selector: Element<'_, Message> = if pos <= 3.5 {
+    let selector: Element<'_, Message> = if pos <= 2.5 {
         column![
             Space::new().height(pos.max(0.0) * (NAV_ITEM + NAV_GAP)),
             nav_glass(Space::new().width(Length::Fill).height(NAV_ITEM))
@@ -367,9 +368,14 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
     };
     let list = app.library.playlists();
     let row_h = app.sidebar_row();
-    let w = app.library.sidebar.window(list.len(), row_h);
+    // Row 0 is Liked Songs, pinned above the playlists.
+    let total = list.len() + 1;
+    let w = app.library.sidebar.window(total, row_h);
     let mut rows: Vec<Element<'_, Message>> = vec![Space::new().height(w.start as f32 * row_h).into()];
-    for p in &list[w.clone()] {
+    if w.start == 0 {
+        rows.push(sidebar_liked(app, narrow, row_h));
+    }
+    for p in &list[w.start.saturating_sub(1)..w.end.saturating_sub(1)] {
         let active = p.page() == Some(app.page);
         let target = app.drag.as_ref().is_some_and(|d| d.target.as_ref() == Some(&Target::Playlist(p.id.clone())));
         let (size, radius) = if narrow { (48.0, 6.0) } else { (32.0, 4.0) };
@@ -405,7 +411,7 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
         }
         rows.push(g.into());
     }
-    rows.push(Space::new().height((list.len() - w.end) as f32 * row_h).into());
+    rows.push(Space::new().height((total - w.end) as f32 * row_h).into());
     let mut scroll = iced::widget::scrollable(column(rows)).id(crate::app::panel::sidebar_id()).on_scroll(|v| Message::Lib(Lib::SidebarScrolled(v))).style(theme::scroll).height(Length::Fill);
     if narrow {
         // A hairline in the 6 px beside the covers, so it never sits on one.
@@ -413,6 +419,34 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
         scroll = scroll.direction(Direction::Vertical(Scrollbar::new().width(3).scroller_width(3)));
     }
     column![head, scroll].spacing(theme::S1).height(Length::Fill).into()
+}
+
+/// Liked Songs in the sidebar, pinned first among the playlists like in
+/// Spotify: open it, or drop songs on it to save them.
+fn sidebar_liked(app: &App, narrow: bool, row_h: f32) -> Element<'_, Message> {
+    let active = app.page == Page::Liked;
+    let target = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Liked));
+    let b: Element<'_, Message> = if narrow {
+        let b = button(container(library::liked_art(48.0)).center(Length::Fill)).width(Length::Fill).height(row_h).padding(0).style(theme::row_button(active)).on_press(Message::Go(Page::Liked));
+        tip_side(b, "Liked Songs")
+    } else {
+        let count = app.liked_count();
+        let sub = if count == 1 { "Playlist · 1 song".to_string() } else { format!("Playlist · {count} songs") };
+        let label = column![
+            text("Liked Songs").size(theme::T_BODY).color(if active { theme::accent() } else { theme::TEXT }).wrapping(text::Wrapping::None),
+            row![icon_filled(Icon::Pin, 10.0, theme::accent()), text(sub).size(theme::T_CAPTION).color(theme::DIM).wrapping(text::Wrapping::None)].spacing(theme::S1).align_y(Alignment::Center),
+        ]
+        .width(Length::Fill)
+        .clip(true);
+        button(container(row![library::liked_art(32.0), label].spacing(theme::S2 + 2.0).align_y(Alignment::Center)).height(row_h).align_y(Alignment::Center))
+            .width(Length::Fill)
+            .padding([0.0, theme::S2])
+            .style(theme::row_button(active))
+            .on_press(Message::Go(Page::Liked))
+            .into()
+    };
+    let b = container(b).style(move |_| drop_style(target));
+    mouse_area(b).on_enter(Message::Lib(Lib::DropEnter(Target::Liked))).on_exit(Message::Lib(Lib::DropLeave(Target::Liked))).into()
 }
 
 /// The sidebar selector: a quiet frosted pill that glides between items.
@@ -426,7 +460,7 @@ fn main_panel(app: &App) -> Element<'_, Message> {
     } else {
         match app.page {
             Page::Home => pages::home(app),
-            Page::Liked => pages::liked(app),
+            Page::Liked => library::collection(app, Page::Liked),
             Page::Settings => pages::settings(app),
             Page::Search => library::search(app),
             Page::Library => library::library(app),

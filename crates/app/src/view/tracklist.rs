@@ -82,6 +82,8 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     if show_album {
         content = content.push(text(item.album.as_ref().map(|a| a.name.as_str()).unwrap_or("")).size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None).width(Length::FillPortion(3)));
     }
+    // Spotify's add button: a plus on the hovered row, a tick on saved songs.
+    content = content.push(super::save_in::row_button(app, item, hovered || selected));
     content = content.push(text(time(item.duration_ms)).size(theme::T_BODY).color(theme::DIM).width(44));
     let bg = if selected { Some(theme::active()) } else if hovered { Some(theme::hover()) } else { None };
     let body = container(content).padding([0.0, theme::S2]).height(ROW_HEIGHT).width(Length::Fill).align_y(Alignment::Center).style(move |_| container::Style {
