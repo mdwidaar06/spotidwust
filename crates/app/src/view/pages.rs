@@ -240,7 +240,11 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                 setting("Song notifications", "When the song changes while Spotidwid is in the background.", switch(s.notifications, Message::SetNotifications)),
                 setting(
                     "Collapse Your Library",
-                    if cfg!(target_os = "macos") { "Icons and covers only in the sidebar. ⌘B switches it anywhere." } else { "Icons and covers only in the sidebar. Ctrl B switches it anywhere." },
+                    if cfg!(target_os = "macos") {
+                        "Icons and covers only in the sidebar. It also folds in a narrow window with a panel open; ⌘B opens or folds it."
+                    } else {
+                        "Icons and covers only in the sidebar. It also folds in a narrow window with a panel open; Ctrl B opens or folds it."
+                    },
                     switch(app.prefs.sidebar_collapsed, Message::SetSidebarCollapsed)
                 ),
                 setting(

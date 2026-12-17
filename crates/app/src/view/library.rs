@@ -175,6 +175,9 @@ fn entry_list<'a>(app: &'a App, entries: Vec<&'a Entry>, rows: crate::app::libra
 
 // --- Your Library -----------------------------------------------------------------
 
+/// The tabs, filter and sort of Your Library fit on one line from this width.
+const LIBRARY_BAR_ONE_LINE: f32 = 740.0;
+
 pub fn library(app: &App) -> Element<'_, Message> {
     let lib = &app.library;
     let new = button(row![icon(Icon::Plus, theme::ICON_ROW, theme::TEXT), text("New playlist").size(theme::T_BODY).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
@@ -182,9 +185,24 @@ pub fn library(app: &App) -> Element<'_, Message> {
         .style(theme::ghost)
         .on_press(m(Lib::NewPlaylist));
     let head = row![title("Your Library"), Space::new().width(Length::Fill), new].align_y(Alignment::Center);
-    let filter = text_input("Filter", &lib.filter).on_input(|s| m(Lib::Filter(s))).padding([6.0, theme::S3]).size(theme::T_BODY).width(180).style(theme::input);
-    let sort = super::pages::segmented("seg-lib-sort", LibSort::ALL.iter().map(|s| (s.label(), m(Lib::Sort(*s)))).collect(), LibSort::ALL.iter().position(|s| *s == lib.sort).unwrap_or(0));
-    let bar = row![chips(&LibTab::ALL, lib.tab, LibTab::label, |t| m(Lib::Tab(t))), Space::new().width(Length::Fill), filter, sort].spacing(theme::S2).align_y(Alignment::Center);
+    // Tabs, then the filter and sort: on one line when they fit, else on two.
+    let bar = iced::widget::responsive(move |size| {
+        let wide = size.width >= LIBRARY_BAR_ONE_LINE;
+        let filter = text_input("Filter", &lib.filter)
+            .on_input(|s| m(Lib::Filter(s)))
+            .padding([6.0, theme::S3])
+            .size(theme::T_BODY)
+            .width(if wide { Length::Fixed(180.0) } else { Length::Fill })
+            .style(theme::input);
+        let sort = super::pages::segmented("seg-lib-sort", LibSort::ALL.iter().map(|s| (s.label(), m(Lib::Sort(*s)))).collect(), LibSort::ALL.iter().position(|s| *s == lib.sort).unwrap_or(0));
+        let tabs = chips(&LibTab::ALL, lib.tab, LibTab::label, |t| m(Lib::Tab(t)));
+        if wide {
+            row![tabs, Space::new().width(Length::Fill), filter, sort].spacing(theme::S2).align_y(Alignment::Center).into()
+        } else {
+            column![tabs, row![filter, sort].spacing(theme::S2).align_y(Alignment::Center)].spacing(theme::S2).into()
+        }
+    })
+    .height(Length::Shrink);
 
     let list = lib.current();
     let entries: Vec<&Entry> = lib.shown.iter().map(|&i| &list[i]).collect();
@@ -360,12 +378,7 @@ pub fn collection(app: &App, page: Page) -> Element<'_, Message> {
     let me = app.me();
     let art: Element<'_, Message> = cover(app, c.image.clone(), 152.0, false, placeholder_icon(c.kind));
     let art: Element<'_, Message> = if c.owned(me) { tip_for(mouse_area(art).on_press(m(Lib::Edit(page))).interaction(iced::mouse::Interaction::Pointer), "Edit details") } else { art };
-    let eyebrow = match c.kind {
-        EntryKind::Album => "ALBUM",
-        _ if c.collaborative => "COLLABORATIVE PLAYLIST",
-        _ if c.public => "PUBLIC PLAYLIST",
-        _ => "PLAYLIST",
-    };
+    let eyebrow = c.eyebrow();
     let count = c.all.len();
     let songs = if count == 1 { "1 song".to_string() } else { format!("{count} songs") };
     let mut meta = vec![c.owner.clone()];

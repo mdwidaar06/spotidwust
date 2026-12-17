@@ -247,6 +247,8 @@ pub struct App {
     pub toasts: Vec<String>,
     /// The keyboard shortcuts sheet is open.
     pub shortcuts: bool,
+    /// The sidebar opened by hand while the window is too narrow for it.
+    pub sidebar_peek: bool,
     pub see_through: bool,
     started: Instant,
     tray: Option<platform::tray::Tray>,
@@ -318,6 +320,9 @@ pub enum Message {
     SetSeekStyle(crate::prefs::SeekStyle),
     /// Your Library collapsed to icons and covers, or open.
     SetSidebarCollapsed(bool),
+    /// The sidebar's button or Ctrl B: fold it, or open it (for now, if the
+    /// window is narrow).
+    ToggleSidebar,
     SetCloseToTray(bool),
     SetNotifications(bool),
     SignOut,
@@ -358,6 +363,7 @@ impl App {
         let mut scene = Scene { taps: prefs.performance.taps(), ..Scene::default() };
         let rose = [0.98, 0.176, 0.282];
         scene.album = rose;
+        let window_size = prefs.window.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0));
         let app = App {
             client_id_input: settings.client_id.clone(),
             core: core.clone(),
@@ -387,7 +393,7 @@ impl App {
             panel: PanelState::default(),
             ctl: controls::Controls::new(settings.equalizer.clone()),
             list_height: 600.0,
-            window_size: prefs.window.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0)),
+            window_size,
             me_id: None,
             user_name: None,
             covers: Covers::default(),
@@ -404,7 +410,7 @@ impl App {
                 palette: [0.55, 0.2, 0.75, 0.95, 0.45, 0.3].map(Spring::new),
                 viz: Spring::new(0.0),
                 // Close to critically damped: a width that overshoots looks loose.
-                side: Spring::with(if prefs.sidebar_collapsed { 1.0 } else { 0.0 }, 320.0, 34.0),
+                side: Spring::with(if library::sidebar_folds(&prefs, window_size.width, false) { 1.0 } else { 0.0 }, 320.0, 34.0),
             },
             visible: true,
             focused: true,
@@ -413,6 +419,7 @@ impl App {
             prefs,
             toasts: Vec::new(),
             shortcuts: false,
+            sidebar_peek: false,
             see_through: false,
             started: Instant::now(),
             flow_last: Instant::now(),
@@ -743,6 +750,15 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        // Whatever changed the window, the panel or the setting, the sidebar follows.
+        match self.sync_sidebar() {
+            Some(relayout) => Task::batch([task, relayout]),
+            None => task,
+        }
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Ext(ext) => return self.external(ext),
             Message::WindowOpened(id) => {
@@ -1191,19 +1207,11 @@ impl App {
                 self.save_prefs();
             }
             Message::SetSidebarCollapsed(collapsed) => {
-                let was = self.sidebar_narrow();
                 self.prefs.sidebar_collapsed = collapsed;
-                let target = if collapsed { 1.0 } else { 0.0 };
-                if self.motion_on() {
-                    self.motion.side.set(target);
-                } else {
-                    self.motion.side.snap(target);
-                }
+                self.sidebar_peek = false;
                 self.save_prefs();
-                if self.sidebar_narrow() != was {
-                    return self.sidebar_relayout(was);
-                }
             }
+            Message::ToggleSidebar => self.toggle_sidebar(),
             Message::SetCloseToTray(on) => {
                 if let Err(e) = self.core.update_settings(|s| s.close_to_tray = on) {
                     self.toast(e.to_string());
@@ -1378,7 +1386,7 @@ impl App {
                 "f" | "F" if mods.shift() => return self.update(Message::Panel(Pnl::Full(!self.panel.full))),
                 "k" | "l" => return Task::batch([self.update(Message::Go(Page::Search)), op::focus(Search::input_id())]),
                 "," => return self.update(Message::Go(Page::Settings)),
-                "b" | "B" if !mods.shift() => return self.update(Message::SetSidebarCollapsed(!self.prefs.sidebar_collapsed)),
+                "b" | "B" if !mods.shift() => self.toggle_sidebar(),
                 "/" => self.shortcuts = !self.shortcuts,
                 _ => {}
             },

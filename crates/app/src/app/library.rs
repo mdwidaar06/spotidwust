@@ -6,12 +6,19 @@
 //! waits for typing to pause, and the global pointer listener for drag and
 //! drop exists only while something is being dragged.
 use super::{err, App, Message, Page, Sid, TrackList};
+use crate::prefs::Prefs;
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{Point, Task};
 use serde_json::{json, Value};
 use spotidwid_core::queue::{Item, List};
 use spotidwid_core::web::{self, img, thumb, to_item, Kind};
 use std::time::Duration;
+
+/// Where the sidebar folds to icons and covers: the setting, or a window of
+/// 1100 px or less with a panel open beside the page.
+pub fn sidebar_folds(prefs: &Prefs, window_width: f32, full: bool) -> bool {
+    prefs.sidebar_collapsed || (!full && prefs.panel.is_some() && window_width <= 1100.0)
+}
 
 /// Rows in Your Library, the sidebar and search result lists.
 pub const ENTRY_HEIGHT: f32 = 56.0;
@@ -370,6 +377,8 @@ pub struct Collection {
     pub snapshot: Option<String>,
     pub followers: u64,
     pub year: String,
+    /// Spotify's album_type: "album", "single" or "compilation".
+    pub album_type: String,
     /// Every song, in playlist order; `list.items` is what is shown.
     pub all: Vec<Item>,
     pub added: Vec<String>,
@@ -384,6 +393,20 @@ pub struct Collection {
 }
 
 impl Collection {
+    /// What the header calls it, as Spotify does: a single of more than
+    /// three songs is an EP.
+    pub fn eyebrow(&self) -> &'static str {
+        match (self.kind, self.album_type.as_str()) {
+            (EntryKind::Album, "single") if self.all.len() > 3 => "EP",
+            (EntryKind::Album, "single") => "SINGLE",
+            (EntryKind::Album, "compilation") => "COMPILATION",
+            (EntryKind::Album, _) => "ALBUM",
+            _ if self.collaborative => "COLLABORATIVE PLAYLIST",
+            _ if self.public => "PUBLIC PLAYLIST",
+            _ => "PLAYLIST",
+        }
+    }
+
     fn new(kind: EntryKind, id: &str, height: f32) -> Self {
         Collection {
             kind,
@@ -399,6 +422,7 @@ impl Collection {
             snapshot: None,
             followers: 0,
             year: String::new(),
+            album_type: String::new(),
             all: Vec::new(),
             added: Vec::new(),
             list: TrackList { loading: true, height, ..TrackList::default() },
@@ -735,6 +759,46 @@ impl App {
             Some(url) => self.cover(&url, 300),
             None => Task::none(),
         }
+    }
+
+    /// The sidebar is folded to icons and covers: by the setting, or because
+    /// the window is narrow while a panel is open (as in the Tauri app),
+    /// unless it was opened by hand for now.
+    pub fn sidebar_collapsed(&self) -> bool {
+        sidebar_folds(&self.prefs, self.window_size.width, self.panel.full) && !self.sidebar_peek
+    }
+
+    pub(super) fn toggle_sidebar(&mut self) {
+        let narrow_window = sidebar_folds(&Prefs { sidebar_collapsed: false, ..self.prefs.clone() }, self.window_size.width, self.panel.full);
+        if self.sidebar_collapsed() {
+            self.prefs.sidebar_collapsed = false;
+            self.sidebar_peek = narrow_window;
+        } else if self.sidebar_peek {
+            self.sidebar_peek = false;
+        } else {
+            self.prefs.sidebar_collapsed = true;
+        }
+        self.save_prefs();
+    }
+
+    /// Points the sidebar's spring where it should be; Some when the names
+    /// and covers swapped at once (motion off).
+    pub(super) fn sync_sidebar(&mut self) -> Option<Task<Message>> {
+        if !sidebar_folds(&Prefs { sidebar_collapsed: false, ..self.prefs.clone() }, self.window_size.width, self.panel.full) {
+            // Wide again, or the panel closed: opening by hand is over.
+            self.sidebar_peek = false;
+        }
+        let target = if self.sidebar_collapsed() { 1.0 } else { 0.0 };
+        if self.motion.side.target == target {
+            return None;
+        }
+        let was = self.sidebar_narrow();
+        if self.motion_on() {
+            self.motion.side.set(target);
+        } else {
+            self.motion.side.snap(target);
+        }
+        (self.sidebar_narrow() != was).then(|| self.sidebar_relayout(was))
     }
 
     /// The sidebar shows icons and covers only: past the middle of its glide.
@@ -1081,6 +1145,7 @@ impl App {
                             if c.kind == EntryKind::Album {
                                 c.owner = names(&info["artists"]);
                                 c.year = info["release_date"].as_str().unwrap_or_default().chars().take(4).collect();
+                                c.album_type = info["album_type"].as_str().unwrap_or_default().to_string();
                                 c.all = items.iter().filter_map(|t| to_item(t, Some(&info))).collect();
                                 c.added = vec![String::new(); c.all.len()];
                             } else {
@@ -1757,6 +1822,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn album_headers_say_single_ep_or_album() {
+        let mut c = Collection::new(EntryKind::Album, "a", 600.0);
+        c.album_type = "single".into();
+        c.all = vec![Item::default(); 2];
+        assert_eq!(c.eyebrow(), "SINGLE");
+        c.all = vec![Item::default(); 5];
+        assert_eq!(c.eyebrow(), "EP");
+        c.album_type = "album".into();
+        assert_eq!(c.eyebrow(), "ALBUM");
+        let mut p = Collection::new(EntryKind::Playlist, "p", 600.0);
+        p.public = true;
+        assert_eq!(p.eyebrow(), "PUBLIC PLAYLIST");
+    }
 
     #[test]
     fn durations_read_naturally() {

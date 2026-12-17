@@ -295,7 +295,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
         settings
     };
 
-    let collapse = !app.prefs.sidebar_collapsed;
+    let collapse = !app.sidebar_collapsed();
     let hint = match (collapse, cfg!(target_os = "macos")) {
         (true, true) => "Collapse to covers (⌘B)",
         (true, false) => "Collapse to covers (Ctrl+B)",
@@ -307,7 +307,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
         .height(26)
         .padding(0)
         .style(theme::row_button(false))
-        .on_press(Message::SetSidebarCollapsed(collapse));
+        .on_press(Message::ToggleSidebar);
     let head: Element<'_, Message> = if narrow {
         container(tip_side(toggle, hint)).center_x(Length::Fill).into()
     } else {
