@@ -561,12 +561,14 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
         col = col.push(entry(Icon::Link, "Copy song link".into(), act(MenuAction::CopyLink)));
         col.into()
     };
-    const W: f32 = 232.0;
+    const W: f32 = 248.0;
     let est_h = if menu.playlists { 320.0 } else { 330.0 };
     let x = menu.at.x.min(app.window_size.width - W - 12.0).max(8.0);
     let y = menu.at.y.min(app.window_size.height - est_h - 12.0).max(8.0);
     let card = container(content).padding(theme::S1 + 2.0).width(W).max_height(420).style(theme::popup);
     let card = mouse_area(card).interaction(iced::mouse::Interaction::Idle);
+    // It opens out of the point that was right-clicked.
+    let card = crate::ui::grow::grow(card, menu.at, app.motion_on());
     let placed = container(card).padding(Padding { left: x, top: y, right: 0.0, bottom: 0.0 });
     let backdrop = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(m(Lib::MenuClose)).on_right_press(m(Lib::MenuClose));
     Some(iced::widget::stack![backdrop, placed].into())
