@@ -291,9 +291,9 @@ const GENRES: [&[&str]; 8] = [
     &["power pop"],
 ];
 const FOLLOWERS: [u64; 8] = [2_481_902, 873_455, 5_120_330, 312_908, 1_045_771, 64_210, 7_402_118, 19_377];
-/// Compilations by various artists that some demo artists appear on.
 /// Older singles of the best-known demo artist: enough for "Show all".
 const OLDER_SINGLES: [&str; 5] = ["Paper Moon", "Low Tide", "Glass Garden", "Slow Motion", "Static Hearts"];
+/// Compilations by various artists that some demo artists appear on.
 const VARIOUS: [(&str, &str); 2] = [("Night Drive Essentials", "2026-06-12"), ("Indie Rooftops 2026", "2025-12-05")];
 
 /// One of an artist's other songs: on their second album, EP or latest single.
