@@ -7,6 +7,7 @@ mod demo;
 mod gfx;
 mod platform;
 mod prefs;
+mod skin;
 mod ui;
 mod view;
 

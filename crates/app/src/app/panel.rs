@@ -464,7 +464,9 @@ impl App {
         let full = self.panel.full && self.panel.tab != Tab::Lyrics;
         // The panel's small spectrum is decoration, so Low leaves it out; a visualiser you picked still runs.
         let side = !self.panel.full && self.prefs.panel == Some(Panel::NowPlaying) && fps > 0;
-        if !self.visible || !(full || side) || !(self.player.playing || self.panel.viz.active) {
+        // In the mini player only its own visualiser shows.
+        let showing = if self.mini.open { self.mini.viz_showing() } else { full || side };
+        if !self.visible || !showing || !(self.player.playing || self.panel.viz.active) {
             return 0;
         }
         fps.max(30)

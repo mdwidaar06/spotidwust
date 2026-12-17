@@ -244,6 +244,17 @@ pub fn settings(app: &App) -> Element<'_, Message> {
             ]
         ),
         section(
+            "Mini player",
+            vec![
+                setting("Winamp skin (.wsz)", super::mini::skin_note(app), super::mini::skin_controls(app)),
+                setting(
+                    "Mini player",
+                    "A small Winamp-style player that stays on top (Ctrl M). Thousands of classic skins are free at the Winamp Skin Museum (skins.webamp.org): download a .wsz and choose it above.",
+                    super::mini::open_button()
+                ),
+            ]
+        ),
+        section(
             "Account",
             vec![setting(
                 "Spotify",

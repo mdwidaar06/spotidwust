@@ -25,12 +25,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub mod library;
+pub mod mini;
 pub mod panel;
 
 pub use library::Lib;
 use library::{Collection, Drag, Edit, Library, Menu, Search};
 pub use panel::Pnl;
 use panel::PanelState;
+pub use mini::Mini;
+use mini::MiniState;
 
 pub const ROW_HEIGHT: f32 = 48.0;
 
@@ -195,6 +198,8 @@ pub struct App {
     pub menu: Option<Menu>,
     /// The right panel and the full-screen Now Playing view.
     pub panel: PanelState,
+    /// The Winamp-style mini player (Ctrl M).
+    pub mini: MiniState,
     /// Visible height of a page's list before it first scrolls.
     pub list_height: f32,
     pub window_size: Size,
@@ -297,6 +302,8 @@ pub enum Message {
     AddItems(Page, Vec<Item>, Option<usize>),
     /// The queue, lyrics and Now Playing panels, and the full-screen view.
     Panel(Pnl),
+    /// The Winamp-style mini player.
+    Mini(Mini),
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -344,6 +351,7 @@ impl App {
             drag: None,
             menu: None,
             panel: PanelState::default(),
+            mini: MiniState::default(),
             list_height: 600.0,
             window_size: prefs.window.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0)),
             me_id: None,
@@ -707,7 +715,8 @@ impl App {
             }
             Message::WindowEvent(event) => match event {
                 window::Event::Moved(p) => {
-                    if !self.maximized {
+                    // The mini player keeps the big window's place for later.
+                    if !self.maximized && !self.mini.open {
                         let g = self.geometry.get_or_insert(Geometry { x: p.x, y: p.y, width: 1280.0, height: 820.0, maximized: false });
                         g.x = p.x;
                         g.y = p.y;
@@ -716,7 +725,7 @@ impl App {
                 window::Event::Resized(size) => {
                     // A zero size is how Windows reports minimising.
                     self.visible = size.width > 1.0 && size.height > 1.0;
-                    if self.visible && !self.maximized {
+                    if self.visible && !self.maximized && !self.mini.open {
                         let g = self.geometry.get_or_insert(Geometry { x: 80.0, y: 60.0, width: size.width, height: size.height, maximized: false });
                         g.width = size.width;
                         g.height = size.height;
@@ -1159,6 +1168,7 @@ impl App {
             Message::Lib(l) => return self.library_update(l),
             Message::AddItems(page, items, position) => return self.add_items_message(page, items, position),
             Message::Panel(p) => return self.panel_update(p),
+            Message::Mini(m) => return self.mini_update(m),
             Message::Shortcuts(open) => self.shortcuts = open,
             Message::DismissToast => {
                 if !self.toasts.is_empty() {
@@ -1212,7 +1222,7 @@ impl App {
             }
             Ext::SeekTo(ms) => return self.transport(Transport::Seek(ms as u32)),
             Ext::Volume(v) => return self.update(Message::VolumeCommit(v as f32)),
-            Ext::MiniPlayer => self.toast("The Winamp mini player arrives in a later step of the port."),
+            Ext::MiniPlayer => return self.mini_update(Mini::Open),
         }
         Task::none()
     }
@@ -1220,6 +1230,11 @@ impl App {
     /// The keyboard shortcuts of the Tauri app.
     fn key(&mut self, key: Key, mods: Modifiers) -> Task<Message> {
         let ctrl = mods.command();
+        if self.mini.open {
+            if let Some(task) = self.mini_key(&key, mods) {
+                return task;
+            }
+        }
         match key.as_ref() {
             Key::Named(Named::Space) if !ctrl => return self.update(Message::Transport(Transport::Toggle)),
             Key::Named(Named::ArrowRight) if ctrl => return self.transport(Transport::Next),
@@ -1286,6 +1301,7 @@ impl App {
                     return self.update(Message::Transport(Transport::Repeat(next)));
                 }
                 "m" | "M" if mods.shift() => return self.update(Message::ToggleMute),
+                "m" | "M" => return self.mini_update(Mini::Toggle),
                 "l" | "L" if mods.shift() => return self.update(Message::Panel(Pnl::Toggle(crate::prefs::Panel::Lyrics))),
                 "q" | "Q" if mods.shift() => return self.update(Message::Panel(Pnl::Toggle(crate::prefs::Panel::Queue))),
                 "f" | "F" if mods.shift() => return self.update(Message::Panel(Pnl::Full(!self.panel.full))),
@@ -1326,11 +1342,14 @@ impl App {
             // Minimised or hidden: no animation, no visualiser, no clock.
             return Subscription::batch(subs);
         }
-        if self.motion.moving() || self.lyrics_moving() {
+        // The mini player shows none of the big window's animation, only its own.
+        let mini = self.mini.open;
+        subs.extend(self.mini_subscription());
+        if !mini && (self.motion.moving() || self.lyrics_moving()) {
             subs.push(window::frames().map(Message::Frame));
         }
         let perf = self.prefs.performance;
-        let viz_on = (self.prefs.visualiser || self.pulse_on()) && perf.viz_fps() > 0 && self.player.playing;
+        let viz_on = !mini && (self.prefs.visualiser || self.pulse_on()) && perf.viz_fps() > 0 && self.player.playing;
         // The visualisers on screen also keep frames coming, and after a pause until their bars have fallen.
         let viz_fps = if viz_on { perf.viz_fps() } else { 0 }.max(self.viz_rate());
         if let Some(ms) = 1000u64.checked_div(viz_fps) {
@@ -1340,7 +1359,7 @@ impl App {
             subs.push(time::every(Duration::from_millis(250)).map(|_| Message::Clock));
         }
         // The hue drifts only while music plays: paused or idle, nothing redraws.
-        if self.motion_on() && self.player.playing {
+        if !mini && self.motion_on() && self.player.playing {
             if let Some(ms) = perf.drift_ms() {
                 subs.push(time::every(Duration::from_millis(ms)).map(|_| Message::Drift));
             }
