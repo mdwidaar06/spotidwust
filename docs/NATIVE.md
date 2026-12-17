@@ -146,7 +146,7 @@ readable on dark panels. Near-grey covers keep the house rose. It's off by defau
     and the space either side still drags the window.
   - Lyrics, queue, devices and volume are pinned to the right edge of the player bar.
 
-## Step 3 checkpoint (in progress)
+## Step 3 checkpoint (nearly done)
 
 - **Right panel** (Ctrl Shift Q, Ctrl Shift L, or the buttons in the player bar). It remembers which panel
   was open.
@@ -167,13 +167,40 @@ readable on dark panels. Near-grey covers keep the house rose. It's off by defau
   named in tooltips. It glides on a spring and is remembered.
 - **Keyboard shortcuts sheet**: press ? anywhere (or Ctrl /). It lists every shortcut and mouse action,
   with ⌘ and ⌥ on macOS.
+- **Artist pages**: popular songs (five, then Show more); albums, singles and EPs, compilations and
+  appears on; an artist shuffle drawn from up to ten releases; and Follow.
+- **Podcast pages and Your Episodes**: episodes with their description, date, length, time left and a
+  Played mark; sort newest or oldest, save an episode with +, and play from where you stopped. Episode
+  lists are virtualised like song lists.
+- **Your top music**: top songs and artists over the last 4 weeks, 6 months or year. Home has tiles for
+  Liked Songs, Your top music and Your Episodes.
+- **Devices menu** (the button by the volume): the computers, phones and speakers on your account. Pick
+  one and playback moves there. While another device plays, the player bar drives it through the Web
+  API, as in the Tauri app: play, pause, skip, seek, volume, shuffle, repeat, playing a list and adding to
+  its queue. Its state is polled every 3 s (15 s while the window is hidden); the button turns accent and
+  Now Playing says "Plays on Phone". The built-in player's own state waits aside until playback comes
+  back.
+- **Sleep timer** (the moon button): 5 to 90 minutes, or the end of the song. It's a chain of one-shot
+  delays, at most one a minute, so nothing ticks while it waits.
+- **Equalizer** (Settings, Audio & EQ): ten bands from 32 Hz to 16 kHz, a preamp, 15 presets, and a curve
+  worked out from the real filters. Drag a point or scroll over it; double-click resets it. It warns when
+  the peaks would clip.
+- **Menus grow from the click**: song menus and the player bar's popovers spring out of the point you
+  clicked, settling in about a third of a second. Motion off shows them at once.
+- **Narrow windows**: at 1100 px wide or less with a panel open, the sidebar folds to covers by itself, and
+  Ctrl B opens it while it's needed. Your Library's filter and sort move to a second line below 740 px.
+- **Album headers** say Album, Single, EP (a single of four songs or more) or Compilation; playlists say
+  Playlist, Public playlist or Collaborative playlist.
+- **Demo mode** moves to the next song when one ends (repeat one plays it again), so the sleep timer's
+  "end of the song" works there too.
+
+Not tested against a real account yet: Spotify Connect and the browse pages' Web API calls (the demo
+catalogue stands in). While another device plays, the queue panel still shows the queue here, and its
+actions stay local apart from Add to queue.
 
 ## Next
 
-- Artist, show, Your Episodes and top music pages.
-- Devices menu, sleep timer, and the EQ with its curve and presets.
-- Winamp-style mini player with .wsz skins.
-- Menus that grow from the click.
+- Winamp-style mini player with .wsz skins (in progress).
 
 GitHub Actions build and test every push on Windows, macOS and Linux (`native-ci.yml`), and a tag
 publishes the installers (`release.yml`).
@@ -197,6 +224,13 @@ Step 3:
 ![Full-screen oscilloscope](native/step3-full-scope.png)
 ![Keyboard shortcuts](native/step3-shortcuts.png)
 ![Sidebar collapsed to covers](native/step3-sidebar-collapsed.png)
+![Artist page](native/step3-artist.png)
+![Podcast page](native/step3-show.png)
+![Your Episodes](native/step3-episodes.png)
+![Your top music](native/step3-top.png)
+![Devices menu](native/step3-devices.png)
+![Sleep timer](native/step3-sleep.png)
+![Equalizer with the Electronic preset](native/step3-eq.png)
 
 Step 2:
 
