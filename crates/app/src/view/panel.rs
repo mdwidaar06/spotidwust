@@ -1,6 +1,6 @@
 //! The panel on the right (queue, lyrics, the song playing) and the
 //! full-screen Now Playing view.
-use super::{icon, icon_button, icon_filled, time, tip_for, BOLD, SEMIBOLD};
+use super::{icon, icon_button, time, tip_for, BOLD, SEMIBOLD};
 use crate::app::library::{Lib, Payload, Target};
 use crate::app::panel::{self as p, LyricsGeom, Pnl, Tab};
 use crate::app::{App, Message, Page, Sid};
@@ -114,16 +114,8 @@ fn queue(app: &App) -> Element<'_, Message> {
             parts.push(Part::End(List::Context, shown));
         }
     }
-    let save: Option<Element<'_, Message>> = (q.current.is_some() || !q.upcoming.is_empty() || !q.queue.is_empty()).then(|| {
-        let label = if app.panel.saving { "Saving…" } else { "Save as playlist" };
-        tip_for(
-            button(row![icon(Icon::Plus, 14.0, theme::DIM), text(label).size(theme::T_SMALL).font(SEMIBOLD)].spacing(theme::S1 + 2.0).align_y(Alignment::Center))
-                .padding([5.0, 10.0])
-                .style(theme::chip(false))
-                .on_press_maybe((!app.panel.saving).then_some(m(Pnl::SaveAsPlaylist))),
-            "Save the whole queue as a new playlist",
-        )
-    });
+    let save: Option<Element<'_, Message>> = (q.current.is_some() || !q.upcoming.is_empty() || !q.queue.is_empty())
+        .then(|| tip_for(crate::ui::progress::progress_button(Icon::Plus, "Save as playlist", app.panel.save, m(Pnl::SaveAsPlaylist)), "Save the whole queue as a new playlist"));
     let head = header("Queue", save);
     if parts.is_empty() {
         return column![head, message(Icon::ListMusic, "Your queue is empty. Play something, or right-click a song and choose “Add to queue”.")].into();
@@ -344,21 +336,17 @@ fn now_playing(app: &App) -> Element<'_, Message> {
         Some(id) => tip_for(mouse_area(name).on_press(Message::Go(Page::Album(id))).interaction(iced::mouse::Interaction::Pointer), "Go to album"),
         None => name.into(),
     };
-    let heart: Element<'_, Message> = if item.uri.starts_with("spotify:track:") {
-        let liked = app.liked_current;
-        let glyph = if liked { icon_filled(Icon::Heart, theme::ICON_PLAYER, theme::accent()) } else { icon(Icon::Heart, theme::ICON_PLAYER, theme::DIM) };
-        tip_for(
-            button(container(glyph).center(Length::Fill)).width(32).height(32).padding(0).style(theme::row_button(false)).on_press(Message::ToggleLike),
-            if liked { "Remove from Liked Songs" } else { "Save to Liked Songs" },
-        )
-    } else {
-        Space::new().into()
-    };
+    // The add button: saves to Liked Songs, then picks playlists.
+    let heart = super::save_in::current_button(app, theme::ICON_PLAYER + 2.0, theme::accent());
     let meta = row![column![name, text(artists(item)).size(theme::T_LABEL).color(theme::DIM)].spacing(theme::S1).width(Length::Fill), heart].spacing(theme::S2).align_y(Alignment::Start);
 
     let mut body = column![big_cover(app, inner, 12.0), meta].spacing(theme::S4).padding([0.0, theme::S2]);
-    let quality = (!app.panel.quality.is_empty() && !app.demo).then(|| text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::FAINT));
-    if app.panel_spectrum() {
+    let quality = match app.ctl.devices.elsewhere() {
+        Some(d) => Some(text(format!("Plays on {}", d.name)).size(theme::T_CAPTION).color(theme::accent())),
+        None => (!app.panel.quality.is_empty() && !app.demo).then(|| text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::FAINT)),
+    };
+    // Another device's audio never reaches the spectrum.
+    if app.panel_spectrum() && app.ctl.devices.elsewhere().is_none() {
         let spectrum = container(super::viz::spectrum(&app.panel.viz.levels, &app.panel.viz.peaks, 32, app.prefs.viz_style, theme::accent())).height(60).width(Length::Fill);
         let mut block = column![spectrum].spacing(theme::S1 + 2.0);
         if let Some(q) = quality {

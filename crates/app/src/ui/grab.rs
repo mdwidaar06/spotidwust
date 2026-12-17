@@ -1,8 +1,10 @@
-//! `Grab` wraps a row or card and reports two gestures with the cursor's
-//! window position: a drag (the left button held and moved a few pixels) and
-//! a right-click. It never captures events, so the content still gets its
-//! clicks and double-clicks. The app follows the drag from there with a
-//! global listener that exists only while something is being dragged.
+//! `Grab` wraps a row or card and reports gestures with the cursor's window
+//! position: a drag (the left button held and moved a few pixels), a
+//! right-click, and optionally a tap (a click that didn't become a drag).
+//! Without a tap it never captures events, so the content still gets its
+//! clicks and double-clicks; with one, the click is its own, so the row
+//! around it neither selects nor plays. The app follows a drag from there
+//! with a global listener that exists only while something is being dragged.
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::widget::{tree, Operation, Tree, Widget};
@@ -16,16 +18,19 @@ pub struct Grab<'a, Message> {
     content: Element<'a, Message>,
     on_drag: Option<Box<dyn Fn(Point) -> Message + 'a>>,
     on_context: Option<Box<dyn Fn(Point) -> Message + 'a>>,
+    on_tap: Option<Box<dyn Fn(Point) -> Message + 'a>>,
 }
 
 #[derive(Default)]
 struct State {
     pressed_at: Option<Point>,
     dragging: bool,
+    /// The pointer's last window position (a scrollable shifts `cursor`, not this).
+    window_at: Option<Point>,
 }
 
 pub fn grab<'a, Message>(content: impl Into<Element<'a, Message>>) -> Grab<'a, Message> {
-    Grab { content: content.into(), on_drag: None, on_context: None }
+    Grab { content: content.into(), on_drag: None, on_context: None, on_tap: None }
 }
 
 impl<'a, Message> Grab<'a, Message> {
@@ -35,6 +40,11 @@ impl<'a, Message> Grab<'a, Message> {
     }
     pub fn on_context(mut self, f: impl Fn(Point) -> Message + 'a) -> Self {
         self.on_context = Some(Box::new(f));
+        self
+    }
+    /// A click (pressed and released here without dragging), with the window position.
+    pub fn on_tap(mut self, f: impl Fn(Point) -> Message + 'a) -> Self {
+        self.on_tap = Some(Box::new(f));
         self
     }
 }
@@ -102,9 +112,13 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grab<'_, Message>
                 if let Some(p) = cursor.position_over(layout.bounds()) {
                     state.pressed_at = Some(p);
                     state.dragging = false;
+                    if self.on_tap.is_some() {
+                        shell.capture_event();
+                    }
                 }
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                state.window_at = Some(*position);
                 if let (Some(start), false, Some(f)) = (state.pressed_at, state.dragging, &self.on_drag) {
                     // Inside a scrollable, `cursor` (like `start`) is shifted by the scroll offset but the
                     // event's position is not, so compare against the cursor. The message still gets the
@@ -120,12 +134,19 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grab<'_, Message>
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if let (Some(_), false, Some(f)) = (state.pressed_at, state.dragging, &self.on_tap) {
+                    if let Some(p) = cursor.position_over(layout.bounds()) {
+                        shell.publish(f(state.window_at.unwrap_or(p)));
+                        shell.capture_event();
+                    }
+                }
                 state.pressed_at = None;
                 state.dragging = false;
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
                 if let (Some(p), Some(f)) = (cursor.position_over(layout.bounds()), &self.on_context) {
-                    shell.publish(f(p));
+                    // The window position, so a menu opens at the pointer in a scrolled list too.
+                    shell.publish(f(state.window_at.unwrap_or(p)));
                 }
             }
             _ => {}
@@ -146,6 +167,9 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grab<'_, Message>
         let state = tree.state.downcast_ref::<State>();
         if state.dragging {
             return mouse::Interaction::Grabbing;
+        }
+        if self.on_tap.is_some() && cursor.is_over(layout.bounds()) {
+            return mouse::Interaction::Pointer;
         }
         self.content.as_widget().mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
     }

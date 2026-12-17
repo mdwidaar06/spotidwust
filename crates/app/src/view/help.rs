@@ -18,6 +18,7 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
             ("Ctrl Shift M", "Mute"),
             ("Ctrl S", "Shuffle"),
             ("Ctrl R", "Repeat"),
+            ("Alt Shift B", "Save the song to Liked Songs"),
         ],
     ),
     (
@@ -26,7 +27,17 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
     ),
     (
         "Views",
-        &[("Ctrl Shift Q", "Queue"), ("Ctrl Shift L", "Lyrics"), ("Ctrl Shift F", "Full-screen view"), ("Ctrl M", "Mini player"), ("Ctrl D", "Mini player size"), ("Z X C V B", "Mini player: back, play, pause, stop, next"), ("?", "This list"), ("Esc", "Close")],
+        &[
+            ("Ctrl Shift Q", "Queue"),
+            ("Ctrl Shift L", "Lyrics"),
+            ("Ctrl Shift F", "Full-screen view"),
+            ("Ctrl B", "Collapse Your Library"),
+            ("Ctrl M", "Mini player"),
+            ("Ctrl D", "Mini player size"),
+            ("Z X C V B", "Mini player: back, play, pause, stop, next"),
+            ("?", "This list"),
+            ("Esc", "Close"),
+        ],
     ),
     (
         "Mouse",
@@ -37,6 +48,7 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
             ("Middle-click", "Mute (volume button)"),
             ("Wheel", "Move a slider"),
             ("Drag", "Add to a playlist or the queue"),
+            ("+ beside a song", "Save it, then pick playlists"),
         ],
     ),
 ];

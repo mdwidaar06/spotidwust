@@ -340,6 +340,10 @@ impl WebApi {
     pub async fn liked_tracks(&self, max: usize) -> ApiResult<Vec<Value>> {
         self.pages("/me/tracks", &[], max, None).await
     }
+    /// How many songs are in Liked Songs, without fetching them.
+    pub async fn liked_total(&self) -> ApiResult<u64> {
+        Ok(self.get("/me/tracks", &[("limit", "1".into())]).await?["total"].as_u64().unwrap_or(0))
+    }
     pub async fn saved_albums(&self) -> ApiResult<Vec<Value>> {
         self.pages("/me/albums", &[], 2000, None).await
     }

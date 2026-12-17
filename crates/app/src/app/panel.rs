@@ -16,6 +16,7 @@
 use super::library::{Lib, Payload, Target};
 use super::{err, App, Message};
 use crate::prefs::{Panel, VizStyle};
+use crate::ui::progress::{Progress, RESULT_FOR};
 use crate::view::{GAP, PLAYER_HEIGHT, TITLE_BAR};
 use iced::advanced::text::Paragraph as _;
 use iced::widget::operation::{self as op, AbsoluteOffset};
@@ -197,7 +198,8 @@ pub struct PanelState {
     pub queue_offset: f32,
     pub queue_height: f32,
     pub hovered: Option<(List, usize)>,
-    pub saving: bool,
+    /// "Save as playlist": spinner, then a tick or a cross.
+    pub save: Progress,
     /// "Ogg Vorbis · 320 kbps", for the Now Playing panel.
     pub quality: String,
     /// Demo mode keeps a real queue here and edits it in place.
@@ -214,7 +216,7 @@ impl Default for PanelState {
             queue_offset: 0.0,
             queue_height: 600.0,
             hovered: None,
-            saving: false,
+            save: Progress::Idle,
             quality: String::new(),
             demo_queue: None,
             tab: Tab::Lyrics,
@@ -278,6 +280,8 @@ pub enum Pnl {
     QueueScrolled(Viewport),
     SaveAsPlaylist,
     Saved(Result<(Value, usize), String>),
+    /// The tick (or cross) has shown long enough.
+    SaveReady,
     /// Songs of an album or playlist dropped on the queue, fetched: insert them.
     Insert(Vec<Item>, List, usize),
     // Lyrics
@@ -397,7 +401,7 @@ impl App {
             }
             Pnl::SaveAsPlaylist => return self.save_queue(),
             Pnl::Saved(r) => {
-                self.panel.saving = false;
+                self.panel.save = if r.is_ok() { Progress::Done } else { Progress::Failed };
                 match r {
                     Ok((v, n)) => {
                         if let Some(entry) = super::library::Entry::from_playlist(&v) {
@@ -408,7 +412,9 @@ impl App {
                     }
                     Err(e) => self.toast(format!("Couldn't save the queue: {e}")),
                 }
+                return Task::perform(tokio::time::sleep(RESULT_FOR), |_| Message::Panel(Pnl::SaveReady));
             }
+            Pnl::SaveReady => self.panel.save = Progress::Idle,
             Pnl::Insert(items, list, at) => return self.queue_insert(items, list, at),
             Pnl::Lyrics(uri, lyrics) => {
                 if uri == self.panel.lyrics.uri {
@@ -464,9 +470,11 @@ impl App {
         let full = self.panel.full && self.panel.tab != Tab::Lyrics;
         // The panel's small spectrum is decoration, so Low leaves it out; a visualiser you picked still runs.
         let side = !self.panel.full && self.prefs.panel == Some(Panel::NowPlaying) && fps > 0;
+        // Another device's audio never reaches the visualisers.
+        let playing = self.player.playing && self.ctl.devices.remote.is_none();
         // In the mini player only its own visualiser shows, and only while music plays.
-        let showing = if self.mini.open { self.mini.viz_showing() && self.player.playing } else { full || side };
-        if !self.visible || !showing || !(self.player.playing || self.panel.viz.active) {
+        let showing = if self.mini.open { self.mini.viz_showing() && playing } else { full || side };
+        if !self.visible || !showing || !(playing || self.panel.viz.active) {
             return 0;
         }
         fps.max(30)
@@ -698,6 +706,9 @@ impl App {
         if n == 0 {
             return Task::none();
         }
+        if let Some(task) = self.remote_queue_add(items.iter().map(|i| i.uri.clone()).collect(), list == List::Queue && at == 0) {
+            return task;
+        }
         if !self.queue_editable() {
             self.toast("Set up playback on this computer to edit the queue.");
             return Task::none();
@@ -746,20 +757,22 @@ impl App {
     fn save_queue(&mut self) -> Task<Message> {
         let q = &self.queue;
         let uris: Vec<String> = q.current.iter().chain(&q.queue).chain(&q.upcoming).map(|i| i.uri.clone()).collect();
-        if uris.is_empty() || self.panel.saving {
+        if uris.is_empty() || self.panel.save != Progress::Idle {
             return Task::none();
         }
         let name = format!("Queue · {}", chrono::Local::now().format("%b %-d"));
         let n = uris.len();
         if self.demo {
             let v = serde_json::json!({ "id": format!("demoqueue{:013}", self.library.lists[0].len()), "uri": "", "name": name, "owner": { "id": "demo", "display_name": "Demo" }, "images": [] });
-            return self.update(Message::Panel(Pnl::Saved(Ok((v, n)))));
+            // As long as a real save takes, so the button shows its spinner.
+            self.panel.save = Progress::Busy;
+            return Task::perform(tokio::time::sleep(Duration::from_millis(900)), move |_| Message::Panel(Pnl::Saved(Ok((v.clone(), n)))));
         }
         let Some(me) = self.me_id.clone() else {
             self.toast("Still loading your account, try again in a moment.");
             return Task::none();
         };
-        self.panel.saving = true;
+        self.panel.save = Progress::Busy;
         let core = self.core.clone();
         Task::perform(
             async move {
@@ -786,10 +799,39 @@ impl App {
         Some(item.map(|i| self.demo_play(i)).unwrap_or_else(Task::none))
     }
 
+    /// Demo mode has no engine to finish a song, so at its end this starts the next one,
+    /// or the same one again on repeat one, and stops after the last.
+    pub(super) fn demo_ended(&mut self) -> Option<Task<Message>> {
+        if !self.demo || !self.player.playing {
+            return None;
+        }
+        let duration = self.player.item.as_ref()?.duration_ms;
+        if duration == 0 || self.position_ms() < duration {
+            return None;
+        }
+        let q = self.panel.demo_queue.as_mut()?;
+        q.repeat = self.player.repeat;
+        let next = q.next(true);
+        self.queue = q.snapshot();
+        Some(match next {
+            Some(item) => {
+                // The sleep timer can stop at the end of the song in demo mode too.
+                let old = self.player.clone();
+                let play = self.demo_play(item);
+                Task::batch([play, self.controls_after_player(&old)])
+            }
+            None => {
+                let old = self.player.clone();
+                self.player.playing = false;
+                self.player.position_ms = duration;
+                self.after_player_change(&old)
+            }
+        })
+    }
+
     fn demo_play(&mut self, item: Item) -> Task<Message> {
-        crate::demo::play(self, &item);
-        self.anchor = Instant::now();
         self.set_palette(crate::demo::palette_for(&item));
+        crate::demo::play(self, item, 0);
         self.panel_follow_song()
     }
 }

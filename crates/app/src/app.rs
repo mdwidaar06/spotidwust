@@ -24,10 +24,15 @@ use spotidwid_core::{Core, Event as CoreEvent, Transport};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub mod controls;
+pub mod browse;
 pub mod library;
 pub mod mini;
 pub mod panel;
+pub mod saving;
 
+pub use controls::Ctl;
+pub use browse::Browse;
 pub use library::Lib;
 use library::{Collection, Drag, Edit, Library, Menu, Search};
 pub use panel::Pnl;
@@ -36,6 +41,9 @@ pub use mini::Mini;
 use mini::MiniState;
 
 pub const ROW_HEIGHT: f32 = 48.0;
+/// How far the play button leans toward the pointer, at most (px).
+const MAGNET_X: f32 = 2.0;
+const MAGNET_Y: f32 = 1.0;
 
 /// A Spotify id (22 base62 characters), stored inline so `Page` stays `Copy`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -73,6 +81,13 @@ pub enum Page {
     Settings,
     Playlist(Sid),
     Album(Sid),
+    Artist(Sid),
+    /// A podcast.
+    Show(Sid),
+    /// Your Episodes: saved podcast episodes.
+    Episodes,
+    /// Your top music.
+    Top,
 }
 
 impl Page {
@@ -85,6 +100,10 @@ impl Page {
             Page::Settings => "settings".into(),
             Page::Playlist(id) => format!("playlist:{}", id.as_str()),
             Page::Album(id) => format!("album:{}", id.as_str()),
+            Page::Artist(id) => format!("artist:{}", id.as_str()),
+            Page::Show(id) => format!("show:{}", id.as_str()),
+            Page::Episodes => "episodes".into(),
+            Page::Top => "top".into(),
         }
     }
     pub fn parse(s: &str) -> Option<Page> {
@@ -93,6 +112,8 @@ impl Page {
             return match kind {
                 "playlist" => Some(Page::Playlist(id)),
                 "album" => Some(Page::Album(id)),
+                "artist" => Some(Page::Artist(id)),
+                "show" => Some(Page::Show(id)),
                 _ => None,
             };
         }
@@ -102,6 +123,8 @@ impl Page {
             "library" => Page::Library,
             "liked" => Page::Liked,
             "settings" => Page::Settings,
+            "episodes" => Page::Episodes,
+            "top" => Page::Top,
             _ => return None,
         })
     }
@@ -123,13 +146,23 @@ pub struct TrackList {
     pub height: f32,
     pub name: Option<String>,
     pub uri: Option<String>,
+    /// Where the rows start inside the page's scrollable, when a header
+    /// scrolls with them (artist, podcast and top music pages).
+    pub top: f32,
+    /// Row height when it isn't `ROW_HEIGHT` (episodes); 0 means `ROW_HEIGHT`.
+    pub row_height: f32,
 }
 
 impl TrackList {
+    pub fn row(&self) -> f32 {
+        if self.row_height > 0.0 { self.row_height } else { ROW_HEIGHT }
+    }
+
     /// The rows worth building: what is on screen plus a few either side.
     pub fn window(&self) -> std::ops::Range<usize> {
-        let first = (self.offset / ROW_HEIGHT).floor().max(0.0) as usize;
-        let count = ((self.height.max(600.0)) / ROW_HEIGHT).ceil() as usize + 8;
+        let row = self.row();
+        let first = ((self.offset - self.top) / row).floor().max(0.0) as usize;
+        let count = ((self.height.max(600.0)) / row).ceil() as usize + 8;
         let start = first.saturating_sub(4).min(self.items.len());
         start..(start + count).min(self.items.len())
     }
@@ -151,17 +184,19 @@ pub struct Motion {
     pub palette: [Spring; 6],
     /// Visualiser strength (fades in/out with playback).
     pub viz: Spring,
+    /// Sidebar width: 0 open, 1 collapsed to icons and covers.
+    pub side: Spring,
 }
 
 impl Motion {
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz]
+        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz, &mut self.side]
             .into_iter()
             .chain(self.album.iter_mut())
             .chain(self.palette.iter_mut())
     }
     pub fn moving(&self) -> bool {
-        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz];
+        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz, &self.side];
         s.iter().any(|s| !s.settled()) || self.album.iter().chain(&self.palette).any(|s| !s.settled())
     }
 }
@@ -183,12 +218,12 @@ pub struct App {
     /// Seek preview while dragging the seek bar (0..1).
     pub seeking: Option<f32>,
     pub volume_preview: Option<f32>,
-    pub liked_current: bool,
     pub page: Page,
     pub back: Vec<Page>,
     pub forward: Vec<Page>,
     pub home: TrackList,
-    pub liked: TrackList,
+    /// Which songs are in Liked Songs, and the Save in picker.
+    pub saving: saving::Saving,
     pub library: Library,
     pub search: Search,
     /// Playlist and album pages visited this session.
@@ -200,12 +235,16 @@ pub struct App {
     pub panel: PanelState,
     /// The Winamp-style mini player (Ctrl M).
     pub mini: MiniState,
+    /// The devices menu, the sleep timer and the equalizer.
+    pub ctl: controls::Controls,
     /// Visible height of a page's list before it first scrolls.
     pub list_height: f32,
     pub window_size: Size,
     pub me_id: Option<String>,
     pub user_name: Option<String>,
     pub covers: Covers,
+    /// Artist, podcast, Your Episodes and top music pages.
+    pub browse: browse::State,
     pub scene: Scene,
     pub motion: Motion,
     /// When the gradient last moved on.
@@ -217,6 +256,8 @@ pub struct App {
     pub toasts: Vec<String>,
     /// The keyboard shortcuts sheet is open.
     pub shortcuts: bool,
+    /// The sidebar opened by hand while the window is too narrow for it.
+    pub sidebar_peek: bool,
     pub see_through: bool,
     started: Instant,
     tray: Option<platform::tray::Tray>,
@@ -258,7 +299,8 @@ pub enum Message {
     // Data
     Me(Result<Value, String>),
     Recent(Result<Vec<Item>, String>),
-    Liked(Result<Vec<Item>, String>),
+    /// The Save in picker and the add buttons.
+    Save(saving::Save),
     Cover(String, Option<covers::Loaded>),
     AlbumColor(String, Option<covers::Loaded>),
     LikedCurrent(String, bool),
@@ -286,6 +328,11 @@ pub enum Message {
     SetAlbumColors(bool),
     SetLook(crate::prefs::Look),
     SetSeekStyle(crate::prefs::SeekStyle),
+    /// Your Library collapsed to icons and covers, or open.
+    SetSidebarCollapsed(bool),
+    /// The sidebar's button or Ctrl B: fold it, or open it (for now, if the
+    /// window is narrow).
+    ToggleSidebar,
     SetCloseToTray(bool),
     SetNotifications(bool),
     SignOut,
@@ -298,6 +345,10 @@ pub enum Message {
     NotYet(&'static str),
     /// Your Library, Search, playlist pages, drag and drop.
     Lib(Lib),
+    /// The devices menu, the sleep timer and the equalizer.
+    Ctl(Ctl),
+    /// Artist, podcast, Your Episodes and top music pages.
+    Browse(Browse),
     /// Songs of a dropped album or playlist, fetched: add them.
     AddItems(Page, Vec<Item>, Option<usize>),
     /// The queue, lyrics and Now Playing panels, and the full-screen view.
@@ -324,6 +375,7 @@ impl App {
         let mut scene = Scene { taps: prefs.performance.taps(), ..Scene::default() };
         let rose = [0.98, 0.176, 0.282];
         scene.album = rose;
+        let window_size = prefs.window.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0));
         let app = App {
             client_id_input: settings.client_id.clone(),
             core: core.clone(),
@@ -338,12 +390,11 @@ impl App {
             waveform_track: String::new(),
             seeking: None,
             volume_preview: None,
-            liked_current: false,
             page,
             back: Vec::new(),
             forward: Vec::new(),
             home: TrackList::default(),
-            liked: TrackList::default(),
+            saving: saving::Saving::default(),
             library: Library::default(),
             search: Search::default(),
             collections: Default::default(),
@@ -352,22 +403,27 @@ impl App {
             menu: None,
             panel: PanelState::default(),
             mini: MiniState::default(),
+            ctl: controls::Controls::new(settings.equalizer.clone()),
             list_height: 600.0,
-            window_size: prefs.window.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0)),
+            window_size,
             me_id: None,
             user_name: None,
             covers: Covers::default(),
+            browse: browse::State::default(),
             scene,
             motion: Motion {
                 clock: Clock::default(),
                 nav: Spring::new(nav_index(page)),
-                play_x: Spring::new(0.0),
-                play_y: Spring::new(0.0),
+                // Critically damped: the lean settles without overshooting.
+                play_x: Spring::with(0.0, 300.0, 35.0),
+                play_y: Spring::with(0.0, 300.0, 35.0),
                 play_scale: Spring::bouncy(1.0),
                 heart: Spring::bouncy(1.0),
                 album: rose.map(Spring::new),
                 palette: [0.55, 0.2, 0.75, 0.95, 0.45, 0.3].map(Spring::new),
                 viz: Spring::new(0.0),
+                // Close to critically damped: a width that overshoots looks loose.
+                side: Spring::with(if library::sidebar_folds(&prefs, window_size.width, false) { 1.0 } else { 0.0 }, 320.0, 34.0),
             },
             visible: true,
             focused: true,
@@ -376,6 +432,7 @@ impl App {
             prefs,
             toasts: Vec::new(),
             shortcuts: false,
+            sidebar_peek: false,
             see_through: false,
             started: Instant::now(),
             flow_last: Instant::now(),
@@ -426,9 +483,9 @@ impl App {
     pub fn list(&self, page: Page) -> Option<&TrackList> {
         match page {
             Page::Home => Some(&self.home),
-            Page::Liked => Some(&self.liked),
             Page::Search => Some(&self.search.songs),
-            Page::Playlist(_) | Page::Album(_) => self.collections.get(&page).map(|c| &c.list),
+            Page::Playlist(_) | Page::Album(_) | Page::Liked => self.collections.get(&page).map(|c| &c.list),
+            Page::Artist(_) | Page::Show(_) | Page::Episodes | Page::Top => self.browse_list(page),
             _ => None,
         }
     }
@@ -436,14 +493,18 @@ impl App {
     fn list_mut(&mut self, page: Page) -> Option<&mut TrackList> {
         match page {
             Page::Home => Some(&mut self.home),
-            Page::Liked => Some(&mut self.liked),
             Page::Search => Some(&mut self.search.songs),
-            Page::Playlist(_) | Page::Album(_) => self.collections.get_mut(&page).map(|c| &mut c.list),
+            Page::Playlist(_) | Page::Album(_) | Page::Liked => self.collections.get_mut(&page).map(|c| &mut c.list),
+            Page::Artist(_) | Page::Show(_) | Page::Episodes | Page::Top => self.browse_list_mut(page),
             _ => None,
         }
     }
 
     fn transport(&self, action: Transport) -> Task<Message> {
+        // Another device in use: the controls drive it.
+        if let Some(task) = self.remote_transport(action) {
+            return task;
+        }
         if self.demo {
             // Nothing to play in demo mode; the interface already shows the change.
             return Task::none();
@@ -468,7 +529,10 @@ impl App {
             .iter()
             .filter_map(|i| i.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64)))
             .collect();
-        Task::batch(urls.iter().map(|u| self.cover(u, 64)).collect::<Vec<_>>())
+        let mut tasks: Vec<Task<Message>> = urls.iter().map(|u| self.cover(u, 64)).collect();
+        // The add buttons on these rows need to know which songs are in Liked Songs.
+        tasks.push(self.ask_liked(page));
+        Task::batch(tasks)
     }
 
     fn load_page(&mut self, page: Page) -> Task<Message> {
@@ -479,7 +543,8 @@ impl App {
         match page {
             Page::Library => Task::batch([self.update(Message::Lib(Lib::Tab(self.library.tab))), self.entry_covers()]),
             Page::Search => Task::batch([op::focus(Search::input_id()), self.entry_covers()]),
-            Page::Playlist(_) | Page::Album(_) => self.load_collection(page),
+            Page::Playlist(_) | Page::Album(_) | Page::Liked => self.load_collection(page),
+            Page::Artist(_) | Page::Show(_) | Page::Episodes | Page::Top => self.load_browse(page),
             Page::Home if self.home.items.is_empty() && !self.home.loading => {
                 self.home.loading = true;
                 let me = {
@@ -503,16 +568,6 @@ impl App {
                     Message::Recent,
                 );
                 Task::batch([me, recent])
-            }
-            Page::Liked if self.liked.items.is_empty() && !self.liked.loading => {
-                self.liked.loading = true;
-                Task::perform(
-                    async move {
-                        let entries = core.web.liked_tracks(10_000).await.map_err(err)?;
-                        Ok(entries.iter().filter_map(|e| spotidwid_core::web::to_item(spotidwid_core::web::entry_track(e), None)).collect())
-                    },
-                    Message::Liked,
-                )
             }
             _ => Task::none(),
         }
@@ -571,7 +626,7 @@ impl App {
                     let key = small.clone();
                     tasks.push(Task::perform(covers::fetch(http, small, 64), move |l| Message::AlbumColor(key.clone(), l)));
                 }
-                if self.auth.web && !item.uri.starts_with("spotify:episode:") {
+                if self.auth.web && item.uri.starts_with("spotify:track:") && !self.saving.known.contains_key(&item.uri) {
                     let core = self.core.clone();
                     let id = track.clone();
                     tasks.push(Task::perform(
@@ -589,6 +644,7 @@ impl App {
             }
             tasks.push(self.panel_follow_song());
         }
+        tasks.push(self.controls_after_player(old));
         let target = if self.player.playing && self.prefs.visualiser && self.prefs.performance.viz_fps() > 0 { 1.0 } else { 0.0 };
         if self.motion_on() {
             self.motion.viz.set(target);
@@ -637,7 +693,8 @@ impl App {
         let now = Instant::now();
         let dt = now.duration_since(self.flow_last).as_secs_f32().min(1.1);
         self.flow_last = now;
-        if self.motion_on() {
+        // Low has no drift, even while a visualiser you opened brings frames.
+        if self.motion_on() && self.prefs.performance.drift_ms().is_some() {
             self.scene.time += dt * (0.6 + 1.4 * self.scene.level.clamp(0.0, 1.0));
         }
     }
@@ -656,7 +713,7 @@ impl App {
     }
 
     pub fn pulse_on(&self) -> bool {
-        self.prefs.pulse && self.motion_on() && self.prefs.look == crate::prefs::Look::Glass
+        self.prefs.pulse && self.motion_on() && self.prefs.look == crate::prefs::Look::Glass && self.prefs.performance.viz_fps() > 0
     }
 
     /// Copies animated values into the scene the shaders read.
@@ -681,15 +738,31 @@ impl App {
     }
 
     fn play_list(&self, page: Page, index: usize) -> Task<Message> {
+        if let Some(task) = self.browse_play(page, index) {
+            // Episodes resume where you left off; demo mode plays locally.
+            return task;
+        }
         let Some(list) = self.list(page) else { return Task::none() };
         let items = list.items.clone();
         let name = list.name.clone();
         let uri = list.uri.clone();
+        if let Some(task) = self.remote_play(items.iter().map(|i| i.uri.clone()).collect(), index, uri.clone(), 0) {
+            return task;
+        }
         let core = self.core.clone();
         Task::perform(async move { core.play_context(items, index, name, uri, 0).await.map_err(err) }, Message::Done)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        // Whatever changed the window, the panel or the setting, the sidebar follows.
+        match self.sync_sidebar() {
+            Some(relayout) => Task::batch([task, relayout]),
+            None => task,
+        }
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Ext(ext) => return self.external(ext),
             Message::WindowOpened(id) => {
@@ -789,13 +862,22 @@ impl App {
             }
             Message::Frame(now) => {
                 let dt = self.motion.clock.tick(now);
+                let narrow = self.sidebar_narrow();
                 for s in self.motion.springs() {
                     s.step(dt);
                 }
                 self.sync_scene();
-                return self.panel_frame();
+                let panel = self.panel_frame();
+                if self.sidebar_narrow() != narrow {
+                    // Halfway through the glide the sidebar swaps names for covers.
+                    return Task::batch([panel, self.sidebar_relayout(narrow)]);
+                }
+                return panel;
             }
             Message::Clock => {
+                if let Some(task) = self.demo_ended() {
+                    return task;
+                }
                 self.update_media();
                 return self.follow_lyrics();
             }
@@ -804,6 +886,9 @@ impl App {
                 self.viz_step(&[], &[]);
             }
             Message::Viz if self.demo => {
+                if let Some(task) = self.demo_ended() {
+                    return task;
+                }
                 let t = self.started.elapsed().as_secs_f32();
                 let mut target = [0.0; 64];
                 crate::demo::spectrum(t, &mut target);
@@ -944,16 +1029,6 @@ impl App {
                 }
                 return self.visible_covers(Page::Home);
             }
-            Message::Liked(r) => {
-                self.liked.loading = false;
-                self.liked.name = Some("Liked Songs".into());
-                self.liked.uri = Some("spotify:collection:tracks".into());
-                match r {
-                    Ok(items) => self.liked.items = items,
-                    Err(e) => self.liked.error = Some(e),
-                }
-                return self.visible_covers(Page::Liked);
-            }
             Message::Cover(url, loaded) => self.covers.put(url, loaded),
             Message::AlbumColor(url, loaded) => {
                 if let Some(l) = &loaded {
@@ -966,10 +1041,9 @@ impl App {
                 self.covers.put(url, loaded);
             }
             Message::LikedCurrent(track, liked) => {
-                if track == self.waveform_track {
-                    self.liked_current = liked;
-                }
+                self.saving.known.insert(format!("spotify:track:{track}"), liked);
             }
+            Message::Save(msg) => return self.save_update(msg),
             Message::Transport(action) => {
                 // Answer at once; the engine confirms with a state event.
                 match action {
@@ -1026,23 +1100,8 @@ impl App {
             }
             Message::ToggleLike => {
                 let Some(item) = self.player.item.clone() else { return Task::none() };
-                self.liked_current = !self.liked_current;
-                if self.motion_on() {
-                    self.motion.heart.value = 0.6;
-                    self.motion.heart.kick(9.0);
-                }
-                let save = self.liked_current;
-                let core = self.core.clone();
-                let id = item.track_id().to_string();
-                if save {
-                    self.liked.items.insert(0, item);
-                } else {
-                    self.liked.items.retain(|i| i.track_id() != id);
-                }
-                return Task::perform(
-                    async move { core.web.library_set(spotidwid_core::web::Kind::Track, &[id], save).await.map_err(err) },
-                    Message::Done,
-                );
+                let save = !self.liked_now();
+                return self.set_liked(vec![item], save, true);
             }
             Message::PlayRow(page, index) => {
                 if let Some(list) = self.list_mut(page) {
@@ -1080,12 +1139,13 @@ impl App {
                 }
             }
             Message::PlayHover(point) => {
-                // Magnetic play button: it leans toward the pointer.
-                let (x, y) = point.map(|p| ((p.x - 24.0) * 0.2, (p.y - 20.0) * 0.12)).unwrap_or((0.0, 0.0));
+                // The play button leans a touch toward the pointer: half the Tauri app's pull,
+                // at most 2 px, without wobble.
+                let (x, y) = point.map(|p| ((p.x - 24.0) * 0.1, (p.y - 20.0) * 0.06)).unwrap_or((0.0, 0.0));
                 if self.motion_on() {
-                    self.motion.play_x.set(x.clamp(-4.0, 4.0));
-                    self.motion.play_y.set(y.clamp(-2.0, 2.0));
-                    self.motion.play_scale.set(if point.is_some() { 1.06 } else { 1.0 });
+                    self.motion.play_x.set(x.clamp(-MAGNET_X, MAGNET_X));
+                    self.motion.play_y.set(y.clamp(-MAGNET_Y, MAGNET_Y));
+                    self.motion.play_scale.set(if point.is_some() { 1.03 } else { 1.0 });
                 }
             }
             Message::PlayPress => return self.update(Message::Transport(Transport::Toggle)),
@@ -1133,6 +1193,12 @@ impl App {
                 self.prefs.seek_style = style;
                 self.save_prefs();
             }
+            Message::SetSidebarCollapsed(collapsed) => {
+                self.prefs.sidebar_collapsed = collapsed;
+                self.sidebar_peek = false;
+                self.save_prefs();
+            }
+            Message::ToggleSidebar => self.toggle_sidebar(),
             Message::SetCloseToTray(on) => {
                 if let Err(e) = self.core.update_settings(|s| s.close_to_tray = on) {
                     self.toast(e.to_string());
@@ -1146,10 +1212,11 @@ impl App {
             Message::SignOut => {
                 let core = self.core.clone();
                 self.home = TrackList::default();
-                self.liked = TrackList::default();
+                self.saving = saving::Saving::default();
                 self.library = Library::default();
                 self.search = Search::default();
                 self.collections.clear();
+                self.browse = browse::State::default();
                 self.me_id = None;
                 return Task::perform(
                     async move {
@@ -1167,6 +1234,8 @@ impl App {
             },
             Message::NotYet(what) => self.toast(format!("{what} arrives in a later step of the native port.")),
             Message::Lib(l) => return self.library_update(l),
+            Message::Ctl(c) => return self.controls_update(c),
+            Message::Browse(b) => return self.browse_update(b),
             Message::AddItems(page, items, position) => return self.add_items_message(page, items, position),
             Message::Panel(p) => return self.panel_update(p),
             Message::Mini(m) => return self.mini_update(m),
@@ -1190,6 +1259,8 @@ impl App {
         match ext {
             Ext::Core(event) => match *event {
                 CoreEvent::PlayerState(state) => {
+                    // Kept aside while another device is shown.
+                    let Some(state) = self.local_state(state) else { return Task::none() };
                     let old = std::mem::replace(&mut self.player, state);
                     self.anchor = Instant::now();
                     return self.after_player_change(&old);
@@ -1242,6 +1313,8 @@ impl App {
             Key::Named(Named::ArrowLeft) if ctrl => return self.transport(Transport::Previous),
             Key::Named(Named::ArrowRight) if mods.shift() => return self.external(Ext::SeekBy(10_000)),
             Key::Named(Named::ArrowLeft) if mods.shift() => return self.external(Ext::SeekBy(-10_000)),
+            // Alt Shift B saves the song playing, as in Spotify.
+            Key::Character(c) if mods.alt() && mods.shift() && c.eq_ignore_ascii_case("b") => return self.update(Message::ToggleLike),
             Key::Named(Named::ArrowLeft) if mods.alt() => return self.update(Message::Back),
             Key::Named(Named::ArrowRight) if mods.alt() => return self.update(Message::Forward),
             Key::Named(Named::ArrowUp) if ctrl => {
@@ -1267,11 +1340,12 @@ impl App {
                     };
                     list.selected = Some(next);
                     // Keep the selection on screen.
-                    let top = next as f32 * ROW_HEIGHT;
+                    let row = list.row();
+                    let top = list.top + next as f32 * row;
                     let view_top = list.offset;
-                    let view_bottom = list.offset + list.height - ROW_HEIGHT * 2.0;
+                    let view_bottom = list.offset + list.height - row * 2.0;
                     if top < view_top || top > view_bottom {
-                        let y = if top < view_top { top } else { top - list.height + ROW_HEIGHT * 3.0 };
+                        let y = if top < view_top { top } else { top - list.height + row * 3.0 };
                         return op::scroll_to(page.scroll_id(), AbsoluteOffset { x: 0.0, y: y.max(0.0) });
                     }
                 }
@@ -1283,7 +1357,13 @@ impl App {
                 }
             }
             Key::Named(Named::Escape) => {
-                if self.drag.take().is_some() || self.menu.take().is_some() || self.edit.take().is_some() || std::mem::take(&mut self.shortcuts) {
+                if self.drag.take().is_some()
+                    || self.saving.picker.take().is_some()
+                    || self.menu.take().is_some()
+                    || self.edit.take().is_some()
+                    || std::mem::take(&mut self.shortcuts)
+                    || self.close_popover()
+                {
                     return Task::none();
                 }
                 if self.panel.full {
@@ -1308,6 +1388,7 @@ impl App {
                 "f" | "F" if mods.shift() => return self.update(Message::Panel(Pnl::Full(!self.panel.full))),
                 "k" | "l" => return Task::batch([self.update(Message::Go(Page::Search)), op::focus(Search::input_id())]),
                 "," => return self.update(Message::Go(Page::Settings)),
+                "b" | "B" if !mods.shift() => self.toggle_sidebar(),
                 "/" => self.shortcuts = !self.shortcuts,
                 _ => {}
             },
@@ -1339,6 +1420,11 @@ impl App {
                 _ => None,
             }));
         }
+        if self.ctl.devices.remote.is_some() && !self.demo {
+            // Ask the device in use what it plays; less often while hidden.
+            let every = if self.visible { controls::REMOTE_POLL } else { controls::REMOTE_POLL * 5 };
+            subs.push(time::every(every).map(|_| Message::Ctl(Ctl::Poll)));
+        }
         if !self.visible {
             // Minimised or hidden: no animation, no visualiser, no clock.
             return Subscription::batch(subs);
@@ -1350,7 +1436,8 @@ impl App {
             subs.push(window::frames().map(Message::Frame));
         }
         let perf = self.prefs.performance;
-        let viz_on = !mini && (self.prefs.visualiser || self.pulse_on()) && perf.viz_fps() > 0 && self.player.playing;
+        // Another device's audio never reaches the visualisers.
+        let viz_on = !mini && (self.prefs.visualiser || self.pulse_on()) && perf.viz_fps() > 0 && self.player.playing && self.ctl.devices.remote.is_none();
         // The visualisers on screen also keep frames coming, and after a pause until their bars have fallen.
         let viz_fps = if viz_on { perf.viz_fps() } else { 0 }.max(self.viz_rate());
         if let Some(ms) = 1000u64.checked_div(viz_fps) {
@@ -1393,10 +1480,11 @@ pub fn nav_index(page: Page) -> f32 {
         Page::Home => 0.0,
         Page::Search => 1.0,
         Page::Library => 2.0,
-        Page::Liked => 3.0,
-        Page::Settings => 4.0,
-        // Playlist and album pages are marked in the sidebar's playlist list.
-        Page::Playlist(_) | Page::Album(_) => 99.0,
+        Page::Settings => 3.0,
+        // Liked Songs, playlist and album pages are marked in the sidebar's playlist list.
+        Page::Liked | Page::Playlist(_) | Page::Album(_) | Page::Artist(_) | Page::Show(_) => 99.0,
+        // Your Episodes and top music have no sidebar entry: nothing is marked.
+        Page::Episodes | Page::Top => 99.0,
     }
 }
 

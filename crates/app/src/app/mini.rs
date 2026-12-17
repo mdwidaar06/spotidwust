@@ -698,7 +698,7 @@ impl App {
             }
             Key::Named(Named::ArrowLeft | Named::ArrowRight) if mods.alt() => Some(Task::none()),
             Key::Character(c) if ctrl => match c.to_lowercase().as_str() {
-                "k" | "," | "/" => Some(Task::none()),
+                "k" | "," | "/" | "b" => Some(Task::none()),
                 "l" | "q" | "f" => Some(Task::none()),
                 _ => None,
             },

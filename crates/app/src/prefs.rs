@@ -174,6 +174,8 @@ pub struct Prefs {
     pub recent_searches: Vec<String>,
     /// The panel open on the right (none: closed). The queue, as in the Tauri app.
     pub panel: Option<Panel>,
+    /// Your Library shrinks to icons and covers (Ctrl B).
+    pub sidebar_collapsed: bool,
 }
 
 impl Default for Prefs {
@@ -195,6 +197,7 @@ impl Default for Prefs {
             volume_before_mute: 0.8,
             recent_searches: Vec::new(),
             panel: Some(Panel::Queue),
+            sidebar_collapsed: false,
         }
     }
 }

@@ -6,6 +6,7 @@
 //! waits for typing to pause, and the global pointer listener for drag and
 //! drop exists only while something is being dragged.
 use super::{err, App, Message, Page, Sid, TrackList};
+use crate::prefs::Prefs;
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{Point, Task};
 use serde_json::{json, Value};
@@ -13,9 +14,17 @@ use spotidwid_core::queue::{Item, List};
 use spotidwid_core::web::{self, img, thumb, to_item, Kind};
 use std::time::Duration;
 
+/// Where the sidebar folds to icons and covers: the setting, or a window of
+/// 1100 px or less with a panel open beside the page.
+pub fn sidebar_folds(prefs: &Prefs, window_width: f32, full: bool) -> bool {
+    prefs.sidebar_collapsed || (!full && prefs.panel.is_some() && window_width <= 1100.0)
+}
+
 /// Rows in Your Library, the sidebar and search result lists.
 pub const ENTRY_HEIGHT: f32 = 56.0;
 pub const SIDEBAR_ROW: f32 = 44.0;
+/// Sidebar rows when Your Library is collapsed: a 48 px cover each.
+pub const SIDEBAR_ROW_NARROW: f32 = 56.0;
 
 // --- Entries: playlists, albums, artists, podcasts ---------------------------
 
@@ -39,6 +48,8 @@ pub struct Entry {
     pub image: Option<String>,
     pub owner_id: Option<String>,
     pub collaborative: bool,
+    /// A playlist's version: its songs are the same while it is.
+    pub snapshot: Option<String>,
 }
 
 impl Entry {
@@ -53,6 +64,7 @@ impl Entry {
             image: img(&p["images"], 300),
             owner_id: p["owner"]["id"].as_str().map(str::to_string),
             collaborative: p["collaborative"].as_bool().unwrap_or(false),
+            snapshot: p["snapshot_id"].as_str().map(str::to_string),
         })
     }
     pub fn from_album(a: &Value) -> Option<Entry> {
@@ -66,6 +78,7 @@ impl Entry {
             image: img(&a["images"], 300),
             owner_id: None,
             collaborative: false,
+            snapshot: None,
         })
     }
     pub fn from_artist(a: &Value) -> Option<Entry> {
@@ -79,6 +92,7 @@ impl Entry {
             image: img(&a["images"], 300),
             owner_id: None,
             collaborative: false,
+            snapshot: None,
         })
     }
     pub fn from_show(s: &Value) -> Option<Entry> {
@@ -92,18 +106,20 @@ impl Entry {
             image: img(&s["images"], 300),
             owner_id: None,
             collaborative: false,
+            snapshot: None,
         })
     }
     pub fn thumb(&self) -> Option<String> {
         self.image.as_deref().map(|u| thumb(u, 64))
     }
-    /// The page this entry opens (artists and podcasts arrive in step 3).
+    /// The page this entry opens.
     pub fn page(&self) -> Option<Page> {
         let id = Sid::new(&self.id)?;
         match self.kind {
             EntryKind::Playlist => Some(Page::Playlist(id)),
             EntryKind::Album => Some(Page::Album(id)),
-            _ => None,
+            EntryKind::Artist => Some(Page::Artist(id)),
+            EntryKind::Show => Some(Page::Show(id)),
         }
     }
     pub fn payload(&self) -> Option<Payload> {
@@ -327,6 +343,8 @@ pub enum TrackSort {
 
 impl TrackSort {
     pub const ALL: [TrackSort; 6] = [TrackSort::Custom, TrackSort::Title, TrackSort::Artist, TrackSort::Album, TrackSort::Added, TrackSort::Duration];
+    /// Liked Songs has no order of its own: newest first, as Spotify keeps it.
+    pub const LIKED: [TrackSort; 5] = [TrackSort::Added, TrackSort::Title, TrackSort::Artist, TrackSort::Album, TrackSort::Duration];
     pub fn label(self) -> &'static str {
         match self {
             TrackSort::Custom => "Custom order",
@@ -367,6 +385,8 @@ pub struct Collection {
     pub snapshot: Option<String>,
     pub followers: u64,
     pub year: String,
+    /// Spotify's album_type: "album", "single" or "compilation".
+    pub album_type: String,
     /// Every song, in playlist order; `list.items` is what is shown.
     pub all: Vec<Item>,
     pub added: Vec<String>,
@@ -378,9 +398,26 @@ pub struct Collection {
     /// In Your Library (followed playlist or saved album).
     pub saved: bool,
     pub finder: Option<Finder>,
+    /// Liked Songs, shown and edited like a playlist of yours, saved through
+    /// the library rather than playlist calls.
+    pub liked: bool,
 }
 
 impl Collection {
+    /// What the header calls it, as Spotify does: a single of more than
+    /// three songs is an EP.
+    pub fn eyebrow(&self) -> &'static str {
+        match (self.kind, self.album_type.as_str()) {
+            (EntryKind::Album, "single") if self.all.len() > 3 => "EP",
+            (EntryKind::Album, "single") => "SINGLE",
+            (EntryKind::Album, "compilation") => "COMPILATION",
+            (EntryKind::Album, _) => "ALBUM",
+            _ if self.collaborative => "COLLABORATIVE PLAYLIST",
+            _ if self.public => "PUBLIC PLAYLIST",
+            _ => "PLAYLIST",
+        }
+    }
+
     fn new(kind: EntryKind, id: &str, height: f32) -> Self {
         Collection {
             kind,
@@ -396,6 +433,7 @@ impl Collection {
             snapshot: None,
             followers: 0,
             year: String::new(),
+            album_type: String::new(),
             all: Vec::new(),
             added: Vec::new(),
             list: TrackList { loading: true, height, ..TrackList::default() },
@@ -405,27 +443,36 @@ impl Collection {
             error: None,
             saved: false,
             finder: None,
+            liked: false,
         }
+    }
+
+    /// Liked Songs, newest first.
+    pub fn liked(height: f32) -> Self {
+        let mut c = Collection::new(EntryKind::Playlist, "liked", height);
+        c.liked = true;
+        c.sort = TrackSort::Added;
+        c
     }
 
     /// Owned by me, or collaborative: songs can be added and removed.
     pub fn editable(&self, me: Option<&str>) -> bool {
-        self.kind == EntryKind::Playlist && (self.collaborative || (me.is_some() && self.owner_id.as_deref() == me))
+        self.liked || (self.kind == EntryKind::Playlist && (self.collaborative || (me.is_some() && self.owner_id.as_deref() == me)))
     }
-    /// Only the owner may rename, change visibility or delete.
+    /// Only the owner may rename, change visibility or delete (Liked Songs can't be).
     pub fn owned(&self, me: Option<&str>) -> bool {
-        self.kind == EntryKind::Playlist && me.is_some() && self.owner_id.as_deref() == me
+        !self.liked && self.kind == EntryKind::Playlist && me.is_some() && self.owner_id.as_deref() == me
     }
     /// Rows can be dragged to reorder only in custom order without a filter,
-    /// so a shown index is a playlist index.
+    /// so a shown index is a playlist index. Liked Songs keeps its own order.
     pub fn reorderable(&self, me: Option<&str>) -> bool {
-        self.editable(me) && self.sort == TrackSort::Custom && self.filter.trim().is_empty()
+        !self.liked && self.editable(me) && self.sort == TrackSort::Custom && self.filter.trim().is_empty()
     }
     pub fn duration_ms(&self) -> u64 {
         self.all.iter().map(|i| i.duration_ms as u64).sum()
     }
 
-    fn rebuild(&mut self) {
+    pub(super) fn rebuild(&mut self) {
         let f = self.filter.trim().to_lowercase();
         let mut order: Vec<usize> = (0..self.all.len())
             .filter(|&i| {
@@ -467,8 +514,6 @@ pub struct Edit {
     pub cover: Option<(iced::widget::image::Handle, String)>,
     pub picking: bool,
     pub saving: bool,
-    /// Delete asks twice.
-    pub confirm_delete: bool,
 }
 
 // --- Drag and drop -------------------------------------------------------------
@@ -520,8 +565,6 @@ pub struct Menu {
     pub page: Page,
     pub index: usize,
     pub at: Point,
-    /// Showing the list of playlists to add to.
-    pub playlists: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -529,12 +572,15 @@ pub enum MenuAction {
     Play,
     PlayNext,
     AddToQueue,
-    ShowPlaylists,
-    AddTo(String),
+    /// Add to playlist: the Save in picker, where the menu was.
+    SaveIn,
     Like(bool),
     RemoveFromPlaylist,
     GoToAlbum,
     CopyLink,
+    GoToArtist(String),
+    GoToShow(String),
+    SaveEpisode(bool),
 }
 
 // --- Messages -------------------------------------------------------------------
@@ -663,7 +709,11 @@ impl App {
         }
         self.library.loaded[0] = true;
         let core = self.core.clone();
-        Task::perform(async move { core.web.playlists().await.map_err(err) }, |r| Message::Lib(Lib::Playlists(r)))
+        let playlists = Task::perform(async move { core.web.playlists().await.map_err(err) }, |r| Message::Lib(Lib::Playlists(r)));
+        // Liked Songs is listed with the playlists, with its song count.
+        let core = self.core.clone();
+        let liked = Task::perform(async move { core.web.liked_total().await.map_err(err) }, |r| Message::Save(super::saving::Save::LikedTotal(r)));
+        Task::batch([playlists, liked])
     }
 
     fn load_tab(&mut self, tab: LibTab) -> Task<Message> {
@@ -689,6 +739,9 @@ impl App {
 
     /// Opens a playlist or album page, loading it the first time.
     pub(super) fn load_collection(&mut self, page: Page) -> Task<Message> {
+        if page == Page::Liked {
+            return self.load_liked();
+        }
         let (kind, id) = match page {
             Page::Playlist(id) => (EntryKind::Playlist, id),
             Page::Album(id) => (EntryKind::Album, id),
@@ -733,11 +786,74 @@ impl App {
         }
     }
 
+    /// The sidebar is folded to icons and covers: by the setting, or because
+    /// the window is narrow while a panel is open (as in the Tauri app),
+    /// unless it was opened by hand for now.
+    pub fn sidebar_collapsed(&self) -> bool {
+        sidebar_folds(&self.prefs, self.window_size.width, self.panel.full) && !self.sidebar_peek
+    }
+
+    pub(super) fn toggle_sidebar(&mut self) {
+        let narrow_window = sidebar_folds(&Prefs { sidebar_collapsed: false, ..self.prefs.clone() }, self.window_size.width, self.panel.full);
+        if self.sidebar_collapsed() {
+            self.prefs.sidebar_collapsed = false;
+            self.sidebar_peek = narrow_window;
+        } else if self.sidebar_peek {
+            self.sidebar_peek = false;
+        } else {
+            self.prefs.sidebar_collapsed = true;
+        }
+        self.save_prefs();
+    }
+
+    /// Points the sidebar's spring where it should be; Some when the names
+    /// and covers swapped at once (motion off).
+    pub(super) fn sync_sidebar(&mut self) -> Option<Task<Message>> {
+        if !sidebar_folds(&Prefs { sidebar_collapsed: false, ..self.prefs.clone() }, self.window_size.width, self.panel.full) {
+            // Wide again, or the panel closed: opening by hand is over.
+            self.sidebar_peek = false;
+        }
+        let target = if self.sidebar_collapsed() { 1.0 } else { 0.0 };
+        if self.motion.side.target == target {
+            return None;
+        }
+        let was = self.sidebar_narrow();
+        if self.motion_on() {
+            self.motion.side.set(target);
+        } else {
+            self.motion.side.snap(target);
+        }
+        (self.sidebar_narrow() != was).then(|| self.sidebar_relayout(was))
+    }
+
+    /// The sidebar shows icons and covers only: past the middle of its glide.
+    pub fn sidebar_narrow(&self) -> bool {
+        self.motion.side.value > 0.5
+    }
+
+    pub fn sidebar_row(&self) -> f32 {
+        if self.sidebar_narrow() {
+            SIDEBAR_ROW_NARROW
+        } else {
+            SIDEBAR_ROW
+        }
+    }
+
+    /// The sidebar swapped names for covers or back: keep the same playlist
+    /// at the top and load covers for the rows now on screen.
+    pub(super) fn sidebar_relayout(&mut self, was_narrow: bool) -> Task<Message> {
+        let old = if was_narrow { SIDEBAR_ROW_NARROW } else { SIDEBAR_ROW };
+        let y = self.library.sidebar.offset / old * self.sidebar_row();
+        self.library.sidebar.offset = y;
+        Task::batch([op::scroll_to(super::panel::sidebar_id(), AbsoluteOffset { x: 0.0, y }), self.entry_covers()])
+    }
+
     /// Covers for the entry rows on screen in Library, the sidebar and search.
     pub(super) fn entry_covers(&mut self) -> Task<Message> {
         let mut urls: Vec<String> = Vec::new();
-        let side = self.library.sidebar.window(self.library.playlists().len(), SIDEBAR_ROW);
-        urls.extend(self.library.playlists()[side].iter().filter_map(Entry::thumb));
+        // Liked Songs is pinned above the playlists in the sidebar: row 0.
+        let side = self.library.sidebar.window(self.library.playlists().len() + 1, self.sidebar_row());
+        urls.extend(self.library.playlists()[side.start.saturating_sub(1)..side.end.saturating_sub(1)].iter().filter_map(Entry::thumb));
         match self.page {
             Page::Library => {
                 let list = self.library.current();
@@ -809,16 +925,18 @@ impl App {
                 let core = self.core.clone();
                 Task::perform(async move { core.web.track(&id).await.map_err(err) }, |r| Message::Lib(Lib::LinkTrack(r)))
             }
-            _ => {
-                self.toast("Artist and podcast pages arrive in step 3 of the native port.");
-                Task::none()
-            }
+            Kind::Artist => self.go(Page::Artist(sid), true),
+            Kind::Show => self.go(Page::Show(sid), true),
+            Kind::Episode => self.open_episode_link(id),
         }
     }
 
     fn play_items(&self, items: Vec<Item>, index: usize, name: Option<String>, uri: Option<String>) -> Task<Message> {
         if self.demo || items.is_empty() {
             return Task::none();
+        }
+        if let Some(task) = self.remote_play(items.iter().map(|i| i.uri.clone()).collect(), index, uri.clone(), 0) {
+            return task;
         }
         let core = self.core.clone();
         Task::perform(async move { core.play_context(items, index, name, uri, 0).await.map_err(err) }, Message::Done)
@@ -1017,6 +1135,10 @@ impl App {
                 if self.demo {
                     return Task::none();
                 }
+                let context = format!("spotify:{}:{id}", if kind == EntryKind::Album { "album" } else { "playlist" });
+                if let Some(task) = self.remote_play(Vec::new(), 0, Some(context), 0) {
+                    return task;
+                }
                 let core = self.core.clone();
                 return Task::perform(
                     async move {
@@ -1049,6 +1171,7 @@ impl App {
                             if c.kind == EntryKind::Album {
                                 c.owner = names(&info["artists"]);
                                 c.year = info["release_date"].as_str().unwrap_or_default().chars().take(4).collect();
+                                c.album_type = info["album_type"].as_str().unwrap_or_default().to_string();
                                 c.all = items.iter().filter_map(|t| to_item(t, Some(&info))).collect();
                                 c.added = vec![String::new(); c.all.len()];
                             } else {
@@ -1073,6 +1196,9 @@ impl App {
                     saved_lookup = (c.kind, c.id.clone(), c.owned(me.as_deref()));
                 }
                 let (kind, id, owned) = saved_lookup;
+                if page == Page::Liked {
+                    return self.liked_loaded();
+                }
                 let mut tasks = vec![self.visible_covers(page), self.header_cover(page)];
                 if kind == EntryKind::Playlist {
                     let following = owned || self.library.playlists().iter().any(|p| p.id == id);
@@ -1229,13 +1355,12 @@ impl App {
                         cover: None,
                         picking: false,
                         saving: false,
-                        confirm_delete: false,
                     });
                     return op::focus(iced::widget::Id::new("edit-name"));
                 }
                 // Not loaded yet (a brand-new playlist): edit once it arrives.
                 let name = self.library.playlists().iter().find(|p| Page::Playlist(Sid::new(&p.id).unwrap_or_default()) == page).map(|p| p.name.clone()).unwrap_or_default();
-                self.edit = Some(Edit { page, name, description: String::new(), public: false, collaborative: false, cover: None, picking: false, saving: false, confirm_delete: false });
+                self.edit = Some(Edit { page, name, description: String::new(), public: false, collaborative: false, cover: None, picking: false, saving: false });
             }
             Lib::EditName(s) => {
                 if let Some(e) = &mut self.edit {
@@ -1361,12 +1486,9 @@ impl App {
                     return self.update(Message::Lib(Lib::Refresh(page)));
                 }
             },
+            // Sent by a hold-to-confirm button: the hold was the confirmation.
             Lib::Delete => {
-                let Some(e) = &mut self.edit else { return Task::none() };
-                if !e.confirm_delete {
-                    e.confirm_delete = true;
-                    return Task::none();
-                }
+                let Some(e) = &self.edit else { return Task::none() };
                 let page = e.page;
                 let Page::Playlist(id) = page else { return Task::none() };
                 let id = id.as_str().to_string();
@@ -1447,7 +1569,7 @@ impl App {
                 if let Some(list) = self.list_mut(page) {
                     list.selected = Some(index);
                 }
-                self.menu = Some(Menu { page, index, at, playlists: false });
+                self.menu = Some(Menu { page, index, at });
             }
             Lib::MenuClose => self.menu = None,
             Lib::MenuAction(action) => return self.menu_action(action),
@@ -1458,6 +1580,14 @@ impl App {
     /// Adds songs to a playlist (at `position`, or the end), updating the page
     /// when it is open.
     fn add_items(&mut self, page: Page, items: Vec<Item>, position: Option<usize>) -> Task<Message> {
+        if page == Page::Liked {
+            return self.set_liked(items, true, true);
+        }
+        self.add_to_playlist(page, items, position, true)
+    }
+
+    /// Adds songs to a playlist, with a toast saying so when `toast` is set.
+    pub(super) fn add_to_playlist(&mut self, page: Page, items: Vec<Item>, position: Option<usize>, toast: bool) -> Task<Message> {
         let Page::Playlist(id) = page else { return Task::none() };
         let name = self.collections.get(&page).map(|c| c.name.clone()).or_else(|| self.library.playlists().iter().find(|p| p.id == id.as_str()).map(|p| p.name.clone())).unwrap_or_default();
         let uris: Vec<String> = items.iter().map(|i| i.uri.clone()).collect();
@@ -1469,9 +1599,16 @@ impl App {
             }
             c.rebuild();
         }
-        let msg = if uris.len() == 1 { format!("Added to {name}") } else { format!("Added {} songs to {name}", uris.len()) };
+        self.songs_added(id.as_str(), &uris);
+        let msg = match (toast, uris.len()) {
+            (false, _) => String::new(),
+            (true, 1) => format!("Added to {name}"),
+            (true, n) => format!("Added {n} songs to {name}"),
+        };
         if self.demo {
-            self.toast(msg);
+            if toast {
+                self.toast(msg);
+            }
             return Task::none();
         }
         let core = self.core.clone();
@@ -1526,22 +1663,8 @@ impl App {
                 self.add_items(Page::Playlist(sid), items, None)
             }
             (Payload::Tracks { uris, .. }, Target::Liked) => {
-                let ids: Vec<String> = uris.iter().filter(|u| u.starts_with("spotify:track:")).map(|u| web::id_of(u).to_string()).collect();
-                for item in self.items_for(&uris) {
-                    if !self.liked.items.iter().any(|i| i.uri == item.uri) {
-                        self.liked.items.insert(0, item);
-                    }
-                }
-                if ids.contains(&self.waveform_track) {
-                    self.liked_current = true;
-                }
-                let msg = if ids.len() == 1 { "Added to Liked Songs".to_string() } else { format!("Added {} songs to Liked Songs", ids.len()) };
-                if self.demo {
-                    self.toast(msg);
-                    return Task::none();
-                }
-                let core = self.core.clone();
-                Task::perform(async move { core.web.library_set(Kind::Track, &ids, true).await.map(|_| msg).map_err(err) }, |r| Message::Lib(Lib::Applied(None, r)))
+                let items = self.items_for(&uris);
+                self.set_liked(items, true, true)
             }
             // Handled above: drops on the queue, and queue rows (now songs).
             (Payload::Tracks { .. }, Target::Queue(..)) | (Payload::Queue { .. }, _) => Task::none(),
@@ -1584,9 +1707,9 @@ impl App {
     /// The full items behind dragged URIs (they are on screen somewhere).
     pub(super) fn items_for(&self, uris: &[String]) -> Vec<Item> {
         let q = &self.queue;
-        let mut pool = self.home.items.iter().chain(&self.liked.items).chain(&self.search.songs.items).chain(q.current.iter()).chain(&q.queue).chain(&q.upcoming);
+        let mut pool = self.home.items.iter().chain(&self.search.songs.items).chain(q.current.iter()).chain(&q.queue).chain(&q.upcoming);
         let mut out = Vec::new();
-        let colls: Vec<&Item> = self.collections.values().flat_map(|c| c.all.iter()).collect();
+        let colls: Vec<&Item> = self.collections.values().flat_map(|c| c.all.iter()).chain(self.browse_items()).collect();
         for uri in uris {
             if let Some(i) = pool.by_ref().find(|i| &i.uri == uri).or_else(|| colls.iter().copied().find(|i| &i.uri == uri)) {
                 out.push(i.clone());
@@ -1596,18 +1719,17 @@ impl App {
     }
 
     fn menu_action(&mut self, action: MenuAction) -> Task<Message> {
-        let Some(menu) = &mut self.menu else { return Task::none() };
-        if let MenuAction::ShowPlaylists = action {
-            menu.playlists = !menu.playlists;
-            return Task::none();
-        }
-        let (page, index) = (menu.page, menu.index);
+        let Some(menu) = &self.menu else { return Task::none() };
+        let (page, index, at) = (menu.page, menu.index, menu.at);
         self.menu = None;
         let Some(item) = self.list(page).and_then(|l| l.items.get(index)).cloned() else { return Task::none() };
         match action {
             MenuAction::Play => self.play_list(page, index),
             MenuAction::PlayNext | MenuAction::AddToQueue => {
                 let next = matches!(action, MenuAction::PlayNext);
+                if let Some(task) = self.remote_queue_add(vec![item.uri.clone()], next) {
+                    return task;
+                }
                 let what = if next { "Plays next" } else { "Added to queue" }.to_string();
                 if self.demo {
                     self.toast(what);
@@ -1616,30 +1738,8 @@ impl App {
                 let core = self.core.clone();
                 Task::perform(async move { core.queue_add(vec![item], next).await.map(|_| what).map_err(err) }, |r| Message::Lib(Lib::Applied(None, r)))
             }
-            MenuAction::AddTo(id) => match Sid::new(&id) {
-                Some(s) => self.add_items(Page::Playlist(s), vec![item], None),
-                None => Task::none(),
-            },
-            MenuAction::Like(save) => {
-                let id = item.track_id().to_string();
-                if save {
-                    if !self.liked.items.iter().any(|i| i.uri == item.uri) {
-                        self.liked.items.insert(0, item.clone());
-                    }
-                } else {
-                    self.liked.items.retain(|i| i.uri != item.uri);
-                }
-                if id == self.waveform_track {
-                    self.liked_current = save;
-                }
-                let msg = if save { "Added to Liked Songs" } else { "Removed from Liked Songs" }.to_string();
-                if self.demo {
-                    self.toast(msg);
-                    return Task::none();
-                }
-                let core = self.core.clone();
-                Task::perform(async move { core.web.library_set(Kind::Track, &[id], save).await.map(|_| msg).map_err(err) }, |r| Message::Lib(Lib::Applied(None, r)))
-            }
+            MenuAction::SaveIn => self.open_save_in(vec![item], at),
+            MenuAction::Like(save) => self.set_liked(vec![item], save, true),
             MenuAction::RemoveFromPlaylist => {
                 let Some(c) = self.collections.get_mut(&page) else { return Task::none() };
                 let uri = item.uri.clone();
@@ -1651,12 +1751,13 @@ impl App {
                 c.added.retain(|_| *k.next().unwrap());
                 c.rebuild();
                 let msg = format!("Removed from {}", c.name);
+                let (id, snapshot) = (c.id.clone(), c.snapshot.clone());
+                self.songs_removed(&id, std::slice::from_ref(&uri));
                 if self.demo {
                     self.toast(msg);
                     return Task::none();
                 }
                 let core = self.core.clone();
-                let (id, snapshot) = (c.id.clone(), c.snapshot.clone());
                 Task::perform(async move { core.web.remove_from_playlist(&id, &[uri], snapshot.as_deref()).await.map(|_| msg).map_err(err) }, move |r| {
                     // A new snapshot comes with a reload either way.
                     Message::Lib(Lib::Applied(Some(page), r))
@@ -1670,13 +1771,21 @@ impl App {
                 self.toast("Link copied");
                 iced::clipboard::write(web::open_url_of(&item.uri))
             }
-            MenuAction::ShowPlaylists => Task::none(),
+            MenuAction::GoToArtist(id) => match Sid::new(&id) {
+                Some(id) => self.go(Page::Artist(id), true),
+                None => Task::none(),
+            },
+            MenuAction::GoToShow(id) => match Sid::new(&id) {
+                Some(id) => self.go(Page::Show(id), true),
+                None => Task::none(),
+            },
+            MenuAction::SaveEpisode(save) => self.save_episode(&item, save),
         }
     }
 }
 
 /// Playlist descriptions come with a little HTML (links, entities).
-fn strip_html(s: &str) -> String {
+pub(super) fn strip_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut tag = false;
     for ch in s.chars() {
@@ -1699,11 +1808,11 @@ impl App {
     pub(super) fn set_list_heights(&mut self, h: f32) {
         self.list_height = h;
         self.home.height = h;
-        self.liked.height = h;
         self.search.songs.height = h;
         for c in self.collections.values_mut() {
             c.list.height = h;
         }
+        self.browse.set_heights(h);
         if self.library.rows.height == 0.0 {
             self.library.rows.height = h;
         }
@@ -1716,6 +1825,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn album_headers_say_single_ep_or_album() {
+        let mut c = Collection::new(EntryKind::Album, "a", 600.0);
+        c.album_type = "single".into();
+        c.all = vec![Item::default(); 2];
+        assert_eq!(c.eyebrow(), "SINGLE");
+        c.all = vec![Item::default(); 5];
+        assert_eq!(c.eyebrow(), "EP");
+        c.album_type = "album".into();
+        assert_eq!(c.eyebrow(), "ALBUM");
+        let mut p = Collection::new(EntryKind::Playlist, "p", 600.0);
+        p.public = true;
+        assert_eq!(p.eyebrow(), "PUBLIC PLAYLIST");
+    }
 
     #[test]
     fn durations_read_naturally() {

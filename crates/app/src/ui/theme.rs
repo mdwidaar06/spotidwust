@@ -331,19 +331,6 @@ pub fn row_button(selected: bool) -> impl Fn(&Theme, button::Status) -> button::
 }
 
 /// A pill that turns red on hover: deleting.
-pub fn danger(armed: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let red = Color::from_rgb(0.92, 0.26, 0.29);
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        button::Style {
-            background: Some(Background::Color(if armed { red } else if hovered { with_alpha(red, 0.18) } else { Color::TRANSPARENT })),
-            text_color: if armed { Color::WHITE } else { red },
-            border: Border { radius: Radius::new(999.0), width: 1.0, color: with_alpha(red, 0.5) },
-            ..button::Style::default()
-        }
-    }
-}
-
 pub fn pick(_: &Theme, status: iced::widget::pick_list::Status) -> iced::widget::pick_list::Style {
     let hovered = matches!(status, iced::widget::pick_list::Status::Hovered | iced::widget::pick_list::Status::Opened { .. });
     iced::widget::pick_list::Style {
