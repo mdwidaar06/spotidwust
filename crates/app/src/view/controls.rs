@@ -34,7 +34,7 @@ pub fn sleep_button(app: &App) -> Element<'_, Message> {
 
 /// Spotify Connect: lights up while another device plays.
 pub fn devices_button(app: &App) -> Element<'_, Message> {
-    let remote = app.ctl.devices.elsewhere(app.player.playing);
+    let remote = app.ctl.devices.elsewhere();
     let tip = match remote {
         Some(d) => format!("Playing on {}", d.name),
         None => "Connect to a device".to_string(),
@@ -61,7 +61,7 @@ fn tip_owned<'a>(content: impl Into<Element<'a, Message>>, tip: String) -> Eleme
 
 /// Under the song's title while another device plays.
 pub fn playing_on(app: &App) -> Option<Element<'_, Message>> {
-    let d = app.ctl.devices.elsewhere(app.player.playing)?;
+    let d = app.ctl.devices.elsewhere()?;
     let accent = theme::accent();
     Some(
         row![
@@ -121,7 +121,7 @@ fn divider<'a>() -> Element<'a, Message> {
 
 fn devices_card(app: &App) -> Element<'_, Message> {
     let d = &app.ctl.devices;
-    let remote = d.elsewhere(app.player.playing);
+    let remote = d.elsewhere();
     let pick = |to: Output| d.switching.is_none().then_some(Message::Ctl(Ctl::UseDevice(to)));
     let refresh = tip_owned(
         button(container(icon(Icon::RefreshCw, 14.0, if d.loading { theme::FAINT } else { theme::DIM })).center(Length::Fill))
@@ -226,7 +226,7 @@ fn sleep_card(app: &App) -> Element<'_, Message> {
         col = col.push(option(format!("{m} minutes"), SleepChoice::Minutes(m), true));
     }
     // The end of a song is only seen here, on the built-in player.
-    let here = app.player.item.is_some() && app.ctl.devices.elsewhere(app.player.playing).is_none();
+    let here = app.player.item.is_some() && app.ctl.devices.elsewhere().is_none();
     col = col.push(option("End of song".to_string(), SleepChoice::EndOfSong, here));
     col.into()
 }

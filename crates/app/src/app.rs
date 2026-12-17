@@ -449,6 +449,10 @@ impl App {
     }
 
     fn transport(&self, action: Transport) -> Task<Message> {
+        // Another device in use: the controls drive it.
+        if let Some(task) = self.remote_transport(action) {
+            return task;
+        }
         if self.demo {
             // Nothing to play in demo mode; the interface already shows the change.
             return Task::none();
@@ -692,6 +696,9 @@ impl App {
         let items = list.items.clone();
         let name = list.name.clone();
         let uri = list.uri.clone();
+        if let Some(task) = self.remote_play(items.iter().map(|i| i.uri.clone()).collect(), index, uri.clone()) {
+            return task;
+        }
         let core = self.core.clone();
         Task::perform(async move { core.play_context(items, index, name, uri, 0).await.map_err(err) }, Message::Done)
     }
@@ -1215,6 +1222,8 @@ impl App {
         match ext {
             Ext::Core(event) => match *event {
                 CoreEvent::PlayerState(state) => {
+                    // Kept aside while another device is shown.
+                    let Some(state) = self.local_state(state) else { return Task::none() };
                     let old = std::mem::replace(&mut self.player, state);
                     self.anchor = Instant::now();
                     return self.after_player_change(&old);
@@ -1359,6 +1368,11 @@ impl App {
                 _ => None,
             }));
         }
+        if self.ctl.devices.remote.is_some() && !self.demo {
+            // Ask the device in use what it plays; less often while hidden.
+            let every = if self.visible { controls::REMOTE_POLL } else { controls::REMOTE_POLL * 5 };
+            subs.push(time::every(every).map(|_| Message::Ctl(Ctl::Poll)));
+        }
         if !self.visible {
             // Minimised or hidden: no animation, no visualiser, no clock.
             return Subscription::batch(subs);
@@ -1367,7 +1381,8 @@ impl App {
             subs.push(window::frames().map(Message::Frame));
         }
         let perf = self.prefs.performance;
-        let viz_on = (self.prefs.visualiser || self.pulse_on()) && perf.viz_fps() > 0 && self.player.playing;
+        // Another device's audio never reaches the visualisers.
+        let viz_on = (self.prefs.visualiser || self.pulse_on()) && perf.viz_fps() > 0 && self.player.playing && self.ctl.devices.remote.is_none();
         // The visualisers on screen also keep frames coming, and after a pause until their bars have fallen.
         let viz_fps = if viz_on { perf.viz_fps() } else { 0 }.max(self.viz_rate());
         if let Some(ms) = 1000u64.checked_div(viz_fps) {

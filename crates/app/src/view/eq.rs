@@ -108,7 +108,7 @@ fn setting<'a>(label: &'a str, note: &'a str, control: Element<'a, Message>) -> 
 
 /// Under the graph: how to use it, or a warning when loud songs would clip.
 fn hint<'a>(app: &App) -> Element<'a, Message> {
-    let (line, warn) = if let Some(d) = app.ctl.devices.elsewhere(app.player.playing) {
+    let (line, warn) = if let Some(d) = app.ctl.devices.elsewhere() {
         (format!("The equalizer only applies to the built-in player, not to {}.", d.name), false)
     } else if let Some(peak) = peak(&app.ctl.eq.settings).filter(|p| *p > 1.0) {
         (format!("Peaks reach +{peak:.1} dB: lower the preamp to keep loud songs clean."), true)

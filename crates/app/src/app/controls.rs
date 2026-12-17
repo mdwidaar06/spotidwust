@@ -6,6 +6,12 @@
 //! so that a changed or cancelled timer ignores the delays still on their
 //! way. While a band is dragged, the equalizer reaches the core at most every
 //! 60 ms, and once more when the button comes up.
+//!
+//! While another device plays, the controls drive that device through the
+//! Web API, as in the Tauri app: play, pause, skip, seek, volume, shuffle,
+//! repeat, playing a list and adding to its queue. Its state is polled every
+//! 3 s (15 s while the window is hidden) and shown in the player bar; the
+//! built-in player's own state waits aside until playback comes back here.
 use super::{err, App, Message};
 use iced::{Rectangle, Size, Task};
 use serde_json::{json, Value};
@@ -18,6 +24,10 @@ use std::time::{Duration, Instant};
 const EQ_THROTTLE: Duration = Duration::from_millis(60);
 /// Songs handed over to another device: the one playing here and what follows.
 const HANDOVER: usize = 300;
+/// How often the device in use is asked what it plays.
+pub const REMOTE_POLL: Duration = Duration::from_secs(3);
+/// After a skip, the device needs a moment before it reports the new song.
+const AFTER_SKIP: Duration = Duration::from_millis(500);
 /// The sleep timer's choices, in minutes.
 pub const SLEEP_MINUTES: [u32; 7] = [5, 10, 15, 30, 45, 60, 90];
 
@@ -42,6 +52,10 @@ pub enum Ctl {
     /// A preset by id; "flat" resets.
     EqPreset(&'static str),
     EqFlush(u64),
+    // The device in use
+    /// Ask the device in use what it plays.
+    Poll,
+    Polled(Result<Value, String>),
 }
 
 impl From<Ctl> for Message {
@@ -131,13 +145,15 @@ pub struct DeviceMenu {
     /// The device in use instead of this computer, if any.
     pub remote: Option<Device>,
     pub remote_playing: bool,
+    /// The built-in player's own state while the device's is shown.
+    pub local: Option<PlayerState>,
 }
 
 impl DeviceMenu {
-    /// The device in use instead of this computer. Music playing here means
-    /// this computer is the one in use, whatever Spotify last reported.
-    pub fn elsewhere(&self, playing_here: bool) -> Option<&Device> {
-        self.remote.as_ref().filter(|_| !playing_here)
+    /// The device in use instead of this computer. It's let go as soon as
+    /// the built-in player plays again (see `local_state`).
+    pub fn elsewhere(&self) -> Option<&Device> {
+        self.remote.as_ref()
     }
     fn output(&self) -> Output {
         match &self.remote {
@@ -377,7 +393,10 @@ impl App {
             Ctl::RefreshDevices => return self.fetch_devices(),
             Ctl::Devices(seq, _) if seq != self.ctl.devices.seq => {}
             Ctl::Devices(_, result) => {
-                let playing_here = self.player.playing;
+                // While a device is shown, the player bar mirrors it: what plays
+                // here is in `local`, and it isn't playing (or the device would
+                // have been let go).
+                let playing_here = self.ctl.devices.remote.is_none() && self.player.playing;
                 let d = &mut self.ctl.devices;
                 d.loading = false;
                 match result {
@@ -385,9 +404,10 @@ impl App {
                         d.error = None;
                         // The built-in player isn't a Spotify Connect device, so
                         // Spotify can't tell when it plays: then it's in use.
-                        d.remote = if playing_here { None } else { found.list.iter().find(|x| x.active).cloned() };
-                        d.remote_playing = d.remote.is_some() && found.playing;
+                        let active = if playing_here { None } else { found.list.iter().find(|x| x.active).cloned() };
+                        d.remote_playing = active.is_some() && found.playing;
                         d.list = found.list;
+                        return self.set_remote(active);
                     }
                     Err(e) => d.error = Some(e),
                 }
@@ -397,12 +417,16 @@ impl App {
                 self.ctl.devices.switching = None;
                 match result {
                     Ok(()) => {
-                        self.switched(to);
                         self.ctl.popover = None;
+                        return self.switched(to);
                     }
                     Err(e) => self.toast(format!("Couldn't switch devices: {e}")),
                 }
             }
+            Ctl::Poll => return self.poll_remote(),
+            Ctl::Polled(Ok(playback)) => return self.apply_remote(&playback),
+            // A missed poll changes nothing; the next one tries again.
+            Ctl::Polled(Err(e)) => log::debug!("polling the device in use: {e}"),
             Ctl::Sleep(choice) => {
                 self.ctl.popover = None;
                 let was_on = self.ctl.sleep.mode != Sleep::Off;
@@ -457,11 +481,6 @@ impl App {
 
     /// Called by `after_player_change` with the state before the change.
     pub(super) fn controls_after_player(&mut self, old: &PlayerState) -> Task<Message> {
-        if self.player.playing && !old.playing {
-            // Playing here again: this computer is the device in use.
-            self.ctl.devices.remote = None;
-            self.ctl.devices.remote_playing = false;
-        }
         let uri = |p: &PlayerState| p.item.as_ref().map(|i| i.uri.clone());
         let next_song = old.item.is_some() && self.player.item.is_some() && uri(old) != uri(&self.player);
         if next_song && self.ctl.sleep.song_changed() {
@@ -532,8 +551,8 @@ impl App {
             _ => None,
         };
         if self.demo {
-            self.switched(to);
             self.ctl.popover = None;
+            tasks.push(self.switched(to));
             return Task::batch(tasks);
         }
         self.ctl.devices.switching = Some(to.clone());
@@ -570,21 +589,186 @@ impl App {
     }
 
     /// A switch went through.
-    fn switched(&mut self, to: Output) {
+    fn switched(&mut self, to: Output) -> Task<Message> {
         let d = &mut self.ctl.devices;
         match to {
-            Output::Here => {
-                d.remote = None;
-                d.remote_playing = false;
-            }
+            Output::Here => self.set_remote(None),
             Output::Device(id) => {
                 for x in &mut d.list {
                     x.active = x.id == id;
                 }
-                d.remote = d.list.iter().find(|x| x.id == id).cloned();
                 d.remote_playing = true;
+                let device = d.list.iter().find(|x| x.id == id).cloned();
+                let task = self.set_remote(device);
+                // The device takes a moment to report what it plays now.
+                Task::batch([task, self.poll_after(AFTER_SKIP)])
             }
         }
+    }
+
+    /// Starts or stops showing a device in place of the built-in player.
+    fn set_remote(&mut self, device: Option<Device>) -> Task<Message> {
+        let d = &mut self.ctl.devices;
+        let was = d.remote.is_some();
+        d.remote = device;
+        match (was, d.remote.is_some()) {
+            (false, true) => {
+                // Keep what the built-in player has, to put back later.
+                d.local = Some(self.player.clone());
+                self.poll_remote()
+            }
+            (true, false) => {
+                d.remote_playing = false;
+                match d.local.take() {
+                    Some(local) => {
+                        let old = std::mem::replace(&mut self.player, local);
+                        self.anchor = Instant::now();
+                        self.after_player_change(&old)
+                    }
+                    None => Task::none(),
+                }
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// A state report from the built-in player. While a device is shown it
+    /// is kept aside, unless the built-in player plays: then this computer is
+    /// the one in use again, and its state is shown.
+    pub(super) fn local_state(&mut self, state: PlayerState) -> Option<PlayerState> {
+        let d = &mut self.ctl.devices;
+        if d.remote.is_none() {
+            return Some(state);
+        }
+        if state.playing {
+            d.remote = None;
+            d.remote_playing = false;
+            d.local = None;
+            return Some(state);
+        }
+        d.local = Some(state);
+        None
+    }
+
+    fn poll_remote(&self) -> Task<Message> {
+        if self.demo || self.ctl.devices.remote.is_none() {
+            return Task::none();
+        }
+        let core = self.core.clone();
+        Task::perform(async move { core.web.playback().await.map_err(err) }, |r| Ctl::Polled(r).into())
+    }
+
+    fn poll_after(&self, after: Duration) -> Task<Message> {
+        if self.demo {
+            return Task::none();
+        }
+        Task::perform(tokio::time::sleep(after), |_| Ctl::Poll.into())
+    }
+
+    /// What the device in use reported: show it in the player bar.
+    fn apply_remote(&mut self, playback: &Value) -> Task<Message> {
+        let Some(state) = remote_state(playback, &self.player) else { return Task::none() };
+        let device = &playback["device"];
+        let d = &mut self.ctl.devices;
+        let Some(remote) = d.remote.as_mut() else { return Task::none() };
+        // Playback moved on to another device (from a phone, say): follow it.
+        if let Some(id) = device["id"].as_str().filter(|id| *id != remote.id) {
+            remote.id = id.to_string();
+            remote.name = device["name"].as_str().unwrap_or("Unknown device").to_string();
+            remote.kind = device["type"].as_str().unwrap_or_default().to_string();
+        }
+        remote.volume = device["volume_percent"].as_u64().map(|v| v.min(100) as u32);
+        d.remote_playing = state.playing;
+        let old = std::mem::replace(&mut self.player, state);
+        self.anchor = Instant::now();
+        self.after_player_change(&old)
+    }
+
+    /// Sends a transport action to the device in use (None: none is).
+    pub(super) fn remote_transport(&self, action: Transport) -> Option<Task<Message>> {
+        let id = self.ctl.devices.remote.as_ref()?.id.clone();
+        if self.demo {
+            return Some(Task::none());
+        }
+        use reqwest::Method;
+        let play = match action {
+            // `Message::Transport` has already flipped `playing` to what's wanted.
+            Transport::Toggle => Some(self.player.playing || self.player.item.is_none()),
+            Transport::Play => Some(true),
+            Transport::Pause => Some(false),
+            _ => None,
+        };
+        let device = ("device_id", id.clone());
+        let (method, path, query): (Method, &'static str, Vec<(&'static str, String)>) = match action {
+            _ if play == Some(true) => (Method::PUT, "play", vec![device]),
+            _ if play == Some(false) => (Method::PUT, "pause", vec![device]),
+            Transport::Next => (Method::POST, "next", vec![device]),
+            Transport::Previous => (Method::POST, "previous", vec![device]),
+            Transport::Seek(ms) => (Method::PUT, "seek", vec![("position_ms", ms.to_string()), device]),
+            Transport::Volume(v) => (Method::PUT, "volume", vec![("volume_percent", ((v.clamp(0.0, 1.0) * 100.0).round() as u32).to_string()), device]),
+            Transport::Shuffle(on) => (Method::PUT, "shuffle", vec![("state", on.to_string()), device]),
+            Transport::Repeat(r) => (Method::PUT, "repeat", vec![("state", repeat_state(r).to_string()), device]),
+            Transport::Toggle | Transport::Play | Transport::Pause => unreachable!("handled above"),
+        };
+        let skip = matches!(action, Transport::Next | Transport::Previous);
+        let core = self.core.clone();
+        Some(Task::perform(
+            async move {
+                core.web.remote(method, path, &query).await.map_err(err)?;
+                if skip {
+                    tokio::time::sleep(AFTER_SKIP).await;
+                }
+                Ok(skip)
+            },
+            |r: Result<bool, String>| match r {
+                Ok(true) => Ctl::Poll.into(),
+                Ok(false) => Message::Done(Ok(())),
+                Err(e) => Message::Done(Err(e)),
+            },
+        ))
+    }
+
+    /// Plays songs on the device in use (None: none is). A playlist or album
+    /// plays as itself, from the song picked; anything else as a list of songs.
+    pub(super) fn remote_play(&self, uris: Vec<String>, index: usize, context: Option<String>) -> Option<Task<Message>> {
+        let id = self.ctl.devices.remote.as_ref()?.id.clone();
+        if self.demo {
+            return Some(Task::none());
+        }
+        let body = remote_play_body(&uris, index, context.as_deref());
+        let core = self.core.clone();
+        Some(Task::perform(
+            async move {
+                core.web.remote_play(&id, Some(body)).await.map_err(err)?;
+                tokio::time::sleep(AFTER_SKIP).await;
+                Ok(())
+            },
+            |r: Result<(), String>| match r {
+                Ok(()) => Ctl::Poll.into(),
+                Err(e) => Message::Done(Err(e)),
+            },
+        ))
+    }
+
+    /// Adds songs to the end of the device's queue (None: no device in use).
+    /// Other devices can't take a song to play next, only at the end.
+    pub(super) fn remote_queue_add(&self, uris: Vec<String>, next: bool) -> Option<Task<Message>> {
+        self.ctl.devices.remote.as_ref()?;
+        let note = if next { "Added to the end of the queue (other devices can't play next)" } else { "Added to queue" };
+        let applied = move |r: Result<(), String>| Message::Lib(super::library::Lib::Applied(None, r.map(|()| note.to_string())));
+        if self.demo {
+            return Some(Task::done(applied(Ok(()))));
+        }
+        let core = self.core.clone();
+        Some(Task::perform(
+            async move {
+                for uri in uris {
+                    core.web.remote(reqwest::Method::POST, "queue", &[("uri", uri)]).await.map_err(err)?;
+                }
+                Ok(())
+            },
+            applied,
+        ))
     }
 
     /// Pauses the built-in player at once, as the play button would.
@@ -601,23 +785,18 @@ impl App {
 
     /// The sleep timer ran out: pause whatever plays, here or on the device in use.
     fn sleep_pause(&mut self, note: &str) -> Task<Message> {
-        if let Some(remote) = self.ctl.devices.elsewhere(self.player.playing).cloned() {
+        if self.ctl.devices.elsewhere().is_some() {
             if !self.ctl.devices.remote_playing {
                 return Task::none();
             }
             self.ctl.devices.remote_playing = false;
             self.toast(note);
-            if self.demo {
-                return Task::none();
-            }
-            let core = self.core.clone();
-            return Task::perform(
-                async move {
-                    let query = [("device_id", remote.id)];
-                    core.web.remote(reqwest::Method::PUT, "pause", &query).await.map_err(err)
-                },
-                Message::Done,
-            );
+            let old = self.player.clone();
+            self.player.position_ms = self.position_ms();
+            self.player.playing = false;
+            self.anchor = Instant::now();
+            let pause = self.remote_transport(Transport::Pause).unwrap_or_else(Task::none);
+            return Task::batch([pause, self.after_player_change(&old)]);
         }
         if !self.player.playing {
             return Task::none();
@@ -660,6 +839,50 @@ impl App {
             Ok(saved) => self.ctl.eq.settings = saved,
             Err(e) => self.toast(format!("Couldn't save the equalizer: {e}")),
         }
+    }
+}
+
+/// The player bar's state from `/me/player`, keeping what it doesn't say
+/// (None: nothing is playing anywhere).
+pub fn remote_state(playback: &Value, shown: &PlayerState) -> Option<PlayerState> {
+    let device = &playback["device"];
+    if !device.is_object() {
+        return None;
+    }
+    let item = spotidwid_core::web::to_item(&playback["item"], None);
+    Some(PlayerState {
+        ready: true,
+        playing: playback["is_playing"].as_bool().unwrap_or(false),
+        position_ms: playback["progress_ms"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
+        volume: device["volume_percent"].as_f64().map(|v| (v / 100.0).clamp(0.0, 1.0)).unwrap_or(shown.volume),
+        shuffle: playback["shuffle_state"].as_bool().unwrap_or(false),
+        repeat: match playback["repeat_state"].as_str() {
+            Some("context") => spotidwid_core::queue::Repeat::Context,
+            Some("track") => spotidwid_core::queue::Repeat::Track,
+            _ => spotidwid_core::queue::Repeat::Off,
+        },
+        // The quality on another device isn't reported.
+        bitrate: 0,
+        item,
+    })
+}
+
+fn repeat_state(r: spotidwid_core::queue::Repeat) -> &'static str {
+    match r {
+        spotidwid_core::queue::Repeat::Off => "off",
+        spotidwid_core::queue::Repeat::Context => "context",
+        spotidwid_core::queue::Repeat::Track => "track",
+    }
+}
+
+/// The body of `PUT /me/player/play`: a playlist or album plays as itself
+/// from the song picked (Liked Songs and other collections can't be a
+/// context), anything else as up to 500 songs from the one picked.
+pub fn remote_play_body(uris: &[String], index: usize, context: Option<&str>) -> Value {
+    match (context.filter(|c| !c.contains(":collection")), uris.get(index)) {
+        (Some(c), Some(uri)) => json!({ "context_uri": c, "offset": { "uri": uri } }),
+        (Some(c), None) => json!({ "context_uri": c }),
+        (None, _) => json!({ "uris": uris.iter().skip(index).take(500).collect::<Vec<_>>() }),
     }
 }
 
@@ -794,8 +1017,36 @@ mod tests {
         let elsewhere = json!({ "is_playing": true, "device": { "id": "c" } });
         assert!(!parse_devices(&devices, &elsewhere).playing, "only the active device counts");
         let menu = DeviceMenu { remote: found.list.first().cloned(), ..DeviceMenu::default() };
-        assert_eq!(menu.elsewhere(false).map(|d| d.id.as_str()), Some("a"));
-        assert!(menu.elsewhere(true).is_none(), "playing here wins");
+        assert_eq!(menu.elsewhere().map(|d| d.id.as_str()), Some("a"));
+    }
+
+    #[test]
+    fn the_device_in_use_reports_into_the_player_bar() {
+        let shown = PlayerState { volume: 0.3, ..PlayerState::default() };
+        let playback = json!({
+            "is_playing": true, "progress_ms": 61000, "shuffle_state": true, "repeat_state": "context",
+            "device": { "id": "a", "volume_percent": 55 },
+            "item": { "uri": "spotify:track:1", "id": "1", "name": "Song", "duration_ms": 200000, "artists": [], "album": { "name": "Album", "images": [] } }
+        });
+        let s = remote_state(&playback, &shown).expect("a device plays");
+        assert!(s.playing && s.shuffle);
+        assert_eq!((s.position_ms, s.repeat), (61000, spotidwid_core::queue::Repeat::Context));
+        assert!((s.volume - 0.55).abs() < 1e-9);
+        assert_eq!(s.item.as_ref().map(|i| i.name.as_str()), Some("Song"));
+        // No volume reported: the one shown stays.
+        let quiet = json!({ "is_playing": false, "device": { "id": "a" } });
+        assert!((remote_state(&quiet, &shown).unwrap().volume - 0.3).abs() < 1e-9);
+        assert!(remote_state(&Value::Null, &shown).is_none(), "nothing playing anywhere");
+    }
+
+    #[test]
+    fn lists_play_on_another_device_as_themselves_when_they_can() {
+        let uris: Vec<String> = (0..3).map(|i| format!("spotify:track:{i}")).collect();
+        let playlist = remote_play_body(&uris, 1, Some("spotify:playlist:p"));
+        assert_eq!(playlist, json!({ "context_uri": "spotify:playlist:p", "offset": { "uri": "spotify:track:1" } }));
+        let liked = remote_play_body(&uris, 1, Some("spotify:user:me:collection"));
+        assert_eq!(liked, json!({ "uris": ["spotify:track:1", "spotify:track:2"] }));
+        assert_eq!(remote_play_body(&uris, 0, None)["uris"].as_array().map(Vec::len), Some(3));
     }
 
     #[test]

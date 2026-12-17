@@ -349,8 +349,12 @@ fn now_playing(app: &App) -> Element<'_, Message> {
     let meta = row![column![name, text(artists(item)).size(theme::T_LABEL).color(theme::DIM)].spacing(theme::S1).width(Length::Fill), heart].spacing(theme::S2).align_y(Alignment::Start);
 
     let mut body = column![big_cover(app, inner, 12.0), meta].spacing(theme::S4).padding([0.0, theme::S2]);
-    let quality = (!app.panel.quality.is_empty() && !app.demo).then(|| text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::FAINT));
-    if app.panel_spectrum() {
+    let quality = match app.ctl.devices.elsewhere() {
+        Some(d) => Some(text(format!("Plays on {}", d.name)).size(theme::T_CAPTION).color(theme::accent())),
+        None => (!app.panel.quality.is_empty() && !app.demo).then(|| text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::FAINT)),
+    };
+    // Another device's audio never reaches the spectrum.
+    if app.panel_spectrum() && app.ctl.devices.elsewhere().is_none() {
         let spectrum = container(super::viz::spectrum(&app.panel.viz.levels, &app.panel.viz.peaks, 32, app.prefs.viz_style, theme::accent())).height(60).width(Length::Fill);
         let mut block = column![spectrum].spacing(theme::S1 + 2.0);
         if let Some(q) = quality {

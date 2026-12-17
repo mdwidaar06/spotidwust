@@ -842,6 +842,9 @@ impl App {
         if self.demo || items.is_empty() {
             return Task::none();
         }
+        if let Some(task) = self.remote_play(items.iter().map(|i| i.uri.clone()).collect(), index, uri.clone()) {
+            return task;
+        }
         let core = self.core.clone();
         Task::perform(async move { core.play_context(items, index, name, uri, 0).await.map_err(err) }, Message::Done)
     }
@@ -1038,6 +1041,10 @@ impl App {
             Lib::PlayCollection(kind, id) => {
                 if self.demo {
                     return Task::none();
+                }
+                let context = format!("spotify:{}:{id}", if kind == EntryKind::Album { "album" } else { "playlist" });
+                if let Some(task) = self.remote_play(Vec::new(), 0, Some(context)) {
+                    return task;
                 }
                 let core = self.core.clone();
                 return Task::perform(
@@ -1626,6 +1633,9 @@ impl App {
             MenuAction::Play => self.play_list(page, index),
             MenuAction::PlayNext | MenuAction::AddToQueue => {
                 let next = matches!(action, MenuAction::PlayNext);
+                if let Some(task) = self.remote_queue_add(vec![item.uri.clone()], next) {
+                    return task;
+                }
                 let what = if next { "Plays next" } else { "Added to queue" }.to_string();
                 if self.demo {
                     self.toast(what);

@@ -470,7 +470,9 @@ impl App {
         let full = self.panel.full && self.panel.tab != Tab::Lyrics;
         // The panel's small spectrum is decoration, so Low leaves it out; a visualiser you picked still runs.
         let side = !self.panel.full && self.prefs.panel == Some(Panel::NowPlaying) && fps > 0;
-        if !self.visible || !(full || side) || !(self.player.playing || self.panel.viz.active) {
+        // Another device's audio never reaches the visualisers.
+        let playing = self.player.playing && self.ctl.devices.remote.is_none();
+        if !self.visible || !(full || side) || !(playing || self.panel.viz.active) {
             return 0;
         }
         fps.max(30)
@@ -701,6 +703,9 @@ impl App {
         let n = items.len();
         if n == 0 {
             return Task::none();
+        }
+        if let Some(task) = self.remote_queue_add(items.iter().map(|i| i.uri.clone()).collect(), list == List::Queue && at == 0) {
+            return task;
         }
         if !self.queue_editable() {
             self.toast("Set up playback on this computer to edit the queue.");
