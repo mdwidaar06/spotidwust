@@ -248,7 +248,7 @@ pub fn settings(app: &App) -> Element<'_, Message> {
             vec![setting(
                 "Spotify",
                 if app.auth.web { "Signed in. Refresh tokens are kept in the system keyring." } else { "Not signed in." },
-                button(text("Sign out").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::SignOut).into()
+                crate::ui::hold::hold("Sign out", Message::SignOut).danger(true).into()
             )]
         ),
     ]

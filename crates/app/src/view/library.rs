@@ -499,12 +499,7 @@ pub fn editor(app: &App) -> Option<Element<'_, Message>> {
     }
     let mut buttons = row![].spacing(theme::S2).align_y(Alignment::Center);
     if owned {
-        buttons = buttons.push(
-            button(row![icon(Icon::Trash2, 14.0, if e.confirm_delete { Color::WHITE } else { Color::from_rgb(0.92, 0.26, 0.29) }), text(if e.confirm_delete { "Click again to delete" } else { "Delete" }).size(theme::T_BODY)].spacing(theme::S1 + 2.0).align_y(Alignment::Center))
-                .padding([7.0, theme::S3 + 2.0])
-                .style(theme::danger(e.confirm_delete))
-                .on_press(m(Lib::Delete)),
-        );
+        buttons = buttons.push(crate::ui::hold::hold("Delete", m(Lib::Delete)).danger(true));
     }
     buttons = buttons.push(Space::new().width(Length::Fill));
     buttons = buttons.push(button(text("Cancel").size(theme::T_LABEL)).padding([8.0, theme::S4]).style(theme::ghost).on_press(m(Lib::CancelEdit)));

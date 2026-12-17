@@ -467,8 +467,6 @@ pub struct Edit {
     pub cover: Option<(iced::widget::image::Handle, String)>,
     pub picking: bool,
     pub saving: bool,
-    /// Delete asks twice.
-    pub confirm_delete: bool,
 }
 
 // --- Drag and drop -------------------------------------------------------------
@@ -1229,13 +1227,12 @@ impl App {
                         cover: None,
                         picking: false,
                         saving: false,
-                        confirm_delete: false,
                     });
                     return op::focus(iced::widget::Id::new("edit-name"));
                 }
                 // Not loaded yet (a brand-new playlist): edit once it arrives.
                 let name = self.library.playlists().iter().find(|p| Page::Playlist(Sid::new(&p.id).unwrap_or_default()) == page).map(|p| p.name.clone()).unwrap_or_default();
-                self.edit = Some(Edit { page, name, description: String::new(), public: false, collaborative: false, cover: None, picking: false, saving: false, confirm_delete: false });
+                self.edit = Some(Edit { page, name, description: String::new(), public: false, collaborative: false, cover: None, picking: false, saving: false });
             }
             Lib::EditName(s) => {
                 if let Some(e) = &mut self.edit {
@@ -1361,12 +1358,9 @@ impl App {
                     return self.update(Message::Lib(Lib::Refresh(page)));
                 }
             },
+            // Sent by a hold-to-confirm button: the hold was the confirmation.
             Lib::Delete => {
-                let Some(e) = &mut self.edit else { return Task::none() };
-                if !e.confirm_delete {
-                    e.confirm_delete = true;
-                    return Task::none();
-                }
+                let Some(e) = &self.edit else { return Task::none() };
                 let page = e.page;
                 let Page::Playlist(id) = page else { return Task::none() };
                 let id = id.as_str().to_string();

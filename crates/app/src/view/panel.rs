@@ -114,16 +114,8 @@ fn queue(app: &App) -> Element<'_, Message> {
             parts.push(Part::End(List::Context, shown));
         }
     }
-    let save: Option<Element<'_, Message>> = (q.current.is_some() || !q.upcoming.is_empty() || !q.queue.is_empty()).then(|| {
-        let label = if app.panel.saving { "Saving…" } else { "Save as playlist" };
-        tip_for(
-            button(row![icon(Icon::Plus, 14.0, theme::DIM), text(label).size(theme::T_SMALL).font(SEMIBOLD)].spacing(theme::S1 + 2.0).align_y(Alignment::Center))
-                .padding([5.0, 10.0])
-                .style(theme::chip(false))
-                .on_press_maybe((!app.panel.saving).then_some(m(Pnl::SaveAsPlaylist))),
-            "Save the whole queue as a new playlist",
-        )
-    });
+    let save: Option<Element<'_, Message>> = (q.current.is_some() || !q.upcoming.is_empty() || !q.queue.is_empty())
+        .then(|| tip_for(crate::ui::progress::progress_button(Icon::Plus, "Save as playlist", app.panel.save, m(Pnl::SaveAsPlaylist)), "Save the whole queue as a new playlist"));
     let head = header("Queue", save);
     if parts.is_empty() {
         return column![head, message(Icon::ListMusic, "Your queue is empty. Play something, or right-click a song and choose “Add to queue”.")].into();
