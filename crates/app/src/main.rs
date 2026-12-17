@@ -19,9 +19,10 @@ fn main() -> iced::Result {
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,librespot=warn,wgpu=warn,naga=warn,iced_wgpu=warn"))
         .try_init();
 
-    // A second launch shows the running window and exits.
+    // A second launch shows the running window and exits. A separate profile
+    // (SPOTIDWID_HOME, used for demos and tests) runs alongside instead.
     let bus = platform::bus();
-    if !platform::single::claim() {
+    if std::env::var_os("SPOTIDWID_HOME").is_none() && !platform::single::claim() {
         return Ok(());
     }
 
