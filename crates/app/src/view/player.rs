@@ -49,6 +49,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
             text(title).size(theme::T_LABEL).font(super::SEMIBOLD).wrapping(text::Wrapping::None),
             text(subtitle).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)
         ]
+        .push(super::controls::playing_on(app))
         .spacing(2)
         .width(Length::Fill)
         .clip(true),
@@ -139,7 +140,8 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     let right = row![
         icon_button(Icon::MicVocal, "Lyrics (Ctrl Shift L)", Message::NotYet("The lyrics panel"), false),
         icon_button(Icon::ListMusic, "Queue (Ctrl Shift Q)", Message::NotYet("The queue panel"), false),
-        icon_button(Icon::MonitorSpeaker, "Devices", Message::NotYet("The devices menu"), false),
+        super::controls::sleep_button(app),
+        super::controls::devices_button(app),
         mute,
         vol,
     ]

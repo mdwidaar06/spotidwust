@@ -24,8 +24,10 @@ use spotidwid_core::{Core, Event as CoreEvent, Transport};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub mod controls;
 pub mod library;
 
+pub use controls::Ctl;
 pub use library::Lib;
 use library::{Collection, Drag, Edit, Library, Menu, Search};
 
@@ -190,6 +192,8 @@ pub struct App {
     pub edit: Option<Edit>,
     pub drag: Option<Drag>,
     pub menu: Option<Menu>,
+    /// The devices menu, the sleep timer and the equalizer.
+    pub ctl: controls::Controls,
     /// Visible height of a page's list before it first scrolls.
     pub list_height: f32,
     pub window_size: Size,
@@ -282,6 +286,8 @@ pub enum Message {
     NotYet(&'static str),
     /// Your Library, Search, playlist pages, drag and drop.
     Lib(Lib),
+    /// The devices menu, the sleep timer and the equalizer.
+    Ctl(Ctl),
     /// Songs of a dropped album or playlist, fetched: add them.
     AddItems(Page, Vec<Item>, Option<usize>),
 }
@@ -330,6 +336,7 @@ impl App {
             edit: None,
             drag: None,
             menu: None,
+            ctl: controls::Controls::new(settings.equalizer.clone()),
             list_height: 600.0,
             window_size: prefs.window.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0)),
             me_id: None,
@@ -564,6 +571,7 @@ impl App {
                 }
             }
         }
+        tasks.push(self.controls_after_player(old));
         let target = if self.player.playing && self.prefs.visualiser && self.prefs.performance.viz_fps() > 0 { 1.0 } else { 0.0 };
         if self.motion_on() {
             self.motion.viz.set(target);
@@ -1112,6 +1120,7 @@ impl App {
             },
             Message::NotYet(what) => self.toast(format!("{what} arrives in a later step of the native port.")),
             Message::Lib(l) => return self.library_update(l),
+            Message::Ctl(c) => return self.controls_update(c),
             Message::AddItems(page, items, position) => return self.add_items_message(page, items, position),
             Message::DismissToast => {
                 if !self.toasts.is_empty() {
@@ -1217,7 +1226,7 @@ impl App {
                 }
             }
             Key::Named(Named::Escape) => {
-                if self.drag.take().is_some() || self.menu.take().is_some() || self.edit.take().is_some() {
+                if self.drag.take().is_some() || self.menu.take().is_some() || self.edit.take().is_some() || self.close_popover() {
                     return Task::none();
                 }
                 self.toasts.clear();

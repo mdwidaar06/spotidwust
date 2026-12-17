@@ -222,6 +222,7 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                 setting("Pulse with the bass", "The album gradient swells and glows with the music (Glass look, motion on).", switch(app.prefs.pulse, Message::SetPulse)),
             ]
         ),
+        section("Audio & EQ", super::eq::rows(app)),
         section(
             "Window",
             vec![

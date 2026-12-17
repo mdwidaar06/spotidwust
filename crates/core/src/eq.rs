@@ -45,6 +45,76 @@ impl EqSettings {
     }
 }
 
+/// A named starting point for the equalizer: band gains and a preamp that
+/// keeps the boosts from clipping.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Preset {
+    /// Stored in `EqSettings::preset`; letters, digits and dashes only.
+    pub id: &'static str,
+    pub name: &'static str,
+    pub bands: [f64; 10],
+    pub preamp: f64,
+}
+
+impl Preset {
+    pub fn find(id: &str) -> Option<&'static Preset> {
+        PRESETS.iter().find(|p| p.id == id)
+    }
+}
+
+/// The presets of the Tauri app (`src/lib/eq.ts`), flat first.
+pub static PRESETS: [Preset; 15] = [
+    Preset { id: "flat", name: "Flat", bands: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], preamp: 0.0 },
+    Preset { id: "bass-boost", name: "Bass boost", bands: [6.0, 5.0, 4.0, 2.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0], preamp: -4.0 },
+    Preset { id: "bass-reducer", name: "Bass reducer", bands: [-6.0, -5.0, -4.0, -2.0, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0], preamp: 0.0 },
+    Preset { id: "treble-boost", name: "Treble boost", bands: [0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 2.0, 4.0, 5.0, 6.0], preamp: -4.0 },
+    Preset { id: "vocal", name: "Vocal", bands: [-2.0, -2.0, -1.0, 1.0, 3.0, 3.5, 3.0, 1.5, 0.0, -1.0], preamp: -2.0 },
+    Preset { id: "rock", name: "Rock", bands: [4.5, 3.5, 2.0, 0.0, -1.0, -0.5, 1.0, 2.5, 3.5, 4.0], preamp: -3.0 },
+    Preset { id: "pop", name: "Pop", bands: [-1.0, 0.0, 1.5, 3.0, 3.5, 2.5, 1.0, 0.0, -0.5, -1.0], preamp: -2.0 },
+    Preset { id: "electronic", name: "Electronic", bands: [5.0, 4.0, 1.5, 0.0, -1.5, 1.0, 0.5, 1.5, 4.0, 5.0], preamp: -4.0 },
+    Preset { id: "hip-hop", name: "Hip-hop", bands: [5.0, 4.5, 2.0, 3.0, -1.0, -1.0, 1.0, -0.5, 2.0, 3.0], preamp: -4.0 },
+    Preset { id: "jazz", name: "Jazz", bands: [3.0, 2.0, 1.0, 2.0, -1.5, -1.5, 0.0, 1.0, 2.0, 3.0], preamp: -2.0 },
+    Preset { id: "classical", name: "Classical", bands: [4.0, 3.0, 2.5, 1.5, -1.0, -1.0, 0.0, 2.0, 3.0, 3.5], preamp: -3.0 },
+    Preset { id: "acoustic", name: "Acoustic", bands: [4.0, 3.5, 2.5, 1.0, 1.5, 1.5, 2.5, 3.0, 2.5, 1.5], preamp: -3.0 },
+    Preset { id: "loudness", name: "Loudness", bands: [5.0, 3.5, 0.0, 0.0, -2.0, 0.0, -1.0, -4.0, 4.0, 1.5], preamp: -3.0 },
+    Preset { id: "late-night", name: "Late night", bands: [-3.0, -2.0, 0.0, 1.5, 2.0, 2.0, 1.5, 0.0, -2.0, -3.0], preamp: 0.0 },
+    Preset { id: "small-speakers", name: "Small speakers", bands: [5.5, 4.5, 3.5, 2.0, 1.0, 0.0, -1.0, -2.0, -2.5, -3.0], preamp: -4.0 },
+];
+
+/// The frequency response of a set of band gains: what `EqState` does to the
+/// sound, for drawing the curve. The filters are built once; `db_at` is cheap.
+#[derive(Clone)]
+pub struct Response {
+    preamp: f64,
+    filters: Vec<Coeffs>,
+}
+
+impl Response {
+    pub fn new(bands: &[f64], preamp: f64) -> Self {
+        let filters = FREQUENCIES
+            .iter()
+            .zip(bands)
+            .enumerate()
+            .filter(|(_, (_, gain))| **gain != 0.0)
+            .map(|(i, (&freq, &gain))| coeffs(shape(i), freq, gain))
+            .collect();
+        Self { preamp, filters }
+    }
+
+    /// The whole chain's gain at `freq` Hz, in dB: the preamp plus each band.
+    pub fn db_at(&self, freq: f64) -> f64 {
+        // |H(e^jw)| of each biquad: (b0 + b1 z^-1 + b2 z^-2) / (1 + a1 z^-1 + a2 z^-2).
+        let w = 2.0 * PI * freq / SAMPLE_RATE;
+        let (s1, c1) = w.sin_cos();
+        let (s2, c2) = (2.0 * w).sin_cos();
+        self.filters.iter().fold(self.preamp, |total, c| {
+            let num = (c.b0 + c.b1 * c1 + c.b2 * c2).hypot(c.b1 * s1 + c.b2 * s2);
+            let den = (1.0 + c.a1 * c1 + c.a2 * c2).hypot(c.a1 * s1 + c.a2 * s2);
+            total + 20.0 * (num / den).log10()
+        })
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Coeffs {
     b0: f64,
@@ -67,6 +137,15 @@ enum Shape {
     LowShelf,
     Peak,
     HighShelf,
+}
+
+/// A low shelf at the bottom, a high shelf at the top, peaks between.
+fn shape(band: usize) -> Shape {
+    match band {
+        0 => Shape::LowShelf,
+        9 => Shape::HighShelf,
+        _ => Shape::Peak,
+    }
 }
 
 fn coeffs(shape: Shape, freq: f64, gain_db: f64) -> Coeffs {
@@ -148,12 +227,7 @@ impl EqState {
         self.flat = s.is_flat();
         self.preamp = 10f64.powf(s.preamp / 20.0);
         for (i, (&freq, &gain)) in FREQUENCIES.iter().zip(s.bands.iter()).enumerate() {
-            let shape = match i {
-                0 => Shape::LowShelf,
-                9 => Shape::HighShelf,
-                _ => Shape::Peak,
-            };
-            self.coeffs[i] = coeffs(shape, freq, gain);
+            self.coeffs[i] = coeffs(shape(i), freq, gain);
         }
     }
 
@@ -234,5 +308,68 @@ mod tests {
         assert_eq!(s.bands[1], 12.0);
         assert_eq!(s.preamp, -12.0);
         assert_eq!(s.preset, "abc");
+    }
+
+    #[test]
+    fn presets_stay_within_twelve_db() {
+        let mut ids = std::collections::HashSet::new();
+        for p in &PRESETS {
+            assert!(ids.insert(p.id), "{} is listed twice", p.id);
+            assert!(p.bands.iter().chain([&p.preamp]).all(|g| (-12.0..=12.0).contains(g)), "{} goes past 12 dB", p.id);
+            let s = EqSettings { enabled: true, bands: p.bands.to_vec(), preamp: p.preamp, preset: p.id.into() };
+            assert_eq!(s.clone().sanitized(), s, "{} changes when sanitized", p.id);
+            assert_eq!(Preset::find(p.id), Some(p));
+        }
+        assert_eq!(PRESETS[0].id, EqSettings::default().preset);
+        assert!(PRESETS[0].bands.iter().all(|b| *b == 0.0) && PRESETS[0].preamp == 0.0);
+        assert_eq!(Preset::find("custom"), None);
+    }
+
+    #[test]
+    fn flat_response_is_zero_db() {
+        let r = Response::new(&[0.0; 10], 0.0);
+        for f in [20.0, 100.0, 1000.0, 10_000.0, 20_000.0] {
+            assert!(r.db_at(f).abs() < 1e-9, "{f} Hz");
+        }
+    }
+
+    #[test]
+    fn response_peaks_at_the_boosted_band() {
+        let mut bands = [0.0; 10];
+        bands[5] = 6.0; // 1 kHz
+        let r = Response::new(&bands, 0.0);
+        assert!((r.db_at(1000.0) - 6.0).abs() < 0.01, "{}", r.db_at(1000.0));
+        assert!(r.db_at(40.0).abs() < 0.1, "{}", r.db_at(40.0));
+        assert!(r.db_at(15_000.0).abs() < 0.2, "{}", r.db_at(15_000.0));
+        // The preamp moves the whole curve.
+        let lower = Response::new(&bands, -4.0);
+        for f in [50.0, 1000.0, 9000.0] {
+            assert!((lower.db_at(f) - r.db_at(f) + 4.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn shelves_hold_their_gain_past_the_ends() {
+        let mut bands = [0.0; 10];
+        bands[0] = -9.0;
+        bands[9] = 9.0;
+        let r = Response::new(&bands, 0.0);
+        assert!((r.db_at(20.0) + 9.0).abs() < 1.0, "{}", r.db_at(20.0));
+        assert!((r.db_at(20_000.0) - 9.0).abs() < 1.0, "{}", r.db_at(20_000.0));
+        assert!(r.db_at(1000.0).abs() < 0.1, "{}", r.db_at(1000.0));
+    }
+
+    #[test]
+    fn response_matches_what_the_filters_do() {
+        let p = Preset::find("rock").unwrap();
+        let eq = Equalizer::new(EqSettings { enabled: true, bands: p.bands.to_vec(), preamp: p.preamp, preset: p.id.into() });
+        let r = Response::new(&p.bands, p.preamp);
+        for freq in [60.0, 440.0, 3000.0, 12_000.0] {
+            let mut state = EqState::default();
+            let mut s = tone(freq, 44100);
+            state.process(&eq, &mut s);
+            let measured = 20.0 * (rms(&s[44100..]) / rms(&tone(freq, 44100)[44100..])).log10();
+            assert!((measured - r.db_at(freq)).abs() < 0.05, "{freq} Hz: filters {measured:.3} dB, curve {:.3} dB", r.db_at(freq));
+        }
     }
 }

@@ -131,6 +131,18 @@ pub fn album_palette() -> [spotidwid_core::color::Rgb; 3] {
     [cover(2).1.unwrap_or(Rgb::ROSE), Rgb(0xe0, 0x3a, 0x52), Rgb(0x7a, 0x4c, 0xe6)]
 }
 
+/// Spotify Connect devices for the devices menu, as `/me/player/devices`
+/// lists them.
+pub fn devices() -> Vec<serde_json::Value> {
+    [("Phone", "Smartphone", Some(62)), ("Kitchen speaker", "Speaker", Some(35)), ("Living room TV", "TV", None), ("Work laptop", "Computer", Some(80))]
+        .iter()
+        .enumerate()
+        .map(|(i, (name, kind, volume))| {
+            serde_json::json!({ "id": format!("demodevice{i}"), "name": name, "type": kind, "volume_percent": volume, "is_active": false, "is_restricted": false })
+        })
+        .collect()
+}
+
 const PLAYLISTS: &[(&str, &str)] = &[
     ("Late Night Drive", "demo"),
     ("Focus Flow", "demo"),
