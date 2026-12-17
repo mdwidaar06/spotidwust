@@ -1,5 +1,6 @@
 //! The window: backdrop, title bar, sidebar, the current page, the floating
 //! player bar, toasts and the invisible resize edges of the frameless window.
+mod browse;
 mod controls;
 mod eq;
 mod library;
@@ -430,6 +431,10 @@ fn main_panel(app: &App) -> Element<'_, Message> {
             Page::Search => library::search(app),
             Page::Library => library::library(app),
             Page::Playlist(_) | Page::Album(_) => library::collection(app, app.page),
+            Page::Artist(_) => browse::artist(app, app.page),
+            Page::Show(_) => browse::show(app, app.page),
+            Page::Episodes => browse::episodes(app),
+            Page::Top => browse::top(app),
         }
     };
     container(content).width(Length::Fill).height(Length::Fill).style(theme::panel).clip(true).into()

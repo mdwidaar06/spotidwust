@@ -798,9 +798,8 @@ impl App {
     }
 
     fn demo_play(&mut self, item: Item) -> Task<Message> {
-        crate::demo::play(self, &item);
-        self.anchor = Instant::now();
         self.set_palette(crate::demo::palette_for(&item));
+        crate::demo::play(self, item, 0);
         self.panel_follow_song()
     }
 }

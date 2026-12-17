@@ -25,10 +25,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub mod controls;
+pub mod browse;
 pub mod library;
 pub mod panel;
 
 pub use controls::Ctl;
+pub use browse::Browse;
 pub use library::Lib;
 use library::{Collection, Drag, Edit, Library, Menu, Search};
 pub use panel::Pnl;
@@ -72,6 +74,13 @@ pub enum Page {
     Settings,
     Playlist(Sid),
     Album(Sid),
+    Artist(Sid),
+    /// A podcast.
+    Show(Sid),
+    /// Your Episodes: saved podcast episodes.
+    Episodes,
+    /// Your top music.
+    Top,
 }
 
 impl Page {
@@ -84,6 +93,10 @@ impl Page {
             Page::Settings => "settings".into(),
             Page::Playlist(id) => format!("playlist:{}", id.as_str()),
             Page::Album(id) => format!("album:{}", id.as_str()),
+            Page::Artist(id) => format!("artist:{}", id.as_str()),
+            Page::Show(id) => format!("show:{}", id.as_str()),
+            Page::Episodes => "episodes".into(),
+            Page::Top => "top".into(),
         }
     }
     pub fn parse(s: &str) -> Option<Page> {
@@ -92,6 +105,8 @@ impl Page {
             return match kind {
                 "playlist" => Some(Page::Playlist(id)),
                 "album" => Some(Page::Album(id)),
+                "artist" => Some(Page::Artist(id)),
+                "show" => Some(Page::Show(id)),
                 _ => None,
             };
         }
@@ -101,6 +116,8 @@ impl Page {
             "library" => Page::Library,
             "liked" => Page::Liked,
             "settings" => Page::Settings,
+            "episodes" => Page::Episodes,
+            "top" => Page::Top,
             _ => return None,
         })
     }
@@ -122,13 +139,23 @@ pub struct TrackList {
     pub height: f32,
     pub name: Option<String>,
     pub uri: Option<String>,
+    /// Where the rows start inside the page's scrollable, when a header
+    /// scrolls with them (artist, podcast and top music pages).
+    pub top: f32,
+    /// Row height when it isn't `ROW_HEIGHT` (episodes); 0 means `ROW_HEIGHT`.
+    pub row_height: f32,
 }
 
 impl TrackList {
+    pub fn row(&self) -> f32 {
+        if self.row_height > 0.0 { self.row_height } else { ROW_HEIGHT }
+    }
+
     /// The rows worth building: what is on screen plus a few either side.
     pub fn window(&self) -> std::ops::Range<usize> {
-        let first = (self.offset / ROW_HEIGHT).floor().max(0.0) as usize;
-        let count = ((self.height.max(600.0)) / ROW_HEIGHT).ceil() as usize + 8;
+        let row = self.row();
+        let first = ((self.offset - self.top) / row).floor().max(0.0) as usize;
+        let count = ((self.height.max(600.0)) / row).ceil() as usize + 8;
         let start = first.saturating_sub(4).min(self.items.len());
         start..(start + count).min(self.items.len())
     }
@@ -207,6 +234,8 @@ pub struct App {
     pub me_id: Option<String>,
     pub user_name: Option<String>,
     pub covers: Covers,
+    /// Artist, podcast, Your Episodes and top music pages.
+    pub browse: browse::State,
     pub scene: Scene,
     pub motion: Motion,
     /// When the gradient last moved on.
@@ -303,6 +332,8 @@ pub enum Message {
     Lib(Lib),
     /// The devices menu, the sleep timer and the equalizer.
     Ctl(Ctl),
+    /// Artist, podcast, Your Episodes and top music pages.
+    Browse(Browse),
     /// Songs of a dropped album or playlist, fetched: add them.
     AddItems(Page, Vec<Item>, Option<usize>),
     /// The queue, lyrics and Now Playing panels, and the full-screen view.
@@ -360,6 +391,7 @@ impl App {
             me_id: None,
             user_name: None,
             covers: Covers::default(),
+            browse: browse::State::default(),
             scene,
             motion: Motion {
                 clock: Clock::default(),
@@ -434,6 +466,7 @@ impl App {
             Page::Liked => Some(&self.liked),
             Page::Search => Some(&self.search.songs),
             Page::Playlist(_) | Page::Album(_) => self.collections.get(&page).map(|c| &c.list),
+            Page::Artist(_) | Page::Show(_) | Page::Episodes | Page::Top => self.browse_list(page),
             _ => None,
         }
     }
@@ -444,6 +477,7 @@ impl App {
             Page::Liked => Some(&mut self.liked),
             Page::Search => Some(&mut self.search.songs),
             Page::Playlist(_) | Page::Album(_) => self.collections.get_mut(&page).map(|c| &mut c.list),
+            Page::Artist(_) | Page::Show(_) | Page::Episodes | Page::Top => self.browse_list_mut(page),
             _ => None,
         }
     }
@@ -489,6 +523,7 @@ impl App {
             Page::Library => Task::batch([self.update(Message::Lib(Lib::Tab(self.library.tab))), self.entry_covers()]),
             Page::Search => Task::batch([op::focus(Search::input_id()), self.entry_covers()]),
             Page::Playlist(_) | Page::Album(_) => self.load_collection(page),
+            Page::Artist(_) | Page::Show(_) | Page::Episodes | Page::Top => self.load_browse(page),
             Page::Home if self.home.items.is_empty() && !self.home.loading => {
                 self.home.loading = true;
                 let me = {
@@ -692,11 +727,15 @@ impl App {
     }
 
     fn play_list(&self, page: Page, index: usize) -> Task<Message> {
+        if let Some(task) = self.browse_play(page, index) {
+            // Episodes resume where you left off; demo mode plays locally.
+            return task;
+        }
         let Some(list) = self.list(page) else { return Task::none() };
         let items = list.items.clone();
         let name = list.name.clone();
         let uri = list.uri.clone();
-        if let Some(task) = self.remote_play(items.iter().map(|i| i.uri.clone()).collect(), index, uri.clone()) {
+        if let Some(task) = self.remote_play(items.iter().map(|i| i.uri.clone()).collect(), index, uri.clone(), 0) {
             return task;
         }
         let core = self.core.clone();
@@ -1182,6 +1221,7 @@ impl App {
                 self.library = Library::default();
                 self.search = Search::default();
                 self.collections.clear();
+                self.browse = browse::State::default();
                 self.me_id = None;
                 return Task::perform(
                     async move {
@@ -1200,6 +1240,7 @@ impl App {
             Message::NotYet(what) => self.toast(format!("{what} arrives in a later step of the native port.")),
             Message::Lib(l) => return self.library_update(l),
             Message::Ctl(c) => return self.controls_update(c),
+            Message::Browse(b) => return self.browse_update(b),
             Message::AddItems(page, items, position) => return self.add_items_message(page, items, position),
             Message::Panel(p) => return self.panel_update(p),
             Message::Shortcuts(open) => self.shortcuts = open,
@@ -1296,11 +1337,12 @@ impl App {
                     };
                     list.selected = Some(next);
                     // Keep the selection on screen.
-                    let top = next as f32 * ROW_HEIGHT;
+                    let row = list.row();
+                    let top = list.top + next as f32 * row;
                     let view_top = list.offset;
-                    let view_bottom = list.offset + list.height - ROW_HEIGHT * 2.0;
+                    let view_bottom = list.offset + list.height - row * 2.0;
                     if top < view_top || top > view_bottom {
-                        let y = if top < view_top { top } else { top - list.height + ROW_HEIGHT * 3.0 };
+                        let y = if top < view_top { top } else { top - list.height + row * 3.0 };
                         return op::scroll_to(page.scroll_id(), AbsoluteOffset { x: 0.0, y: y.max(0.0) });
                     }
                 }
@@ -1428,7 +1470,9 @@ pub fn nav_index(page: Page) -> f32 {
         Page::Liked => 3.0,
         Page::Settings => 4.0,
         // Playlist and album pages are marked in the sidebar's playlist list.
-        Page::Playlist(_) | Page::Album(_) => 99.0,
+        Page::Playlist(_) | Page::Album(_) | Page::Artist(_) | Page::Show(_) => 99.0,
+        // Your Episodes and top music have no sidebar entry: nothing is marked.
+        Page::Episodes | Page::Top => 99.0,
     }
 }
 

@@ -730,12 +730,16 @@ impl App {
 
     /// Plays songs on the device in use (None: none is). A playlist or album
     /// plays as itself, from the song picked; anything else as a list of songs.
-    pub(super) fn remote_play(&self, uris: Vec<String>, index: usize, context: Option<String>) -> Option<Task<Message>> {
+    /// `at` starts the first one part-way in (an episode's resume point).
+    pub(super) fn remote_play(&self, uris: Vec<String>, index: usize, context: Option<String>, at: u32) -> Option<Task<Message>> {
         let id = self.ctl.devices.remote.as_ref()?.id.clone();
         if self.demo {
             return Some(Task::none());
         }
-        let body = remote_play_body(&uris, index, context.as_deref());
+        let mut body = remote_play_body(&uris, index, context.as_deref());
+        if at > 0 {
+            body["position_ms"] = json!(at);
+        }
         let core = self.core.clone();
         Some(Task::perform(
             async move {

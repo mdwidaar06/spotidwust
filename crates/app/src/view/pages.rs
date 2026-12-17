@@ -48,7 +48,8 @@ pub fn home(app: &App) -> Element<'_, Message> {
         play_pill("Play", (!app.home.items.is_empty()).then_some(Message::PlayRow(Page::Home, 0))),
     ]
     .align_y(Alignment::End);
-    column![container(top).padding(HEADER), tracklist::list(app, Page::Home, &app.home)].into()
+    let tiles = container(super::browse::home_tiles()).padding(iced::Padding { top: 0.0, ..HEADER });
+    column![container(top).padding(HEADER), tiles, tracklist::list(app, Page::Home, &app.home)].into()
 }
 
 pub fn liked(app: &App) -> Element<'_, Message> {

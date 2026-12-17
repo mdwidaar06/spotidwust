@@ -99,13 +99,14 @@ impl Entry {
     pub fn thumb(&self) -> Option<String> {
         self.image.as_deref().map(|u| thumb(u, 64))
     }
-    /// The page this entry opens (artists and podcasts arrive in step 3).
+    /// The page this entry opens.
     pub fn page(&self) -> Option<Page> {
         let id = Sid::new(&self.id)?;
         match self.kind {
             EntryKind::Playlist => Some(Page::Playlist(id)),
             EntryKind::Album => Some(Page::Album(id)),
-            _ => None,
+            EntryKind::Artist => Some(Page::Artist(id)),
+            EntryKind::Show => Some(Page::Show(id)),
         }
     }
     pub fn payload(&self) -> Option<Payload> {
@@ -535,6 +536,9 @@ pub enum MenuAction {
     RemoveFromPlaylist,
     GoToAlbum,
     CopyLink,
+    GoToArtist(String),
+    GoToShow(String),
+    SaveEpisode(bool),
 }
 
 // --- Messages -------------------------------------------------------------------
@@ -831,10 +835,9 @@ impl App {
                 let core = self.core.clone();
                 Task::perform(async move { core.web.track(&id).await.map_err(err) }, |r| Message::Lib(Lib::LinkTrack(r)))
             }
-            _ => {
-                self.toast("Artist and podcast pages arrive in step 3 of the native port.");
-                Task::none()
-            }
+            Kind::Artist => self.go(Page::Artist(sid), true),
+            Kind::Show => self.go(Page::Show(sid), true),
+            Kind::Episode => self.open_episode_link(id),
         }
     }
 
@@ -842,7 +845,7 @@ impl App {
         if self.demo || items.is_empty() {
             return Task::none();
         }
-        if let Some(task) = self.remote_play(items.iter().map(|i| i.uri.clone()).collect(), index, uri.clone()) {
+        if let Some(task) = self.remote_play(items.iter().map(|i| i.uri.clone()).collect(), index, uri.clone(), 0) {
             return task;
         }
         let core = self.core.clone();
@@ -1043,7 +1046,7 @@ impl App {
                     return Task::none();
                 }
                 let context = format!("spotify:{}:{id}", if kind == EntryKind::Album { "album" } else { "playlist" });
-                if let Some(task) = self.remote_play(Vec::new(), 0, Some(context)) {
+                if let Some(task) = self.remote_play(Vec::new(), 0, Some(context), 0) {
                     return task;
                 }
                 let core = self.core.clone();
@@ -1611,7 +1614,7 @@ impl App {
         let q = &self.queue;
         let mut pool = self.home.items.iter().chain(&self.liked.items).chain(&self.search.songs.items).chain(q.current.iter()).chain(&q.queue).chain(&q.upcoming);
         let mut out = Vec::new();
-        let colls: Vec<&Item> = self.collections.values().flat_map(|c| c.all.iter()).collect();
+        let colls: Vec<&Item> = self.collections.values().flat_map(|c| c.all.iter()).chain(self.browse_items()).collect();
         for uri in uris {
             if let Some(i) = pool.by_ref().find(|i| &i.uri == uri).or_else(|| colls.iter().copied().find(|i| &i.uri == uri)) {
                 out.push(i.clone());
@@ -1698,13 +1701,22 @@ impl App {
                 self.toast("Link copied");
                 iced::clipboard::write(web::open_url_of(&item.uri))
             }
+            MenuAction::GoToArtist(id) => match Sid::new(&id) {
+                Some(id) => self.go(Page::Artist(id), true),
+                None => Task::none(),
+            },
+            MenuAction::GoToShow(id) => match Sid::new(&id) {
+                Some(id) => self.go(Page::Show(id), true),
+                None => Task::none(),
+            },
+            MenuAction::SaveEpisode(save) => self.save_episode(&item, save),
             MenuAction::ShowPlaylists => Task::none(),
         }
     }
 }
 
 /// Playlist descriptions come with a little HTML (links, entities).
-fn strip_html(s: &str) -> String {
+pub(super) fn strip_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut tag = false;
     for ch in s.chars() {
@@ -1732,6 +1744,7 @@ impl App {
         for c in self.collections.values_mut() {
             c.list.height = h;
         }
+        self.browse.set_heights(h);
         if self.library.rows.height == 0.0 {
             self.library.rows.height = h;
         }
