@@ -8,7 +8,7 @@
 //! changed. Without a skin it wears Spotidwid's own built-in look, drawn as
 //! vectors like the Tauri app's CSS, so it's crisp at any scale too. Clicks
 //! are mapped back to skin pixels (the cursor divided by the scale).
-use super::{icon, BOLD};
+use super::icon;
 use crate::app::mini::{self, Control, Mini, Part, VizMode, H, MARQUEE_GAP, MENU_H, MENU_ROW, MENU_SEP, MENU_W, PL_H, PL_HEAD, PL_PAD, PL_ROW, SHADE_H, W};
 use crate::app::{App, Message};
 use crate::skin::{Pixmap, Rect, Skin};
@@ -24,7 +24,10 @@ use std::cell::{Cell, RefCell};
 
 const MONO: Font = Font::MONOSPACE;
 const MONO_BOLD: Font = Font { weight: iced::font::Weight::Bold, ..Font::MONOSPACE };
-const SANS: Font = Font::DEFAULT;
+/// The Tauri app's Winamp face: Tahoma where the system has it (Windows and
+/// macOS do), else the system's own sans-serif.
+const SANS: Font = Font::with_name("Tahoma");
+const SANS_BOLD: Font = Font { weight: iced::font::Weight::Bold, ..SANS };
 
 fn hex(c: u32) -> Color {
     Color::from_rgb8((c >> 16) as u8, (c >> 8 & 0xff) as u8, (c & 0xff) as u8)
@@ -48,10 +51,23 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
     let base = container(col).width(Length::Fill).height(Length::Fill).style(|_| container::Style { background: Some(Background::Color(Color::BLACK)), ..container::Style::default() });
     let mut layers = stack![base];
+    if let Some(toasts) = toasts(app) {
+        layers = layers.push(toasts);
+    }
     if let Some(menu) = menu(app) {
         layers = layers.push(menu);
     }
     layers.into()
+}
+
+/// Messages (a skin that couldn't be read, playback errors), small enough
+/// for the mini player. A click dismisses them.
+fn toasts(app: &App) -> Option<Element<'_, Message>> {
+    if app.toasts.is_empty() {
+        return None;
+    }
+    let list = column(app.toasts.iter().map(|t| container(text(t.as_str()).size(12)).padding([6, 10]).width(Length::Fill).style(theme::card).into())).spacing(4);
+    Some(container(mouse_area(list).on_press(Message::DismissToast)).padding(8).width(Length::Fill).height(Length::Fill).align_bottom(Length::Fill).into())
 }
 
 // --- What the main window shows -----------------------------------------------------
@@ -580,9 +596,9 @@ fn skin_extras(p: &mut Painter, m: &Model, has_font: bool) {
     }
     if m.repeat == Repeat::Track {
         for (dx, dy) in [(-0.5, 0.0), (0.5, 0.0), (0.0, -0.5), (0.0, 0.5)] {
-            p.text("1", 235.0 + dx, 92.5 + dy, 5.0, alpha(Color::BLACK, 0.6), BOLD, TextAlign::Center, alignment::Vertical::Center, Some(7.0));
+            p.text("1", 235.0 + dx, 92.5 + dy, 5.0, alpha(Color::BLACK, 0.6), SANS_BOLD, TextAlign::Center, alignment::Vertical::Center, Some(7.0));
         }
-        p.text("1", 235.0, 92.5, 5.0, Color::WHITE, BOLD, TextAlign::Center, alignment::Vertical::Center, Some(7.0));
+        p.text("1", 235.0, 92.5, 5.0, Color::WHITE, SANS_BOLD, TextAlign::Center, alignment::Vertical::Center, Some(7.0));
     }
 }
 
@@ -623,13 +639,17 @@ fn bands_to(src: &[f32], n: usize) -> Vec<f32> {
 }
 
 /// The 76×16 visualiser: 19 bars of 3 px with peak dots, or the oscilloscope,
-/// over the background and its dotted grid, in Winamp's 24 colours.
+/// over the background and its dotted grid, in Winamp's 24 colours. Paused,
+/// only the background shows (as in the Tauri app).
 fn draw_vis(pm: &mut Pixmap, ox: i32, oy: i32, pal: &[[u8; 4]; 24], m: &Model) {
     pm.fill(Rect::new(ox, oy, 76, 16), pal[0]);
     for y in (1..16).step_by(2) {
         for x in (0..76).step_by(2) {
             pm.fill(Rect::new(ox + x, oy + y, 1, 1), pal[1]);
         }
+    }
+    if !m.playing {
+        return;
     }
     match m.viz {
         VizMode::Spectrum => {
@@ -901,8 +921,8 @@ fn builtin_still(p: &mut Painter, m: &Model) {
     p.rect(0.0, 0.0, 1.0, h, ring);
     p.rect(W - 1.0, 0.0, 1.0, h, ring);
 
-    // The title bar, faded while the window isn't focused.
-    let a = if m.focused { 1.0 } else { 0.75 };
+    // The title bar, faded while the window isn't focused (not in window shade).
+    let a = if m.focused || m.shaded { 1.0 } else { 0.75 };
     let bar = p.vgrad(0.0, 13.0, &[(0.0, alpha(hex(0x3e434b), a)), (1.0, alpha(hex(0x2a2d33), a))]);
     p.rect(0.0, 0.0, W, 13.0, bar);
     p.rect(0.0, 13.0, W, 1.0, alpha(hex(0x111316), a));
@@ -924,7 +944,7 @@ fn builtin_still(p: &mut Painter, m: &Model) {
 
     // The equalizer isn't available here.
     raised(p, 219.0, 58.0, 23.0, 12.0, 7.0, [0x3c4048, 0x26292e], 0.18, 0.45);
-    p.text("EQ", 230.5, 64.0, 6.0, alpha(hex(TOGGLE_TEXT), 0.45), BOLD, TextAlign::Center, alignment::Vertical::Center, None);
+    p.text("EQ", 230.5, 64.0, 6.0, alpha(hex(TOGGLE_TEXT), 0.45), SANS_BOLD, TextAlign::Center, alignment::Vertical::Center, None);
 }
 
 /// Letters spread out like the Tauri app's title (CSS letter-spacing).
@@ -942,10 +962,10 @@ fn tracked(s: &str) -> String {
 /// Everything that moves, but the visualiser.
 fn builtin_live(p: &mut Painter, m: &Model) {
     // Title (the song in window shade) and the title bar buttons.
-    let a = if m.focused { 1.0 } else { 0.75 };
+    let a = if m.focused || m.shaded { 1.0 } else { 0.75 };
     let title = if m.shaded { m.item.map(|i| i.name.as_str()).unwrap_or("SPOTIDWID") } else { "SPOTIDWID" };
     let title = tracked(title);
-    p.clip(27.5, 0.0, 216.0, 14.0, |p| p.text(&title, W / 2.0, 7.0, 6.0, alpha(hex(TITLE_TEXT), a), BOLD, TextAlign::Center, alignment::Vertical::Center, None));
+    p.clip(27.5, 0.0, 216.0, 14.0, |p| p.text(&title, W / 2.0, 7.0, 6.0, alpha(hex(TITLE_TEXT), a), SANS_BOLD, TextAlign::Center, alignment::Vertical::Center, None));
     for (x, c) in TITLE_BUTTONS {
         p.rrect(x, 3.0, 9.0, 9.0, 2.0, alpha(Color::WHITE, 0.15));
         p.rrect(x + 0.5, 3.5, 8.0, 8.0, 1.5, hex(0x23262b));
@@ -998,9 +1018,9 @@ fn builtin_live(p: &mut Painter, m: &Model) {
     let face = |pressed: bool| if pressed { PRESSED } else { [0x3c4048, 0x26292e] };
     raised(p, 242.0, 58.0, 23.0, 12.0, 7.0, face(m.pressed(Control::Playlist)), 0.18, 1.0);
     if m.playlist {
-        p.glow("PL", 253.5, 64.0, 6.0, lcd, BOLD);
+        p.glow("PL", 253.5, 64.0, 6.0, lcd, SANS_BOLD);
     } else {
-        p.text("PL", 253.5, 64.0, 6.0, hex(TOGGLE_TEXT), BOLD, TextAlign::Center, alignment::Vertical::Center, None);
+        p.text("PL", 253.5, 64.0, 6.0, hex(TOGGLE_TEXT), SANS_BOLD, TextAlign::Center, alignment::Vertical::Center, None);
     }
 
     // Transport.
@@ -1018,7 +1038,7 @@ fn builtin_live(p: &mut Painter, m: &Model) {
         p.icon(d, x + (w - 10.0) / 2.0, 91.5, 10.0 / 16.0, if on { lcd } else { hex(TOGGLE_TEXT) }, Some(width));
     }
     if m.repeat == Repeat::Track {
-        p.text("1", 235.0, 92.5, 5.0, lcd, BOLD, TextAlign::Center, alignment::Vertical::Center, Some(7.0));
+        p.text("1", 235.0, 92.5, 5.0, lcd, SANS_BOLD, TextAlign::Center, alignment::Vertical::Center, Some(7.0));
     }
 }
 
