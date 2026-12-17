@@ -480,11 +480,11 @@ impl App {
             Save::Created(r) => match r {
                 Ok(v) => {
                     let Some(entry) = super::library::Entry::from_playlist(&v) else { return Task::none() };
-                    let id = entry.id.clone();
+                    let (id, snapshot) = (entry.id.clone(), entry.snapshot.clone());
                     self.library.lists[0].insert(0, entry);
                     self.library.refresh();
                     // The new playlist starts empty, so it is known: its songs are what is added now.
-                    self.saving.songs.insert(id.clone(), Songs { snapshot: None, uris: HashSet::new() });
+                    self.saving.songs.insert(id.clone(), Songs { snapshot, uris: HashSet::new() });
                     let mut tasks = vec![self.entry_covers()];
                     if let Some(mut p) = self.saving.picker.take() {
                         p.chosen.insert(id);
