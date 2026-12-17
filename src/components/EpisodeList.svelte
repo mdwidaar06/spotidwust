@@ -12,7 +12,9 @@
 
   function play(i: number) {
     const index = items.findIndex((it) => it.uri === episodes[i].uri);
-    if (index >= 0) player.playItems(items, index, contextName, contextUri);
+    const resume = episodes[i].resume_point;
+    const at = resume && !resume.fully_played && resume.resume_position_ms > 0 ? resume.resume_position_ms : undefined;
+    if (index >= 0) player.playItems(items, index, contextName, contextUri, at);
   }
   function menu(e: MouseEvent, i: number) {
     e.preventDefault();

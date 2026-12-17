@@ -16,8 +16,8 @@ export const backend = {
   engineStart: () => invoke<PlayerState>('engine_start'),
   engineRestart: () => invoke<PlayerState>('engine_restart'),
   playerState: () => invoke<PlayerState>('player_state'),
-  playContext: (items: QueueItem[], start: number, name?: string, uri?: string) =>
-    invoke<void>('play_context', { items, start, name: name ?? null, uri: uri ?? null }),
+  playContext: (items: QueueItem[], start: number, name?: string, uri?: string, positionMs?: number) =>
+    invoke<void>('play_context', { items, start, name: name ?? null, uri: uri ?? null, positionMs: positionMs ? Math.round(positionMs) : null }),
   queueGet: () => invoke<QueueSnapshot>('queue_get'),
   queueAdd: (items: QueueItem[], next = false) => invoke<void>('queue_add', { items, next }),
   queueMove: (fromList: ListName, from: number, toList: ListName, to: number) =>

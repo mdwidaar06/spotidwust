@@ -270,10 +270,10 @@ impl Engine {
         }
     }
 
-    pub fn play_context(&self, items: Vec<Item>, start: usize, name: Option<String>, uri: Option<String>) {
+    pub fn play_context(&self, items: Vec<Item>, start: usize, name: Option<String>, uri: Option<String>, position_ms: u32) {
         let first = self.queue.lock().play_context(items, start, name, uri);
         if let Some(item) = first {
-            self.load(&item, true, 0);
+            self.load(&item, true, position_ms);
         }
         self.emit_queue();
         self.emit_state();

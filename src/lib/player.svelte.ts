@@ -159,14 +159,16 @@ class Player {
     try { await fn(); } catch (e: any) { toast(String(e?.message ?? e)); }
   }
 
-  async playItems(items: QueueItem[], start = 0, contextName?: string, contextUri?: string) {
+  /** `positionMs` starts the first item part-way in (podcast resume points). */
+  async playItems(items: QueueItem[], start = 0, contextName?: string, contextUri?: string, positionMs?: number) {
     if (!items.length) return;
     if (this.remote) {
       const uris = items.map((i) => i.uri);
-      const body = contextUri && !contextUri.includes(':collection') ? { context_uri: contextUri, offset: { uri: uris[start] } } : { uris: uris.slice(start, start + 500) };
+      const body: any = contextUri && !contextUri.includes(':collection') ? { context_uri: contextUri, offset: { uri: uris[start] } } : { uris: uris.slice(start, start + 500) };
+      if (positionMs) body.position_ms = Math.round(positionMs);
       return this.guard(async () => { await spotify.remotePlay(this.remote!.id, body); setTimeout(() => this.pollRemote(), 600); });
     }
-    return this.guard(() => backend.playContext(items, start, contextName, contextUri));
+    return this.guard(() => backend.playContext(items, start, contextName, contextUri, positionMs));
   }
 
   toggle() { return this.remote ? (this.state.playing ? this.pause() : this.play()) : this.guard(() => backend.transport('toggle')); }

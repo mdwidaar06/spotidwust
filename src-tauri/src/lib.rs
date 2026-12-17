@@ -161,8 +161,9 @@ async fn play_context(
     start: usize,
     name: Option<String>,
     uri: Option<String>,
+    position_ms: Option<u32>,
 ) -> CmdResult<()> {
-    state.engine().await?.play_context(items, start, name, uri);
+    state.engine().await?.play_context(items, start, name, uri, position_ms.unwrap_or(0));
     Ok(())
 }
 
@@ -179,7 +180,7 @@ async fn queue_add(state: State<'_, AppState>, items: Vec<Item>, next: bool) -> 
     let engine = state.engine().await?;
     let start_now = engine.queue.lock().current().is_none();
     if start_now {
-        engine.play_context(items, 0, None, None);
+        engine.play_context(items, 0, None, None, 0);
         return Ok(());
     }
     if next {

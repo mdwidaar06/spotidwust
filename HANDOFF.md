@@ -9,7 +9,7 @@ State of Spotidwid on 17 Dec 2026 (v0.2.0).
   - `soloist.rs`: Spotify Soloist engine. Finds `soloist.exe` (Settings path, next to Spotidwid, PATH), starts it with `--device-name` and `--api-key`, no console window, captures its output, stops it on exit. The UI then finds the Connect device by name and plays to it through the Web API (`player.useSoloist()`).
   - `media.rs`: Windows media overlay (SMTC) / MPRIS via souvlaki on the main thread; falls back to global media-key shortcuts if unavailable. Tray icon with play/pause/next/previous/mini player/quit; optional close-to-tray. Single instance. Notifications on song change (optional).
   - Web API layer (`src/lib/spotify.ts`) handles Spotify's February 2026 changes: tries `/me/library` (uris in the query, 40 per call), `/playlists/{id}/items`, `POST /me/playlists` first and falls back to the old endpoints, remembering which works. Playlist entries accept `item` or `track`. Artist top tracks fall back to a search for the artist's songs. Removed sections (new releases, related artists) are hidden when Spotify refuses.
-  - UI: artist page (popular, latest release, discography incl. appears on, shuffle everything, follow, copy link); search (all types incl. podcasts and episodes, top result, show more paging, recent searches, pasted Spotify links); podcast show pages, Your Episodes, episode playback and saving; Your top music; library sort/filter; playlist cover upload, public/collaborative, delete, sort, "find songs to add"; sleep timer; settings for engine, secrets, lyrics source, start page, tray, notifications, cache size and clearing, version.
+  - UI: artist page (popular, latest release, discography incl. appears on, shuffle everything, follow, copy link); search (all types incl. podcasts and episodes, top result, show more paging, recent searches, pasted Spotify links); podcast show pages, Your Episodes, episode playback (resumes where you left off) and saving; Your top music; library sort/filter; playlist cover upload, public/collaborative, delete, sort, "find songs to add"; sleep timer; settings for engine, secrets, lyrics source, start page, tray, notifications, cache size and clearing, version.
   - `SETUP-WINDOWS.md` and `scripts/setup-windows.ps1`.
 - Checks run here (Linux): `npm run check` 0 errors/warnings, `npx vitest run` 10 tests, `cargo test --lib` 7 tests, `npm run build`, and `cargo check --lib --target x86_64-pc-windows-gnu` (compiles the Windows-only SMTC/HWND and CREATE_NO_WINDOW code). The new pages were screenshot-checked in a browser with mocked Tauri and Spotify responses, both layouts.
 
@@ -24,7 +24,6 @@ State of Spotidwid on 17 Dec 2026 (v0.2.0).
 - Spotidwid as a Spotify Connect receiver for the built-in player (librespot-connect) so it shows on phones; would need the queue to sync with Connect state.
 - Spotify-made playlists (Discover Weekly etc.), recommendations, related artists and browse categories are closed to new developer apps.
 - Queue reorder only works for local playback (Web API limit); remote devices and Soloist only get add-to-queue.
-- Episode resume: playback starts at 0; `play_context` could take a start position from `resume_point`.
 
 ## Build
 ```
