@@ -430,24 +430,30 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if self.show == Show::Hover {
+        {
             let state = tree.state.downcast_mut::<HoverState>();
+            let hover = self.show == Show::Hover;
             match event {
+                // Followed while the slab is held on too (an active bead), so that
+                // when it lets go the bead matches where the pointer is now.
                 Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
                     let over = cursor.is_over(layout.bounds());
                     if state.hovered != over {
                         state.hovered = over;
                         let target = if over { 1.0 } else { 0.0 };
-                        if self.scene.motion {
+                        if self.scene.motion && hover {
                             state.fade.set(target);
                             state.last = None;
                         } else {
                             state.fade.snap(target);
                         }
-                        shell.request_redraw();
+                        // Held on, the fade isn't drawn: no frame for it.
+                        if hover {
+                            shell.request_redraw();
+                        }
                     }
                 }
-                Event::Window(iced::window::Event::RedrawRequested(now)) if !state.fade.settled() => {
+                Event::Window(iced::window::Event::RedrawRequested(now)) if hover && !state.fade.settled() => {
                     // Step the fade only while it moves; settled beads cost nothing.
                     let dt = state.last.map(|t| now.saturating_duration_since(t).as_secs_f32()).unwrap_or(1.0 / 60.0).min(0.05);
                     state.last = Some(*now);
