@@ -55,6 +55,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
             text(title).size(theme::T_LABEL).font(super::SEMIBOLD).wrapping(text::Wrapping::None),
             text(subtitle).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)
         ]
+        .push(super::controls::playing_on(app))
         .spacing(2)
         .width(Length::Fill)
         .clip(true),
@@ -152,7 +153,8 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     right = right
         .push(icon_button(Icon::MicVocal, "Lyrics (Ctrl Shift L)", toggle(Panel::Lyrics), open(Panel::Lyrics) || app.panel.full))
         .push(icon_button(Icon::ListMusic, "Queue (Ctrl Shift Q)", toggle(Panel::Queue), open(Panel::Queue)))
-        .push(icon_button(Icon::MonitorSpeaker, "Devices", Message::NotYet("The devices menu"), false))
+        .push(super::controls::sleep_button(app))
+        .push(super::controls::devices_button(app))
         .push(mute)
         .push(vol);
     if wide {

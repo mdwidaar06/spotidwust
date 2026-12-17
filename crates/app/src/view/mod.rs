@@ -1,5 +1,7 @@
 //! The window: backdrop, title bar, sidebar, the current page, the floating
 //! player bar, toasts and the invisible resize edges of the frameless window.
+mod controls;
+mod eq;
 mod library;
 mod pages;
 mod help;
@@ -132,6 +134,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
     if let Some(editor) = library::editor(app) {
         layers = layers.push(editor);
+    }
+    if let Some(popover) = controls::popover(app) {
+        layers = layers.push(popover);
     }
     if let Some(sheet) = help::shortcuts(app) {
         layers = layers.push(sheet);

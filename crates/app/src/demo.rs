@@ -250,6 +250,18 @@ pub fn lyrics(item: &Item) -> Lyrics {
     }
 }
 
+/// Spotify Connect devices for the devices menu, as `/me/player/devices`
+/// lists them.
+pub fn devices() -> Vec<serde_json::Value> {
+    [("Phone", "Smartphone", Some(62)), ("Kitchen speaker", "Speaker", Some(35)), ("Living room TV", "TV", None), ("Work laptop", "Computer", Some(80))]
+        .iter()
+        .enumerate()
+        .map(|(i, (name, kind, volume))| {
+            serde_json::json!({ "id": format!("demodevice{i}"), "name": name, "type": kind, "volume_percent": volume, "is_active": false, "is_restricted": false })
+        })
+        .collect()
+}
+
 const PLAYLISTS: &[(&str, &str)] = &[
     ("Late Night Drive", "demo"),
     ("Focus Flow", "demo"),
