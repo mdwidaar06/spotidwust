@@ -1,0 +1,36 @@
+<script lang="ts">
+  import Icon from './Icon.svelte';
+  import { player, type Device } from '../lib/player.svelte';
+  let { onclose }: { onclose: () => void } = $props();
+  $effect(() => { player.refreshDevices(); });
+  const icon = (d: Device) => (d.type === 'Smartphone' ? 'phone' : d.type === 'Computer' ? 'computer' : 'speaker');
+  async function pick(d: Device | null) { await player.useDevice(d); onclose(); }
+</script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
+<div class="scrim" role="presentation" onclick={onclose}></div>
+<div class="menu glass" role="menu">
+  <h4>Connect to a device</h4>
+  <button class="dev" class:on={!player.remote} onclick={() => pick(null)}>
+    <Icon name="computer" /> <span><b>This computer</b><small>Spotidwid · built-in player · full queue editing</small></span>
+  </button>
+  {#each player.devices.filter((d) => !d.name.startsWith('Spotidwid')) as d (d.id)}
+    <button class="dev" class:on={player.remote?.id === d.id} onclick={() => pick(d)}>
+      <Icon name={icon(d)} /> <span><b>{d.name}</b><small>{d.type}{d.volume !== null ? ` · ${d.volume}%` : ''}</small></span>
+    </button>
+  {:else}
+    <p class="dim">Open Spotify on your phone or another device and it will show up here.</p>
+  {/each}
+</div>
+
+<style>
+  .scrim { position: fixed; inset: 0; z-index: 40; }
+  .menu { position: absolute; bottom: 48px; right: -60px; width: 320px; padding: 14px; z-index: 41; background: var(--surface-strong); }
+  h4 { margin: 0 0 10px; font-size: 15px; }
+  .dev { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; padding: 10px; border-radius: var(--radius-sm); }
+  .dev:hover { background: var(--surface-hover); }
+  .dev.on { color: var(--accent); }
+  .dev span { display: flex; flex-direction: column; }
+  small { color: var(--text-dim); font-size: 12px; }
+  p { font-size: 13px; margin: 8px 4px 0; }
+</style>
