@@ -2,6 +2,7 @@
 //! player bar, toasts and the invisible resize edges of the frameless window.
 mod library;
 mod pages;
+mod panel;
 mod player;
 mod tracklist;
 
@@ -19,7 +20,7 @@ pub const SEMIBOLD: Font = Font { weight: iced::font::Weight::Semibold, ..Font::
 const NAV_ITEM: f32 = 34.0;
 const NAV_GAP: f32 = 2.0;
 const SIDEBAR: f32 = 220.0;
-const TITLE_BAR: f32 = 38.0;
+pub const TITLE_BAR: f32 = 38.0;
 /// Gap between the panels and around the window edge (Spotify-like).
 pub const GAP: f32 = theme::S2;
 pub const PLAYER_HEIGHT: f32 = 76.0;
@@ -106,7 +107,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
     SCENE.with(|s| s.set(app.scene));
     theme::set_look(app.prefs.look);
     theme::set_accent((app.prefs.album_colors && app.player.item.is_some()).then_some(app.scene.album));
-    let body = row![sidebar(app), main_panel(app)].spacing(GAP).padding(Padding { top: 0.0, right: GAP, bottom: 0.0, left: GAP }).height(Length::Fill);
+    let sides = Padding { top: 0.0, right: GAP, bottom: 0.0, left: GAP };
+    let body: Element<'_, Message> = if app.panel.full {
+        // Full-screen Now Playing: the album gradient behind big lyrics.
+        container(panel::full(app)).padding(sides).height(Length::Fill).into()
+    } else {
+        let mut body = row![sidebar(app), main_panel(app)];
+        if let Some(right) = panel::right(app) {
+            body = body.push(right);
+        }
+        body.spacing(GAP).padding(sides).height(Length::Fill).into()
+    };
     let layout = column![title_bar(app), body, Space::new().height(PLAYER_HEIGHT + GAP * 2.0)];
 
     let player = column![space::vertical(), container(player::bar(app)).padding(GAP)];
@@ -322,7 +333,7 @@ fn sidebar_playlists(app: &App) -> Element<'_, Message> {
         rows.push(g.into());
     }
     rows.push(Space::new().height((list.len() - w.end) as f32 * SIDEBAR_ROW).into());
-    let scroll = iced::widget::scrollable(column(rows)).on_scroll(|v| Message::Lib(Lib::SidebarScrolled(v))).style(theme::scroll).height(Length::Fill);
+    let scroll = iced::widget::scrollable(column(rows)).id(crate::app::panel::sidebar_id()).on_scroll(|v| Message::Lib(Lib::SidebarScrolled(v))).style(theme::scroll).height(Length::Fill);
     column![head, scroll].spacing(theme::S1).height(Length::Fill).into()
 }
 

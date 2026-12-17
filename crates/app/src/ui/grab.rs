@@ -106,7 +106,14 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grab<'_, Message>
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 if let (Some(start), false, Some(f)) = (state.pressed_at, state.dragging, &self.on_drag) {
-                    if start.distance(*position) > THRESHOLD {
+                    // Inside a scrollable, `cursor` (like `start`) is shifted by the scroll offset but the
+                    // event's position is not, so compare against the cursor. The message still gets the
+                    // window position, which is where the drag ghost is drawn.
+                    let now = match cursor {
+                        mouse::Cursor::Available(p) | mouse::Cursor::Levitating(p) => p,
+                        mouse::Cursor::Unavailable => *position,
+                    };
+                    if start.distance(now) > THRESHOLD {
                         state.dragging = true;
                         shell.publish(f(*position));
                     }

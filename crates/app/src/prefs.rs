@@ -102,6 +102,16 @@ impl SeekStyle {
     }
 }
 
+/// The panel on the right of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Panel {
+    Queue,
+    Lyrics,
+    /// The song playing: big cover, what plays next.
+    NowPlaying,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Geometry {
     pub x: f32,
@@ -133,6 +143,8 @@ pub struct Prefs {
     pub volume_before_mute: f64,
     /// Recent search queries, newest first.
     pub recent_searches: Vec<String>,
+    /// The panel open on the right (none: closed). The queue, as in the Tauri app.
+    pub panel: Option<Panel>,
 }
 
 impl Default for Prefs {
@@ -150,6 +162,7 @@ impl Default for Prefs {
             scroll: HashMap::new(),
             volume_before_mute: 0.8,
             recent_searches: Vec::new(),
+            panel: Some(Panel::Queue),
         }
     }
 }
@@ -174,10 +187,15 @@ mod tests {
     #[test]
     fn round_trips_through_ui_json() {
         let mut ui = serde_json::json!({ "theme": "keep me" });
-        let prefs = Prefs { performance: Performance::Rich, last_page: Some("liked".into()), ..Prefs::default() };
+        let prefs = Prefs { performance: Performance::Rich, last_page: Some("liked".into()), panel: Some(Panel::NowPlaying), ..Prefs::default() };
         prefs.store(&mut ui);
         assert_eq!(ui["theme"], "keep me");
         assert_eq!(Prefs::from_ui(&ui), prefs);
         assert_eq!(Prefs::from_ui(&serde_json::Value::Null), Prefs::default());
+        assert_eq!(ui["native"]["panel"], "nowplaying");
+        // Closing the panel is remembered too.
+        let closed = Prefs { panel: None, ..Prefs::default() };
+        closed.store(&mut ui);
+        assert_eq!(Prefs::from_ui(&ui).panel, None);
     }
 }

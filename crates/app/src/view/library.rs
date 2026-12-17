@@ -584,8 +584,14 @@ pub fn ghost(app: &App) -> Option<Element<'_, Message>> {
     let hint = match &d.target {
         Some(Target::Playlist(id)) => app.library.playlists().iter().find(|p| p.id == *id).map(|p| format!("Add to {}", p.name)),
         Some(Target::Liked) => Some(match d.payload {
-            Payload::Tracks { .. } => "Add to Liked Songs".into(),
+            Payload::Tracks { .. } | Payload::Queue { .. } => "Add to Liked Songs".into(),
             Payload::Collection { .. } => "Save to Your Library".into(),
+        }),
+        Some(Target::Queue(list, at)) => Some(match (&d.payload, list, at) {
+            (Payload::Queue { .. }, _, _) => "Move here".into(),
+            (_, spotidwid_core::queue::List::Queue, 0) => "Play next".into(),
+            (_, spotidwid_core::queue::List::Queue, _) => "Add to queue".into(),
+            _ => "Add here".into(),
         }),
         Some(Target::Row(page, _)) => Some(match &d.payload {
             Payload::Tracks { from: Some((p, _)), .. } if p == page => "Move here".into(),
@@ -594,9 +600,34 @@ pub fn ghost(app: &App) -> Option<Element<'_, Message>> {
         None => None,
     };
     let mut body = row![icon(Icon::Music, 14.0, theme::accent()), text(d.payload.label()).size(theme::T_BODY).font(SEMIBOLD).wrapping(text::Wrapping::None)].spacing(theme::S2).align_y(Alignment::Center);
+    let mut hint_w = 0.0;
     if let Some(h) = hint {
+        hint_w = theme::S2 + line_width(&h, theme::T_SMALL, iced::Font::default());
         body = body.push(text(h).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None));
     }
+    // Keep the pill inside the window: near the right or bottom edge it slides back under the cursor.
+    let width = (theme::S3 * 2.0 + 14.0 + theme::S2 + line_width(&d.payload.label(), theme::T_BODY, SEMIBOLD) + hint_w).min(320.0);
+    let left = (d.at.x + 14.0).min(app.window_size.width - width - theme::S2).max(0.0);
+    let top = (d.at.y + 10.0).min(app.window_size.height - 40.0).max(0.0);
     let pill = container(body).padding([6.0, theme::S3]).max_width(320).clip(true).style(theme::popup);
-    Some(container(pill).padding(Padding { left: d.at.x + 14.0, top: d.at.y + 10.0, right: 0.0, bottom: 0.0 }).into())
+    Some(container(pill).padding(Padding { left, top, right: 0.0, bottom: 0.0 }).into())
+}
+
+/// How wide one line of text is when drawn unwrapped.
+fn line_width(content: &str, size: f32, font: iced::Font) -> f32 {
+    use iced::advanced::text::Paragraph as _;
+    type Paragraph = <iced::Renderer as iced::advanced::text::Renderer>::Paragraph;
+    Paragraph::with_text(iced::advanced::text::Text {
+        content,
+        bounds: iced::Size::INFINITE,
+        size: iced::Pixels(size),
+        line_height: text::LineHeight::default(),
+        font,
+        align_x: iced::advanced::text::Alignment::Left,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::default(),
+        wrapping: text::Wrapping::None,
+    })
+    .min_bounds()
+    .width
 }

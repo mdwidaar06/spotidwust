@@ -92,7 +92,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
         .on_press(Message::SelectRow(page, index))
         .on_double_click(Message::PlayRow(page, index))
         .on_enter(Message::HoverRow(page, Some(index)))
-        .on_exit(Message::HoverRow(page, None));
+        .on_exit(Message::LeaveRow(page, index));
     let payload = Payload::Tracks { uris: vec![item.uri.clone()], label: item.name.clone(), from: Some((page, index)) };
     grab(area)
         .on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p)))

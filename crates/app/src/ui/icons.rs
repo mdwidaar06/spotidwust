@@ -54,6 +54,7 @@ pub enum Icon {
     Smartphone,
     Speaker,
     Square,
+    SquarePlay,
     Timer,
     Trash2,
     User,
@@ -135,6 +136,7 @@ impl Icon {
             Icon::Lock => include_str!("../../assets/icons/lock.svg"),
             Icon::Users => include_str!("../../assets/icons/users.svg"),
             Icon::X => include_str!("../../assets/icons/x.svg"),
+            Icon::SquarePlay => include_str!("../../assets/icons/square-play.svg"),
         }
     }
 }

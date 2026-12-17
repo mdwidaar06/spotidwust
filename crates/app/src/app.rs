@@ -25,9 +25,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub mod library;
+pub mod panel;
 
 pub use library::Lib;
 use library::{Collection, Drag, Edit, Library, Menu, Search};
+pub use panel::Pnl;
+use panel::PanelState;
 
 pub const ROW_HEIGHT: f32 = 48.0;
 
@@ -190,6 +193,8 @@ pub struct App {
     pub edit: Option<Edit>,
     pub drag: Option<Drag>,
     pub menu: Option<Menu>,
+    /// The right panel and the full-screen Now Playing view.
+    pub panel: PanelState,
     /// Visible height of a page's list before it first scrolls.
     pub list_height: f32,
     pub window_size: Size,
@@ -262,6 +267,8 @@ pub enum Message {
     PlayRow(Page, usize),
     SelectRow(Page, usize),
     HoverRow(Page, Option<usize>),
+    /// The pointer left a row (it names the row: moving up, the next row's enter comes first).
+    LeaveRow(Page, usize),
     PlayHover(Option<Point>),
     PlayPress,
     // Settings
@@ -284,6 +291,8 @@ pub enum Message {
     Lib(Lib),
     /// Songs of a dropped album or playlist, fetched: add them.
     AddItems(Page, Vec<Item>, Option<usize>),
+    /// The queue, lyrics and Now Playing panels, and the full-screen view.
+    Panel(Pnl),
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -330,6 +339,7 @@ impl App {
             edit: None,
             drag: None,
             menu: None,
+            panel: PanelState::default(),
             list_height: 600.0,
             window_size: prefs.window.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0)),
             me_id: None,
@@ -376,7 +386,8 @@ impl App {
             app.motion.viz.snap(1.0);
             app.sync_scene();
             let page = app.load_page(app.page);
-            return (app, Task::batch([bus, page]));
+            let panel = app.panel_follow_song();
+            return (app, Task::batch([bus, page, panel]));
         }
         (app, Task::batch([auth, bus]))
     }
@@ -563,6 +574,7 @@ impl App {
                     platform::notify::song(&item.name, &artist);
                 }
             }
+            tasks.push(self.panel_follow_song());
         }
         let target = if self.player.playing && self.prefs.visualiser && self.prefs.performance.viz_fps() > 0 { 1.0 } else { 0.0 };
         if self.motion_on() {
@@ -706,6 +718,7 @@ impl App {
                     }
                     self.window_size = size;
                     self.set_list_heights((size.height - 200.0).max(300.0));
+                    return self.lyrics_relayout();
                 }
                 window::Event::Focused => {
                     self.focused = true;
@@ -765,8 +778,12 @@ impl App {
                     s.step(dt);
                 }
                 self.sync_scene();
+                return self.panel_frame();
             }
-            Message::Clock => self.update_media(),
+            Message::Clock => {
+                self.update_media();
+                return self.follow_lyrics();
+            }
             Message::Viz if self.demo => {
                 let t = self.started.elapsed().as_secs_f32();
                 let mut target = [0.0; 64];
@@ -776,6 +793,7 @@ impl App {
                 }
                 self.scene.level = 0.5 + 0.2 * (t * 3.0).sin();
                 self.after_viz();
+                return self.follow_lyrics();
             }
             Message::Viz => {
                 let frame = self.core.viz_frame();
@@ -795,6 +813,7 @@ impl App {
                         *slot = slot.max(*v);
                     }
                 }
+                return self.follow_lyrics();
             }
             Message::Drift => self.flow(),
             Message::Go(page) => return self.go(page, true),
@@ -946,6 +965,11 @@ impl App {
                     Transport::Repeat(r) => self.player.repeat = r,
                     _ => {}
                 }
+                if self.demo {
+                    if let Some(task) = self.demo_skip(action) {
+                        return task;
+                    }
+                }
                 return self.transport(action);
             }
             Message::Done(r) => {
@@ -1008,6 +1032,16 @@ impl App {
             Message::SelectRow(page, index) => {
                 if let Some(list) = self.list_mut(page) {
                     list.selected = Some(index);
+                }
+            }
+            Message::LeaveRow(page, index) => {
+                if let Some(list) = self.list_mut(page) {
+                    if list.hovered == Some(index) {
+                        list.hovered = None;
+                    }
+                }
+                if self.drag.is_some() {
+                    return self.update(Message::Lib(Lib::DropLeave(library::Target::Row(page, index))));
                 }
             }
             Message::HoverRow(page, index) => {
@@ -1113,6 +1147,7 @@ impl App {
             Message::NotYet(what) => self.toast(format!("{what} arrives in a later step of the native port.")),
             Message::Lib(l) => return self.library_update(l),
             Message::AddItems(page, items, position) => return self.add_items_message(page, items, position),
+            Message::Panel(p) => return self.panel_update(p),
             Message::DismissToast => {
                 if !self.toasts.is_empty() {
                     self.toasts.remove(0);
@@ -1136,7 +1171,10 @@ impl App {
                     self.anchor = Instant::now();
                     return self.after_player_change(&old);
                 }
-                CoreEvent::Queue(snapshot) => self.queue = snapshot,
+                CoreEvent::Queue(snapshot) => {
+                    self.queue = snapshot;
+                    return self.queue_covers();
+                }
                 CoreEvent::PlayerError(e) => self.toast(e),
                 CoreEvent::SoloistLog(line) => log::info!("soloist: {line}"),
             },
@@ -1220,6 +1258,9 @@ impl App {
                 if self.drag.take().is_some() || self.menu.take().is_some() || self.edit.take().is_some() {
                     return Task::none();
                 }
+                if self.panel.full {
+                    return self.update(Message::Panel(Pnl::Full(false)));
+                }
                 self.toasts.clear();
             }
             Key::Character(c) if ctrl => match c {
@@ -1233,6 +1274,9 @@ impl App {
                     return self.update(Message::Transport(Transport::Repeat(next)));
                 }
                 "m" | "M" if mods.shift() => return self.update(Message::ToggleMute),
+                "l" | "L" if mods.shift() => return self.update(Message::Panel(Pnl::Toggle(crate::prefs::Panel::Lyrics))),
+                "q" | "Q" if mods.shift() => return self.update(Message::Panel(Pnl::Toggle(crate::prefs::Panel::Queue))),
+                "f" | "F" if mods.shift() => return self.update(Message::Panel(Pnl::Full(!self.panel.full))),
                 "k" | "l" => return Task::batch([self.update(Message::Go(Page::Search)), op::focus(Search::input_id())]),
                 "," => return self.update(Message::Go(Page::Settings)),
                 _ => {}
@@ -1264,7 +1308,7 @@ impl App {
             // Minimised or hidden: no animation, no visualiser, no clock.
             return Subscription::batch(subs);
         }
-        if self.motion.moving() {
+        if self.motion.moving() || self.lyrics_moving() {
             subs.push(window::frames().map(Message::Frame));
         }
         let perf = self.prefs.performance;

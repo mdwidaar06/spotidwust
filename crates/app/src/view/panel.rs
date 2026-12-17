@@ -1,0 +1,410 @@
+//! The panel on the right (queue, lyrics, the song playing) and the
+//! full-screen Now Playing view.
+use super::{icon, icon_button, icon_filled, time, tip_for, BOLD, SEMIBOLD};
+use crate::app::library::{Lib, Payload, Target};
+use crate::app::panel::{self as p, LyricsGeom, Pnl};
+use crate::app::{App, Message, Page, Sid};
+use crate::prefs::Panel;
+use crate::ui::grab::grab;
+use crate::ui::icons::Icon;
+use crate::ui::theme;
+use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, text, Space};
+use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Shadow, Vector};
+use spotidwid_core::queue::{Item, List};
+
+fn m(p: Pnl) -> Message {
+    Message::Panel(p)
+}
+
+/// The panel on the right, when one is open.
+pub fn right(app: &App) -> Option<Element<'_, Message>> {
+    let content = match app.prefs.panel? {
+        Panel::Queue => queue(app),
+        Panel::Lyrics => lyrics_panel(app),
+        Panel::NowPlaying => now_playing(app),
+    };
+    Some(container(content).padding(p::PANEL_PAD).width(p::panel_width(app.window_size.width)).height(Length::Fill).style(theme::panel).clip(true).into())
+}
+
+fn header<'a>(title: impl text::IntoFragment<'a>, extra: Option<Element<'a, Message>>) -> Element<'a, Message> {
+    let mut r = row![text(title).size(theme::T_HEADING).font(BOLD).wrapping(text::Wrapping::None).width(Length::Fill)].spacing(theme::S2).align_y(Alignment::Center);
+    if let Some(e) = extra {
+        r = r.push(e);
+    }
+    r = r.push(icon_button(Icon::X, "Close", m(Pnl::Close), false));
+    container(r).padding(Padding { left: theme::S2, ..Padding::ZERO }).height(p::PANEL_HEAD).center_y(p::PANEL_HEAD).into()
+}
+
+fn artists(item: &Item) -> String {
+    match &item.show {
+        Some(show) => show.name.clone(),
+        None => item.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "),
+    }
+}
+
+fn thumb<'a>(app: &'a App, item: &Item, size: f32) -> Element<'a, Message> {
+    match item.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64)).and_then(|u| app.covers.get(&u).cloned()) {
+        Some(h) => image(h).width(size).height(size).border_radius(5).into(),
+        None => container(icon(Icon::Music, 16.0, theme::FAINT)).center(size).style(theme::rounded(5.0, theme::well())).into(),
+    }
+}
+
+fn message<'a>(i: Icon, body: impl text::IntoFragment<'a>) -> Element<'a, Message> {
+    container(column![icon(i, 28.0, theme::FAINT), text(body).size(theme::T_BODY).color(theme::DIM).align_x(Alignment::Center)].spacing(theme::S3).align_x(Alignment::Center))
+        .padding(theme::S5)
+        .center(Length::Fill)
+        .into()
+}
+
+fn accent_line<'a>() -> Element<'a, Message> {
+    container(Space::new().height(2)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::accent())), border: Border { radius: 1.0.into(), ..Border::default() }, ..Default::default() }).into()
+}
+
+// --- Queue ---------------------------------------------------------------------------
+
+/// The pieces of the queue, top to bottom; each has a fixed height.
+enum Part<'a> {
+    Heading(String, bool),
+    Current(&'a Item),
+    Row(List, usize, &'a Item),
+    /// "Drop here to play next", while dragging into an empty "Next in queue".
+    Zone(List, usize),
+    /// A thin place to drop after a list's last row, while dragging.
+    End(List, usize),
+    More(usize),
+}
+
+impl Part<'_> {
+    fn height(&self) -> f32 {
+        match self {
+            Part::Heading(..) => p::QUEUE_HEAD,
+            Part::Current(_) | Part::Row(..) | Part::Zone(..) => p::QUEUE_ROW,
+            Part::End(..) => 16.0,
+            Part::More(_) => 36.0,
+        }
+    }
+}
+
+fn queue(app: &App) -> Element<'_, Message> {
+    let q = &app.queue;
+    let dragging = app.drag.is_some();
+    let editable = app.queue_editable();
+    let mut parts: Vec<Part<'_>> = Vec::new();
+    if let Some(c) = &q.current {
+        parts.push(Part::Heading("Now playing".into(), false));
+        parts.push(Part::Current(c));
+    }
+    if !q.queue.is_empty() {
+        parts.push(Part::Heading("Next in queue".into(), editable));
+        parts.extend(q.queue.iter().enumerate().map(|(i, item)| Part::Row(List::Queue, i, item)));
+        if dragging && editable {
+            parts.push(Part::End(List::Queue, q.queue.len()));
+        }
+    } else if dragging && editable {
+        parts.push(Part::Heading("Next in queue".into(), false));
+        parts.push(Part::Zone(List::Queue, 0));
+    }
+    if !q.upcoming.is_empty() {
+        parts.push(Part::Heading(format!("Next from: {}", q.context_name.as_deref().unwrap_or("your list")), false));
+        let shown = q.upcoming.len().min(p::UPCOMING_MAX);
+        parts.extend(q.upcoming[..shown].iter().enumerate().map(|(i, item)| Part::Row(List::Context, i, item)));
+        if q.upcoming.len() > shown {
+            parts.push(Part::More(q.upcoming.len() - shown));
+        } else if dragging && editable {
+            parts.push(Part::End(List::Context, shown));
+        }
+    }
+    let save: Option<Element<'_, Message>> = (q.current.is_some() || !q.upcoming.is_empty() || !q.queue.is_empty()).then(|| {
+        let label = if app.panel.saving { "Saving…" } else { "Save as playlist" };
+        tip_for(
+            button(row![icon(Icon::Plus, 14.0, theme::DIM), text(label).size(theme::T_SMALL).font(SEMIBOLD)].spacing(theme::S1 + 2.0).align_y(Alignment::Center))
+                .padding([5.0, 10.0])
+                .style(theme::chip(false))
+                .on_press_maybe((!app.panel.saving).then_some(m(Pnl::SaveAsPlaylist))),
+            "Save the whole queue as a new playlist",
+        )
+    });
+    let head = header("Queue", save);
+    if parts.is_empty() {
+        return column![head, message(Icon::ListMusic, "Your queue is empty. Play something, or right-click a song and choose “Add to queue”.")].into();
+    }
+
+    // Only the parts on screen (and a screen's worth around them) are built.
+    let top = app.panel.queue_offset - 400.0;
+    let bottom = app.panel.queue_offset + app.panel.queue_height.max(400.0) + 400.0;
+    let mut y = 0.0;
+    let mut above = 0.0;
+    let mut below = 0.0;
+    let mut items: Vec<Element<'_, Message>> = Vec::new();
+    for part in &parts {
+        let h = part.height();
+        if y + h < top {
+            above += h;
+        } else if y > bottom {
+            below += h;
+        } else {
+            items.push(queue_part(app, part));
+        }
+        y += h;
+    }
+    let mut col = column![Space::new().height(above)];
+    for e in items {
+        col = col.push(e);
+    }
+    col = col.push(Space::new().height(below + theme::S3));
+    let list = scrollable(col).id(p::queue_id()).on_scroll(|v| m(Pnl::QueueScrolled(v))).style(theme::scroll).height(Length::Fill);
+    column![head, list].into()
+}
+
+fn queue_part<'a>(app: &'a App, part: &Part<'a>) -> Element<'a, Message> {
+    match part {
+        Part::Heading(t, clear) => {
+            let mut r = row![text(t.clone()).size(theme::T_LABEL).font(BOLD).wrapping(text::Wrapping::None).width(Length::Fill)].align_y(Alignment::Center);
+            if *clear {
+                r = r.push(button(text("Clear queue").size(theme::T_SMALL).color(theme::DIM)).padding([4.0, theme::S2]).style(theme::ghost).on_press(m(Pnl::Clear)));
+            }
+            // Room on the right for the scrollbar, which floats over the list.
+            container(r).padding(Padding { left: theme::S2, top: theme::S3, right: theme::S4, bottom: 0.0 }).height(p::QUEUE_HEAD).into()
+        }
+        Part::Current(item) => {
+            let playing = app.player.playing;
+            let mut title = row![text(item.name.as_str()).size(theme::T_LABEL).font(SEMIBOLD).color(theme::accent()).wrapping(text::Wrapping::None)].spacing(theme::S2).align_y(Alignment::Center);
+            if playing {
+                title = title.push(icon(Icon::AudioLines, 14.0, theme::accent()));
+            }
+            let r = row![
+                thumb(app, item, 40.0),
+                column![title, text(artists(item)).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)].spacing(1).width(Length::Fill).clip(true),
+                text(time(item.duration_ms)).size(theme::T_SMALL).color(theme::DIM),
+                // Lines the time up with the rows below (they keep room for remove).
+                Space::new().width(26),
+            ]
+            .spacing(theme::S2 + 2.0)
+            .align_y(Alignment::Center);
+            container(r).padding(Padding { left: theme::S1 + 14.0 + theme::S2 + 2.0, right: theme::S1, top: 0.0, bottom: 0.0 }).height(p::QUEUE_ROW).center_y(p::QUEUE_ROW).into()
+        }
+        Part::Row(list, index, item) => queue_row(app, *list, *index, item),
+        Part::Zone(list, index) => {
+            let over = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Queue(*list, *index)));
+            let zone = container(text("Drop here to play next").size(theme::T_BODY).color(if over { theme::TEXT } else { theme::DIM }))
+                .center_x(Length::Fill)
+                .center_y(p::QUEUE_ROW - 8.0)
+                .style(move |_| container::Style {
+                    background: over.then(|| Background::Color(theme::with_alpha(theme::accent(), 0.12))),
+                    border: Border { color: if over { theme::accent() } else { theme::border() }, width: 1.0, radius: theme::RADIUS_SM.into() },
+                    ..Default::default()
+                });
+            let (l, i) = (*list, *index);
+            mouse_area(container(zone).padding([4.0, theme::S2]).height(p::QUEUE_ROW)).on_enter(m(Pnl::Hover(l, i))).on_exit(m(Pnl::Leave(l, i))).into()
+        }
+        Part::End(list, index) => {
+            let over = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Queue(*list, *index)));
+            let body: Element<'a, Message> = if over { column![accent_line()].into() } else { Space::new().height(2).into() };
+            let (l, i) = (*list, *index);
+            mouse_area(container(body).padding([0.0, theme::S2]).height(16).width(Length::Fill)).on_enter(m(Pnl::Hover(l, i))).on_exit(m(Pnl::Leave(l, i))).into()
+        }
+        Part::More(n) => container(text(format!("and {n} more")).size(theme::T_SMALL).color(theme::FAINT)).padding([theme::S2, theme::S3]).height(36).into(),
+    }
+}
+
+fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item) -> Element<'a, Message> {
+    let hovered = app.panel.hovered == Some((list, index)) && app.drag.is_none();
+    let lifted = matches!(&app.drag, Some(d) if matches!(&d.payload, Payload::Queue { list: l, index: i, .. } if *l == list && *i == index));
+    let editable = app.queue_editable();
+    let grip: Element<'a, Message> = if editable { container(icon(Icon::GripVertical, 14.0, if hovered { theme::DIM } else { theme::with_alpha(theme::DIM, 0.3) })).width(14).into() } else { Space::new().width(0).into() };
+    let remove: Element<'a, Message> = if editable && hovered {
+        tip_for(
+            button(container(icon(Icon::X, 14.0, theme::DIM)).center(Length::Fill)).width(26).height(26).padding(0).style(theme::row_button(false)).on_press(m(Pnl::Remove(list, index))),
+            "Remove from queue",
+        )
+    } else {
+        Space::new().width(26).into()
+    };
+    let fade = if lifted { 0.35 } else { 1.0 };
+    let r = row![
+        grip,
+        thumb(app, item, 40.0),
+        column![
+            text(item.name.as_str()).size(theme::T_LABEL).color(theme::with_alpha(theme::TEXT, fade)).wrapping(text::Wrapping::None),
+            text(artists(item)).size(theme::T_SMALL).color(theme::with_alpha(theme::DIM, theme::DIM.a * fade)).wrapping(text::Wrapping::None)
+        ]
+        .spacing(1)
+        .width(Length::Fill)
+        .clip(true),
+        text(time(item.duration_ms)).size(theme::T_SMALL).color(theme::DIM),
+        remove,
+    ]
+    .spacing(theme::S2 + 2.0)
+    .align_y(Alignment::Center);
+    let bg = hovered.then(theme::hover);
+    let body = container(r).padding(Padding { left: theme::S1, right: theme::S1, top: 0.0, bottom: 0.0 }).height(p::QUEUE_ROW).center_y(p::QUEUE_ROW).width(Length::Fill).style(move |_| container::Style {
+        background: bg.map(Background::Color),
+        border: Border { radius: 6.0.into(), ..Border::default() },
+        ..Default::default()
+    });
+    // While dragging, a line shows where the song will land.
+    let over = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Queue(list, index)));
+    let body: Element<'a, Message> = if over { stack![body, column![accent_line()]].into() } else { body.into() };
+    let mut area = mouse_area(body).on_enter(m(Pnl::Hover(list, index))).on_exit(m(Pnl::Leave(list, index)));
+    if editable {
+        area = area.on_double_click(m(Pnl::Jump(list, index)));
+    }
+    let g = grab(area);
+    if !editable {
+        return g.into();
+    }
+    let payload = Payload::Queue { list, index, uri: item.uri.clone(), label: item.name.clone() };
+    g.on_drag(move |pt| Message::Lib(Lib::DragBegin(payload.clone(), pt))).into()
+}
+
+// --- Lyrics ------------------------------------------------------------------------
+
+fn lyrics_panel(app: &App) -> Element<'_, Message> {
+    let geom = app.lyrics_geom();
+    let source = &app.panel.lyrics.lyrics.source;
+    let foot: Element<'_, Message> = if source.is_empty() || app.panel.lyrics.uri.is_empty() {
+        Space::new().height(p::LYRICS_FOOT).into()
+    } else {
+        container(text(format!("Lyrics from {source}")).size(theme::T_CAPTION).color(theme::FAINT)).padding(Padding { left: theme::S3, ..Padding::ZERO }).height(p::LYRICS_FOOT).center_y(p::LYRICS_FOOT).into()
+    };
+    column![header("Lyrics", None), container(lyrics_body(app, geom)).height(Length::Fill), foot].into()
+}
+
+/// The lyrics, or why there are none.
+fn lyrics_body(app: &App, geom: LyricsGeom) -> Element<'_, Message> {
+    let l = &app.panel.lyrics;
+    let Some(item) = &app.player.item else { return message(Icon::MicVocal, "Play a song to see its lyrics.") };
+    if l.off {
+        return message(Icon::MicVocal, "Lyrics are turned off in Settings.");
+    }
+    if item.uri.starts_with("spotify:episode:") {
+        return message(Icon::Podcast, "Episodes don't have lyrics.");
+    }
+    if l.loading || l.uri != item.uri {
+        return message(Icon::MicVocal, "Looking for lyrics…");
+    }
+    if l.lyrics.lines.is_empty() {
+        return message(Icon::MicVocal, "No lyrics found for this song.");
+    }
+    let synced = l.lyrics.synced();
+    let pad = if synced { geom.viewport / 2.0 } else { theme::S3 };
+    let mut col = column![Space::new().height(pad)];
+    for (i, line) in l.lyrics.lines.iter().enumerate() {
+        let color = match (synced, l.active) {
+            (false, _) => theme::TEXT,
+            (true, Some(a)) if i == a => theme::TEXT,
+            (true, Some(a)) if i < a => theme::DIM,
+            _ => theme::FAINT,
+        };
+        let t = text(line.text.as_str()).size(geom.size).font(BOLD).line_height(p::LINE_HEIGHT).color(color).width(Length::Fill);
+        let b = button(t).padding([p::LINE_PAD_Y, p::LINE_PAD_X]).width(Length::Fill).style(move |_, status| button::Style {
+            background: (synced && matches!(status, button::Status::Hovered | button::Status::Pressed)).then(|| Background::Color(theme::hover())),
+            text_color: color,
+            border: Border { radius: theme::RADIUS_SM.into(), ..Border::default() },
+            ..button::Style::default()
+        });
+        let b = match line.t {
+            Some(t) if synced => b.on_press(m(Pnl::SeekLine(t))),
+            _ => b,
+        };
+        col = col.push(b);
+    }
+    col = col.push(Space::new().height(pad));
+    scrollable(col).id(p::lyrics_id()).on_scroll(|v| m(Pnl::LyricsScrolled(v))).style(theme::scroll).height(Length::Fill).into()
+}
+
+// --- Now Playing panel ----------------------------------------------------------------
+
+fn big_cover<'a>(app: &'a App, size: f32, radius: f32) -> Element<'a, Message> {
+    let handle = app.player.item.as_ref().and_then(|i| i.image.as_deref()).and_then(|u| app.covers.get(&p::big_art(u)).or_else(|| app.covers.get(&spotidwid_core::web::thumb(u, 64)))).cloned();
+    let art: Element<'a, Message> = match handle {
+        Some(h) => image(h).width(size).height(size).content_fit(ContentFit::Cover).border_radius(radius).into(),
+        None => container(icon(Icon::Music, size / 4.0, theme::FAINT)).center(size).style(theme::rounded(radius, theme::well())).into(),
+    };
+    let clean = theme::clean();
+    container(art)
+        .style(move |_| container::Style {
+            shadow: if clean { Shadow::default() } else { Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 18.0), blur_radius: 44.0 } },
+            border: Border { radius: radius.into(), ..Border::default() },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn now_playing(app: &App) -> Element<'_, Message> {
+    let q = &app.queue;
+    let Some(item) = &app.player.item else {
+        return column![header("Now playing", None), message(Icon::Music, "Nothing is playing. Pick a song and it shows here.")].into();
+    };
+    let title = q.context_name.clone().or_else(|| item.album.as_ref().map(|a| a.name.clone())).unwrap_or_else(|| "Now playing".into());
+    let inner = p::panel_width(app.window_size.width) - p::PANEL_PAD * 2.0 - theme::S2 * 2.0;
+    let album = item.album.as_ref().and_then(|a| Sid::new(&a.id));
+    let name = text(item.name.as_str()).size(22).font(BOLD).wrapping(text::Wrapping::WordOrGlyph);
+    let name: Element<'_, Message> = match album {
+        Some(id) => tip_for(mouse_area(name).on_press(Message::Go(Page::Album(id))).interaction(iced::mouse::Interaction::Pointer), "Go to album"),
+        None => name.into(),
+    };
+    let heart: Element<'_, Message> = if item.uri.starts_with("spotify:track:") {
+        let liked = app.liked_current;
+        let glyph = if liked { icon_filled(Icon::Heart, theme::ICON_PLAYER, theme::accent()) } else { icon(Icon::Heart, theme::ICON_PLAYER, theme::DIM) };
+        tip_for(
+            button(container(glyph).center(Length::Fill)).width(32).height(32).padding(0).style(theme::row_button(false)).on_press(Message::ToggleLike),
+            if liked { "Remove from Liked Songs" } else { "Save to Liked Songs" },
+        )
+    } else {
+        Space::new().into()
+    };
+    let meta = row![column![name, text(artists(item)).size(theme::T_LABEL).color(theme::DIM)].spacing(theme::S1).width(Length::Fill), heart].spacing(theme::S2).align_y(Alignment::Start);
+
+    let mut body = column![big_cover(app, inner, 12.0), meta].spacing(theme::S4).padding([0.0, theme::S2]);
+    // What plays next, with a way into the queue.
+    if let Some(next) = q.queue.first().or(q.upcoming.first()) {
+        let card = column![
+            row![text("Next in queue").size(theme::T_LABEL).font(BOLD).width(Length::Fill), button(text("Open queue").size(theme::T_SMALL).color(theme::DIM)).padding([4.0, theme::S2]).style(theme::ghost).on_press(m(Pnl::Toggle(Panel::Queue)))].align_y(Alignment::Center),
+            row![
+                thumb(app, next, 40.0),
+                column![text(next.name.as_str()).size(theme::T_LABEL).wrapping(text::Wrapping::None), text(artists(next)).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)].spacing(1).width(Length::Fill).clip(true)
+            ]
+            .spacing(theme::S3 - 2.0)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(theme::S2);
+        body = body.push(container(card).padding(theme::S3).width(Length::Fill).style(|_| container::Style {
+            background: Some(Background::Color(theme::well())),
+            border: Border { radius: theme::RADIUS_SM.into(), ..Border::default() },
+            ..Default::default()
+        }));
+    }
+    if !app.panel.quality.is_empty() && !app.demo {
+        body = body.push(text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::FAINT));
+    }
+    column![header(title, None), scrollable(body.push(Space::new().height(theme::S3))).style(theme::scroll).height(Length::Fill)].into()
+}
+
+// --- Full-screen Now Playing ----------------------------------------------------------
+
+pub fn full(app: &App) -> Element<'_, Message> {
+    let geom = app.lyrics_geom();
+    let inner = (app.window_size.width - super::GAP * 2.0 - p::FULL_PAD * 2.0).max(320.0);
+    let art = p::full_art_width(inner).min(geom.viewport - 110.0).max(160.0);
+    let item = app.player.item.as_ref();
+    let title = item.map(|i| i.name.as_str()).unwrap_or("Nothing playing");
+    let sub = item.map(artists).unwrap_or_default();
+    let left = column![
+        big_cover(app, art, 14.0),
+        column![text(title).size(26).font(BOLD).wrapping(text::Wrapping::WordOrGlyph), text(sub).size(17).color(theme::DIM)].spacing(theme::S1),
+    ]
+    .spacing(theme::S5)
+    .width(p::full_art_width(inner));
+    let left = container(left).center_y(Length::Fill);
+    let right = container(lyrics_body(app, geom)).width(Length::Fill).height(Length::Fill);
+    let body = container(row![left, right].spacing(p::FULL_GAP)).padding(p::FULL_PAD).width(Length::Fill).height(Length::Fill);
+    let close = container(icon_button(Icon::ChevronDown, "Close (Esc)", m(Pnl::Full(false)), false)).padding(theme::S3);
+    let shade = container(stack![body, close]).width(Length::Fill).height(Length::Fill).style(|_| container::Style {
+        // A light shade keeps white lyrics readable on bright gradients.
+        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, if theme::clean() { 0.0 } else { 0.16 }))),
+        border: Border { radius: theme::RADIUS.into(), ..Border::default() },
+        ..Default::default()
+    });
+    shade.into()
+}

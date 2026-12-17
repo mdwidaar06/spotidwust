@@ -9,7 +9,7 @@ use super::{err, App, Message, Page, Sid, TrackList};
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{Point, Task};
 use serde_json::{json, Value};
-use spotidwid_core::queue::Item;
+use spotidwid_core::queue::{Item, List};
 use spotidwid_core::web::{self, img, thumb, to_item, Kind};
 use std::time::Duration;
 
@@ -213,7 +213,7 @@ impl Library {
     pub fn current(&self) -> &[Entry] {
         &self.lists[self.tab.index()]
     }
-    fn refresh(&mut self) {
+    pub(crate) fn refresh(&mut self) {
         let list = &self.lists[self.tab.index()];
         let f = self.filter.trim().to_lowercase();
         let mut shown: Vec<usize> = (0..list.len()).filter(|&i| f.is_empty() || format!("{} {}", list[i].name, list[i].sub).to_lowercase().contains(&f)).collect();
@@ -479,6 +479,8 @@ pub enum Payload {
     Tracks { uris: Vec<String>, label: String, from: Option<(Page, usize)> },
     /// A whole playlist or album: its songs are added.
     Collection { kind: EntryKind, id: String, name: String },
+    /// A row of the queue panel: moves within the queue, or adds the song elsewhere.
+    Queue { list: List, index: usize, uri: String, label: String },
 }
 
 impl Payload {
@@ -486,7 +488,7 @@ impl Payload {
         match self {
             Payload::Tracks { uris, label, .. } if uris.len() == 1 => label.clone(),
             Payload::Tracks { uris, .. } => format!("{} songs", uris.len()),
-            Payload::Collection { name, .. } => name.clone(),
+            Payload::Collection { name, .. } | Payload::Queue { label: name, .. } => name.clone(),
         }
     }
 }
@@ -499,6 +501,9 @@ pub enum Target {
     Liked,
     /// Before this row of a playlist page.
     Row(Page, usize),
+    /// Before this row of the queue ("Next in queue" or "Next from"); the
+    /// list's length is its end.
+    Queue(List, usize),
 }
 
 #[derive(Debug)]
@@ -820,7 +825,7 @@ impl App {
     }
 
     /// Songs of a playlist or album, for dropping or playing it whole.
-    async fn collection_uris(core: &spotidwid_core::Core, kind: EntryKind, id: &str) -> Result<Vec<Item>, String> {
+    pub(super) async fn collection_uris(core: &spotidwid_core::Core, kind: EntryKind, id: &str) -> Result<Vec<Item>, String> {
         Ok(match kind {
             EntryKind::Playlist => core.web.playlist_items(id, 10_000).await.map_err(err)?.iter().filter_map(|e| to_item(web::entry_track(e), None)).collect(),
             _ => {
@@ -1408,6 +1413,7 @@ impl App {
                     Target::Row(page, _) => self.collections.get(page).is_some_and(|c| c.editable(me.as_deref()) && (c.reorderable(me.as_deref()) || !matches!(&self.drag, Some(Drag { payload: Payload::Tracks { from: Some((p, _)), .. }, .. }) if p == page))),
                     Target::Playlist(id) => self.editable_playlists().any(|p| p.id == *id),
                     Target::Liked => true,
+                    Target::Queue(..) => self.queue_editable(),
                 };
                 if let (Some(d), true) = (&mut self.drag, ok) {
                     d.target = Some(target);
@@ -1477,6 +1483,14 @@ impl App {
     }
 
     fn drop_on(&mut self, payload: Payload, target: Target) -> Task<Message> {
+        if matches!(target, Target::Queue(..)) {
+            return self.queue_drop(payload, target);
+        }
+        // A queue row dropped elsewhere is just its song.
+        let payload = match payload {
+            Payload::Queue { uri, label, .. } => Payload::Tracks { uris: vec![uri], label, from: None },
+            p => p,
+        };
         let me = self.me_id.clone();
         match (payload, target) {
             // Reordering inside one playlist.
@@ -1529,6 +1543,8 @@ impl App {
                 let core = self.core.clone();
                 Task::perform(async move { core.web.library_set(Kind::Track, &ids, true).await.map(|_| msg).map_err(err) }, |r| Message::Lib(Lib::Applied(None, r)))
             }
+            // Handled above: drops on the queue, and queue rows (now songs).
+            (Payload::Tracks { .. }, Target::Queue(..)) | (Payload::Queue { .. }, _) => Task::none(),
             (Payload::Collection { kind, id, name }, Target::Liked) => {
                 // An album or playlist on Liked Songs saves it to Your Library.
                 let k = if kind == EntryKind::Album { Kind::Album } else { Kind::Playlist };
@@ -1546,7 +1562,7 @@ impl App {
                         None => return Task::none(),
                     },
                     Target::Row(page, at) => (page, Some(at)),
-                    Target::Liked => unreachable!(),
+                    Target::Liked | Target::Queue(..) => return Task::none(),
                 };
                 if self.demo {
                     let (_, items) = crate::demo::collection(kind, &id);
@@ -1566,8 +1582,9 @@ impl App {
     }
 
     /// The full items behind dragged URIs (they are on screen somewhere).
-    fn items_for(&self, uris: &[String]) -> Vec<Item> {
-        let mut pool = self.home.items.iter().chain(&self.liked.items).chain(&self.search.songs.items);
+    pub(super) fn items_for(&self, uris: &[String]) -> Vec<Item> {
+        let q = &self.queue;
+        let mut pool = self.home.items.iter().chain(&self.liked.items).chain(&self.search.songs.items).chain(q.current.iter()).chain(&q.queue).chain(&q.upcoming);
         let mut out = Vec::new();
         let colls: Vec<&Item> = self.collections.values().flat_map(|c| c.all.iter()).collect();
         for uri in uris {

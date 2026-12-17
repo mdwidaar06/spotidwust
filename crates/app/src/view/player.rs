@@ -2,7 +2,8 @@
 //! bar in the Clean look). Album colour tints only this bar and the
 //! visualiser behind it; in Clean only the play button and the seek fill.
 use super::{icon, icon_button, icon_filled, time, tip_for, PLAYER_HEIGHT};
-use crate::app::{App, Message};
+use crate::app::{App, Message, Pnl};
+use crate::prefs::Panel;
 use crate::gfx::glass::{self, Mode};
 use crate::ui::icons::Icon;
 use crate::ui::slider::slider;
@@ -24,6 +25,11 @@ pub fn bar(app: &App) -> Element<'_, Message> {
             .style(theme::rounded(8.0, theme::well()))
             .into(),
     };
+    // Click the cover for the Now Playing view, as in Spotify.
+    let cover = tip_for(
+        mouse_area(cover).on_press(Message::Panel(Pnl::Toggle(Panel::NowPlaying))).interaction(iced::mouse::Interaction::Pointer),
+        "Now playing view",
+    );
     let title = item.map(|i| i.name.as_str()).unwrap_or("Nothing playing");
     let subtitle = item
         .map(|i| match &i.show {
@@ -135,16 +141,30 @@ pub fn bar(app: &App) -> Element<'_, Message> {
             .on_middle_press(Message::ToggleMute),
         "Mute (Ctrl Shift M, or middle-click)",
     );
-    let vol = slider(volume, Message::VolumePreview).on_release(Message::VolumeCommit).step(0.05).width(96).color(Color::WHITE);
-    let right = row![
-        icon_button(Icon::MicVocal, "Lyrics (Ctrl Shift L)", Message::NotYet("The lyrics panel"), false),
-        icon_button(Icon::ListMusic, "Queue (Ctrl Shift Q)", Message::NotYet("The queue panel"), false),
-        icon_button(Icon::MonitorSpeaker, "Devices", Message::NotYet("The devices menu"), false),
-        mute,
-        vol,
-    ]
-    .spacing(theme::S1)
-    .align_y(Alignment::Center);
+    let wide = app.window_size.width >= 1100.0;
+    let vol = slider(volume, Message::VolumePreview).on_release(Message::VolumeCommit).step(0.05).width(if wide { 96 } else { 72 }).color(Color::WHITE);
+    let open = |p: Panel| app.prefs.panel == Some(p) && !app.panel.full;
+    let toggle = |p: Panel| Message::Panel(Pnl::Toggle(p));
+    let mut right = row![];
+    if wide {
+        right = right.push(icon_button(Icon::SquarePlay, "Now playing view", toggle(Panel::NowPlaying), open(Panel::NowPlaying)));
+    }
+    right = right
+        .push(icon_button(Icon::MicVocal, "Lyrics (Ctrl Shift L)", toggle(Panel::Lyrics), open(Panel::Lyrics) || app.panel.full))
+        .push(icon_button(Icon::ListMusic, "Queue (Ctrl Shift Q)", toggle(Panel::Queue), open(Panel::Queue)))
+        .push(icon_button(Icon::MonitorSpeaker, "Devices", Message::NotYet("The devices menu"), false))
+        .push(mute)
+        .push(vol);
+    if wide {
+        let full = app.panel.full;
+        right = right.push(icon_button(
+            if full { Icon::Minimize2 } else { Icon::Maximize2 },
+            if full { "Exit full screen (Esc)" } else { "Full screen (Ctrl Shift F)" },
+            Message::Panel(Pnl::Full(!full)),
+            full,
+        ));
+    }
+    let right = right.spacing(theme::S1).align_y(Alignment::Center);
     // Pinned to the right edge, as in Spotify.
     let right = container(right).align_right(Length::FillPortion(3)).align_y(Alignment::Center);
 
