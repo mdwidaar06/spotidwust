@@ -3,6 +3,7 @@
   import { ui } from '../lib/ui.svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
 
+  let { minimal = false }: { minimal?: boolean } = $props();
   const win = getCurrentWindow();
   let query = $state('');
   let input: HTMLInputElement | undefined = $state();
@@ -27,16 +28,20 @@
 <header class="bar" data-tauri-drag-region>
   <div class="left" data-tauri-drag-region>
     <img src="/logo.svg" alt="" class="logo" data-tauri-drag-region />
+    {#if !minimal}
     <button class="icon-btn" aria-label="Back" disabled={!ui.back.length} onclick={() => ui.goBack()}><Icon name="back" /></button>
     <button class="icon-btn" aria-label="Forward" disabled={!ui.forward.length} onclick={() => ui.goForward()}><Icon name="forward" /></button>
+    {/if}
   </div>
   <div class="center" data-tauri-drag-region>
+    {#if !minimal}
     <button class="icon-btn home" class:on={ui.route.name === 'home'} aria-label="Home" onclick={() => ui.go({ name: 'home' })}><Icon name="home" /></button>
     <label class="search">
       <Icon name="search" size={18} />
       <input bind:this={input} bind:value={query} oninput={onInput} onfocus={() => ui.route.name !== 'search' && ui.go({ name: 'search', q: query })} placeholder="What do you want to play?" spellcheck="false" />
       <span class="kbd">Ctrl K</span>
     </label>
+    {/if}
   </div>
   <div class="right" data-tauri-drag-region>
     {#if ui.me}
@@ -44,8 +49,10 @@
         {#if ui.me.images?.[0]?.url}<img src={ui.me.images[0].url} alt="" />{:else}{(ui.me.display_name ?? '?')[0]}{/if}
       </button>
     {/if}
+    {#if !minimal}
     <button class="icon-btn" aria-label="Mini player" title="Mini player (Ctrl+M)" onclick={() => (ui.mini = true)}><Icon name="mini" /></button>
     <button class="icon-btn" aria-label="Settings" onclick={() => ui.go({ name: 'settings' })}><Icon name="settings" /></button>
+    {/if}
     <div class="win">
       <button aria-label="Minimize" onclick={() => win.minimize()}><Icon name="minimize" size={16} /></button>
       <button aria-label="Maximize" onclick={() => win.toggleMaximize()}><Icon name="maximize" size={14} /></button>

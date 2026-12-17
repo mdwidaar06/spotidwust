@@ -134,7 +134,7 @@
 {:else if !loaded}
   <div class="splash" data-tauri-drag-region><img src="/logo.svg" alt="Spotidwid" width="88" height="88" /></div>
 {:else if needsSetup}
-  <TitleBar />
+  <TitleBar minimal />
   <Onboarding {auth} ondone={refreshAuth} />
 {:else}
   <div class="shell" class:panel={ui.rightPanel !== null}>
@@ -157,9 +157,9 @@
       {/key}
     </main>
     {#if ui.rightPanel}
-      <aside class="right glass">
+      <aside class="right">
         {#if ui.rightPanel === 'queue'}<QueuePanel />
-        {:else if ui.rightPanel === 'lyrics'}<LyricsPanel />
+        {:else if ui.rightPanel === 'lyrics'}<div class="glass lyrics"><LyricsPanel /></div>
         {:else}<NowPlayingPanel />{/if}
       </aside>
     {/if}
@@ -190,6 +190,8 @@
   .scroll { height: 100%; overflow-y: auto; overflow-x: hidden; }
   .right { grid-area: right; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
   .bar { grid-area: bar; }
+  .right > :global(*) { flex: 1; min-height: 0; }
+  .lyrics { overflow: hidden; display: flex; flex-direction: column; }
   .art-glow { position: fixed; inset: -20%; background-size: cover; background-position: center; filter: blur(120px) saturate(1.5); opacity: .35; pointer-events: none; z-index: -1; transition: background-image 1s; }
   :global(:root[data-appearance='light']) .art-glow { opacity: .25; }
   .splash { height: 100%; display: grid; place-items: center; }

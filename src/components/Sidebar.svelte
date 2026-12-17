@@ -92,7 +92,7 @@
   .head { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; }
   .title { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; color: var(--text-dim); }
   .title:hover { color: var(--text); }
-  .chips { display: flex; gap: 6px; padding: 6px 8px 10px; overflow-x: auto; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px 10px; }
   .filter { margin: 0 8px 8px; width: auto; padding: 7px 12px; font-size: 13px; }
   .rows { overflow-y: auto; flex: 1; padding-bottom: 8px; }
   .row { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: var(--radius-sm); cursor: pointer; color: var(--accent); }
