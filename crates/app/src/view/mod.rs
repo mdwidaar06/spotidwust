@@ -1,5 +1,6 @@
 //! The window: backdrop, title bar, sidebar, the current page, the floating
 //! player bar, toasts and the invisible resize edges of the frameless window.
+mod browse;
 mod library;
 mod pages;
 mod player;
@@ -336,12 +337,16 @@ fn main_panel(app: &App) -> Element<'_, Message> {
         if app.page == Page::Settings { pages::settings(app) } else { pages::onboarding(app) }
     } else {
         match app.page {
-            Page::Home => pages::home(app),
+            Page::Home => browse::home(pages::home(app)),
             Page::Liked => pages::liked(app),
             Page::Settings => pages::settings(app),
             Page::Search => library::search(app),
             Page::Library => library::library(app),
             Page::Playlist(_) | Page::Album(_) => library::collection(app, app.page),
+            Page::Artist(_) => browse::artist(app, app.page),
+            Page::Show(_) => browse::show(app, app.page),
+            Page::Episodes => browse::episodes(app),
+            Page::Top => browse::top(app),
         }
     };
     container(content).width(Length::Fill).height(Length::Fill).style(theme::panel).clip(true).into()

@@ -52,8 +52,8 @@ fn items() -> Vec<Item> {
                 uid: 0,
                 uri: format!("spotify:track:demo{i:018}"),
                 name: name.to_string(),
-                artists: vec![Named { id: format!("artist{}", i % 7), name: artist.to_string() }],
-                album: Some(Named { id: format!("album{}", i % 9), name: album.to_string() }),
+                artists: vec![Named { id: format!("artist{}", first_with(|s| s.1 == artist)), name: artist.to_string() }],
+                album: Some(Named { id: format!("album{}", first_with(|s| s.2 == album)), name: album.to_string() }),
                 show: None,
                 image: Some(format!("demo://cover/{}", i % 6)),
                 duration_ms: 150_000 + (i as u32 * 7919) % 120_000,
@@ -85,8 +85,9 @@ pub fn fill(app: &mut App) {
     app.user_name = Some("Demo".into());
     app.me_id = Some("demo".into());
     app.library.lists[0] = playlists().iter().filter_map(crate::app::library::Entry::from_playlist).collect();
-    app.library.lists[1] = (0..9).filter_map(|i| crate::app::library::Entry::from_album(&album_json(i))).collect();
-    app.library.lists[2] = (0..7).filter_map(|i| crate::app::library::Entry::from_artist(&artist_json(i))).collect();
+    app.library.lists[1] = distinct(|s| s.2).into_iter().filter_map(|i| crate::app::library::Entry::from_album(&album_json(i))).collect();
+    app.library.lists[2] = distinct(|s| s.1).into_iter().take(7).filter_map(|i| crate::app::library::Entry::from_artist(&artist_json(i))).collect();
+    app.library.lists[3] = (0..3).filter_map(|i| crate::app::library::Entry::from_show(&show_json(i))).collect();
     app.library.loaded = [true; 4];
     app.library.shown = (0..app.library.lists[0].len()).collect();
     for i in 0..6 {
@@ -111,6 +112,17 @@ pub fn fill(app: &mut App) {
     if app.page == Page::Settings {
         app.page = Page::Home;
     }
+}
+
+/// Shows `item` playing from `position_ms`, without audio.
+pub fn play(app: &mut App, item: Item, position_ms: u32) {
+    app.waveform = if item.uri.starts_with("spotify:episode:") { Vec::new() } else { waveform(item.duration_ms) };
+    app.waveform_track = item.track_id().to_string();
+    app.liked_current = app.liked.items.iter().any(|i| i.uri == item.uri);
+    app.player.position_ms = position_ms;
+    app.player.playing = true;
+    app.anchor = std::time::Instant::now();
+    app.player.item = Some(item);
 }
 
 /// A moving spectrum for the visualiser.
@@ -168,7 +180,7 @@ fn album_json(i: usize) -> serde_json::Value {
         "id": format!("album{i}"),
         "uri": format!("spotify:album:album{i}"),
         "name": album,
-        "artists": [{ "id": format!("artist{}", i % 7), "name": artist }],
+        "artists": [{ "id": format!("artist{}", first_with(|s| s.1 == artist)), "name": artist }],
         "images": [{ "url": format!("demo://cover/{}", i % 6), "width": 300 }],
         "release_date": format!("{}-04-12", 2019 + i % 7),
     })
@@ -202,6 +214,9 @@ fn track_json(item: &Item) -> serde_json::Value {
 pub fn collection(kind: crate::app::library::EntryKind, id: &str) -> (serde_json::Value, Vec<serde_json::Value>) {
     let all = items();
     if kind == crate::app::library::EntryKind::Album {
+        if let Some(release) = release(id) {
+            return release;
+        }
         let n: usize = id.trim_start_matches("album").parse().unwrap_or(0);
         let info = album_json(n);
         let name = info["name"].as_str().unwrap_or_default().to_string();
@@ -225,14 +240,296 @@ pub fn search(q: &str) -> serde_json::Value {
         .filter(|i| seen.insert(i.name.clone()))
         .map(track_json)
         .collect();
-    let albums: Vec<_> = (0..9).map(album_json).filter(|a| hit(a["name"].as_str().unwrap_or_default()) || hit(a["artists"][0]["name"].as_str().unwrap_or_default())).collect();
-    let artists: Vec<_> = (0..7).map(artist_json).filter(|a| hit(a["name"].as_str().unwrap_or_default())).collect();
+    let albums: Vec<_> = distinct(|s| s.2).into_iter().map(album_json).filter(|a| hit(a["name"].as_str().unwrap_or_default()) || hit(a["artists"][0]["name"].as_str().unwrap_or_default())).collect();
+    let artists: Vec<_> = distinct(|s| s.1).into_iter().map(artist_json).filter(|a| hit(a["name"].as_str().unwrap_or_default())).collect();
     let pls: Vec<_> = playlists().into_iter().filter(|p| hit(p["name"].as_str().unwrap_or_default())).collect();
+    let shows: Vec<_> = (0..SHOWS.len()).map(show_json).filter(|s| hit(s["name"].as_str().unwrap_or_default()) || hit(s["publisher"].as_str().unwrap_or_default())).collect();
     serde_json::json!({
         "tracks": { "items": tracks },
         "albums": { "items": albums },
         "artists": { "items": artists },
         "playlists": { "items": pls },
-        "shows": { "items": [] },
+        "shows": { "items": shows },
     })
+}
+
+// --- Artists, podcasts and top music ---------------------------------------
+
+/// The SONGS index where an artist (or album) first appears: its demo id.
+fn first_with(f: impl Fn(&(&'static str, &'static str, &'static str)) -> bool) -> usize {
+    SONGS.iter().position(f).unwrap_or(0)
+}
+
+/// SONGS indexes that start a new artist (or album), in order.
+fn distinct(key: fn(&(&'static str, &'static str, &'static str)) -> &'static str) -> Vec<usize> {
+    (0..SONGS.len()).filter(|&i| first_with(|s| key(s) == key(&SONGS[i])) == i).collect()
+}
+
+/// A demo artist from its id: the SONGS index of its first song.
+fn artist_index(id: &str) -> usize {
+    let n: usize = id.trim_start_matches("artist").parse().unwrap_or(0);
+    let name = SONGS[n % SONGS.len()].1;
+    first_with(|s| s.1 == name)
+}
+
+/// The artist's place among the distinct artists (0..8).
+fn rank(j: usize) -> usize {
+    distinct(|s| s.1).iter().position(|&a| a == j).unwrap_or(0)
+}
+
+const ADJECTIVES: [&str; 8] = ["Blue", "Golden", "Quiet", "Paper", "Static", "Northern", "Silver", "Midnight"];
+const NOUNS: [&str; 8] = ["Hour", "Tide", "Lanterns", "Rivers", "Engines", "Bloom", "Light", "Signal"];
+const SINGLES: [&str; 8] = ["Afterglow", "Overpass", "Weightless", "Driftwood", "Sundial", "Halflight", "Ember", "Moth Light"];
+const GENRES: [&[&str]; 8] = [
+    &["synthwave", "indie pop"],
+    &["dream pop", "bedroom pop"],
+    &["art pop", "electropop"],
+    &["surf rock", "indie rock"],
+    &["post-rock", "ambient"],
+    &["neo soul", "r&b"],
+    &["folk", "americana"],
+    &["power pop"],
+];
+const FOLLOWERS: [u64; 8] = [2_481_902, 873_455, 5_120_330, 312_908, 1_045_771, 64_210, 7_402_118, 19_377];
+/// Compilations by various artists that some demo artists appear on.
+const VARIOUS: [(&str, &str); 2] = [("Night Drive Essentials", "2026-06-12"), ("Indie Rooftops 2026", "2025-12-05")];
+
+/// One of an artist's other songs: on their second album, EP or latest single.
+fn extra_track(j: usize, k: usize, album: (&str, &str), cover: usize) -> Item {
+    let r = rank(j);
+    let name = if k < 8 { format!("{} {}", ADJECTIVES[(r + k) % 8], NOUNS[k]) } else { SINGLES[r].to_string() };
+    Item {
+        uid: 0,
+        uri: format!("spotify:track:demox{j:02}{k:02}"),
+        name,
+        artists: vec![Named { id: format!("artist{j}"), name: SONGS[j].1.to_string() }],
+        album: Some(Named { id: album.0.to_string(), name: album.1.to_string() }),
+        show: None,
+        image: Some(format!("demo://cover/{cover}")),
+        duration_ms: 158_000 + ((j * 31 + k * 17) as u32 * 7_919) % 112_000,
+        explicit: (j + k) % 6 == 3,
+    }
+}
+
+fn release_json(id: &str, name: &str, kind: &str, date: &str, cover: usize, tracks: usize, artists: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "uri": format!("spotify:album:{id}"),
+        "name": name,
+        "album_type": kind,
+        "album_group": kind,
+        "release_date": date,
+        "release_date_precision": "day",
+        "total_tracks": tracks,
+        "images": [{ "url": format!("demo://cover/{cover}"), "width": 300 }],
+        "artists": artists,
+    })
+}
+
+/// The songs of the artist's own album in SONGS, one per title.
+fn own_songs(j: usize) -> Vec<Item> {
+    let mut seen = std::collections::HashSet::new();
+    items().into_iter().filter(|i| i.artists[0].name == SONGS[j].1 && seen.insert(i.name.clone())).collect()
+}
+
+/// An artist's releases, newest last, as `/artists/{id}/albums` items with their songs.
+fn releases(j: usize) -> Vec<(serde_json::Value, Vec<Item>)> {
+    let r = rank(j);
+    let (name, artist, album) = (SONGS[j].0, SONGS[j].1, SONGS[j].2);
+    let me = serde_json::json!([{ "id": format!("artist{j}"), "name": artist }]);
+    let mut out = Vec::new();
+    // Their album from the demo catalogue (it has an album page already).
+    let a = first_with(|s| s.2 == album);
+    let info = album_json(a);
+    let songs: Vec<Item> = own_songs(j).into_iter().filter(|i| i.album.as_ref().is_some_and(|al| al.name == album)).collect();
+    let year = info["release_date"].as_str().unwrap_or("2020").chars().take(4).collect::<String>();
+    out.push((release_json(&format!("album{a}"), album, "album", info["release_date"].as_str().unwrap_or_default(), a % 6, songs.len().max(1), me.clone()), songs));
+    // A second album, named after its first song.
+    let id = format!("rel{j:02}01");
+    let first = extra_track(j, 0, ("", ""), 0).name;
+    let tracks: Vec<Item> = (0..4).map(|k| extra_track(j, k, (&id, &first), (j + 1) % 6)).collect();
+    out.push((release_json(&id, &first, "album", &format!("{}-10-{:02}", 2016 + r % 3, 7 + r), (j + 1) % 6, tracks.len(), me.clone()), tracks));
+    // Their best-known song as a single, a few months before the album.
+    let id = format!("rel{j:02}02");
+    let single = Item { uri: format!("spotify:track:demos{j:02}02"), album: Some(Named { id: id.clone(), name: name.into() }), image: Some(format!("demo://cover/{}", (j + 2) % 6)), ..own_songs(j)[0].clone() };
+    out.push((release_json(&id, name, "single", &format!("{year}-02-14"), (j + 2) % 6, 1, me.clone()), vec![single]));
+    // An EP (Spotify calls it a single with more songs).
+    let id = format!("rel{j:02}03");
+    let ep = extra_track(j, 4, ("", ""), 0).name;
+    let tracks: Vec<Item> = (4..8).map(|k| extra_track(j, k, (&id, &ep), (j + 4) % 6)).collect();
+    out.push((release_json(&id, &ep, "single", &format!("2024-06-{:02}", 3 + r), (j + 4) % 6, tracks.len(), me.clone()), tracks));
+    // The latest single.
+    let id = format!("rel{j:02}04");
+    let latest = SINGLES[r];
+    out.push((release_json(&id, latest, "single", &format!("2026-11-{:02}", 20 - r), (j + 5) % 6, 1, me.clone()), vec![extra_track(j, 8, (&id, latest), (j + 5) % 6)]));
+    // Every other artist has an early-years compilation.
+    if r.is_multiple_of(2) {
+        let id = format!("rel{j:02}05");
+        let title = format!("{artist}: Early Recordings");
+        let mut tracks: Vec<Item> = own_songs(j);
+        tracks.extend((0..2).map(|k| extra_track(j, k, ("", ""), 0)));
+        for t in &mut tracks {
+            t.album = Some(Named { id: id.clone(), name: title.clone() });
+            t.image = Some(format!("demo://cover/{}", (j + 3) % 6));
+        }
+        out.push((release_json(&id, &title, "compilation", "2025-08-29", (j + 3) % 6, tracks.len(), me.clone()), tracks));
+    }
+    out
+}
+
+/// A compilation by various artists: one song each from three of them.
+fn various(n: usize) -> (serde_json::Value, Vec<Item>) {
+    let id = format!("rel99{n:02}");
+    let (title, date) = VARIOUS[n % VARIOUS.len()];
+    let artists = distinct(|s| s.1);
+    let tracks: Vec<Item> = [n, n + 2, n + 5]
+        .iter()
+        .map(|r| {
+            let j = artists[r % artists.len()];
+            Item { album: Some(Named { id: id.clone(), name: title.into() }), image: Some(format!("demo://cover/{}", (n + 4) % 6)), ..own_songs(j)[0].clone() }
+        })
+        .collect();
+    let va = serde_json::json!([{ "id": "", "name": "Various Artists" }]);
+    (release_json(&id, title, "compilation", date, (n + 4) % 6, tracks.len(), va), tracks)
+}
+
+/// A demo release page ("rel" ids): its details and songs, as the Web API sends them.
+fn release(id: &str) -> Option<(serde_json::Value, Vec<serde_json::Value>)> {
+    let rest = id.strip_prefix("rel")?;
+    let (j, n): (usize, usize) = (rest.get(..2)?.parse().ok()?, rest.get(2..4)?.parse().ok()?);
+    let (info, tracks) = if j == 99 { various(n) } else { releases(j % SONGS.len()).into_iter().find(|(v, _)| v["id"] == id)? };
+    Some((info, tracks.iter().map(track_json).collect()))
+}
+
+/// An artist page: details, popular songs and releases, as the Web API sends them.
+pub fn artist(id: &str) -> (serde_json::Value, Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let j = artist_index(id);
+    let r = rank(j);
+    let mut info = artist_json(j);
+    info["followers"] = serde_json::json!({ "total": FOLLOWERS[r] });
+    info["genres"] = serde_json::json!(GENRES[r]);
+    info["images"] = serde_json::json!([{ "url": format!("demo://cover/{}", (j + 3) % 6), "width": 640 }]);
+    let all = releases(j);
+    // Popular: the album songs, the latest single, then the second album and the EP.
+    let mut popular: Vec<Item> = own_songs(j);
+    for suffix in ["04", "01", "03"] {
+        popular.extend(all.iter().filter(|(v, _)| v["id"].as_str().is_some_and(|i| i.starts_with("rel") && i.ends_with(suffix))).flat_map(|(_, t)| t.clone()));
+    }
+    let mut albums: Vec<serde_json::Value> = all.into_iter().map(|(v, _)| v).collect();
+    for n in 0..VARIOUS.len() {
+        let (mut v, tracks) = various(n);
+        if tracks.iter().any(|t| t.artists[0].name == SONGS[j].1) {
+            v["album_group"] = "appears_on".into();
+            albums.push(v);
+        }
+    }
+    (info, popular.iter().take(10).map(track_json).collect(), albums)
+}
+
+const SHOWS: [(&str, &str, &str, usize); 4] = [
+    ("The Long Way Round", "Northwind Audio", "Slow travel stories from night trains, ferries and back roads, told by the people who live along the way.", 86),
+    ("Signal & Noise", "Lumen Studios", "How music gets made. Each week a producer, engineer or songwriter takes one song apart, layer by layer.", 24),
+    ("Small Kitchen Radio", "Ana Ruiz", "Weeknight cooking for tiny kitchens: one recipe, one story and twenty minutes, twice a week.", 240),
+    ("Night Shift Science", "Polaroid Media", "Curious questions answered by the scientists who work while the rest of us sleep.", 12),
+];
+const TOPICS: [&[&str]; 4] = [
+    &["Night train to Lisbon", "The ferry that waits for no one", "Walking the old salt road", "A week on the canals", "Snowbound in the Tatras", "The last bus to the coast", "Lighthouse keepers", "Cycling the Danube", "Island time", "Border towns"],
+    &["Building a chorus", "The art of the demo", "Drums in a small room", "Writing to a click", "Mixing on headphones", "Synths on a budget", "Finding the hook", "When to stop"],
+    &["Five-ingredient pasta", "One-pan Sunday", "Soup for a cold week", "The perfect omelette", "Bread without a mixer", "Spice drawer reset", "Leftover rice, three ways", "Pancakes for one", "A tiny-oven roast", "Salads that fill you up"],
+    &["Why we dream", "Bioluminescent seas", "Owls and silent flight", "Skies without light pollution", "Sleep and memory", "Deep-sea vents"],
+];
+const LINES: [&str; 4] = [
+    "We meet the people who make it happen and ask what keeps them going.",
+    "Plus listener questions, a few mistakes and one very good tip.",
+    "Recorded on location, with notes and links on the episode page.",
+    "A shorter one this week, with a story we've wanted to tell for a long time.",
+];
+
+fn show_json(s: usize) -> serde_json::Value {
+    let (name, publisher, description, total) = SHOWS[s % SHOWS.len()];
+    serde_json::json!({
+        "id": format!("demoshow{s}"),
+        "uri": format!("spotify:show:demoshow{s}"),
+        "name": name,
+        "publisher": publisher,
+        "description": description,
+        "images": [{ "url": format!("demo://cover/{}", (s + 2) % 6), "width": 300 }],
+        "total_episodes": total,
+    })
+}
+
+/// Episode `k` of show `s`, newest first, with a resume point now and then.
+fn episode_json(s: usize, k: usize) -> serde_json::Value {
+    let (_, _, _, total) = SHOWS[s % SHOWS.len()];
+    let topics = TOPICS[s % TOPICS.len()];
+    let duration = ((18 + (s * 7 + k * 13) % 55) * 60_000 + (k * 7_919) % 60_000) as u64;
+    // Weekly; the cooking show twice a week.
+    let days = if s == 2 { k * 7 / 2 } else { k * 7 };
+    let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 14).and_then(|d| d.checked_sub_days(chrono::Days::new(days as u64))).map(|d| d.to_string()).unwrap_or_default();
+    let (played, resume) = match k {
+        0 => (false, duration * 42 / 100),
+        1 | 4 => (true, 0),
+        3 => (false, duration * 81 / 100),
+        _ if (s + k).is_multiple_of(6) => (true, 0),
+        _ => (false, 0),
+    };
+    serde_json::json!({
+        "id": format!("demoep{s}{k:04}"),
+        "uri": format!("spotify:episode:demoep{s}{k:04}"),
+        "type": "episode",
+        "name": format!("Ep. {}: {}", total - k, topics[k % topics.len()]),
+        "description": format!("{}. {}", topics[k % topics.len()], LINES[(s + k) % LINES.len()]),
+        "release_date": date,
+        "release_date_precision": "day",
+        "duration_ms": duration,
+        "explicit": k % 9 == 4,
+        "images": [{ "url": format!("demo://cover/{}", (s + 2) % 6), "width": 300 }],
+        "resume_point": { "fully_played": played, "resume_position_ms": resume },
+    })
+}
+
+/// A podcast page: the show and its episodes, newest first.
+pub fn show(id: &str) -> (serde_json::Value, Vec<serde_json::Value>) {
+    let s: usize = id.trim_start_matches("demoshow").parse().unwrap_or(0) % SHOWS.len();
+    (show_json(s), (0..SHOWS[s].3).map(|k| episode_json(s, k)).collect())
+}
+
+/// Your Episodes, most recently saved first, as `/me/episodes` items.
+pub fn saved_episodes() -> Vec<serde_json::Value> {
+    let mut out: Vec<serde_json::Value> = (0..SHOWS.len())
+        .flat_map(|s| (0..SHOWS[s].3.min(40)).filter(move |k| (s + k) % 5 == 1).map(move |k| (s, k)))
+        .map(|(s, k)| {
+            let mut e = episode_json(s, k);
+            e["show"] = show_json(s);
+            serde_json::json!({ "added_at": format!("{}T08:00:00Z", e["release_date"].as_str().unwrap_or_default()), "episode": e })
+        })
+        .collect();
+    out.sort_by(|a, b| b["added_at"].as_str().cmp(&a["added_at"].as_str()));
+    out
+}
+
+/// A stable shuffle key, different for each time range.
+fn mix(seed: u64, text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325 ^ seed.wrapping_mul(0x9e37_79b9_7f4a_7c15), |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// Your top songs and artists for a time range, as `/me/top/...` pages.
+pub fn top(range: &str) -> (serde_json::Value, serde_json::Value) {
+    let seed = match range {
+        "short_term" => 1,
+        "medium_term" => 2,
+        _ => 3,
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut pool: Vec<Item> = items().into_iter().filter(|i| seen.insert(i.name.clone())).collect();
+    for j in distinct(|s| s.1) {
+        pool.extend(releases(j).into_iter().skip(1).flat_map(|(_, t)| t).filter(|t| t.uri.starts_with("spotify:track:demox")));
+    }
+    let mut uris = std::collections::HashSet::new();
+    pool.retain(|t| uris.insert(t.uri.clone()));
+    pool.sort_by_key(|i| mix(seed, &i.uri));
+    let mut artists = distinct(|s| s.1);
+    artists.sort_by_key(|&j| mix(seed, SONGS[j].1));
+    let artists: Vec<serde_json::Value> = artists.into_iter().map(|j| artist(&format!("artist{j}")).0).collect();
+    (serde_json::json!({ "items": pool.iter().take(50).map(track_json).collect::<Vec<_>>() }), serde_json::json!({ "items": artists }))
 }

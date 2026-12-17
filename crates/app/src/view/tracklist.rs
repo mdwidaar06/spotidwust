@@ -2,12 +2,12 @@
 //! built; spacers stand in for the rest. Click selects, double-click or
 //! Enter plays, arrow keys move the selection.
 use super::{icon, time, SEMIBOLD};
-use crate::app::{App, Message, Page, TrackList, ROW_HEIGHT};
+use crate::app::{App, Message, Page, Sid, TrackList, ROW_HEIGHT};
 use crate::ui::icons::Icon;
 use crate::ui::theme;
 use crate::app::library::{Lib, Payload, Target};
 use crate::ui::grab::grab;
-use iced::widget::{column, container, image, mouse_area, scrollable, stack, text, Space};
+use iced::widget::{button, column, container, image, mouse_area, scrollable, stack, text, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 /// Cover thumbnails in rows (Spotify-like density).
@@ -55,10 +55,19 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
         Some(h) => image(h).width(THUMB).height(THUMB).border_radius(4).into(),
         None => container(Space::new()).width(THUMB).height(THUMB).style(theme::rounded(4.0, theme::well())).into(),
     };
-    let artists = match &item.show {
-        Some(show) => show.name.clone(),
-        None => item.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "),
-    };
+    // Artist names (or the podcast) open their page.
+    let mut artists = iced::widget::row![];
+    match &item.show {
+        Some(show) => artists = artists.push(link(show.name.as_str(), Sid::new(&show.id).map(Page::Show))),
+        None => {
+            for (i, a) in item.artists.iter().enumerate() {
+                if i > 0 {
+                    artists = artists.push(text(", ").size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None));
+                }
+                artists = artists.push(link(a.name.as_str(), Sid::new(&a.id).map(Page::Artist)));
+            }
+        }
+    }
     let mut title_row = iced::widget::row![text(item.name.as_str()).size(theme::T_LABEL).color(accent).font(SEMIBOLD).wrapping(text::Wrapping::None)].spacing(theme::S2 - 2.0).align_y(Alignment::Center);
     if item.explicit {
         title_row = title_row.push(container(text("E").size(9).color(Color::BLACK)).padding([1, 4]).style(theme::rounded(3.0, theme::DIM)));
@@ -66,7 +75,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     let mut content = iced::widget::row![
         container(number).width(24).align_x(Alignment::Center),
         thumb,
-        column![title_row, text(artists).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)].spacing(1).width(Length::FillPortion(5)).clip(true),
+        column![title_row, artists].spacing(1).width(Length::FillPortion(5)).clip(true),
     ]
     .spacing(theme::S3)
     .align_y(Alignment::Center);
@@ -98,6 +107,22 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
         .on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p)))
         .on_context(move |p| Message::Lib(Lib::Menu(page, index, p)))
         .into()
+}
+
+/// A name that opens its page (an artist or a podcast): dim, brighter on hover.
+pub fn link<'a>(name: &'a str, page: Option<Page>) -> Element<'a, Message> {
+    let label = text(name).size(theme::T_SMALL).wrapping(text::Wrapping::None);
+    match page {
+        Some(p) => button(label)
+            .padding(0)
+            .style(|_, st| button::Style {
+                text_color: if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::TEXT } else { theme::DIM },
+                ..button::Style::default()
+            })
+            .on_press(Message::Go(p))
+            .into(),
+        None => label.color(theme::DIM).into(),
+    }
 }
 
 /// Grey placeholders while a list loads.
