@@ -5,7 +5,9 @@ use super::{icon, time, SEMIBOLD};
 use crate::app::{App, Message, Page, TrackList, ROW_HEIGHT};
 use crate::ui::icons::Icon;
 use crate::ui::theme;
-use iced::widget::{column, container, image, mouse_area, row, scrollable, text, Space};
+use crate::app::library::{Lib, Payload, Target};
+use crate::ui::grab::grab;
+use iced::widget::{column, container, image, mouse_area, scrollable, stack, text, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 /// Cover thumbnails in rows (Spotify-like density).
@@ -19,15 +21,10 @@ pub fn list<'a>(app: &'a App, page: Page, list: &'a TrackList) -> Element<'a, Me
         return container(text(format!("Couldn't load this: {e}")).color(theme::DIM)).padding(24).into();
     }
     let range = list.window();
-    let playing_uri = app.player.item.as_ref().map(|i| i.uri.as_str());
     let mut rows = Vec::with_capacity(range.len() + 2);
     rows.push(Space::new().height(range.start as f32 * ROW_HEIGHT).into());
     for index in range.clone() {
-        let item = &list.items[index];
-        let selected = list.selected == Some(index);
-        let hovered = list.hovered == Some(index);
-        let playing = playing_uri == Some(item.uri.as_str());
-        rows.push(track_row(app, page, index, item, selected, hovered, playing));
+        rows.push(row(app, page, index, &list.items[index], true));
     }
     rows.push(Space::new().height((list.items.len() - range.end) as f32 * ROW_HEIGHT).into());
     scrollable(column(rows).padding([0.0, theme::S2]))
@@ -38,15 +35,14 @@ pub fn list<'a>(app: &'a App, page: Page, list: &'a TrackList) -> Element<'a, Me
         .into()
 }
 
-fn track_row<'a>(
-    app: &'a App,
-    page: Page,
-    index: usize,
-    item: &'a spotidwid_core::queue::Item,
-    selected: bool,
-    hovered: bool,
-    playing: bool,
-) -> Element<'a, Message> {
+/// One song row. `wide` adds the album column (off in the narrow song list
+/// of search results, and on album pages, where every row is the same album).
+pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core::queue::Item, wide: bool) -> Element<'a, Message> {
+    let list = app.list(page);
+    let selected = list.is_some_and(|l| l.selected == Some(index));
+    let hovered = list.is_some_and(|l| l.hovered == Some(index));
+    let playing = app.player.item.as_ref().is_some_and(|i| i.uri == item.uri);
+    let show_album = wide && !matches!(page, Page::Album(_));
     let accent = if playing { theme::ROSE } else { theme::TEXT };
     let number: Element<'a, Message> = if playing && app.player.playing {
         icon(Icon::AudioLines, theme::ICON_ROW, theme::ROSE)
@@ -63,38 +59,52 @@ fn track_row<'a>(
         Some(show) => show.name.clone(),
         None => item.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "),
     };
-    let mut title_row = row![text(item.name.as_str()).size(theme::T_LABEL).color(accent).font(SEMIBOLD).wrapping(text::Wrapping::None)].spacing(theme::S2 - 2.0).align_y(Alignment::Center);
+    let mut title_row = iced::widget::row![text(item.name.as_str()).size(theme::T_LABEL).color(accent).font(SEMIBOLD).wrapping(text::Wrapping::None)].spacing(theme::S2 - 2.0).align_y(Alignment::Center);
     if item.explicit {
         title_row = title_row.push(container(text("E").size(9).color(Color::BLACK)).padding([1, 4]).style(theme::rounded(3.0, theme::DIM)));
     }
-    let content = row![
+    let mut content = iced::widget::row![
         container(number).width(24).align_x(Alignment::Center),
         thumb,
         column![title_row, text(artists).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)].spacing(1).width(Length::FillPortion(5)).clip(true),
-        text(item.album.as_ref().map(|a| a.name.as_str()).unwrap_or("")).size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None).width(Length::FillPortion(3)),
-        text(time(item.duration_ms)).size(theme::T_BODY).color(theme::DIM).width(44),
     ]
     .spacing(theme::S3)
     .align_y(Alignment::Center);
+    if show_album {
+        content = content.push(text(item.album.as_ref().map(|a| a.name.as_str()).unwrap_or("")).size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None).width(Length::FillPortion(3)));
+    }
+    content = content.push(text(time(item.duration_ms)).size(theme::T_BODY).color(theme::DIM).width(44));
     let bg = if selected { Some(theme::active()) } else if hovered { Some(theme::hover()) } else { None };
     let body = container(content).padding([0.0, theme::S2]).height(ROW_HEIGHT).width(Length::Fill).align_y(Alignment::Center).style(move |_| container::Style {
         background: bg.map(Background::Color),
         border: Border { radius: 6.0.into(), ..Border::default() },
         ..container::Style::default()
     });
-    mouse_area(body)
+    // While dragging over a playlist, a line shows where the song will land.
+    let drop_here = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Row(page, index)));
+    let body: Element<'a, Message> = if drop_here {
+        let line = container(Space::new().height(2)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::ROSE)), border: Border { radius: 1.0.into(), ..Border::default() }, ..Default::default() });
+        stack![body, column![line]].into()
+    } else {
+        body.into()
+    };
+    let area = mouse_area(body)
         .on_press(Message::SelectRow(page, index))
         .on_double_click(Message::PlayRow(page, index))
         .on_enter(Message::HoverRow(page, Some(index)))
-        .on_exit(Message::HoverRow(page, None))
+        .on_exit(Message::HoverRow(page, None));
+    let payload = Payload::Tracks { uris: vec![item.uri.clone()], label: item.name.clone(), from: Some((page, index)) };
+    grab(area)
+        .on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p)))
+        .on_context(move |p| Message::Lib(Lib::Menu(page, index, p)))
         .into()
 }
 
 /// Grey placeholders while a list loads.
-fn skeleton<'a>() -> Element<'a, Message> {
+pub fn skeleton<'a>() -> Element<'a, Message> {
     let bar = |w: f32| container(Space::new()).width(w).height(10).style(theme::rounded(5.0, Color::from_rgba(1.0, 1.0, 1.0, 0.07)));
     column((0..8).map(|i| {
-        row![
+        iced::widget::row![
             container(Space::new()).width(THUMB).height(THUMB).style(theme::rounded(4.0, theme::well())),
             column![bar(180.0 + (i % 3) as f32 * 40.0), bar(110.0)].spacing(8)
         ]

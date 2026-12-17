@@ -18,7 +18,8 @@ tokio.workspace = true
 reqwest.workspace = true
 env_logger = "0.11"
 bytemuck = { version = "1", features = ["derive"] }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+base64 = "0.22"
 open = "5"
 futures = "0.3"
 iced_wgpu = { version = "0.14", default-features = false }

@@ -1,0 +1,1750 @@
+//! Step 2 of the port: Your Library, Search, playlist and album pages with
+//! full playlist editing, drag and drop onto playlists, and the row menu.
+//!
+//! Everything here follows the same efficiency rules as the rest of the app:
+//! lists are virtualised, covers load only for the rows on screen, search
+//! waits for typing to pause, and the global pointer listener for drag and
+//! drop exists only while something is being dragged.
+use super::{err, App, Message, Page, Sid, TrackList};
+use iced::widget::operation::{self as op, AbsoluteOffset};
+use iced::{Point, Task};
+use serde_json::{json, Value};
+use spotidwid_core::queue::Item;
+use spotidwid_core::web::{self, img, thumb, to_item, Kind};
+use std::time::Duration;
+
+/// Rows in Your Library, the sidebar and search result lists.
+pub const ENTRY_HEIGHT: f32 = 56.0;
+pub const SIDEBAR_ROW: f32 = 44.0;
+
+// --- Entries: playlists, albums, artists, podcasts ---------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    Playlist,
+    Album,
+    Artist,
+    Show,
+}
+
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub kind: EntryKind,
+    pub id: String,
+    pub name: String,
+    /// The second line: "By Ana", "Album · Mira Vale", "Artist".
+    pub sub: String,
+    pub creator: String,
+    /// A cover around 300 px; rows use the 64 px thumbnail of it.
+    pub image: Option<String>,
+    pub owner_id: Option<String>,
+    pub collaborative: bool,
+}
+
+impl Entry {
+    pub fn from_playlist(p: &Value) -> Option<Entry> {
+        let owner = p["owner"]["display_name"].as_str().or(p["owner"]["id"].as_str()).unwrap_or_default().to_string();
+        Some(Entry {
+            kind: EntryKind::Playlist,
+            id: p["id"].as_str()?.to_string(),
+            name: p["name"].as_str().unwrap_or("Untitled").to_string(),
+            sub: format!("Playlist · {owner}"),
+            creator: owner,
+            image: img(&p["images"], 300),
+            owner_id: p["owner"]["id"].as_str().map(str::to_string),
+            collaborative: p["collaborative"].as_bool().unwrap_or(false),
+        })
+    }
+    pub fn from_album(a: &Value) -> Option<Entry> {
+        let artists = names(&a["artists"]);
+        Some(Entry {
+            kind: EntryKind::Album,
+            id: a["id"].as_str()?.to_string(),
+            name: a["name"].as_str().unwrap_or_default().to_string(),
+            sub: format!("Album · {artists}"),
+            creator: a["artists"][0]["name"].as_str().unwrap_or_default().to_string(),
+            image: img(&a["images"], 300),
+            owner_id: None,
+            collaborative: false,
+        })
+    }
+    pub fn from_artist(a: &Value) -> Option<Entry> {
+        let name = a["name"].as_str().unwrap_or_default().to_string();
+        Some(Entry {
+            kind: EntryKind::Artist,
+            id: a["id"].as_str()?.to_string(),
+            sub: "Artist".into(),
+            creator: name.clone(),
+            name,
+            image: img(&a["images"], 300),
+            owner_id: None,
+            collaborative: false,
+        })
+    }
+    pub fn from_show(s: &Value) -> Option<Entry> {
+        let publisher = s["publisher"].as_str().unwrap_or_default().to_string();
+        Some(Entry {
+            kind: EntryKind::Show,
+            id: s["id"].as_str()?.to_string(),
+            name: s["name"].as_str().unwrap_or_default().to_string(),
+            sub: format!("Podcast · {publisher}"),
+            creator: publisher,
+            image: img(&s["images"], 300),
+            owner_id: None,
+            collaborative: false,
+        })
+    }
+    pub fn thumb(&self) -> Option<String> {
+        self.image.as_deref().map(|u| thumb(u, 64))
+    }
+    /// The page this entry opens (artists and podcasts arrive in step 3).
+    pub fn page(&self) -> Option<Page> {
+        let id = Sid::new(&self.id)?;
+        match self.kind {
+            EntryKind::Playlist => Some(Page::Playlist(id)),
+            EntryKind::Album => Some(Page::Album(id)),
+            _ => None,
+        }
+    }
+    pub fn payload(&self) -> Option<Payload> {
+        matches!(self.kind, EntryKind::Playlist | EntryKind::Album)
+            .then(|| Payload::Collection { kind: self.kind, id: self.id.clone(), name: self.name.clone() })
+    }
+}
+
+fn names(artists: &Value) -> String {
+    artists.as_array().map(|a| a.iter().filter_map(|x| x["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()
+}
+
+/// Scroll state of a virtualised list of fixed-height rows.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Rows {
+    pub offset: f32,
+    pub height: f32,
+}
+
+impl Rows {
+    pub fn window(&self, len: usize, row: f32) -> std::ops::Range<usize> {
+        let first = (self.offset / row).floor().max(0.0) as usize;
+        let count = (self.height.max(600.0) / row).ceil() as usize + 8;
+        let start = first.saturating_sub(4).min(len);
+        start..(start + count).min(len)
+    }
+}
+
+// --- Your Library ------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibTab {
+    Playlists,
+    Albums,
+    Artists,
+    Podcasts,
+}
+
+impl LibTab {
+    pub const ALL: [LibTab; 4] = [LibTab::Playlists, LibTab::Albums, LibTab::Artists, LibTab::Podcasts];
+    pub fn label(self) -> &'static str {
+        match self {
+            LibTab::Playlists => "Playlists",
+            LibTab::Albums => "Albums",
+            LibTab::Artists => "Artists",
+            LibTab::Podcasts => "Podcasts",
+        }
+    }
+    fn index(self) -> usize {
+        LibTab::ALL.iter().position(|t| *t == self).unwrap_or(0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibSort {
+    Recent,
+    Alpha,
+    Creator,
+}
+
+impl LibSort {
+    pub const ALL: [LibSort; 3] = [LibSort::Recent, LibSort::Alpha, LibSort::Creator];
+    pub fn label(self) -> &'static str {
+        match self {
+            LibSort::Recent => "Recent",
+            LibSort::Alpha => "A–Z",
+            LibSort::Creator => "Creator",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Library {
+    pub lists: [Vec<Entry>; 4],
+    pub loaded: [bool; 4],
+    pub loading: bool,
+    pub tab: LibTab,
+    pub sort: LibSort,
+    pub filter: String,
+    /// Indexes into the current tab, filtered and sorted. Rebuilt on change,
+    /// not on every frame.
+    pub shown: Vec<usize>,
+    pub rows: Rows,
+    pub sidebar: Rows,
+}
+
+impl Default for Library {
+    fn default() -> Self {
+        Self {
+            lists: Default::default(),
+            loaded: [false; 4],
+            loading: false,
+            tab: LibTab::Playlists,
+            sort: LibSort::Recent,
+            filter: String::new(),
+            shown: Vec::new(),
+            rows: Rows::default(),
+            sidebar: Rows::default(),
+        }
+    }
+}
+
+impl Library {
+    pub fn playlists(&self) -> &[Entry] {
+        &self.lists[0]
+    }
+    pub fn current(&self) -> &[Entry] {
+        &self.lists[self.tab.index()]
+    }
+    fn refresh(&mut self) {
+        let list = &self.lists[self.tab.index()];
+        let f = self.filter.trim().to_lowercase();
+        let mut shown: Vec<usize> = (0..list.len()).filter(|&i| f.is_empty() || format!("{} {}", list[i].name, list[i].sub).to_lowercase().contains(&f)).collect();
+        match self.sort {
+            LibSort::Recent => {}
+            LibSort::Alpha => shown.sort_by_key(|&i| list[i].name.to_lowercase()),
+            LibSort::Creator => shown.sort_by_key(|&i| (list[i].creator.to_lowercase(), list[i].name.to_lowercase())),
+        }
+        self.shown = shown;
+    }
+}
+
+// --- Search --------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchTab {
+    All,
+    Songs,
+    Artists,
+    Albums,
+    Playlists,
+    Podcasts,
+}
+
+impl SearchTab {
+    pub const ALL: [SearchTab; 6] = [SearchTab::All, SearchTab::Songs, SearchTab::Artists, SearchTab::Albums, SearchTab::Playlists, SearchTab::Podcasts];
+    pub fn label(self) -> &'static str {
+        match self {
+            SearchTab::All => "All",
+            SearchTab::Songs => "Songs",
+            SearchTab::Artists => "Artists",
+            SearchTab::Albums => "Albums",
+            SearchTab::Playlists => "Playlists",
+            SearchTab::Podcasts => "Podcasts",
+        }
+    }
+    fn types(self) -> &'static str {
+        match self {
+            SearchTab::All => "track,artist,album,playlist,show",
+            SearchTab::Songs => "track",
+            SearchTab::Artists => "artist",
+            SearchTab::Albums => "album",
+            SearchTab::Playlists => "playlist",
+            SearchTab::Podcasts => "show",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Search {
+    pub query: String,
+    pub tab: SearchTab,
+    pub seq: u64,
+    pub loading: bool,
+    pub error: Option<String>,
+    /// What the results are for (they stay up while the next search runs).
+    pub shown_query: String,
+    pub songs: TrackList,
+    pub artists: Vec<Entry>,
+    pub albums: Vec<Entry>,
+    pub playlists: Vec<Entry>,
+    pub shows: Vec<Entry>,
+    pub rows: Rows,
+}
+
+impl Default for Search {
+    fn default() -> Self {
+        Self {
+            query: String::new(),
+            tab: SearchTab::All,
+            seq: 0,
+            loading: false,
+            error: None,
+            shown_query: String::new(),
+            songs: TrackList::default(),
+            artists: Vec::new(),
+            albums: Vec::new(),
+            playlists: Vec::new(),
+            shows: Vec::new(),
+            rows: Rows::default(),
+        }
+    }
+}
+
+impl Search {
+    pub fn entries(&self, tab: SearchTab) -> &[Entry] {
+        match tab {
+            SearchTab::Artists => &self.artists,
+            SearchTab::Albums => &self.albums,
+            SearchTab::Playlists => &self.playlists,
+            SearchTab::Podcasts => &self.shows,
+            _ => &[],
+        }
+    }
+    pub fn input_id() -> iced::widget::Id {
+        iced::widget::Id::new("search-input")
+    }
+}
+
+// --- Playlist and album pages ------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackSort {
+    Custom,
+    Title,
+    Artist,
+    Album,
+    Added,
+    Duration,
+}
+
+impl TrackSort {
+    pub const ALL: [TrackSort; 6] = [TrackSort::Custom, TrackSort::Title, TrackSort::Artist, TrackSort::Album, TrackSort::Added, TrackSort::Duration];
+    pub fn label(self) -> &'static str {
+        match self {
+            TrackSort::Custom => "Custom order",
+            TrackSort::Title => "Title",
+            TrackSort::Artist => "Artist",
+            TrackSort::Album => "Album",
+            TrackSort::Added => "Date added",
+            TrackSort::Duration => "Duration",
+        }
+    }
+}
+
+impl std::fmt::Display for TrackSort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Finder {
+    pub query: String,
+    pub seq: u64,
+    pub results: Vec<Item>,
+}
+
+#[derive(Debug)]
+pub struct Collection {
+    pub kind: EntryKind,
+    pub id: String,
+    pub uri: String,
+    pub name: String,
+    pub description: String,
+    pub owner: String,
+    pub owner_id: Option<String>,
+    pub image: Option<String>,
+    pub public: bool,
+    pub collaborative: bool,
+    pub snapshot: Option<String>,
+    pub followers: u64,
+    pub year: String,
+    /// Every song, in playlist order; `list.items` is what is shown.
+    pub all: Vec<Item>,
+    pub added: Vec<String>,
+    pub list: TrackList,
+    pub filter: String,
+    pub sort: TrackSort,
+    pub loading: bool,
+    pub error: Option<String>,
+    /// In Your Library (followed playlist or saved album).
+    pub saved: bool,
+    pub finder: Option<Finder>,
+}
+
+impl Collection {
+    fn new(kind: EntryKind, id: &str, height: f32) -> Self {
+        Collection {
+            kind,
+            id: id.to_string(),
+            uri: String::new(),
+            name: String::new(),
+            description: String::new(),
+            owner: String::new(),
+            owner_id: None,
+            image: None,
+            public: false,
+            collaborative: false,
+            snapshot: None,
+            followers: 0,
+            year: String::new(),
+            all: Vec::new(),
+            added: Vec::new(),
+            list: TrackList { loading: true, height, ..TrackList::default() },
+            filter: String::new(),
+            sort: TrackSort::Custom,
+            loading: true,
+            error: None,
+            saved: false,
+            finder: None,
+        }
+    }
+
+    /// Owned by me, or collaborative: songs can be added and removed.
+    pub fn editable(&self, me: Option<&str>) -> bool {
+        self.kind == EntryKind::Playlist && (self.collaborative || (me.is_some() && self.owner_id.as_deref() == me))
+    }
+    /// Only the owner may rename, change visibility or delete.
+    pub fn owned(&self, me: Option<&str>) -> bool {
+        self.kind == EntryKind::Playlist && me.is_some() && self.owner_id.as_deref() == me
+    }
+    /// Rows can be dragged to reorder only in custom order without a filter,
+    /// so a shown index is a playlist index.
+    pub fn reorderable(&self, me: Option<&str>) -> bool {
+        self.editable(me) && self.sort == TrackSort::Custom && self.filter.trim().is_empty()
+    }
+    pub fn duration_ms(&self) -> u64 {
+        self.all.iter().map(|i| i.duration_ms as u64).sum()
+    }
+
+    fn rebuild(&mut self) {
+        let f = self.filter.trim().to_lowercase();
+        let mut order: Vec<usize> = (0..self.all.len())
+            .filter(|&i| {
+                if f.is_empty() {
+                    return true;
+                }
+                let t = &self.all[i];
+                let artists = t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(" ");
+                let album = t.album.as_ref().map(|a| a.name.as_str()).unwrap_or("");
+                format!("{} {artists} {album}", t.name).to_lowercase().contains(&f)
+            })
+            .collect();
+        let all = &self.all;
+        let added = &self.added;
+        match self.sort {
+            TrackSort::Custom => {}
+            TrackSort::Title => order.sort_by_key(|&i| all[i].name.to_lowercase()),
+            TrackSort::Artist => order.sort_by_key(|&i| all[i].artists.first().map(|a| a.name.to_lowercase()).unwrap_or_default()),
+            TrackSort::Album => order.sort_by_key(|&i| all[i].album.as_ref().map(|a| a.name.to_lowercase()).unwrap_or_default()),
+            TrackSort::Added => order.sort_by(|&a, &b| added.get(b).cmp(&added.get(a))),
+            TrackSort::Duration => order.sort_by_key(|&i| all[i].duration_ms),
+        }
+        self.list.items = order.into_iter().map(|i| self.all[i].clone()).collect();
+        self.list.selected = None;
+        self.list.hovered = None;
+    }
+}
+
+// --- Editing a playlist ------------------------------------------------------
+
+#[derive(Debug)]
+pub struct Edit {
+    pub page: Page,
+    pub name: String,
+    pub description: String,
+    pub public: bool,
+    pub collaborative: bool,
+    /// A new cover: a preview and the JPEG for Spotify, base64.
+    pub cover: Option<(iced::widget::image::Handle, String)>,
+    pub picking: bool,
+    pub saving: bool,
+    /// Delete asks twice.
+    pub confirm_delete: bool,
+}
+
+// --- Drag and drop -------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Payload {
+    /// Songs (or episodes), and the row they came from when it was a list row.
+    Tracks { uris: Vec<String>, label: String, from: Option<(Page, usize)> },
+    /// A whole playlist or album: its songs are added.
+    Collection { kind: EntryKind, id: String, name: String },
+}
+
+impl Payload {
+    pub fn label(&self) -> String {
+        match self {
+            Payload::Tracks { uris, label, .. } if uris.len() == 1 => label.clone(),
+            Payload::Tracks { uris, .. } => format!("{} songs", uris.len()),
+            Payload::Collection { name, .. } => name.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    /// A playlist in the sidebar.
+    Playlist(String),
+    /// Liked Songs in the sidebar.
+    Liked,
+    /// Before this row of a playlist page.
+    Row(Page, usize),
+}
+
+#[derive(Debug)]
+pub struct Drag {
+    pub payload: Payload,
+    pub at: Point,
+    pub target: Option<Target>,
+}
+
+// --- The row menu --------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct Menu {
+    pub page: Page,
+    pub index: usize,
+    pub at: Point,
+    /// Showing the list of playlists to add to.
+    pub playlists: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum MenuAction {
+    Play,
+    PlayNext,
+    AddToQueue,
+    ShowPlaylists,
+    AddTo(String),
+    Like(bool),
+    RemoveFromPlaylist,
+    GoToAlbum,
+    CopyLink,
+}
+
+// --- Messages -------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub enum Lib {
+    Playlists(Result<Vec<Value>, String>),
+    Saved(LibTab, Result<Vec<Value>, String>),
+    Tab(LibTab),
+    Sort(LibSort),
+    Filter(String),
+    Scrolled(iced::widget::scrollable::Viewport),
+    SidebarScrolled(iced::widget::scrollable::Viewport),
+    Open(Page),
+    NewPlaylist,
+    Created(Result<Value, String>),
+    // Search
+    Query(String),
+    Fire(u64),
+    Submit,
+    Results(u64, SearchTab, Result<Value, String>),
+    SearchTab(SearchTab),
+    Recent(String),
+    ForgetRecent(Option<String>),
+    SearchScrolled(iced::widget::scrollable::Viewport),
+    LinkTrack(Result<Value, String>),
+    PlayCollection(EntryKind, String),
+    // Playlist and album pages
+    Loaded(Page, Result<(Value, Vec<Value>), String>),
+    CollFilter(Page, String),
+    CollSort(Page, TrackSort),
+    PlayAll(Page, bool),
+    ToggleSave(Page),
+    SavedState(Page, bool),
+    CopyLink(String),
+    FinderToggle(Page),
+    FinderQuery(Page, String),
+    FinderFire(Page, u64),
+    FinderResults(Page, u64, Result<Vec<Item>, String>),
+    FinderAdd(Page, usize),
+    Refresh(Page),
+    // Editing
+    Edit(Page),
+    EditName(String),
+    EditDescription(String),
+    EditPublic(bool),
+    EditCollaborative(bool),
+    PickCover,
+    CoverPicked(Result<Option<(Vec<u8>, String)>, String>),
+    SaveEdit,
+    EditSaved(Page, Result<(), String>),
+    Delete,
+    Deleted(Page, Result<(), String>),
+    CancelEdit,
+    // Drag and drop
+    DragBegin(Payload, Point),
+    DragMove(Point),
+    DragEnd,
+    DropEnter(Target),
+    DropLeave(Target),
+    /// A drop or menu action finished: a toast on success, or the error.
+    Applied(Option<Page>, Result<String, String>),
+    // Row menu
+    Menu(Page, usize, Point),
+    MenuClose,
+    MenuAction(MenuAction),
+}
+
+impl From<Lib> for Message {
+    fn from(l: Lib) -> Self {
+        Message::Lib(l)
+    }
+}
+
+/// "1 h 23 min" or "42 min".
+pub fn long_duration(ms: u64) -> String {
+    let min = ms / 60_000;
+    if min >= 60 {
+        format!("{} h {} min", min / 60, min % 60)
+    } else {
+        format!("{min} min")
+    }
+}
+
+/// Square-crops a picked image and encodes it as a JPEG under Spotify's
+/// 256 KB limit (base64), trying smaller sizes and lower quality in turn.
+pub fn encode_cover(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
+    use base64::Engine as _;
+    let img = ::image::load_from_memory(bytes).map_err(|e| format!("That picture couldn't be read: {e}"))?;
+    let side = img.width().min(img.height());
+    let square = img.crop_imm((img.width() - side) / 2, (img.height() - side) / 2, side, side);
+    for (size, quality) in [(640, 90), (640, 75), (480, 70), (300, 70)] {
+        let rgb = square.resize_exact(size, size, ::image::imageops::FilterType::Lanczos3).into_rgb8();
+        let mut out = Vec::new();
+        let mut enc = ::image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
+        enc.encode_image(&rgb).map_err(err)?;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&out);
+        if b64.len() < 250_000 {
+            return Ok((out, b64));
+        }
+    }
+    Err("That picture is too large".into())
+}
+
+// --- Update ------------------------------------------------------------------
+
+impl App {
+    pub fn me(&self) -> Option<&str> {
+        self.me_id.as_deref()
+    }
+
+    pub fn collection(&self, page: Page) -> Option<&Collection> {
+        self.collections.get(&page)
+    }
+
+    /// Playlists songs can be added to.
+    pub fn editable_playlists(&self) -> impl Iterator<Item = &Entry> {
+        let me = self.me_id.clone();
+        self.library.playlists().iter().filter(move |p| p.collaborative || (me.is_some() && p.owner_id == me))
+    }
+
+    /// Loads Your Library's playlists (the sidebar needs them on every page).
+    pub(super) fn load_playlists(&mut self) -> Task<Message> {
+        if self.demo || self.library.loaded[0] {
+            return Task::none();
+        }
+        self.library.loaded[0] = true;
+        let core = self.core.clone();
+        Task::perform(async move { core.web.playlists().await.map_err(err) }, |r| Message::Lib(Lib::Playlists(r)))
+    }
+
+    fn load_tab(&mut self, tab: LibTab) -> Task<Message> {
+        let i = tab.index();
+        if self.demo || self.library.loaded[i] || tab == LibTab::Playlists {
+            return self.load_playlists();
+        }
+        self.library.loaded[i] = true;
+        self.library.loading = true;
+        let core = self.core.clone();
+        Task::perform(
+            async move {
+                match tab {
+                    LibTab::Albums => core.web.saved_albums().await,
+                    LibTab::Artists => core.web.followed_artists().await,
+                    _ => core.web.saved_shows().await,
+                }
+                .map_err(err)
+            },
+            move |r| Message::Lib(Lib::Saved(tab, r)),
+        )
+    }
+
+    /// Opens a playlist or album page, loading it the first time.
+    pub(super) fn load_collection(&mut self, page: Page) -> Task<Message> {
+        let (kind, id) = match page {
+            Page::Playlist(id) => (EntryKind::Playlist, id),
+            Page::Album(id) => (EntryKind::Album, id),
+            _ => return Task::none(),
+        };
+        if self.collections.contains_key(&page) {
+            return Task::batch([self.visible_covers(page), self.header_cover(page)]);
+        }
+        let height = self.list_height;
+        self.collections.insert(page, Collection::new(kind, id.as_str(), height));
+        if self.demo {
+            let (info, items) = crate::demo::collection(kind, id.as_str());
+            return self.update(Message::Lib(Lib::Loaded(page, Ok((info, items)))));
+        }
+        let core = self.core.clone();
+        let id = id.as_str().to_string();
+        Task::perform(
+            async move {
+                match kind {
+                    EntryKind::Playlist => {
+                        let (info, items) = tokio::join!(core.web.playlist(&id), core.web.playlist_items(&id, 10_000));
+                        Ok((info.map_err(err)?, items.map_err(err)?))
+                    }
+                    _ => {
+                        let mut info = core.web.album(&id).await.map_err(err)?;
+                        let total = info["tracks"]["total"].as_u64().unwrap_or(0);
+                        let first = info["tracks"]["items"].as_array().cloned().unwrap_or_default();
+                        let items = if total as usize > first.len() { core.web.album_tracks(&id).await.map_err(err)? } else { first };
+                        info["tracks"] = Value::Null;
+                        Ok((info, items))
+                    }
+                }
+            },
+            move |r| Message::Lib(Lib::Loaded(page, r)),
+        )
+    }
+
+    fn header_cover(&mut self, page: Page) -> Task<Message> {
+        match self.collections.get(&page).and_then(|c| c.image.clone()) {
+            Some(url) => self.cover(&url, 300),
+            None => Task::none(),
+        }
+    }
+
+    /// Covers for the entry rows on screen in Library, the sidebar and search.
+    pub(super) fn entry_covers(&mut self) -> Task<Message> {
+        let mut urls: Vec<String> = Vec::new();
+        let side = self.library.sidebar.window(self.library.playlists().len(), SIDEBAR_ROW);
+        urls.extend(self.library.playlists()[side].iter().filter_map(Entry::thumb));
+        match self.page {
+            Page::Library => {
+                let list = self.library.current();
+                let w = self.library.rows.window(self.library.shown.len(), ENTRY_HEIGHT);
+                urls.extend(self.library.shown[w].iter().filter_map(|&i| list[i].thumb()));
+            }
+            Page::Search => {
+                let s = &self.search;
+                if s.tab == SearchTab::All {
+                    for e in s.artists.iter().chain(&s.albums).chain(&s.playlists).chain(&s.shows).take(40) {
+                        urls.extend(e.thumb());
+                    }
+                } else {
+                    let list = s.entries(s.tab);
+                    urls.extend(list[s.rows.window(list.len(), ENTRY_HEIGHT)].iter().filter_map(Entry::thumb));
+                }
+                if self.query_is_empty() {
+                    urls.extend(self.library.playlists().iter().take(12).filter_map(Entry::thumb));
+                }
+            }
+            _ => {}
+        }
+        Task::batch(urls.iter().map(|u| self.cover(u, 64)).collect::<Vec<_>>())
+    }
+
+    pub fn query_is_empty(&self) -> bool {
+        self.search.query.trim().is_empty()
+    }
+
+    fn remember_search(&mut self, q: &str) {
+        let q = q.trim().to_string();
+        if q.is_empty() || web::parse_spotify_link(&q).is_some() {
+            return;
+        }
+        self.prefs.recent_searches.retain(|r| !r.eq_ignore_ascii_case(&q));
+        self.prefs.recent_searches.insert(0, q);
+        self.prefs.recent_searches.truncate(12);
+        self.save_prefs();
+    }
+
+    fn run_search(&mut self) -> Task<Message> {
+        let q = self.search.query.trim().to_string();
+        if q.is_empty() {
+            self.search.loading = false;
+            return Task::none();
+        }
+        if let Some((kind, id)) = web::parse_spotify_link(&q) {
+            return self.open_link(kind, id);
+        }
+        self.search.loading = true;
+        self.search.error = None;
+        let seq = self.search.seq;
+        let tab = self.search.tab;
+        if self.demo {
+            return Task::done(Message::Lib(Lib::Results(seq, tab, Ok(crate::demo::search(&q)))));
+        }
+        let core = self.core.clone();
+        let limit = if tab == SearchTab::All { 10 } else { 50 };
+        Task::perform(async move { core.web.search(&q, tab.types(), limit, 0).await.map_err(err) }, move |r| Message::Lib(Lib::Results(seq, tab, r)))
+    }
+
+    fn open_link(&mut self, kind: Kind, id: String) -> Task<Message> {
+        self.search.query.clear();
+        let Some(sid) = Sid::new(&id) else { return Task::none() };
+        match kind {
+            Kind::Playlist => self.go(Page::Playlist(sid), true),
+            Kind::Album => self.go(Page::Album(sid), true),
+            Kind::Track => {
+                let core = self.core.clone();
+                Task::perform(async move { core.web.track(&id).await.map_err(err) }, |r| Message::Lib(Lib::LinkTrack(r)))
+            }
+            _ => {
+                self.toast("Artist and podcast pages arrive in step 3 of the native port.");
+                Task::none()
+            }
+        }
+    }
+
+    fn play_items(&self, items: Vec<Item>, index: usize, name: Option<String>, uri: Option<String>) -> Task<Message> {
+        if self.demo || items.is_empty() {
+            return Task::none();
+        }
+        let core = self.core.clone();
+        Task::perform(async move { core.play_context(items, index, name, uri, 0).await.map_err(err) }, Message::Done)
+    }
+
+    /// Songs of a playlist or album, for dropping or playing it whole.
+    async fn collection_uris(core: &spotidwid_core::Core, kind: EntryKind, id: &str) -> Result<Vec<Item>, String> {
+        Ok(match kind {
+            EntryKind::Playlist => core.web.playlist_items(id, 10_000).await.map_err(err)?.iter().filter_map(|e| to_item(web::entry_track(e), None)).collect(),
+            _ => {
+                let album = core.web.album(id).await.map_err(err)?;
+                core.web.album_tracks(id).await.map_err(err)?.iter().filter_map(|t| to_item(t, Some(&album))).collect()
+            }
+        })
+    }
+
+    pub(super) fn library_update(&mut self, msg: Lib) -> Task<Message> {
+        match msg {
+            Lib::Playlists(r) => match r {
+                Ok(list) => {
+                    self.library.lists[0] = list.iter().filter_map(Entry::from_playlist).collect();
+                    self.library.refresh();
+                    return self.entry_covers();
+                }
+                Err(e) => {
+                    self.library.loaded[0] = false;
+                    self.toast(format!("Your playlists didn't load: {e}"));
+                }
+            },
+            Lib::Saved(tab, r) => {
+                self.library.loading = false;
+                match r {
+                    Ok(list) => {
+                        self.library.lists[tab.index()] = list
+                            .iter()
+                            .filter_map(|v| {
+                                match tab {
+                                    LibTab::Albums => Entry::from_album(if v["album"].is_null() { &v["item"] } else { &v["album"] }),
+                                    LibTab::Artists => Entry::from_artist(v),
+                                    _ => Entry::from_show(if v["show"].is_null() { &v["item"] } else { &v["show"] }),
+                                }
+                            })
+                            .collect();
+                        self.library.refresh();
+                        return self.entry_covers();
+                    }
+                    Err(e) => {
+                        self.library.loaded[tab.index()] = false;
+                        self.toast(e);
+                    }
+                }
+            }
+            Lib::Tab(tab) => {
+                self.library.tab = tab;
+                self.library.rows = Rows { height: self.library.rows.height, offset: 0.0 };
+                self.library.refresh();
+                let scroll = op::scroll_to(Page::Library.scroll_id(), AbsoluteOffset { x: 0.0, y: 0.0 });
+                return Task::batch([self.load_tab(tab), self.entry_covers(), scroll]);
+            }
+            Lib::Sort(sort) => {
+                self.library.sort = sort;
+                self.library.refresh();
+                return self.entry_covers();
+            }
+            Lib::Filter(f) => {
+                self.library.filter = f;
+                self.library.refresh();
+                return self.entry_covers();
+            }
+            Lib::Scrolled(v) => {
+                self.library.rows = Rows { offset: v.absolute_offset().y, height: v.bounds().height };
+                self.prefs.scroll.insert(Page::Library.key(), self.library.rows.offset);
+                return self.entry_covers();
+            }
+            Lib::SidebarScrolled(v) => {
+                self.library.sidebar = Rows { offset: v.absolute_offset().y, height: v.bounds().height };
+                return self.entry_covers();
+            }
+            Lib::Open(page) => return self.go(page, true),
+            Lib::NewPlaylist => {
+                let n = self.editable_playlists().count() + 1;
+                let name = format!("My Playlist #{n}");
+                if self.demo {
+                    let v = json!({ "id": format!("demonew{n:015}"), "uri": "", "name": name, "owner": { "id": "demo", "display_name": "Demo" }, "images": [] });
+                    return self.update(Message::Lib(Lib::Created(Ok(v))));
+                }
+                let Some(me) = self.me_id.clone() else {
+                    self.toast("Still loading your account, try again in a moment.");
+                    return Task::none();
+                };
+                let core = self.core.clone();
+                return Task::perform(async move { core.web.create_playlist(&me, &name, "", false).await.map_err(err) }, |r| Message::Lib(Lib::Created(r)));
+            }
+            Lib::Created(r) => match r {
+                Ok(v) => {
+                    if let Some(entry) = Entry::from_playlist(&v) {
+                        let page = entry.page();
+                        self.library.lists[0].insert(0, entry);
+                        self.library.refresh();
+                        if let Some(page) = page {
+                            let open = self.go(page, true);
+                            let edit = self.update(Message::Lib(Lib::Edit(page)));
+                            return Task::batch([open, edit]);
+                        }
+                    }
+                }
+                Err(e) => self.toast(format!("Couldn't create the playlist: {e}")),
+            },
+
+            // --- Search ---------------------------------------------------------
+            Lib::Query(q) => {
+                self.search.query = q;
+                self.search.seq += 1;
+                let seq = self.search.seq;
+                if self.query_is_empty() {
+                    self.search.loading = false;
+                    return self.entry_covers();
+                }
+                // Search once typing pauses; pasted links open at once.
+                let wait = if web::parse_spotify_link(self.search.query.trim()).is_some() { 0 } else { 280 };
+                return Task::perform(tokio::time::sleep(Duration::from_millis(wait)), move |_| Message::Lib(Lib::Fire(seq)));
+            }
+            Lib::Fire(seq) if seq == self.search.seq => return self.run_search(),
+            Lib::Fire(_) => {}
+            Lib::Submit => {
+                let q = self.search.query.clone();
+                self.remember_search(&q);
+                self.search.seq += 1;
+                return self.run_search();
+            }
+            Lib::Results(seq, tab, r) => {
+                if seq != self.search.seq || tab != self.search.tab {
+                    return Task::none();
+                }
+                self.search.loading = false;
+                match r {
+                    Ok(v) => {
+                        self.search.shown_query = self.search.query.trim().to_string();
+                        self.search.songs.items = v["tracks"]["items"].as_array().map(|a| a.iter().filter_map(|t| to_item(t, None)).collect()).unwrap_or_default();
+                        self.search.songs.selected = None;
+                        self.search.songs.name = Some(format!("Search: {}", self.search.shown_query));
+                        self.search.songs.uri = None;
+                        let list = |key: &str, f: fn(&Value) -> Option<Entry>| -> Vec<Entry> {
+                            v[key]["items"].as_array().map(|a| a.iter().filter(|x| !x.is_null()).filter_map(f).collect()).unwrap_or_default()
+                        };
+                        self.search.artists = list("artists", Entry::from_artist);
+                        self.search.albums = list("albums", Entry::from_album);
+                        self.search.playlists = list("playlists", Entry::from_playlist);
+                        self.search.shows = list("shows", Entry::from_show);
+                        self.search.rows.offset = 0.0;
+                        return Task::batch([self.visible_covers(Page::Search), self.entry_covers()]);
+                    }
+                    Err(e) => self.search.error = Some(e),
+                }
+            }
+            Lib::SearchTab(tab) => {
+                self.search.tab = tab;
+                self.search.seq += 1;
+                return self.run_search();
+            }
+            Lib::Recent(q) => {
+                self.search.query = q.clone();
+                self.remember_search(&q);
+                self.search.seq += 1;
+                return Task::batch([self.run_search(), op::focus(Search::input_id())]);
+            }
+            Lib::ForgetRecent(q) => {
+                match q {
+                    Some(q) => self.prefs.recent_searches.retain(|r| *r != q),
+                    None => self.prefs.recent_searches.clear(),
+                }
+                self.save_prefs();
+            }
+            Lib::SearchScrolled(v) => {
+                self.search.rows = Rows { offset: v.absolute_offset().y, height: v.bounds().height };
+                return self.entry_covers();
+            }
+            Lib::LinkTrack(r) => match r {
+                Ok(t) => {
+                    let album = t["album"]["id"].as_str().and_then(Sid::new);
+                    let item = to_item(&t, None);
+                    let name = t["name"].as_str().map(str::to_string);
+                    let mut tasks = vec![];
+                    if let Some(a) = album {
+                        tasks.push(self.go(Page::Album(a), true));
+                    }
+                    if let Some(item) = item {
+                        tasks.push(self.play_items(vec![item], 0, name, None));
+                    }
+                    return Task::batch(tasks);
+                }
+                Err(e) => self.toast(e),
+            },
+            Lib::PlayCollection(kind, id) => {
+                if self.demo {
+                    return Task::none();
+                }
+                let core = self.core.clone();
+                return Task::perform(
+                    async move {
+                        let items = App::collection_uris(&core, kind, &id).await?;
+                        let uri = format!("spotify:{}:{id}", if kind == EntryKind::Album { "album" } else { "playlist" });
+                        core.play_context(items, 0, None, Some(uri), 0).await.map_err(err)
+                    },
+                    Message::Done,
+                );
+            }
+
+            // --- Playlist and album pages --------------------------------------
+            Lib::Loaded(page, r) => {
+                let me = self.me_id.clone();
+                let saved_lookup;
+                {
+                    let Some(c) = self.collections.get_mut(&page) else { return Task::none() };
+                    c.loading = false;
+                    c.list.loading = false;
+                    match r {
+                        Ok((info, items)) => {
+                            c.uri = info["uri"].as_str().unwrap_or_default().to_string();
+                            c.name = info["name"].as_str().unwrap_or_default().to_string();
+                            c.description = strip_html(info["description"].as_str().unwrap_or_default());
+                            c.image = img(&info["images"], 300);
+                            c.snapshot = info["snapshot_id"].as_str().map(str::to_string);
+                            c.followers = info["followers"]["total"].as_u64().unwrap_or(0);
+                            c.public = info["public"].as_bool().unwrap_or(false);
+                            c.collaborative = info["collaborative"].as_bool().unwrap_or(false);
+                            if c.kind == EntryKind::Album {
+                                c.owner = names(&info["artists"]);
+                                c.year = info["release_date"].as_str().unwrap_or_default().chars().take(4).collect();
+                                c.all = items.iter().filter_map(|t| to_item(t, Some(&info))).collect();
+                                c.added = vec![String::new(); c.all.len()];
+                            } else {
+                                c.owner = info["owner"]["display_name"].as_str().or(info["owner"]["id"].as_str()).unwrap_or_default().to_string();
+                                c.owner_id = info["owner"]["id"].as_str().map(str::to_string);
+                                let rows: Vec<(Item, String)> = items
+                                    .iter()
+                                    .filter_map(|e| Some((to_item(web::entry_track(e), None)?, e["added_at"].as_str().unwrap_or_default().to_string())))
+                                    .collect();
+                                c.added = rows.iter().map(|r| r.1.clone()).collect();
+                                c.all = rows.into_iter().map(|r| r.0).collect();
+                            }
+                            c.list.name = Some(c.name.clone());
+                            c.list.uri = Some(c.uri.clone()).filter(|u| !u.is_empty());
+                            c.rebuild();
+                        }
+                        Err(e) => {
+                            c.error = Some(e.clone());
+                            c.list.error = Some(e);
+                        }
+                    }
+                    saved_lookup = (c.kind, c.id.clone(), c.owned(me.as_deref()));
+                }
+                let (kind, id, owned) = saved_lookup;
+                let mut tasks = vec![self.visible_covers(page), self.header_cover(page)];
+                if kind == EntryKind::Playlist {
+                    let following = owned || self.library.playlists().iter().any(|p| p.id == id);
+                    if let Some(c) = self.collections.get_mut(&page) {
+                        c.saved = following;
+                    }
+                } else if !self.demo && self.auth.web {
+                    let core = self.core.clone();
+                    tasks.push(Task::perform(
+                        async move { core.web.library_has(Kind::Album, &[id]).await.map(|v| v.first().copied().unwrap_or(false)).unwrap_or(false) },
+                        move |saved| Message::Lib(Lib::SavedState(page, saved)),
+                    ));
+                }
+                return Task::batch(tasks);
+            }
+            Lib::CollFilter(page, f) => {
+                if let Some(c) = self.collections.get_mut(&page) {
+                    c.filter = f;
+                    c.rebuild();
+                }
+                return self.visible_covers(page);
+            }
+            Lib::CollSort(page, sort) => {
+                if let Some(c) = self.collections.get_mut(&page) {
+                    c.sort = sort;
+                    c.rebuild();
+                }
+                return self.visible_covers(page);
+            }
+            Lib::PlayAll(page, shuffle) => {
+                let Some(c) = self.collections.get(&page) else { return Task::none() };
+                if c.all.is_empty() {
+                    return Task::none();
+                }
+                // Playing what is playing pauses it.
+                let this = self.queue.context_uri.as_deref() == Some(c.uri.as_str()) && !c.uri.is_empty();
+                if this && !shuffle {
+                    return self.update(Message::Transport(spotidwid_core::Transport::Toggle));
+                }
+                let start = if shuffle { (self.started.elapsed().as_nanos() as usize) % c.all.len() } else { 0 };
+                let play = self.play_items(c.all.clone(), start, Some(c.name.clone()), Some(c.uri.clone()).filter(|u| !u.is_empty()));
+                if shuffle && !self.player.shuffle {
+                    return Task::batch([self.update(Message::Transport(spotidwid_core::Transport::Shuffle(true))), play]);
+                }
+                return play;
+            }
+            Lib::ToggleSave(page) => {
+                let Some(c) = self.collections.get_mut(&page) else { return Task::none() };
+                c.saved = !c.saved;
+                let (save, kind, id) = (c.saved, c.kind, c.id.clone());
+                if kind == EntryKind::Playlist {
+                    if save {
+                        let info = json!({ "id": id, "uri": c.uri, "name": c.name, "owner": { "id": c.owner_id, "display_name": c.owner }, "images": c.image.as_ref().map(|u| json!([{ "url": u, "width": 300 }])).unwrap_or(json!([])) });
+                        if let Some(e) = Entry::from_playlist(&info) {
+                            self.library.lists[0].insert(0, e);
+                        }
+                    } else {
+                        self.library.lists[0].retain(|p| p.id != id);
+                    }
+                    self.library.refresh();
+                } else {
+                    // Albums tab reloads next time it opens.
+                    self.library.loaded[1] = false;
+                }
+                if self.demo {
+                    return Task::none();
+                }
+                let core = self.core.clone();
+                let k = if kind == EntryKind::Playlist { Kind::Playlist } else { Kind::Album };
+                let what = if save { "Saved to Your Library" } else { "Removed from Your Library" };
+                return Task::perform(async move { core.web.library_set(k, &[id], save).await.map(|_| what.to_string()).map_err(err) }, |r| {
+                    Message::Lib(Lib::Applied(None, r))
+                });
+            }
+            Lib::SavedState(page, saved) => {
+                if let Some(c) = self.collections.get_mut(&page) {
+                    c.saved = saved;
+                }
+            }
+            Lib::CopyLink(url) => {
+                self.toast("Link copied");
+                return iced::clipboard::write(url);
+            }
+            Lib::FinderToggle(page) => {
+                if let Some(c) = self.collections.get_mut(&page) {
+                    c.finder = if c.finder.is_some() { None } else { Some(Finder::default()) };
+                }
+                return op::focus(iced::widget::Id::new("finder-input"));
+            }
+            Lib::FinderQuery(page, q) => {
+                let Some(f) = self.collections.get_mut(&page).and_then(|c| c.finder.as_mut()) else { return Task::none() };
+                f.query = q;
+                f.seq += 1;
+                let seq = f.seq;
+                if f.query.trim().is_empty() {
+                    f.results.clear();
+                    return Task::none();
+                }
+                return Task::perform(tokio::time::sleep(Duration::from_millis(300)), move |_| Message::Lib(Lib::FinderFire(page, seq)));
+            }
+            Lib::FinderFire(page, seq) => {
+                let Some(f) = self.collections.get(&page).and_then(|c| c.finder.as_ref()) else { return Task::none() };
+                if f.seq != seq {
+                    return Task::none();
+                }
+                let q = f.query.trim().to_string();
+                if self.demo {
+                    let items = crate::demo::search(&q)["tracks"]["items"].as_array().map(|a| a.iter().filter_map(|t| to_item(t, None)).take(8).collect()).unwrap_or_default();
+                    return Task::done(Message::Lib(Lib::FinderResults(page, seq, Ok(items))));
+                }
+                let core = self.core.clone();
+                return Task::perform(
+                    async move {
+                        let r = core.web.search(&q, "track", 8, 0).await.map_err(err)?;
+                        Ok(r["tracks"]["items"].as_array().map(|a| a.iter().filter_map(|t| to_item(t, None)).collect()).unwrap_or_default())
+                    },
+                    move |r| Message::Lib(Lib::FinderResults(page, seq, r)),
+                );
+            }
+            Lib::FinderResults(page, seq, r) => {
+                let Some(f) = self.collections.get_mut(&page).and_then(|c| c.finder.as_mut()) else { return Task::none() };
+                if f.seq == seq {
+                    match r {
+                        Ok(items) => f.results = items,
+                        Err(e) => {
+                            f.results.clear();
+                            self.toast(e);
+                        }
+                    }
+                }
+                let urls: Vec<String> = self.collections[&page].finder.iter().flat_map(|f| f.results.iter().filter_map(|i| i.image.as_deref().map(|u| thumb(u, 64)))).collect();
+                return Task::batch(urls.iter().map(|u| self.cover(u, 64)).collect::<Vec<_>>());
+            }
+            Lib::FinderAdd(page, index) => {
+                let Some(item) = self.collections.get(&page).and_then(|c| c.finder.as_ref()).and_then(|f| f.results.get(index)).cloned() else { return Task::none() };
+                return self.add_items(page, vec![item], None);
+            }
+            Lib::Refresh(page) => {
+                self.collections.remove(&page);
+                if self.page == page {
+                    return self.load_collection(page);
+                }
+            }
+
+            // --- Editing ----------------------------------------------------------
+            Lib::Edit(page) => {
+                if let Some(c) = self.collections.get(&page) {
+                    self.edit = Some(Edit {
+                        page,
+                        name: c.name.clone(),
+                        description: c.description.clone(),
+                        public: c.public,
+                        collaborative: c.collaborative,
+                        cover: None,
+                        picking: false,
+                        saving: false,
+                        confirm_delete: false,
+                    });
+                    return op::focus(iced::widget::Id::new("edit-name"));
+                }
+                // Not loaded yet (a brand-new playlist): edit once it arrives.
+                let name = self.library.playlists().iter().find(|p| Page::Playlist(Sid::new(&p.id).unwrap_or_default()) == page).map(|p| p.name.clone()).unwrap_or_default();
+                self.edit = Some(Edit { page, name, description: String::new(), public: false, collaborative: false, cover: None, picking: false, saving: false, confirm_delete: false });
+            }
+            Lib::EditName(s) => {
+                if let Some(e) = &mut self.edit {
+                    e.name = s.chars().take(100).collect();
+                }
+            }
+            Lib::EditDescription(s) => {
+                if let Some(e) = &mut self.edit {
+                    e.description = s.chars().take(300).collect();
+                }
+            }
+            Lib::EditPublic(on) => {
+                if let Some(e) = &mut self.edit {
+                    e.public = on;
+                    if on {
+                        e.collaborative = false;
+                    }
+                }
+            }
+            Lib::EditCollaborative(on) => {
+                if let Some(e) = &mut self.edit {
+                    // Collaborative playlists can't be public.
+                    e.collaborative = on;
+                    if on {
+                        e.public = false;
+                    }
+                }
+            }
+            Lib::PickCover => {
+                if let Some(e) = &mut self.edit {
+                    e.picking = true;
+                }
+                return Task::perform(
+                    async {
+                        let Some(file) = rfd::AsyncFileDialog::new().set_title("Choose a playlist cover").add_filter("Pictures", &["jpg", "jpeg", "png", "webp"]).pick_file().await else {
+                            return Ok(None);
+                        };
+                        let bytes = file.read().await;
+                        tokio::task::spawn_blocking(move || encode_cover(&bytes)).await.map_err(err)?.map(Some)
+                    },
+                    |r| Message::Lib(Lib::CoverPicked(r)),
+                );
+            }
+            Lib::CoverPicked(r) => {
+                if let Some(e) = &mut self.edit {
+                    e.picking = false;
+                    match r {
+                        Ok(Some((jpeg, b64))) => e.cover = Some((iced::widget::image::Handle::from_bytes(jpeg), b64)),
+                        Ok(None) => {}
+                        Err(msg) => self.toast(msg),
+                    }
+                }
+            }
+            Lib::SaveEdit => {
+                let me = self.me_id.clone();
+                let Some(e) = &mut self.edit else { return Task::none() };
+                if e.name.trim().is_empty() {
+                    self.toast("A playlist needs a name.");
+                    return Task::none();
+                }
+                e.saving = true;
+                let page = e.page;
+                let owned = self.collections.get(&page).is_some_and(|c| c.owned(me.as_deref()));
+                let mut body = json!({ "name": e.name.trim(), "description": e.description.trim() });
+                if owned {
+                    body["public"] = json!(e.public && !e.collaborative);
+                    body["collaborative"] = json!(e.collaborative);
+                }
+                let cover = e.cover.as_ref().map(|c| c.1.clone());
+                // Show the change at once; a failure reloads.
+                let (name, description, public, collaborative) = (e.name.trim().to_string(), e.description.trim().to_string(), e.public, e.collaborative);
+                let cover_handle = e.cover.as_ref().map(|c| c.0.clone());
+                if let Some(c) = self.collections.get_mut(&page) {
+                    c.name = name.clone();
+                    c.list.name = Some(name.clone());
+                    c.description = description;
+                    if owned {
+                        c.public = public && !collaborative;
+                        c.collaborative = collaborative;
+                    }
+                    if let (Some(h), Some(_)) = (cover_handle, &cover) {
+                        let key = format!("local://cover/{}", c.id);
+                        self.covers.put_handle(key.clone(), h);
+                        c.image = Some(key.clone());
+                        if let Some(p) = self.library.lists[0].iter_mut().find(|p| p.id == c.id) {
+                            p.image = Some(key);
+                        }
+                    }
+                }
+                let id = match page {
+                    Page::Playlist(id) => id.as_str().to_string(),
+                    _ => return Task::none(),
+                };
+                if let Some(p) = self.library.lists[0].iter_mut().find(|p| p.id == id) {
+                    p.name = name;
+                }
+                self.library.refresh();
+                if self.demo {
+                    return Task::done(Message::Lib(Lib::EditSaved(page, Ok(()))));
+                }
+                let core = self.core.clone();
+                return Task::perform(
+                    async move {
+                        core.web.update_playlist(&id, body).await.map_err(err)?;
+                        if let Some(b64) = cover {
+                            core.web.upload_playlist_cover(&id, b64).await.map_err(err)?;
+                        }
+                        Ok(())
+                    },
+                    move |r| Message::Lib(Lib::EditSaved(page, r)),
+                );
+            }
+            Lib::EditSaved(page, r) => match r {
+                Ok(()) => {
+                    self.edit = None;
+                    self.toast("Saved");
+                }
+                Err(e) => {
+                    if let Some(ed) = &mut self.edit {
+                        ed.saving = false;
+                    }
+                    self.toast(format!("Couldn't save: {e}"));
+                    return self.update(Message::Lib(Lib::Refresh(page)));
+                }
+            },
+            Lib::Delete => {
+                let Some(e) = &mut self.edit else { return Task::none() };
+                if !e.confirm_delete {
+                    e.confirm_delete = true;
+                    return Task::none();
+                }
+                let page = e.page;
+                let Page::Playlist(id) = page else { return Task::none() };
+                let id = id.as_str().to_string();
+                if self.demo {
+                    return Task::done(Message::Lib(Lib::Deleted(page, Ok(()))));
+                }
+                let core = self.core.clone();
+                return Task::perform(async move { core.web.library_set(Kind::Playlist, &[id], false).await.map_err(err) }, move |r| Message::Lib(Lib::Deleted(page, r)));
+            }
+            Lib::Deleted(page, r) => match r {
+                Ok(()) => {
+                    self.edit = None;
+                    if let Page::Playlist(id) = page {
+                        self.library.lists[0].retain(|p| p.id != id.as_str());
+                        self.library.refresh();
+                    }
+                    self.collections.remove(&page);
+                    self.back.retain(|p| *p != page);
+                    self.toast("Removed from Your Library");
+                    if self.page == page {
+                        return self.go(Page::Library, false);
+                    }
+                }
+                Err(e) => self.toast(format!("Couldn't delete: {e}")),
+            },
+            Lib::CancelEdit => self.edit = None,
+
+            // --- Drag and drop -------------------------------------------------
+            Lib::DragBegin(payload, at) => {
+                self.menu = None;
+                self.drag = Some(Drag { payload, at, target: None });
+            }
+            Lib::DragMove(at) => {
+                if let Some(d) = &mut self.drag {
+                    d.at = at;
+                }
+            }
+            Lib::DropEnter(target) => {
+                if self.drag.is_none() {
+                    return Task::none();
+                }
+                let me = self.me_id.clone();
+                let ok = match &target {
+                    Target::Row(page, _) => self.collections.get(page).is_some_and(|c| c.editable(me.as_deref()) && (c.reorderable(me.as_deref()) || !matches!(&self.drag, Some(Drag { payload: Payload::Tracks { from: Some((p, _)), .. }, .. }) if p == page))),
+                    Target::Playlist(id) => self.editable_playlists().any(|p| p.id == *id),
+                    Target::Liked => true,
+                };
+                if let (Some(d), true) = (&mut self.drag, ok) {
+                    d.target = Some(target);
+                }
+            }
+            Lib::DropLeave(target) => {
+                if let Some(d) = &mut self.drag {
+                    if d.target.as_ref() == Some(&target) {
+                        d.target = None;
+                    }
+                }
+            }
+            Lib::DragEnd => {
+                let Some(drag) = self.drag.take() else { return Task::none() };
+                let Some(target) = drag.target else { return Task::none() };
+                return self.drop_on(drag.payload, target);
+            }
+            Lib::Applied(page, r) => {
+                match r {
+                    Ok(msg) if !msg.is_empty() => self.toast(msg),
+                    Ok(_) => {}
+                    Err(e) => self.toast(e),
+                }
+                if let Some(page) = page {
+                    return self.update(Message::Lib(Lib::Refresh(page)));
+                }
+            }
+
+            // --- Row menu ------------------------------------------------------
+            Lib::Menu(page, index, at) => {
+                if let Some(list) = self.list_mut(page) {
+                    list.selected = Some(index);
+                }
+                self.menu = Some(Menu { page, index, at, playlists: false });
+            }
+            Lib::MenuClose => self.menu = None,
+            Lib::MenuAction(action) => return self.menu_action(action),
+        }
+        Task::none()
+    }
+
+    /// Adds songs to a playlist (at `position`, or the end), updating the page
+    /// when it is open.
+    fn add_items(&mut self, page: Page, items: Vec<Item>, position: Option<usize>) -> Task<Message> {
+        let Page::Playlist(id) = page else { return Task::none() };
+        let name = self.collections.get(&page).map(|c| c.name.clone()).or_else(|| self.library.playlists().iter().find(|p| p.id == id.as_str()).map(|p| p.name.clone())).unwrap_or_default();
+        let uris: Vec<String> = items.iter().map(|i| i.uri.clone()).collect();
+        if let Some(c) = self.collections.get_mut(&page) {
+            let at = position.unwrap_or(c.all.len()).min(c.all.len());
+            for (k, item) in items.into_iter().enumerate() {
+                c.all.insert(at + k, item);
+                c.added.insert(at + k, chrono::Utc::now().to_rfc3339());
+            }
+            c.rebuild();
+        }
+        let msg = if uris.len() == 1 { format!("Added to {name}") } else { format!("Added {} songs to {name}", uris.len()) };
+        if self.demo {
+            self.toast(msg);
+            return Task::none();
+        }
+        let core = self.core.clone();
+        let id = id.as_str().to_string();
+        Task::perform(async move { core.web.add_to_playlist(&id, &uris, position).await.map(|_| msg).map_err(err) }, move |r| {
+            let failed = r.is_err();
+            Message::Lib(Lib::Applied(failed.then_some(page), r))
+        })
+    }
+
+    fn drop_on(&mut self, payload: Payload, target: Target) -> Task<Message> {
+        let me = self.me_id.clone();
+        match (payload, target) {
+            // Reordering inside one playlist.
+            (Payload::Tracks { from: Some((from_page, from)), .. }, Target::Row(page, to)) if from_page == page => {
+                let Some(c) = self.collections.get_mut(&page) else { return Task::none() };
+                if !c.reorderable(me.as_deref()) || from == to || from + 1 == to {
+                    return Task::none();
+                }
+                let item = c.all.remove(from);
+                let added = c.added.remove(from);
+                let dest = if to > from { to - 1 } else { to };
+                c.all.insert(dest, item);
+                c.added.insert(dest, added);
+                c.rebuild();
+                c.list.selected = Some(dest);
+                if self.demo {
+                    return Task::none();
+                }
+                let core = self.core.clone();
+                let id = c.id.clone();
+                Task::perform(async move { core.web.reorder_playlist(&id, from, to).await.map(|_| String::new()).map_err(err) }, move |r| {
+                    let failed = r.is_err();
+                    Message::Lib(Lib::Applied(failed.then_some(page), r))
+                })
+            }
+            (Payload::Tracks { uris, .. }, Target::Row(page, to)) => {
+                let items = self.items_for(&uris);
+                self.add_items(page, items, Some(to))
+            }
+            (Payload::Tracks { uris, .. }, Target::Playlist(id)) => {
+                let Some(sid) = Sid::new(&id) else { return Task::none() };
+                let items = self.items_for(&uris);
+                self.add_items(Page::Playlist(sid), items, None)
+            }
+            (Payload::Tracks { uris, .. }, Target::Liked) => {
+                let ids: Vec<String> = uris.iter().filter(|u| u.starts_with("spotify:track:")).map(|u| web::id_of(u).to_string()).collect();
+                for item in self.items_for(&uris) {
+                    if !self.liked.items.iter().any(|i| i.uri == item.uri) {
+                        self.liked.items.insert(0, item);
+                    }
+                }
+                if ids.contains(&self.waveform_track) {
+                    self.liked_current = true;
+                }
+                let msg = if ids.len() == 1 { "Added to Liked Songs".to_string() } else { format!("Added {} songs to Liked Songs", ids.len()) };
+                if self.demo {
+                    self.toast(msg);
+                    return Task::none();
+                }
+                let core = self.core.clone();
+                Task::perform(async move { core.web.library_set(Kind::Track, &ids, true).await.map(|_| msg).map_err(err) }, |r| Message::Lib(Lib::Applied(None, r)))
+            }
+            (Payload::Collection { kind, id, name }, Target::Liked) => {
+                // An album or playlist on Liked Songs saves it to Your Library.
+                let k = if kind == EntryKind::Album { Kind::Album } else { Kind::Playlist };
+                if self.demo {
+                    self.toast(format!("Saved {name} to Your Library"));
+                    return Task::none();
+                }
+                let core = self.core.clone();
+                Task::perform(async move { core.web.library_set(k, &[id], true).await.map(|_| format!("Saved {name} to Your Library")).map_err(err) }, |r| Message::Lib(Lib::Applied(None, r)))
+            }
+            (Payload::Collection { kind, id, .. }, target) => {
+                let (page, position) = match target {
+                    Target::Playlist(pid) => match Sid::new(&pid) {
+                        Some(s) => (Page::Playlist(s), None),
+                        None => return Task::none(),
+                    },
+                    Target::Row(page, at) => (page, Some(at)),
+                    Target::Liked => unreachable!(),
+                };
+                if self.demo {
+                    let (_, items) = crate::demo::collection(kind, &id);
+                    let items = items.iter().filter_map(|t| to_item(web::entry_track(t), None)).collect();
+                    return self.add_items(page, items, position);
+                }
+                let core = self.core.clone();
+                Task::perform(
+                    async move { App::collection_uris(&core, kind, &id).await },
+                    move |r| match r {
+                        Ok(items) => Message::AddItems(page, items, position),
+                        Err(e) => Message::Lib(Lib::Applied(None, Err(e))),
+                    },
+                )
+            }
+        }
+    }
+
+    /// The full items behind dragged URIs (they are on screen somewhere).
+    fn items_for(&self, uris: &[String]) -> Vec<Item> {
+        let mut pool = self.home.items.iter().chain(&self.liked.items).chain(&self.search.songs.items);
+        let mut out = Vec::new();
+        let colls: Vec<&Item> = self.collections.values().flat_map(|c| c.all.iter()).collect();
+        for uri in uris {
+            if let Some(i) = pool.by_ref().find(|i| &i.uri == uri).or_else(|| colls.iter().copied().find(|i| &i.uri == uri)) {
+                out.push(i.clone());
+            }
+        }
+        out
+    }
+
+    fn menu_action(&mut self, action: MenuAction) -> Task<Message> {
+        let Some(menu) = &mut self.menu else { return Task::none() };
+        if let MenuAction::ShowPlaylists = action {
+            menu.playlists = !menu.playlists;
+            return Task::none();
+        }
+        let (page, index) = (menu.page, menu.index);
+        self.menu = None;
+        let Some(item) = self.list(page).and_then(|l| l.items.get(index)).cloned() else { return Task::none() };
+        match action {
+            MenuAction::Play => self.play_list(page, index),
+            MenuAction::PlayNext | MenuAction::AddToQueue => {
+                let next = matches!(action, MenuAction::PlayNext);
+                let what = if next { "Plays next" } else { "Added to queue" }.to_string();
+                if self.demo {
+                    self.toast(what);
+                    return Task::none();
+                }
+                let core = self.core.clone();
+                Task::perform(async move { core.queue_add(vec![item], next).await.map(|_| what).map_err(err) }, |r| Message::Lib(Lib::Applied(None, r)))
+            }
+            MenuAction::AddTo(id) => match Sid::new(&id) {
+                Some(s) => self.add_items(Page::Playlist(s), vec![item], None),
+                None => Task::none(),
+            },
+            MenuAction::Like(save) => {
+                let id = item.track_id().to_string();
+                if save {
+                    if !self.liked.items.iter().any(|i| i.uri == item.uri) {
+                        self.liked.items.insert(0, item.clone());
+                    }
+                } else {
+                    self.liked.items.retain(|i| i.uri != item.uri);
+                }
+                if id == self.waveform_track {
+                    self.liked_current = save;
+                }
+                let msg = if save { "Added to Liked Songs" } else { "Removed from Liked Songs" }.to_string();
+                if self.demo {
+                    self.toast(msg);
+                    return Task::none();
+                }
+                let core = self.core.clone();
+                Task::perform(async move { core.web.library_set(Kind::Track, &[id], save).await.map(|_| msg).map_err(err) }, |r| Message::Lib(Lib::Applied(None, r)))
+            }
+            MenuAction::RemoveFromPlaylist => {
+                let Some(c) = self.collections.get_mut(&page) else { return Task::none() };
+                let uri = item.uri.clone();
+                // Spotify removes every copy of the song; mirror that.
+                let keep: Vec<bool> = c.all.iter().map(|i| i.uri != uri).collect();
+                let mut k = keep.iter();
+                c.all.retain(|_| *k.next().unwrap());
+                let mut k = keep.iter();
+                c.added.retain(|_| *k.next().unwrap());
+                c.rebuild();
+                let msg = format!("Removed from {}", c.name);
+                if self.demo {
+                    self.toast(msg);
+                    return Task::none();
+                }
+                let core = self.core.clone();
+                let (id, snapshot) = (c.id.clone(), c.snapshot.clone());
+                Task::perform(async move { core.web.remove_from_playlist(&id, &[uri], snapshot.as_deref()).await.map(|_| msg).map_err(err) }, move |r| {
+                    // A new snapshot comes with a reload either way.
+                    Message::Lib(Lib::Applied(Some(page), r))
+                })
+            }
+            MenuAction::GoToAlbum => match item.album.as_ref().and_then(|a| Sid::new(&a.id)) {
+                Some(id) => self.go(Page::Album(id), true),
+                None => Task::none(),
+            },
+            MenuAction::CopyLink => {
+                self.toast("Link copied");
+                iced::clipboard::write(web::open_url_of(&item.uri))
+            }
+            MenuAction::ShowPlaylists => Task::none(),
+        }
+    }
+}
+
+/// Playlist descriptions come with a little HTML (links, entities).
+fn strip_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => tag = true,
+            '>' => tag = false,
+            c if !tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("&amp;", "&").replace("&quot;", "\"").replace("&#x27;", "'").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
+}
+
+impl App {
+    pub(super) fn add_items_message(&mut self, page: Page, items: Vec<Item>, position: Option<usize>) -> Task<Message> {
+        self.add_items(page, items, position)
+    }
+
+    /// The window height a new list starts with, before its first scroll.
+    pub(super) fn set_list_heights(&mut self, h: f32) {
+        self.list_height = h;
+        self.home.height = h;
+        self.liked.height = h;
+        self.search.songs.height = h;
+        for c in self.collections.values_mut() {
+            c.list.height = h;
+        }
+        if self.library.rows.height == 0.0 {
+            self.library.rows.height = h;
+        }
+        if self.library.sidebar.height == 0.0 {
+            self.library.sidebar.height = h;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations_read_naturally() {
+        assert_eq!(long_duration(42 * 60_000), "42 min");
+        assert_eq!(long_duration(83 * 60_000 + 5_000), "1 h 23 min");
+    }
+
+    #[test]
+    fn html_is_stripped_from_descriptions() {
+        assert_eq!(strip_html("Songs by <a href=\"x\">Mira</a> &amp; friends"), "Songs by Mira & friends");
+    }
+
+    #[test]
+    fn cover_is_square_jpeg_under_limit() {
+        let img = ::image::RgbImage::from_fn(900, 600, |x, y| ::image::Rgb([(x % 255) as u8, (y % 255) as u8, 128]));
+        let mut png = Vec::new();
+        ::image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut png), ::image::ImageFormat::Png).unwrap();
+        let (jpeg, b64) = encode_cover(&png).unwrap();
+        let back = ::image::load_from_memory(&jpeg).unwrap();
+        assert_eq!((back.width(), back.height()), (640, 640));
+        assert!(b64.len() < 250_000);
+    }
+
+    #[test]
+    fn rows_window_is_bounded() {
+        let r = Rows { offset: 560.0, height: 560.0 };
+        let w = r.window(1000, 56.0);
+        assert!(w.start <= 10 && w.end >= 20 && w.len() < 40, "{w:?}");
+        assert_eq!(Rows::default().window(3, 56.0), 0..3);
+    }
+
+    #[test]
+    fn collection_sorts_and_filters_without_touching_order() {
+        let mut c = Collection::new(EntryKind::Playlist, "x", 600.0);
+        let item = |name: &str, ms: u32| Item { name: name.into(), uri: format!("spotify:track:{name}"), duration_ms: ms, ..Item::default() };
+        c.all = vec![item("b", 3), item("a", 1), item("c", 2)];
+        c.added = vec!["2024".into(), "2026".into(), "2025".into()];
+        c.sort = TrackSort::Title;
+        c.rebuild();
+        assert_eq!(c.list.items.iter().map(|i| i.name.as_str()).collect::<String>(), "abc");
+        c.sort = TrackSort::Added;
+        c.rebuild();
+        assert_eq!(c.list.items.iter().map(|i| i.name.as_str()).collect::<String>(), "acb");
+        c.sort = TrackSort::Custom;
+        c.filter = "c".into();
+        c.rebuild();
+        assert_eq!(c.list.items.len(), 1);
+        assert_eq!(c.all.len(), 3);
+    }
+}

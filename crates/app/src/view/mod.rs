@@ -1,9 +1,11 @@
 //! The window: backdrop, title bar, sidebar, the current page, the floating
 //! player bar, toasts and the invisible resize edges of the frameless window.
+mod library;
 mod pages;
 mod player;
 mod tracklist;
 
+use crate::app::library::{Lib, Target, SIDEBAR_ROW};
 use crate::app::{nav_index, App, Message, Page};
 use crate::gfx::glass;
 use crate::ui::icons::{self, Icon};
@@ -109,8 +111,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let player = column![space::vertical(), container(player::bar(app)).padding(GAP)];
 
     let mut layers = stack![layout, player].width(Length::Fill).height(Length::Fill);
+    if let Some(menu) = library::menu(app) {
+        layers = layers.push(menu);
+    }
+    if let Some(editor) = library::editor(app) {
+        layers = layers.push(editor);
+    }
     if !app.toasts.is_empty() {
         layers = layers.push(toasts(app));
+    }
+    if let Some(ghost) = library::ghost(app) {
+        layers = layers.push(ghost);
     }
     if !app.maximized {
         layers = layers.push(resize_edges());
@@ -172,7 +183,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
         let selected = app.page == page;
         let color = if selected { theme::TEXT } else { theme::DIM };
         let accent = if selected && !theme::clean() { theme::ROSE } else { color };
-        button(container(row![icon(i, theme::ICON_ROW, accent), text(label).size(theme::T_LABEL).color(color).font(if selected { SEMIBOLD } else { Font::DEFAULT })].spacing(theme::S3).align_y(Alignment::Center)).center_y(Length::Fill))
+        let b = button(container(row![icon(i, theme::ICON_ROW, accent), text(label).size(theme::T_LABEL).color(color).font(if selected { SEMIBOLD } else { Font::DEFAULT })].spacing(theme::S3).align_y(Alignment::Center)).center_y(Length::Fill))
             .width(Length::Fill)
             .height(NAV_ITEM)
             .padding([0.0, theme::S3])
@@ -182,8 +193,14 @@ fn sidebar(app: &App) -> Element<'_, Message> {
                 text_color: color,
                 ..Default::default()
             })
-            .on_press(Message::Go(page))
-            .into()
+            .on_press(Message::Go(page));
+        if page == Page::Liked {
+            // Drop songs on Liked Songs to save them.
+            let target = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Liked));
+            let b = container(b).style(move |_| drop_style(target));
+            return mouse_area(b).on_enter(Message::Lib(Lib::DropEnter(Target::Liked))).on_exit(Message::Lib(Lib::DropLeave(Target::Liked))).into();
+        }
+        b.into()
     };
     let list = column(items.into_iter().map(|(p, i, l)| nav_button(p, i, l))).spacing(NAV_GAP);
 
@@ -212,7 +229,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
         column![
             container(text("Browse").size(theme::T_CAPTION).color(theme::FAINT).font(SEMIBOLD)).padding([0.0, theme::S3]),
             nav,
-            space::vertical(),
+            sidebar_playlists(app),
             row![icon(Icon::User, theme::ICON_ROW, theme::DIM), text(user).size(theme::T_BODY).color(theme::DIM)].spacing(theme::S3).padding([0.0, theme::S3]).align_y(Alignment::Center),
             settings_selected,
         ]
@@ -223,6 +240,59 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     .height(Length::Fill)
     .style(theme::panel)
     .into()
+}
+
+fn drop_style(target: bool) -> iced::widget::container::Style {
+    iced::widget::container::Style {
+        border: iced::Border { color: if target { theme::ROSE } else { iced::Color::TRANSPARENT }, width: if target { 1.5 } else { 0.0 }, radius: theme::RADIUS_SM.into() },
+        background: target.then(|| iced::Background::Color(theme::with_alpha(theme::ROSE, 0.12))),
+        ..Default::default()
+    }
+}
+
+/// Your playlists, under the navigation: click to open, drop songs, albums
+/// or playlists on one to add them. Virtualised like every long list.
+fn sidebar_playlists(app: &App) -> Element<'_, Message> {
+    let new = tip_for(
+        button(container(icon(Icon::Plus, theme::ICON_ROW, theme::DIM)).center(Length::Fill)).width(26).height(26).padding(0).style(theme::row_button(false)).on_press(Message::Lib(Lib::NewPlaylist)),
+        "New playlist",
+    );
+    let head = row![text("Your playlists").size(theme::T_CAPTION).color(theme::FAINT).font(SEMIBOLD), space::horizontal(), new].align_y(Alignment::Center).padding(Padding { top: 0.0, right: theme::S1, bottom: 0.0, left: theme::S3 });
+    let list = app.library.playlists();
+    let w = app.library.sidebar.window(list.len(), SIDEBAR_ROW);
+    let mut rows: Vec<Element<'_, Message>> = vec![Space::new().height(w.start as f32 * SIDEBAR_ROW).into()];
+    for p in &list[w.clone()] {
+        let active = p.page() == Some(app.page);
+        let target = app.drag.as_ref().is_some_and(|d| d.target.as_ref() == Some(&Target::Playlist(p.id.clone())));
+        let thumb: Element<'_, Message> = match p.thumb().and_then(|u| app.covers.get(&u).cloned()) {
+            Some(h) => iced::widget::image(h).width(32).height(32).border_radius(4).into(),
+            None => container(icon(Icon::ListMusic, 14.0, theme::FAINT)).center(32).style(theme::rounded(4.0, theme::well())).into(),
+        };
+        let label = column![
+            text(p.name.as_str()).size(theme::T_BODY).color(if active { theme::ROSE } else { theme::TEXT }).wrapping(text::Wrapping::None),
+            text(p.creator.as_str()).size(theme::T_CAPTION).color(theme::DIM).wrapping(text::Wrapping::None),
+        ]
+        .width(Length::Fill)
+        .clip(true);
+        let open = p.page().map(|pg| Message::Lib(Lib::Open(pg))).unwrap_or(Message::NotYet("This playlist"));
+        let b = button(container(row![thumb, label].spacing(theme::S2 + 2.0).align_y(Alignment::Center)).height(SIDEBAR_ROW).align_y(Alignment::Center))
+            .width(Length::Fill)
+            .padding([0.0, theme::S2])
+            .style(theme::row_button(active))
+            .on_press(open);
+        let b = container(b).style(move |_| drop_style(target));
+        let t = Target::Playlist(p.id.clone());
+        let area = mouse_area(b).on_enter(Message::Lib(Lib::DropEnter(t.clone()))).on_exit(Message::Lib(Lib::DropLeave(t)));
+        let payload = p.payload();
+        let mut g = crate::ui::grab::grab(area);
+        if let Some(payload) = payload {
+            g = g.on_drag(move |pt| Message::Lib(Lib::DragBegin(payload.clone(), pt)));
+        }
+        rows.push(g.into());
+    }
+    rows.push(Space::new().height((list.len() - w.end) as f32 * SIDEBAR_ROW).into());
+    let scroll = iced::widget::scrollable(column(rows)).on_scroll(|v| Message::Lib(Lib::SidebarScrolled(v))).style(theme::scroll).height(Length::Fill);
+    column![head, scroll].spacing(theme::S1).height(Length::Fill).into()
 }
 
 /// The sidebar selector: a quiet frosted pill that glides between items.
@@ -238,8 +308,9 @@ fn main_panel(app: &App) -> Element<'_, Message> {
             Page::Home => pages::home(app),
             Page::Liked => pages::liked(app),
             Page::Settings => pages::settings(app),
-            Page::Search => pages::later(app, Icon::Search, "Search", "Search with tabs, top result, recent searches and pasted links is the next step of the port."),
-            Page::Library => pages::later(app, Icon::LibraryBig, "Your Library", "Playlists, albums, artists and podcasts with filter and sort are the next step of the port."),
+            Page::Search => library::search(app),
+            Page::Library => library::library(app),
+            Page::Playlist(_) | Page::Album(_) => library::collection(app, app.page),
         }
     };
     container(content).width(Length::Fill).height(Length::Fill).style(theme::panel).clip(true).into()

@@ -77,12 +77,6 @@ pub fn liked(app: &App) -> Element<'_, Message> {
     column![container(top).padding(HEADER), tracklist::list(app, Page::Liked, &app.liked)].into()
 }
 
-pub fn later<'a>(_app: &'a App, i: Icon, title: &'a str, note: &'a str) -> Element<'a, Message> {
-    container(column![icon(i, 40.0, theme::FAINT), text(title).size(24).font(BOLD), text(note).size(14).color(theme::DIM).align_x(Alignment::Center)].spacing(12).align_x(Alignment::Center).max_width(420))
-        .center(Length::Fill)
-        .into()
-}
-
 fn step<'a>(n: u32, done: bool, title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
     let badge = container(if done { icon(Icon::Check, 14.0, Color::WHITE) } else { text(n).size(13).font(BOLD).into() })
         .center(28)
@@ -153,29 +147,27 @@ fn setting<'a>(label: &'a str, note: &'a str, control: Element<'a, Message>) -> 
 }
 
 fn switch<'a>(on: bool, f: fn(bool) -> Message) -> Element<'a, Message> {
-    toggler(on)
-        .on_toggle(f)
-        .size(18)
-        .style(move |_, status| {
-            let on = matches!(status, toggler::Status::Active { is_toggled: true } | toggler::Status::Hovered { is_toggled: true });
-            toggler::Style {
-                background: Background::Color(if on { theme::ROSE } else { Color::from_rgba(1.0, 1.0, 1.0, 0.16) }),
-                background_border_width: 0.0,
-                background_border_color: Color::TRANSPARENT,
-                foreground: Background::Color(Color::WHITE),
-                foreground_border_width: 0.0,
-                foreground_border_color: Color::TRANSPARENT,
-                text_color: None,
-                border_radius: None,
-                padding_ratio: 0.1,
-            }
-        })
-        .into()
+    toggler(on).on_toggle(f).size(18).style(toggler_style).into()
+}
+
+pub fn toggler_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style {
+    let on = matches!(status, toggler::Status::Active { is_toggled: true } | toggler::Status::Hovered { is_toggled: true });
+    toggler::Style {
+        background: Background::Color(if on { theme::ROSE } else { Color::from_rgba(1.0, 1.0, 1.0, 0.16) }),
+        background_border_width: 0.0,
+        background_border_color: Color::TRANSPARENT,
+        foreground: Background::Color(Color::WHITE),
+        foreground_border_width: 0.0,
+        foreground_border_color: Color::TRANSPARENT,
+        text_color: None,
+        border_radius: None,
+        padding_ratio: 0.1,
+    }
 }
 
 /// An Apple-style segmented control; the chosen option sits on a quiet
 /// frosted pill (a raised flat pill in Clean).
-fn segmented<'a>(key: &str, options: Vec<(&'static str, Message)>, selected: usize) -> Element<'a, Message> {
+pub fn segmented<'a>(key: &str, options: Vec<(&'static str, Message)>, selected: usize) -> Element<'a, Message> {
     let buttons = options.into_iter().enumerate().map(|(i, (label, message))| {
         let on = i == selected;
         let b = button(text(label).size(theme::T_BODY).font(if on { SEMIBOLD } else { iced::Font::DEFAULT }))

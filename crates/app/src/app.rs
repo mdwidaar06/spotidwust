@@ -24,7 +24,39 @@ use spotidwid_core::{Core, Event as CoreEvent, Transport};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub mod library;
+
+pub use library::Lib;
+use library::{Collection, Drag, Edit, Library, Menu, Search};
+
 pub const ROW_HEIGHT: f32 = 48.0;
+
+/// A Spotify id (22 base62 characters), stored inline so `Page` stays `Copy`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Sid {
+    len: u8,
+    bytes: [u8; 32],
+}
+
+impl Sid {
+    pub fn new(id: &str) -> Option<Sid> {
+        if id.is_empty() || id.len() > 32 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        let mut bytes = [0u8; 32];
+        bytes[..id.len()].copy_from_slice(id.as_bytes());
+        Some(Sid { len: id.len() as u8, bytes })
+    }
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Debug for Sid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
@@ -33,19 +65,31 @@ pub enum Page {
     Library,
     Liked,
     Settings,
+    Playlist(Sid),
+    Album(Sid),
 }
 
 impl Page {
-    pub fn key(self) -> &'static str {
+    pub fn key(self) -> String {
         match self {
-            Page::Home => "home",
-            Page::Search => "search",
-            Page::Library => "library",
-            Page::Liked => "liked",
-            Page::Settings => "settings",
+            Page::Home => "home".into(),
+            Page::Search => "search".into(),
+            Page::Library => "library".into(),
+            Page::Liked => "liked".into(),
+            Page::Settings => "settings".into(),
+            Page::Playlist(id) => format!("playlist:{}", id.as_str()),
+            Page::Album(id) => format!("album:{}", id.as_str()),
         }
     }
     pub fn parse(s: &str) -> Option<Page> {
+        if let Some((kind, id)) = s.split_once(':') {
+            let id = Sid::new(id)?;
+            return match kind {
+                "playlist" => Some(Page::Playlist(id)),
+                "album" => Some(Page::Album(id)),
+                _ => None,
+            };
+        }
         Some(match s {
             "home" => Page::Home,
             "search" => Page::Search,
@@ -56,7 +100,7 @@ impl Page {
         })
     }
     pub fn scroll_id(self) -> iced::widget::Id {
-        iced::widget::Id::new(self.key())
+        iced::widget::Id::from(format!("scroll-{}", self.key()))
     }
 }
 
@@ -139,6 +183,17 @@ pub struct App {
     pub forward: Vec<Page>,
     pub home: TrackList,
     pub liked: TrackList,
+    pub library: Library,
+    pub search: Search,
+    /// Playlist and album pages visited this session.
+    pub collections: std::collections::HashMap<Page, Collection>,
+    pub edit: Option<Edit>,
+    pub drag: Option<Drag>,
+    pub menu: Option<Menu>,
+    /// Visible height of a page's list before it first scrolls.
+    pub list_height: f32,
+    pub window_size: Size,
+    pub me_id: Option<String>,
     pub user_name: Option<String>,
     pub covers: Covers,
     pub scene: Scene,
@@ -224,6 +279,10 @@ pub enum Message {
     DismissToast,
     /// A control whose screen hasn't been ported yet.
     NotYet(&'static str),
+    /// Your Library, Search, playlist pages, drag and drop.
+    Lib(Lib),
+    /// Songs of a dropped album or playlist, fetched: add them.
+    AddItems(Page, Vec<Item>, Option<usize>),
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -264,6 +323,15 @@ impl App {
             forward: Vec::new(),
             home: TrackList::default(),
             liked: TrackList::default(),
+            library: Library::default(),
+            search: Search::default(),
+            collections: Default::default(),
+            edit: None,
+            drag: None,
+            menu: None,
+            list_height: 600.0,
+            window_size: prefs.window.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0)),
+            me_id: None,
             user_name: None,
             covers: Covers::default(),
             scene,
@@ -306,7 +374,8 @@ impl App {
             }
             app.motion.viz.snap(1.0);
             app.sync_scene();
-            return (app, bus);
+            let page = app.load_page(app.page);
+            return (app, Task::batch([bus, page]));
         }
         (app, Task::batch([auth, bus]))
     }
@@ -333,6 +402,8 @@ impl App {
         match page {
             Page::Home => Some(&self.home),
             Page::Liked => Some(&self.liked),
+            Page::Search => Some(&self.search.songs),
+            Page::Playlist(_) | Page::Album(_) => self.collections.get(&page).map(|c| &c.list),
             _ => None,
         }
     }
@@ -341,6 +412,8 @@ impl App {
         match page {
             Page::Home => Some(&mut self.home),
             Page::Liked => Some(&mut self.liked),
+            Page::Search => Some(&mut self.search.songs),
+            Page::Playlist(_) | Page::Album(_) => self.collections.get_mut(&page).map(|c| &mut c.list),
             _ => None,
         }
     }
@@ -374,11 +447,14 @@ impl App {
     }
 
     fn load_page(&mut self, page: Page) -> Task<Message> {
-        if !self.auth.web {
+        if !self.auth.web && !self.demo {
             return Task::none();
         }
         let core = self.core.clone();
         match page {
+            Page::Library => Task::batch([self.update(Message::Lib(Lib::Tab(self.library.tab))), self.entry_covers()]),
+            Page::Search => Task::batch([op::focus(Search::input_id()), self.entry_covers()]),
+            Page::Playlist(_) | Page::Album(_) => self.load_collection(page),
             Page::Home if self.home.items.is_empty() && !self.home.loading => {
                 self.home.loading = true;
                 let me = {
@@ -426,13 +502,14 @@ impl App {
             self.forward.clear();
         }
         self.page = page;
-        self.prefs.last_page = Some(page.key().into());
+        self.prefs.last_page = Some(page.key());
         if self.motion_on() {
             self.motion.nav.set(nav_index(page));
         } else {
             self.motion.nav.snap(nav_index(page));
         }
-        let offset = self.prefs.scroll.get(page.key()).copied().unwrap_or(0.0);
+        self.menu = None;
+        let offset = self.prefs.scroll.get(&page.key()).copied().unwrap_or(0.0);
         let restore = op::scroll_to(page.scroll_id(), AbsoluteOffset { x: 0.0, y: offset });
         Task::batch([self.load_page(page), restore, self.visible_covers(page)])
     }
@@ -626,9 +703,8 @@ impl App {
                         g.width = size.width;
                         g.height = size.height;
                     }
-                    let h = (size.height - 200.0).max(300.0);
-                    self.home.height = h;
-                    self.liked.height = h;
+                    self.window_size = size;
+                    self.set_list_heights((size.height - 200.0).max(300.0));
                 }
                 window::Event::Focused => {
                     self.focused = true;
@@ -735,7 +811,7 @@ impl App {
             }
             Message::Scrolled(page, viewport) => {
                 let y = viewport.absolute_offset().y;
-                self.prefs.scroll.insert(page.key().into(), y);
+                self.prefs.scroll.insert(page.key(), y);
                 if let Some(list) = self.list_mut(page) {
                     list.offset = y;
                     list.height = viewport.bounds().height;
@@ -785,6 +861,12 @@ impl App {
                 let mut tasks = vec![];
                 if first {
                     tasks.push(self.load_page(self.page));
+                    tasks.push(self.load_playlists());
+                    if self.page != Page::Home {
+                        // The account (for playlist ownership) comes with Home.
+                        let core = self.core.clone();
+                        tasks.push(Task::perform(async move { core.web.me().await.map_err(err) }, Message::Me));
+                    }
                 }
                 if engine {
                     tasks.push(self.start_engine());
@@ -809,6 +891,7 @@ impl App {
             Message::Me(r) => {
                 if let Ok(me) = r {
                     self.user_name = me["display_name"].as_str().map(str::to_string);
+                    self.me_id = me["id"].as_str().map(str::to_string);
                 }
             }
             Message::Recent(r) => {
@@ -927,8 +1010,17 @@ impl App {
                 }
             }
             Message::HoverRow(page, index) => {
+                let old = self.list(page).and_then(|l| l.hovered);
                 if let Some(list) = self.list_mut(page) {
                     list.hovered = index;
+                }
+                // While dragging, a playlist row is a place to drop.
+                if self.drag.is_some() {
+                    return match (index, old) {
+                        (Some(i), _) => self.update(Message::Lib(Lib::DropEnter(library::Target::Row(page, i)))),
+                        (None, Some(i)) => self.update(Message::Lib(Lib::DropLeave(library::Target::Row(page, i)))),
+                        _ => Task::none(),
+                    };
                 }
             }
             Message::PlayHover(point) => {
@@ -995,6 +1087,10 @@ impl App {
                 let core = self.core.clone();
                 self.home = TrackList::default();
                 self.liked = TrackList::default();
+                self.library = Library::default();
+                self.search = Search::default();
+                self.collections.clear();
+                self.me_id = None;
                 return Task::perform(
                     async move {
                         let _ = core.sign_out().await;
@@ -1010,6 +1106,8 @@ impl App {
                 _ => {}
             },
             Message::NotYet(what) => self.toast(format!("{what} arrives in a later step of the native port.")),
+            Message::Lib(l) => return self.library_update(l),
+            Message::AddItems(page, items, position) => return self.add_items_message(page, items, position),
             Message::DismissToast => {
                 if !self.toasts.is_empty() {
                     self.toasts.remove(0);
@@ -1113,7 +1211,12 @@ impl App {
                     return self.play_list(page, i);
                 }
             }
-            Key::Named(Named::Escape) => self.toasts.clear(),
+            Key::Named(Named::Escape) => {
+                if self.drag.take().is_some() || self.menu.take().is_some() || self.edit.take().is_some() {
+                    return Task::none();
+                }
+                self.toasts.clear();
+            }
             Key::Character(c) if ctrl => match c {
                 "s" => return self.update(Message::Transport(Transport::Shuffle(!self.player.shuffle))),
                 "r" => {
@@ -1125,7 +1228,7 @@ impl App {
                     return self.update(Message::Transport(Transport::Repeat(next)));
                 }
                 "m" | "M" if mods.shift() => return self.update(Message::ToggleMute),
-                "k" | "l" => return self.update(Message::Go(Page::Search)),
+                "k" | "l" => return Task::batch([self.update(Message::Go(Page::Search)), op::focus(Search::input_id())]),
                 "," => return self.update(Message::Go(Page::Settings)),
                 _ => {}
             },
@@ -1144,6 +1247,14 @@ impl App {
                 _ => None,
             }),
         ];
+        if self.drag.is_some() {
+            // Follow the pointer only while something is being dragged.
+            subs.push(event::listen_with(|event, _, _| match event {
+                Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::Lib(Lib::DragMove(position))),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::Lib(Lib::DragEnd)),
+                _ => None,
+            }));
+        }
         if !self.visible {
             // Minimised or hidden: no animation, no visualiser, no clock.
             return Subscription::batch(subs);
@@ -1195,6 +1306,8 @@ pub fn nav_index(page: Page) -> f32 {
         Page::Library => 2.0,
         Page::Liked => 3.0,
         Page::Settings => 4.0,
+        // Playlist and album pages are marked in the sidebar's playlist list.
+        Page::Playlist(_) | Page::Album(_) => 99.0,
     }
 }
 

@@ -109,12 +109,34 @@ minimised or hidden.
 Not tested here: real Spotify playback (no account in the build container), the tray and the media overlay
 (no D-Bus session in the container), Mica on Windows.
 
+## Step 2 checkpoint (done)
+
+- **Library**, in the sidebar and as a page. It has playlists, albums, artists and podcasts, with a filter,
+  sort (recent, A–Z, creator), list or grid view, and virtualised rows.
+- **Search**:
+  - Tabs: All, Songs, Artists, Albums, Playlists, Podcasts.
+  - A top result, recent searches you can forget, and pasted `open.spotify.com` / `spotify:` links.
+  - It waits 280 ms after typing, and later results never overwrite newer ones.
+- **Playlist and album pages**:
+  - Header cover, owner, saves, song count and length.
+  - Play, shuffle, save or follow, and copy link.
+  - Find in playlist, and sort (custom, title, artist, album, date added, length).
+  - "Let's find something for your playlist".
+- **Playlist customisation**:
+  - Rename, description (300 chars), public/private, collaborative.
+  - Cover upload: square-cropped and re-encoded as a JPEG under Spotify's 256 KB limit.
+  - Delete, with a two-step confirm.
+- **Drag and drop**:
+  - Drag songs, playlists, albums and artists onto a sidebar playlist or Liked Songs to add them.
+  - Drag a song inside your own playlist to reorder it, with an insertion line and a ghost that names the
+    action.
+  - Escape cancels.
+- **Right-click menu on songs**: play, play next, add to queue, add to playlist…, remove from this
+  playlist, like or unlike, go to album, copy link.
+- **Shortcuts**: Ctrl K / Ctrl L focus search.
+
 ## Next
 
-2. Library (playlists, albums, artists, podcasts; filter and sort) in the sidebar and as a page; Search
-   (tabs, top result, recent searches, pasted links). Playlist page with editing: rename, description,
-   cover upload (rfd), public/private/collaborative, drag to reorder, sort, add/remove, delete; drag songs,
-   albums and queue items onto sidebar playlists to add them.
 3. Everything else in the brief: artist, album, show, Your Episodes, top music; queue panel with
    drag-anywhere reorder and tilt; lyrics, Now Playing and full screen; devices menu, sleep timer, context
    menus that grow from the click; EQ UI with curve and presets; Winamp mini player; spectrum and
@@ -129,6 +151,15 @@ Glass and Clean:
 ![Clean, Home](native/look-clean-home.png)
 ![Glass, Settings](native/look-glass-settings.png)
 ![Clean, Settings](native/look-clean-settings.png)
+
+Step 2:
+
+![Library](native/step2-library.png)
+![Search](native/step2-search.png)
+![Playlist after renaming](native/step2-playlist.png)
+![Dragging a song onto a sidebar playlist](native/step2-drag.png)
+![Song menu](native/step2-menu.png)
+![Edit details, Clean](native/step2-editor-clean.png)
 
 Step 1:
 

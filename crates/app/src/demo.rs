@@ -83,6 +83,12 @@ pub fn fill(app: &mut App) {
     app.auth.engine_ready = true;
     app.auth.client_id_valid = true;
     app.user_name = Some("Demo".into());
+    app.me_id = Some("demo".into());
+    app.library.lists[0] = playlists().iter().filter_map(crate::app::library::Entry::from_playlist).collect();
+    app.library.lists[1] = (0..9).filter_map(|i| crate::app::library::Entry::from_album(&album_json(i))).collect();
+    app.library.lists[2] = (0..7).filter_map(|i| crate::app::library::Entry::from_artist(&artist_json(i))).collect();
+    app.library.loaded = [true; 4];
+    app.library.shown = (0..app.library.lists[0].len()).collect();
     for i in 0..6 {
         let (handle, color) = cover(i);
         app.covers.want(&format!("demo://cover/{i}"));
@@ -123,4 +129,110 @@ pub fn spectrum(t: f32, out: &mut [f32; 64]) {
 pub fn album_palette() -> [spotidwid_core::color::Rgb; 3] {
     use spotidwid_core::color::Rgb;
     [cover(2).1.unwrap_or(Rgb::ROSE), Rgb(0xe0, 0x3a, 0x52), Rgb(0x7a, 0x4c, 0xe6)]
+}
+
+const PLAYLISTS: &[(&str, &str)] = &[
+    ("Late Night Drive", "demo"),
+    ("Focus Flow", "demo"),
+    ("Sunday Morning", "demo"),
+    ("Gym Rotation", "demo"),
+    ("Rainy Window", "ana"),
+    ("Road Trip 2026", "demo"),
+    ("Deep Cuts", "demo"),
+    ("Kitchen Disco", "ana"),
+];
+
+fn playlist_json(i: usize) -> serde_json::Value {
+    let (name, owner) = PLAYLISTS[i % PLAYLISTS.len()];
+    serde_json::json!({
+        "id": format!("demopl{i:016}"),
+        "uri": format!("spotify:playlist:demopl{i:016}"),
+        "name": name,
+        "description": if i == 0 { "Neon, rain and empty roads. Updated every Friday." } else { "" },
+        "owner": { "id": owner, "display_name": if owner == "demo" { "Demo" } else { "Ana" } },
+        "images": [{ "url": format!("demo://cover/{}", (i + 1) % 6), "width": 300 }],
+        "public": i.is_multiple_of(3),
+        "collaborative": false,
+        "followers": { "total": 12 * i },
+        "snapshot_id": "demo",
+    })
+}
+
+fn playlists() -> Vec<serde_json::Value> {
+    (0..PLAYLISTS.len()).map(playlist_json).collect()
+}
+
+fn album_json(i: usize) -> serde_json::Value {
+    let (_, artist, album) = SONGS[i % SONGS.len()];
+    serde_json::json!({
+        "id": format!("album{i}"),
+        "uri": format!("spotify:album:album{i}"),
+        "name": album,
+        "artists": [{ "id": format!("artist{}", i % 7), "name": artist }],
+        "images": [{ "url": format!("demo://cover/{}", i % 6), "width": 300 }],
+        "release_date": format!("{}-04-12", 2019 + i % 7),
+    })
+}
+
+fn artist_json(i: usize) -> serde_json::Value {
+    let (_, artist, _) = SONGS[i % SONGS.len()];
+    serde_json::json!({
+        "id": format!("artist{i}"),
+        "uri": format!("spotify:artist:artist{i}"),
+        "name": artist,
+        "images": [{ "url": format!("demo://cover/{}", (i + 3) % 6), "width": 300 }],
+    })
+}
+
+/// A demo song as the Web API would send it.
+fn track_json(item: &Item) -> serde_json::Value {
+    let cover = item.image.clone().unwrap_or_default();
+    serde_json::json!({
+        "uri": item.uri,
+        "id": spotidwid_core::web::id_of(&item.uri),
+        "name": item.name,
+        "duration_ms": item.duration_ms,
+        "explicit": item.explicit,
+        "artists": item.artists.iter().map(|a| serde_json::json!({ "id": a.id, "name": a.name })).collect::<Vec<_>>(),
+        "album": item.album.as_ref().map(|a| serde_json::json!({ "id": a.id, "name": a.name, "images": [{ "url": cover, "width": 300 }] })),
+    })
+}
+
+/// A playlist or album page's details and songs, as the Web API sends them.
+pub fn collection(kind: crate::app::library::EntryKind, id: &str) -> (serde_json::Value, Vec<serde_json::Value>) {
+    let all = items();
+    if kind == crate::app::library::EntryKind::Album {
+        let n: usize = id.trim_start_matches("album").parse().unwrap_or(0);
+        let info = album_json(n);
+        let name = info["name"].as_str().unwrap_or_default().to_string();
+        let songs = all.iter().filter(|i| i.album.as_ref().is_some_and(|a| a.name == name)).take(12).map(track_json).collect();
+        return (info, songs);
+    }
+    let n: usize = id.trim_start_matches("demopl").parse().unwrap_or(0);
+    let info = playlist_json(n);
+    let songs = all.iter().skip(n * 7).take(18 + n * 3).enumerate().map(|(k, i)| serde_json::json!({ "added_at": format!("2026-{:02}-{:02}T10:00:00Z", 1 + k % 12, 1 + k % 28), "item": track_json(i) })).collect();
+    (info, songs)
+}
+
+/// Search results over the demo catalogue, shaped like the Web API's.
+pub fn search(q: &str) -> serde_json::Value {
+    let q = q.to_lowercase();
+    let hit = |s: &str| s.to_lowercase().contains(&q);
+    let mut seen = std::collections::HashSet::new();
+    let tracks: Vec<_> = items()
+        .iter()
+        .filter(|i| hit(&i.name) || i.artists.iter().any(|a| hit(&a.name)) || i.album.as_ref().is_some_and(|a| hit(&a.name)))
+        .filter(|i| seen.insert(i.name.clone()))
+        .map(track_json)
+        .collect();
+    let albums: Vec<_> = (0..9).map(album_json).filter(|a| hit(a["name"].as_str().unwrap_or_default()) || hit(a["artists"][0]["name"].as_str().unwrap_or_default())).collect();
+    let artists: Vec<_> = (0..7).map(artist_json).filter(|a| hit(a["name"].as_str().unwrap_or_default())).collect();
+    let pls: Vec<_> = playlists().into_iter().filter(|p| hit(p["name"].as_str().unwrap_or_default())).collect();
+    serde_json::json!({
+        "tracks": { "items": tracks },
+        "albums": { "items": albums },
+        "artists": { "items": artists },
+        "playlists": { "items": pls },
+        "shows": { "items": [] },
+    })
 }

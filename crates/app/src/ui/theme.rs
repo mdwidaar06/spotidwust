@@ -241,3 +241,82 @@ pub fn tooltip(_: &Theme) -> container::Style {
         ..container::Style::default()
     }
 }
+
+/// A filter chip (Library tabs, search tabs): filled when chosen.
+pub fn chip(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered);
+        let bg = if on { TEXT } else if hovered { active() } else { well() };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: if on { Color::from_rgb(0.07, 0.07, 0.08) } else { TEXT },
+            border: Border { radius: Radius::new(999.0), width: if clean() && !on { 1.0 } else { 0.0 }, color: border() },
+            ..button::Style::default()
+        }
+    }
+}
+
+/// A row that highlights on hover (menu items, finder results).
+pub fn row_button(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| button::Style {
+        background: match status {
+            button::Status::Hovered | button::Status::Pressed => Some(Background::Color(active())),
+            _ if selected => Some(Background::Color(hover())),
+            _ => None,
+        },
+        text_color: TEXT,
+        border: Border { radius: 6.0.into(), ..Border::default() },
+        ..button::Style::default()
+    }
+}
+
+/// A pill that turns red on hover: deleting.
+pub fn danger(armed: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let red = Color::from_rgb(0.92, 0.26, 0.29);
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if armed { red } else if hovered { with_alpha(red, 0.18) } else { Color::TRANSPARENT })),
+            text_color: if armed { Color::WHITE } else { red },
+            border: Border { radius: Radius::new(999.0), width: 1.0, color: with_alpha(red, 0.5) },
+            ..button::Style::default()
+        }
+    }
+}
+
+pub fn pick(_: &Theme, status: iced::widget::pick_list::Status) -> iced::widget::pick_list::Style {
+    let hovered = matches!(status, iced::widget::pick_list::Status::Hovered | iced::widget::pick_list::Status::Opened { .. });
+    iced::widget::pick_list::Style {
+        text_color: TEXT,
+        placeholder_color: FAINT,
+        handle_color: DIM,
+        background: Background::Color(if hovered { active() } else { well() }),
+        border: Border { radius: RADIUS_SM.into(), width: 1.0, color: border() },
+    }
+}
+
+pub fn pick_menu(_: &Theme) -> iced::overlay::menu::Style {
+    iced::overlay::menu::Style {
+        background: Background::Color(if clean() { CLEAN_RAISED } else { Color::from_rgba(0.13, 0.13, 0.15, 0.98) }),
+        border: Border { radius: RADIUS_SM.into(), width: 1.0, color: border() },
+        text_color: TEXT,
+        selected_text_color: TEXT,
+        selected_background: Background::Color(active()),
+        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: Vector::new(0.0, 8.0), blur_radius: 24.0 },
+    }
+}
+
+/// The floating menu and dialog surface.
+pub fn popup(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(if clean() { CLEAN_RAISED } else { Color::from_rgba(0.12, 0.12, 0.14, 0.97) })),
+        border: Border { color: if clean() { CLEAN_DIVIDER } else { Color::from_rgba(1.0, 1.0, 1.0, 0.08) }, width: 1.0, radius: RADIUS_SM.into() },
+        text_color: Some(TEXT),
+        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 10.0), blur_radius: 30.0 },
+        ..container::Style::default()
+    }
+}
+
+pub fn scrim(_: &Theme) -> container::Style {
+    container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..container::Style::default() }
+}

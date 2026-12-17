@@ -46,6 +46,11 @@ impl Covers {
         true
     }
 
+    /// A picture made here (a new playlist cover before Spotify has it).
+    pub fn put_handle(&mut self, key: String, handle: image::Handle) {
+        self.map.insert(key, Entry::Ready(handle));
+    }
+
     pub fn put(&mut self, url: String, loaded: Option<Loaded>) {
         self.map.insert(url, loaded.map(|l| Entry::Ready(l.handle)).unwrap_or(Entry::Failed));
     }

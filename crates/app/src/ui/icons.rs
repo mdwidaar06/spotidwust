@@ -60,6 +60,14 @@ pub enum Icon {
     Volume1,
     Volume2,
     VolumeX,
+    CircleCheck,
+    Globe,
+    ImagePlus,
+    LayoutGrid,
+    List,
+    ListPlus,
+    Lock,
+    Users,
     X,
 }
 
@@ -118,6 +126,14 @@ impl Icon {
             Icon::Volume1 => include_str!("../../assets/icons/volume-1.svg"),
             Icon::Volume2 => include_str!("../../assets/icons/volume-2.svg"),
             Icon::VolumeX => include_str!("../../assets/icons/volume-x.svg"),
+            Icon::CircleCheck => include_str!("../../assets/icons/circle-check.svg"),
+            Icon::Globe => include_str!("../../assets/icons/globe.svg"),
+            Icon::ImagePlus => include_str!("../../assets/icons/image-plus.svg"),
+            Icon::LayoutGrid => include_str!("../../assets/icons/layout-grid.svg"),
+            Icon::List => include_str!("../../assets/icons/list.svg"),
+            Icon::ListPlus => include_str!("../../assets/icons/list-plus.svg"),
+            Icon::Lock => include_str!("../../assets/icons/lock.svg"),
+            Icon::Users => include_str!("../../assets/icons/users.svg"),
             Icon::X => include_str!("../../assets/icons/x.svg"),
         }
     }

@@ -129,6 +129,8 @@ pub struct Prefs {
     /// Scroll offset per page, in px.
     pub scroll: HashMap<String, f32>,
     pub volume_before_mute: f64,
+    /// Recent search queries, newest first.
+    pub recent_searches: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -144,6 +146,7 @@ impl Default for Prefs {
             last_page: None,
             scroll: HashMap::new(),
             volume_before_mute: 0.8,
+            recent_searches: Vec::new(),
         }
     }
 }
