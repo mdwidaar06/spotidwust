@@ -236,6 +236,11 @@ pub fn settings(app: &App) -> Element<'_, Message> {
             vec![
                 setting("Close to the tray", "The close button hides Spotidwid; music keeps playing.", switch(s.close_to_tray, Message::SetCloseToTray)),
                 setting("Song notifications", "When the song changes while Spotidwid is in the background.", switch(s.notifications, Message::SetNotifications)),
+                setting(
+                    "Keyboard shortcuts",
+                    "Press ? anywhere to see them all.",
+                    button(text("Show").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Shortcuts(true)).into()
+                ),
             ]
         ),
         section(

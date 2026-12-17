@@ -210,6 +210,8 @@ pub struct App {
     pub maximized: bool,
     pub geometry: Option<Geometry>,
     pub toasts: Vec<String>,
+    /// The keyboard shortcuts sheet is open.
+    pub shortcuts: bool,
     pub see_through: bool,
     started: Instant,
     tray: Option<platform::tray::Tray>,
@@ -284,6 +286,8 @@ pub enum Message {
     SignOut,
     Key(keyboard::Key, Modifiers),
     Mouse(mouse::Button),
+    /// The keyboard shortcuts sheet open or closed.
+    Shortcuts(bool),
     DismissToast,
     /// A control whose screen hasn't been ported yet.
     NotYet(&'static str),
@@ -363,6 +367,7 @@ impl App {
             geometry: prefs.window,
             prefs,
             toasts: Vec::new(),
+            shortcuts: false,
             see_through: false,
             started: Instant::now(),
             flow_last: Instant::now(),
@@ -1154,6 +1159,7 @@ impl App {
             Message::Lib(l) => return self.library_update(l),
             Message::AddItems(page, items, position) => return self.add_items_message(page, items, position),
             Message::Panel(p) => return self.panel_update(p),
+            Message::Shortcuts(open) => self.shortcuts = open,
             Message::DismissToast => {
                 if !self.toasts.is_empty() {
                     self.toasts.remove(0);
@@ -1261,7 +1267,7 @@ impl App {
                 }
             }
             Key::Named(Named::Escape) => {
-                if self.drag.take().is_some() || self.menu.take().is_some() || self.edit.take().is_some() {
+                if self.drag.take().is_some() || self.menu.take().is_some() || self.edit.take().is_some() || std::mem::take(&mut self.shortcuts) {
                     return Task::none();
                 }
                 if self.panel.full {
@@ -1285,8 +1291,10 @@ impl App {
                 "f" | "F" if mods.shift() => return self.update(Message::Panel(Pnl::Full(!self.panel.full))),
                 "k" | "l" => return Task::batch([self.update(Message::Go(Page::Search)), op::focus(Search::input_id())]),
                 "," => return self.update(Message::Go(Page::Settings)),
+                "/" => self.shortcuts = !self.shortcuts,
                 _ => {}
             },
+            Key::Character("?") => self.shortcuts = !self.shortcuts,
             _ => {}
         }
         Task::none()
@@ -1297,7 +1305,11 @@ impl App {
             window::events().map(|(_, e)| Message::WindowEvent(e)),
             window::open_events().map(Message::WindowOpened),
             event::listen_with(|event, status, _| match (event, status) {
-                (Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }), event::Status::Ignored) => Some(Message::Key(key, modifiers)),
+                (Event::Keyboard(keyboard::Event::KeyPressed { key, modified_key, modifiers, .. }), event::Status::Ignored) => {
+                    // "?" is Shift / on some layouts and another key on others: go by what it types.
+                    let key = if modified_key.as_ref() == Key::Character("?") { modified_key } else { key };
+                    Some(Message::Key(key, modifiers))
+                }
                 (Event::Mouse(mouse::Event::ButtonPressed(b @ (mouse::Button::Back | mouse::Button::Forward))), _) => Some(Message::Mouse(b)),
                 _ => None,
             }),

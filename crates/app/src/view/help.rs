@@ -1,0 +1,113 @@
+//! The keyboard shortcuts sheet: press ? (or Ctrl /) anywhere, Esc to close.
+use super::BOLD;
+use crate::app::{App, Message};
+use crate::ui::theme;
+use iced::widget::{button, column, container, mouse_area, row, scrollable, stack, text, Space};
+use iced::{Alignment, Background, Border, Element, Font, Length};
+
+/// What each key does, grouped as in the Tauri app. "Ctrl" reads ⌘ on macOS.
+const GROUPS: [(&str, &[(&str, &str)]); 4] = [
+    (
+        "Playback",
+        &[
+            ("Space", "Play or pause"),
+            ("Ctrl →", "Next song"),
+            ("Ctrl ←", "Previous song"),
+            ("Shift → / ←", "Skip 10 seconds"),
+            ("Ctrl ↑ / ↓", "Volume"),
+            ("Ctrl Shift M", "Mute"),
+            ("Ctrl S", "Shuffle"),
+            ("Ctrl R", "Repeat"),
+        ],
+    ),
+    (
+        "Navigation",
+        &[("Ctrl K or Ctrl L", "Search"), ("Alt ← / →", "Back or forward"), ("Ctrl ,", "Settings"), ("↑ / ↓", "Pick a song in the list"), ("Enter", "Play the song picked")],
+    ),
+    (
+        "Views",
+        &[("Ctrl Shift Q", "Queue"), ("Ctrl Shift L", "Lyrics"), ("Ctrl Shift F", "Full-screen view"), ("?", "This list"), ("Esc", "Close")],
+    ),
+    (
+        "Mouse",
+        &[
+            ("Back / Forward", "Back or forward"),
+            ("Double-click", "Play a song"),
+            ("Right-click", "A song's menu"),
+            ("Middle-click", "Mute (volume button)"),
+            ("Wheel", "Move a slider"),
+            ("Drag", "Add to a playlist or the queue"),
+        ],
+    ),
+];
+
+fn platform_key(part: &str) -> &str {
+    if cfg!(target_os = "macos") {
+        match part {
+            "Ctrl" => "⌘",
+            "Alt" => "⌥",
+            other => other,
+        }
+    } else {
+        part
+    }
+}
+
+/// Key caps for "Ctrl Shift M", with "or" and "/" as plain words between them.
+/// Mouse actions (`words`) are whole names: "Back / Forward" is two caps.
+fn keys(spec: &str, words: bool) -> Element<'_, Message> {
+    let mut caps = row![].spacing(theme::S1).align_y(Alignment::Center);
+    let parts: Vec<&str> = if words { spec.split(" / ").flat_map(|p| ["/", p]).skip(1).collect() } else { spec.split(' ').collect() };
+    for part in parts {
+        caps = if part == "or" || part == "/" {
+            caps.push(text(part).size(theme::T_SMALL).color(theme::DIM))
+        } else {
+            caps.push(container(text(platform_key(part)).size(theme::T_SMALL).font(Font { weight: iced::font::Weight::Semibold, ..Font::MONOSPACE })).padding([3.0, theme::S2]).style(|_| container::Style {
+                background: Some(Background::Color(theme::well())),
+                border: Border { color: theme::border(), width: 1.0, radius: 6.0.into() },
+                ..Default::default()
+            }))
+        };
+    }
+    caps.into()
+}
+
+fn group<'a>(title: &'a str, rows: &'a [(&'a str, &'a str)]) -> Element<'a, Message> {
+    let words = title == "Mouse";
+    let mut col = column![text(title.to_uppercase()).size(theme::T_SMALL).font(BOLD).color(theme::accent())].spacing(theme::S2);
+    for (k, what) in rows {
+        let line = row![text(*what).size(theme::T_BODY).color(theme::DIM).width(Length::Fill), keys(k, words)].spacing(theme::S3).align_y(Alignment::Center);
+        col = col.push(column![container(line).padding([5.0, 0.0]), container(Space::new().height(1)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::border())), ..Default::default() })]);
+    }
+    col.width(Length::Fill).into()
+}
+
+pub fn shortcuts(app: &App) -> Option<Element<'_, Message>> {
+    if !app.shortcuts {
+        return None;
+    }
+    let width = (app.window_size.width * 0.92).min(920.0);
+    let inner = width - theme::S5 * 2.0 - 4.0;
+    let gap = 28.0;
+    // As many columns of at least 240 px as fit; each group goes to the shortest one.
+    let count = (((inner + gap) / (240.0 + gap)).floor() as usize).clamp(1, GROUPS.len());
+    let mut columns: Vec<(f32, Vec<Element<'_, Message>>)> = (0..count).map(|_| (0.0, Vec::new())).collect();
+    for (title, rows) in GROUPS {
+        let shortest = columns.iter_mut().min_by(|a, b| a.0.total_cmp(&b.0)).expect("at least one column");
+        shortest.0 += rows.len() as f32 + 2.0;
+        shortest.1.push(group(title, rows));
+    }
+    let grid = row(columns.into_iter().map(|(_, groups)| column(groups).spacing(gap).width(Length::Fill).into())).spacing(gap);
+    let head = row![
+        text("Keyboard shortcuts").size(26).font(BOLD).width(Length::Fill),
+        button(text("Close").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Shortcuts(false)),
+    ]
+    .align_y(Alignment::Center);
+    let foot = text("Media keys and headset buttons work even when Spotidwid is in the background.").size(theme::T_SMALL).color(theme::DIM);
+    let body = column![head, grid, foot].spacing(theme::S4);
+    let sheet = container(scrollable(container(body).padding(theme::S5)).style(theme::scroll)).width(width).max_height(app.window_size.height * 0.86).style(theme::popup);
+    // A cursor over the sheet keeps clicks on its empty parts from reaching the scrim.
+    let sheet = mouse_area(sheet).interaction(iced::mouse::Interaction::Idle);
+    let scrim = mouse_area(container(Space::new()).width(Length::Fill).height(Length::Fill).style(theme::scrim)).on_press(Message::Shortcuts(false));
+    Some(stack![scrim, container(sheet).center(Length::Fill)].into())
+}

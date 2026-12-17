@@ -2,6 +2,7 @@
 //! player bar, toasts and the invisible resize edges of the frameless window.
 mod library;
 mod pages;
+mod help;
 mod panel;
 mod viz;
 mod player;
@@ -129,6 +130,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
     if let Some(editor) = library::editor(app) {
         layers = layers.push(editor);
+    }
+    if let Some(sheet) = help::shortcuts(app) {
+        layers = layers.push(sheet);
     }
     if !app.toasts.is_empty() {
         layers = layers.push(toasts(app));
