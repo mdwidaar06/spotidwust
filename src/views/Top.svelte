@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Skeleton from '../components/Skeleton.svelte';
   import TrackList from '../components/TrackList.svelte';
   import Card from '../components/Card.svelte';
   import { ui, toast } from '../lib/ui.svelte';
@@ -26,7 +27,7 @@
 <div class="page-pad">
   <h1 class="h">Your top music</h1>
   <div class="chips">{#each labels as [r, l]}<button class="chip" class:on={range === r} onclick={() => (range = r)}>{l}</button>{/each}</div>
-  {#if loading}<p class="dim">Loading…</p>{/if}
+  {#if loading}<Skeleton kind="list" />{/if}
   {#if artists.length}
     <h2 class="section-title">Top artists · {name}</h2>
     <div class="grid">{#each artists.slice(0, 12) as a, i (a.id)}<Card round image={img(a.images)} title={`${i + 1}. ${a.name}`} subtitle="Artist" onopen={() => ui.go({ name: 'artist', id: a.id })} />{/each}</div>

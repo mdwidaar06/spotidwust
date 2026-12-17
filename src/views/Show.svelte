@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Skeleton from '../components/Skeleton.svelte';
   import CollectionHeader from '../components/CollectionHeader.svelte';
   import EpisodeList from '../components/EpisodeList.svelte';
   import Icon from '../components/Icon.svelte';
@@ -73,7 +74,7 @@
     </aside>
   </div>
 {:else if loading}
-  <p class="page-pad dim">Loading…</p>
+  <div class="page-pad"><Skeleton /></div>
 {/if}
 
 <style>

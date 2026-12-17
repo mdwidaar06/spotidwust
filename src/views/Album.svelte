@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Skeleton from '../components/Skeleton.svelte';
   import CollectionHeader from '../components/CollectionHeader.svelte';
   import TrackList from '../components/TrackList.svelte';
   import Card from '../components/Card.svelte';
@@ -54,7 +55,7 @@
     {/if}
   </div>
 {:else}
-  <p class="page-pad dim">Loading…</p>
+  <div class="page-pad"><Skeleton /></div>
 {/if}
 
 <style>.small { font-size: 12px; margin-top: 24px; }</style>

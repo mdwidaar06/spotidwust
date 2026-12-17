@@ -2,7 +2,27 @@
   import Icon from './Icon.svelte';
   import { player } from '../lib/player.svelte';
   import { ui, fmt, artistsText } from '../lib/ui.svelte';
+  import { toast } from '../lib/ui.svelte';
+  import { spotify } from '../lib/spotify';
   import type { ListName, QueueItem } from '../lib/types';
+
+  let saving = $state(false);
+  /** Saves Now playing + Next in queue + Next from as a new playlist (songs and episodes). */
+  async function saveAsPlaylist() {
+    if (!ui.me || saving) return;
+    const q = player.queue;
+    const items = [q.current, ...q.queue, ...q.upcoming].filter((x): x is QueueItem => !!x);
+    if (!items.length) return;
+    saving = true;
+    try {
+      const date = new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+      const p = await spotify.createPlaylist(ui.me.id, `Queue · ${date}`, 'Saved from Spotidwid');
+      await spotify.addToPlaylist(p.id, items.map((i) => i.uri));
+      ui.playlists = [p, ...ui.playlists];
+      toast(`Saved ${items.length} songs to “${p.name}”`);
+    } catch (e: any) { toast(e.message ?? String(e)); }
+    saving = false;
+  }
 
   let drag = $state<{ list: ListName; index: number } | null>(null);
   let over = $state<{ list: ListName; index: number } | null>(null);
@@ -42,7 +62,9 @@
 {/snippet}
 
 <aside class="panel glass">
-  <div class="head"><h3>Queue</h3>{#if !editable}<span class="note">Reordering works when playing on this computer</span>{/if}</div>
+  <div class="head"><h3>Queue</h3>{#if !editable}<span class="note">Reordering works when playing on this computer</span>{/if}
+    {#if player.queue.current || player.queue.upcoming.length}<button class="save" disabled={saving || !ui.me} onclick={saveAsPlaylist} title="Save the whole queue as a new playlist"><Icon name="plus" size={14} />{saving ? 'Saving…' : 'Save as playlist'}</button>{/if}
+  </div>
   <div class="scroll">
     {#if player.queue.current}
       <h4>Now playing</h4>
@@ -79,8 +101,11 @@
 </aside>
 
 <style>
+  .save { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--text-dim); padding: 5px 10px; border-radius: 999px; background: var(--surface-hover); transition: color .15s, background .15s; flex: none; }
+  .save:hover:not(:disabled) { color: var(--text); background: var(--surface-active); }
   .panel { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-  .head { padding: 16px 16px 4px; display: flex; flex-direction: column; gap: 2px; }
+  .head { padding: 16px 16px 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+  .head .note { order: 3; flex-basis: 100%; }
   h3 { margin: 0; font-size: 17px; }
   .note { font-size: 11px; color: var(--text-dim); }
   .scroll { overflow-y: auto; padding: 0 8px 16px; flex: 1; }

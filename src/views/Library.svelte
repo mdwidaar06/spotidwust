@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Skeleton from '../components/Skeleton.svelte';
   import { untrack } from 'svelte';
   import Card from '../components/Card.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -47,7 +48,7 @@
       <option value="creator">Creator</option>
     </select>
   </div>
-  {#if loading}<p class="dim">Loading…</p>{/if}
+  {#if loading}<Skeleton kind="grid" rows={12} />{/if}
   <div class="grid">
     {#if tab === 'playlists' && !filter}
       <Card image={null} title="Liked Songs" subtitle="Your saved songs" onopen={() => ui.go({ name: 'liked' })} />
