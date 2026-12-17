@@ -80,6 +80,7 @@ class Player {
   }
 
   private apply(s: PlayerState) {
+    if (!s) return;
     const previousTrack = this.state.item?.uri;
     this.state = s;
     this.anchor = { pos: s.positionMs, at: performance.now(), playing: s.playing };

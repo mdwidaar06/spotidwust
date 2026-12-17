@@ -69,6 +69,16 @@ export interface Settings {
   start_page: 'home' | 'library' | 'liked' | 'last';
   last_route: string | null;
   lyrics_source: 'auto' | 'spotify' | 'lrclib' | 'off';
+  equalizer: EqSettings;
+  /** Interface preferences (see UiPrefs in theme.ts). */
+  ui: Record<string, unknown>;
+}
+
+export interface EqSettings {
+  enabled: boolean;
+  bands: number[];
+  preamp: number;
+  preset: string;
 }
 
 export type SecretName = 'client_secret' | 'soloist_api_key';

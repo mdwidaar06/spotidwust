@@ -1,15 +1,24 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import type { Snippet } from 'svelte';
+  import { coverColor } from '../lib/color';
+  import { prefsOf } from '../lib/theme';
+  import { ui } from '../lib/ui.svelte';
   let { image, kind, title, meta = '', description = '', round = false, onplay, playing = false, onshuffle, actions }: {
     image: string | null; kind: string; title: string; meta?: string; description?: string; round?: boolean;
     onplay?: () => void; playing?: boolean; onshuffle?: () => void; actions?: Snippet;
   } = $props();
   // Spotify descriptions can hold HTML; show only their text (never inject markup into the app).
+  let tint = $state<string | null>(null);
+  $effect(() => {
+    const url = image;
+    tint = null;
+    if (prefsOf(ui.settings).headerColor) coverColor(url).then((c) => url === image && (tint = c));
+  });
   const plain = (html: string) => new DOMParser().parseFromString(html, "text/html").body.textContent ?? "";
 </script>
 
-<header class="hero">
+<header class="hero" class:tinted={!!tint} style={tint ? `--tint:${tint}` : ''}>
   {#if image}<div class="bg" style="background-image:url('{image}')"></div>{/if}
   <div class="top">
     {#if image}<img class="art" class:round src={image} alt="" />{:else}<div class="art liked"><Icon name="heart" size={64} fill /></div>{/if}
@@ -28,7 +37,11 @@
 </header>
 
 <style>
-  .hero { position: relative; padding: 28px 28px 8px; overflow: hidden; }
+  .hero { position: relative; padding: 28px var(--page-pad, 28px) 8px; overflow: hidden; isolation: isolate; }
+  .hero.tinted::before { content: ''; position: absolute; inset: 0; z-index: -2; background: linear-gradient(180deg, color-mix(in srgb, var(--tint) 55%, transparent) 0%, color-mix(in srgb, var(--tint) 18%, transparent) 70%, transparent 100%); transition: background .6s; }
+  .hero.tinted .bg { opacity: .25; }
+  .art { transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
+  .art:hover { transform: scale(1.02) rotate(-.4deg); }
   .bg { position: absolute; inset: -40px; background-size: cover; background-position: center; filter: blur(60px) saturate(1.6); opacity: .45; z-index: -1; mask-image: linear-gradient(to bottom, #000 30%, transparent); }
   :root[data-layout='classic'] .bg { opacity: .35; }
   .top { display: flex; align-items: flex-end; gap: 24px; }

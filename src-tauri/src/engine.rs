@@ -2,6 +2,7 @@
 //! computer, and Spotidwid decides what plays next (see `queue.rs`).
 use crate::analysis::Analyzer;
 use crate::auth::Grant;
+use crate::eq::Equalizer;
 use crate::queue::{Item, List, Queue, Repeat, Snapshot};
 use crate::sink::TapSink;
 use anyhow::{anyhow, Context, Result};
@@ -100,6 +101,7 @@ impl Engine {
         app: AppHandle,
         grant: Arc<Grant>,
         analyzer: Arc<Analyzer>,
+        eq: Arc<Equalizer>,
         cache_dir: PathBuf,
         kbps: u16,
         normalisation: bool,
@@ -118,7 +120,7 @@ impl Engine {
         let tap = analyzer.clone();
         let backend = audio_backend::find(None).ok_or_else(|| anyhow!("no audio output available"))?;
         let player = Player::new(config, session.clone(), Box::new(Volume(volume_bits.clone())), move || {
-            Box::new(TapSink::new(backend(None, AudioFormat::default()), tap))
+            Box::new(TapSink::new(backend(None, AudioFormat::default()), tap.clone(), eq.clone()))
         });
         let engine = Arc::new(Self {
             session: Mutex::new(session),

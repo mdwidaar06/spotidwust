@@ -3,6 +3,7 @@ mod analysis;
 mod auth;
 mod config;
 mod engine;
+mod eq;
 mod media;
 mod queue;
 mod secrets;
@@ -36,6 +37,7 @@ pub struct AppState {
     engine: tokio::sync::Mutex<Option<Arc<Engine>>>,
     analyzer: Arc<Analyzer>,
     soloist: Arc<soloist::Soloist>,
+    eq: Arc<eq::Equalizer>,
 }
 
 impl AppState {
@@ -77,7 +79,9 @@ fn get_settings(state: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-fn save_settings(state: State<'_, AppState>, settings: Settings) -> CmdResult<()> {
+fn save_settings(state: State<'_, AppState>, mut settings: Settings) -> CmdResult<()> {
+    // The equalizer has its own command; never let an older copy overwrite it.
+    settings.equalizer = state.settings.lock().equalizer.clone();
     if !settings.client_id.is_empty() && !config::looks_like_client_id(&settings.client_id) {
         return Err("A Client ID is 32 letters and numbers, from your app in the Spotify developer dashboard.".into());
     }
@@ -125,6 +129,7 @@ async fn engine_start(app: AppHandle, state: State<'_, AppState>) -> CmdResult<P
         app,
         state.playback.clone(),
         state.analyzer.clone(),
+        state.eq.clone(),
         state.cache_dir.clone(),
         settings.bitrate,
         settings.normalisation,
@@ -285,6 +290,17 @@ fn read_skin(path: String) -> CmdResult<tauri::ipc::Response> {
         return Err("That skin file is too large".into());
     }
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Applies equalizer settings straight away and saves them.
+#[tauri::command]
+fn set_equalizer(state: State<'_, AppState>, equalizer: eq::EqSettings) -> CmdResult<eq::EqSettings> {
+    let equalizer = equalizer.sanitized();
+    state.eq.set(equalizer.clone());
+    let mut settings = state.settings.lock();
+    settings.equalizer = equalizer.clone();
+    settings.save(&state.config_dir).map_err(err)?;
+    Ok(equalizer)
 }
 
 #[tauri::command]
@@ -507,6 +523,7 @@ pub fn run() {
             std::fs::create_dir_all(&cache_dir)?;
             load_env_files(Some(&config_dir));
             let settings = Settings::load(&config_dir);
+            let eq_settings = settings.equalizer.clone();
             let http = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
             let web = Arc::new(Grant::new(Kind::Web, settings.client_id.trim(), http.clone()));
             let playback = Arc::new(Grant::new(Kind::Playback, auth::PLAYBACK_CLIENT_ID, http.clone()));
@@ -520,6 +537,7 @@ pub fn run() {
                 engine: tokio::sync::Mutex::new(None),
                 analyzer: analyzer.clone(),
                 soloist: Arc::new(soloist::Soloist::default()),
+                eq: Arc::new(eq::Equalizer::new(eq_settings)),
             });
             // The OS media overlay gets the media keys when it is available;
             // otherwise fall back to global shortcuts.
@@ -588,6 +606,7 @@ pub fn run() {
             read_skin,
             secret_status,
             set_secret,
+            set_equalizer,
             soloist_status,
             soloist_start,
             soloist_stop,

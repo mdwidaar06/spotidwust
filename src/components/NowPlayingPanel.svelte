@@ -1,8 +1,10 @@
 <script lang="ts">
   import Spectrum from '../viz/Spectrum.svelte';
+  import { prefsOf } from '../lib/theme';
   import Icon from './Icon.svelte';
   import { player } from '../lib/player.svelte';
   import { ui } from '../lib/ui.svelte';
+  const viz = $derived(prefsOf(ui.settings).vizStyle);
 </script>
 
 <aside class="panel glass">
@@ -19,7 +21,7 @@
         <button class="icon-btn" class:on={player.liked} aria-label="Like" onclick={() => player.toggleLike()}><Icon name={player.liked ? 'check' : 'plus'} /></button>
       </div>
       {#if player.isLocal}
-        <div class="spec"><Spectrum bars={32} mirror glow /></div>
+        <div class="spec"><Spectrum bars={32} mirror={viz !== 'bars'} glow={viz === 'glow'} /></div>
         <p class="q dim">{player.state.bitrate} kbps · Ogg Vorbis · built-in player</p>
       {/if}
       {#if player.queue.queue[0] || player.queue.upcoming[0]}

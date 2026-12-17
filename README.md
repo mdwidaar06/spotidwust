@@ -25,6 +25,8 @@ Built with a Rust core (Tauri 2 + librespot) and a Svelte interface, so it start
 - **Waveform seek bar** drawn from the audio as it plays (and remembered next time), plus a spectrum analyser and an oscilloscope.
 - **Full-screen Now Playing** with a moving album-art backdrop, big lyrics and visualisers.
 - **Two layouts you can switch any time:** *Liquid Glass* (translucent panels over Windows Mica or Acrylic, your own accent colour, light or dark) and *Classic* (the familiar dark Spotify desktop layout).
+- **10-band equalizer** for the built-in player, with 15 presets, a live response curve and a preamp (Settings → Audio & EQ).
+- **Make it yours** (Settings → Appearance): eight ready-made themes (Liquid Glass, Aurora, Sunset, Midnight, Paper, Blossom, Mono, Classic), any accent colour or one taken from the album art as songs change, colour-matched album and playlist headers, glass blur, panel opacity and colour strength, corner roundness, interface size, density, five fonts, three visualiser styles, a collapsible library sidebar (Ctrl B), animations on or off, and your own CSS on top.
 - **Winamp mini player** with classic `.wsz` skins (or the built-in original skin), always on top.
 - **Keyboard shortcuts and media keys** (listed in Settings).
 

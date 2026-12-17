@@ -28,7 +28,9 @@
   import { spotify } from './lib/spotify';
   import { player } from './lib/player.svelte';
   import { ui, toast } from './lib/ui.svelte';
-  import { applyTheme, applyWindowEffect } from './lib/theme';
+  import { applyTheme, applyWindowEffect, prefsOf, setDynamicAccent } from './lib/theme';
+  import { coverColor } from './lib/color';
+  import ShortcutsOverlay from './components/ShortcutsOverlay.svelte';
   import type { AuthStatus } from './lib/types';
 
   let auth = $state<AuthStatus | null>(null);
@@ -37,6 +39,17 @@
   let skin = $state.raw<Skin | null>(null);
   let savedSize: LogicalSize | null = null;
   const win = getCurrentWindow();
+
+  const prefs = $derived(prefsOf(ui.settings));
+  let showShortcuts = $state(false);
+
+  // "Accent from album art": recolour the app with each song's cover.
+  $effect(() => {
+    const image = player.item?.image;
+    const mode = prefs.accentMode;
+    if (mode !== 'album') { setDynamicAccent(null, ui.settings); return; }
+    coverColor(image).then((c) => player.item?.image === image && setDynamicAccent(c, ui.settings));
+  });
 
   const needsSetup = $derived(loaded && (!auth?.clientIdValid || !auth?.web));
   const route = $derived(ui.route);
@@ -114,6 +127,14 @@
     })();
   });
 
+  async function toggleSidebar() {
+    if (!ui.settings) return;
+    const next = { ...ui.settings, ui: { ...ui.settings.ui, sidebarCollapsed: !prefs.sidebarCollapsed } };
+    ui.settings = next;
+    applyTheme(next);
+    backend.saveSettings(next).catch(() => {});
+  }
+
   function onKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
     const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
@@ -122,11 +143,14 @@
     const run = (f: () => void) => { e.preventDefault(); f(); };
     if (ctrl && (k === 'k' || k === 'l') && !e.shiftKey) return run(() => { ui.searchFocus++; });
     if (ctrl && k === ',') return run(() => ui.go({ name: 'settings' }));
+    if (ctrl && k === 'b') return run(() => toggleSidebar());
+    if (e.key === 'Escape' && showShortcuts) return run(() => (showShortcuts = false));
     if (ctrl && k === 'm' && !e.shiftKey) return run(() => (ui.mini = !ui.mini));
     if (e.key === 'Escape' && route.name === 'nowplaying') return run(() => ui.goBack());
     if (e.altKey && e.key === 'ArrowLeft') return run(() => ui.goBack());
     if (e.altKey && e.key === 'ArrowRight') return run(() => ui.goForward());
     if (typing) return;
+    if (e.key === '?' || (ctrl && e.key === '/')) return run(() => (showShortcuts = !showShortcuts));
     if (e.key === ' ' && !ctrl) return run(() => player.toggle());
     if (ctrl && e.key === 'ArrowRight') return run(() => player.next());
     if (ctrl && e.key === 'ArrowLeft') return run(() => player.previous());
@@ -145,8 +169,12 @@
 
 <svelte:window onkeydown={onKey} oncontextmenu={(e) => { if (!(e.target as HTMLElement).closest('input,textarea')) e.preventDefault(); }} />
 
-{#if player.item?.image && ui.settings?.layout === 'glass' && !ui.mini}
-  <div class="art-glow" style={`background-image:url("${player.item.image}")`}></div>
+{#if ui.settings?.layout === 'glass' && !ui.mini}
+  {#if prefs.backdrop === 'art' && player.item?.image}
+    <div class="art-glow" style={`background-image:url("${player.item.image}")`}></div>
+  {:else if prefs.backdrop === 'gradient' || (prefs.backdrop === 'art' && !player.item)}
+    <div class="ambient"></div>
+  {/if}
 {/if}
 
 {#if ui.mini}
@@ -159,12 +187,12 @@
   <TitleBar minimal />
   <Onboarding {auth} ondone={refreshAuth} />
 {:else}
-  <div class="shell" class:panel={ui.rightPanel !== null}>
+  <div class="shell" class:panel={ui.rightPanel !== null} class:collapsed={prefs.sidebarCollapsed}>
     <div class="title"><TitleBar /></div>
-    <aside class="side"><Sidebar /></aside>
+    <aside class="side"><Sidebar collapsed={prefs.sidebarCollapsed} ontoggle={toggleSidebar} /></aside>
     <main class="main glass">
       {#key route.name === 'search' ? 'search' : JSON.stringify(route)}
-        <div class="scroll">
+        <div class="scroll page-enter">
           {#if route.name === 'home'}<Home />
           {:else if route.name === 'search'}<Search q={route.q ?? ''} />
           {:else if route.name === 'library'}<Library tab={route.tab} />
@@ -198,6 +226,7 @@
 {/if}
 <ContextMenu />
 <Toasts />
+{#if showShortcuts}<ShortcutsOverlay onclose={() => (showShortcuts = false)} />{/if}
 
 <style>
   .shell {
@@ -216,8 +245,10 @@
   .bar { grid-area: bar; }
   .right > :global(*) { flex: 1; min-height: 0; }
   .lyrics { overflow: hidden; display: flex; flex-direction: column; }
-  .art-glow { position: fixed; inset: -20%; background-size: cover; background-position: center; filter: blur(120px) saturate(1.5); opacity: .35; pointer-events: none; z-index: -1; transition: background-image 1s; }
-  :global(:root[data-appearance='light']) .art-glow { opacity: .25; }
+  .art-glow { position: fixed; inset: -20%; background-size: cover; background-position: center; filter: blur(120px) saturate(1.5); opacity: var(--glow, .35); pointer-events: none; z-index: -1; transition: background-image 1s; }
+  :global(:root[data-appearance='light']) .art-glow { opacity: calc(var(--glow, .35) * .7); }
+  .shell.collapsed { grid-template-columns: 76px 1fr; }
+  .shell.collapsed.panel { grid-template-columns: 76px 1fr minmax(280px, 340px); }
   .splash { height: 100%; display: grid; place-items: center; }
   .splash img { animation: pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 50% { transform: scale(0.92); opacity: .7; } }

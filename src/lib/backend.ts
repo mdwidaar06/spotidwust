@@ -1,7 +1,7 @@
 // Thin wrappers over the Rust commands and events.
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { AuthStatus, ListName, PlayerState, QueueItem, QueueSnapshot, Repeat, SecretName, SecretStatus, Settings, SoloistStatus, VizFrame } from './types';
+import type { EqSettings, AuthStatus, ListName, PlayerState, QueueItem, QueueSnapshot, Repeat, SecretName, SecretStatus, Settings, SoloistStatus, VizFrame } from './types';
 
 export interface NowPlayingInfo { title: string | null; artist: string | null; album: string | null; cover: string | null; durationMs: number | null; positionMs: number | null; playing: boolean }
 export interface AppInfo { version: string; configDir: string; cacheDir: string; cacheBytes: number }
@@ -41,6 +41,7 @@ export const backend = {
   appInfo: () => invoke<AppInfo>('app_info'),
   clearCache: (waveforms: boolean) => invoke<number>('clear_cache', { waveforms }),
   quit: () => invoke<void>('quit_app'),
+  setEqualizer: (equalizer: EqSettings) => invoke<EqSettings>('set_equalizer', { equalizer }),
 };
 
 export const events = {

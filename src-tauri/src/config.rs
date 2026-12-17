@@ -40,6 +40,11 @@ pub struct Settings {
     pub last_route: Option<String>,
     /// "auto" (Spotify, then LRCLIB), "spotify", "lrclib" or "off".
     pub lyrics_source: String,
+    pub equalizer: crate::eq::EqSettings,
+    /// Interface preferences only the interface reads (theme details, fonts,
+    /// density, custom CSS...). Kept as free-form JSON so the interface can
+    /// add options without a core change.
+    pub ui: serde_json::Value,
 }
 
 impl Default for Settings {
@@ -63,6 +68,8 @@ impl Default for Settings {
             start_page: "home".into(),
             last_route: None,
             lyrics_source: "auto".into(),
+            equalizer: crate::eq::EqSettings::default(),
+            ui: serde_json::Value::Object(Default::default()),
         }
     }
 }

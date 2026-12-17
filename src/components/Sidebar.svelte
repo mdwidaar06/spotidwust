@@ -4,6 +4,7 @@
   import { player } from '../lib/player.svelte';
   import { spotify, img, toItem } from '../lib/spotify';
 
+  let { collapsed = false, ontoggle }: { collapsed?: boolean; ontoggle?: () => void } = $props();
   let filter = $state('');
   let kind = $state<'all' | 'playlists' | 'albums' | 'artists'>('all');
   let albums = $state<any[]>([]);
@@ -57,8 +58,8 @@
 
 <nav class="side glass">
   <div class="head">
-    <button class="title" onclick={() => ui.go({ name: 'library' })}><Icon name="library" /> Your Library</button>
-    <button class="icon-btn" aria-label="Create playlist" title="Create playlist" onclick={createPlaylist}><Icon name="plus" /></button>
+    <button class="title" title={collapsed ? 'Expand Your Library (Ctrl+B)' : 'Collapse Your Library (Ctrl+B)'} onclick={() => ontoggle?.()}><Icon name="library" /> <span class="label">Your Library</span></button>
+    <button class="icon-btn create" aria-label="Create playlist" title="Create playlist" onclick={createPlaylist}><Icon name="plus" /></button>
   </div>
   <div class="chips">
     {#each ['all', 'playlists', 'albums', 'artists'] as k}
@@ -70,7 +71,7 @@
     {#each rows as r (r.key)}
       {@const playingHere = player.queue.contextUri === r.uri && r.uri}
       <div class="row" role="button" tabindex="0" class:active={(ui.route.name === 'playlist' || ui.route.name === 'album' || ui.route.name === 'artist') && 'id' in ui.route && ui.route.id === r.key || (ui.route.name === 'liked' && r.key === 'liked')} class:drop={dropTarget === r.key}
-        onclick={r.open} onkeydown={(e) => e.key === 'Enter' && r.open()}
+        title={r.title} onclick={r.open} onkeydown={(e) => e.key === 'Enter' && r.open()}
         ondragover={(e) => { e.preventDefault(); dropTarget = r.key; }} ondragleave={() => dropTarget === r.key && (dropTarget = null)} ondrop={(e) => dropOn(e, r)}>
         {#if r.key === 'liked'}
           <div class="liked"><Icon name="heart" size={18} fill /></div>
@@ -88,7 +89,13 @@
 </nav>
 
 <style>
-  .side { display: flex; flex-direction: column; min-height: 0; padding: 8px 8px 0; overflow: hidden; }
+  .side { display: flex; flex-direction: column; min-height: 0; padding: 8px 8px 0; overflow: hidden; container-type: inline-size; width: 100%; }
+  /* Narrow (collapsed, or a small window): covers only. */
+  @container (max-width: 130px) {
+    .head { flex-direction: column; gap: 6px; padding: 6px 0; }
+    .label, .chips, .filter, .txt, .row > :global(svg) { display: none; }
+    .row { justify-content: center; padding: 6px; }
+  }
   .head { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; }
   .title { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; color: var(--text-dim); }
   .title:hover { color: var(--text); }

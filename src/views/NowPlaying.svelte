@@ -3,6 +3,7 @@
   import Icon from '../components/Icon.svelte';
   import LyricsPanel from '../components/LyricsPanel.svelte';
   import Spectrum from '../viz/Spectrum.svelte';
+  import { prefsOf } from '../lib/theme';
   import Oscilloscope from '../viz/Oscilloscope.svelte';
   import Waveform from '../viz/Waveform.svelte';
   import { player } from '../lib/player.svelte';
@@ -10,6 +11,7 @@
 
   let viz = $state<'lyrics' | 'spectrum' | 'scope'>('lyrics');
   const item = $derived(player.item);
+  const viz2 = $derived(prefsOf(ui.settings).vizStyle);
 </script>
 
 <div class="np">
@@ -37,7 +39,7 @@
       <div class="tabs">{#each [['lyrics', 'Lyrics'], ['spectrum', 'Spectrum'], ['scope', 'Oscilloscope']] as [v, l]}<button class="chip" class:on={viz === v} onclick={() => (viz = v as typeof viz)}>{l}</button>{/each}</div>
       <div class="panel">
         {#if viz === 'lyrics'}<LyricsPanel big />
-        {:else if viz === 'spectrum'}<div class="fill"><Spectrum bars={72} glow mirror /></div>
+        {:else if viz === 'spectrum'}<div class="fill"><Spectrum bars={72} mirror={viz2 !== 'bars'} glow={viz2 === 'glow'} /></div>
         {:else}<div class="fill"><Oscilloscope glow lineWidth={3} /></div>{/if}
       </div>
       {#if viz !== 'lyrics' && !player.isLocal}<p class="dim">Visualisers need the music to play on this computer.</p>{/if}

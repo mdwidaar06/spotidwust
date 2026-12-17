@@ -143,7 +143,7 @@ img { -webkit-user-drag: none; }
 .field:focus { border-color: var(--accent); }
 
 .section-title { font-family: var(--font-display); font-size: 22px; font-weight: 700; margin: 26px 0 12px; letter-spacing: -0.01em; }
-.page-pad { padding: 20px 28px 40px; }
+.page-pad { padding: 20px var(--page-pad, 28px) 40px; }
 
 .grid {
   display: grid; gap: 18px;
@@ -159,3 +159,36 @@ img { -webkit-user-drag: none; }
 /* With no Mica or Acrylic behind the window, the glass layout needs its own backdrop. */
 :root[data-effect='none'][data-layout='glass'] { --bg: radial-gradient(1200px 800px at 20% 0%, #2a1630, #121218 60%); }
 :root[data-effect='none'][data-layout='glass'][data-appearance='light'] { --bg: radial-gradient(1200px 800px at 20% 0%, #ffe3ea, #f2f2f7 60%); }
+
+/* --- Appearance preferences ------------------------------------------- */
+:root[data-animations='off'] *, :root[data-animations='off'] *::before, :root[data-animations='off'] *::after { transition: none !important; animation: none !important; }
+
+/* Pages fade and rise in. */
+.page-enter { animation: page-in .32s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes page-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* Loading placeholders. */
+.skeleton { position: relative; overflow: hidden; background: var(--surface-active); border-radius: var(--radius-sm); }
+.skeleton::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, var(--surface-hover), transparent); animation: shimmer 1.3s infinite; }
+@keyframes shimmer { to { transform: translateX(100%); } }
+
+/* Glass backdrops: a slow, accent-tinted gradient when chosen, or nothing. */
+.ambient { position: fixed; inset: -10%; z-index: -2; pointer-events: none; opacity: calc(var(--glow, .35) * 1.6);
+  background:
+    radial-gradient(40% 50% at 20% 20%, color-mix(in srgb, var(--accent) 70%, transparent), transparent 70%),
+    radial-gradient(45% 55% at 85% 30%, color-mix(in srgb, var(--accent) 35%, #4a2be0), transparent 70%),
+    radial-gradient(50% 50% at 50% 95%, color-mix(in srgb, var(--accent) 30%, #0a84ff), transparent 70%);
+  filter: blur(60px); animation: drift 28s ease-in-out infinite alternate; }
+@keyframes drift { 0% { transform: translate3d(0, 0, 0) scale(1); } 50% { transform: translate3d(3%, -2%, 0) scale(1.06); } 100% { transform: translate3d(-2%, 3%, 0) scale(1.02); } }
+:root[data-appearance='light'] .ambient { opacity: calc(var(--glow, .35) * 1.1); }
+
+/* Nicer native controls. */
+input[type='range'].range { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: var(--surface-active); outline: none; }
+input[type='range'].range::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); box-shadow: 0 2px 6px rgba(0,0,0,.35); cursor: pointer; }
+select.field { appearance: none; padding-right: 30px; background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(135deg, var(--text-dim) 50%, transparent 50%); background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+select.field option { background: #1f1f24; color: #fff; }
+.switch { position: relative; width: 40px; height: 22px; flex: none; -webkit-appearance: none; appearance: none; border-radius: 999px; background: var(--surface-active); cursor: pointer; transition: background .2s; border: 1px solid var(--border); }
+.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.4); transition: transform .2s cubic-bezier(.3, .7, .4, 1.4); }
+.switch:checked { background: var(--accent); border-color: transparent; }
+.switch:checked::after { transform: translateX(18px); }
+:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 80%, transparent); outline-offset: 2px; }
