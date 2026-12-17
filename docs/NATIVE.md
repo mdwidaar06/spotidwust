@@ -132,7 +132,7 @@ readable on dark panels. Near-grey covers keep the house rose. It's off by defau
 - **Playlist customisation**:
   - Rename, description (300 chars), public/private, collaborative.
   - Cover upload: square-cropped and re-encoded as a JPEG under Spotify's 256 KB limit.
-  - Delete, with a two-step confirm.
+  - Delete, by holding the button (see step 3).
 - **Drag and drop**:
   - Drag songs, playlists, albums and artists onto a sidebar playlist or Liked Songs to add them.
   - Drag a song inside your own playlist to reorder it, with an insertion line and a ghost that names the
@@ -146,13 +146,37 @@ readable on dark panels. Near-grey covers keep the house rose. It's off by defau
     and the space either side still drags the window.
   - Lyrics, queue, devices and volume are pinned to the right edge of the player bar.
 
+## Step 3 checkpoint (in progress)
+
+- **Right panel** (Ctrl Shift Q, Ctrl Shift L, or the buttons in the player bar). It remembers which panel
+  was open.
+  - **Queue**: now playing, next in queue, and next from the album or playlist. Double-click or Enter
+    plays a song, and you drag a song anywhere in the list to reorder it. Save the whole queue as a new
+    playlist.
+  - **Lyrics**: synced lyrics glide to keep the line being sung in the middle, and sung lines dim. Click a
+    line to jump there. Spotify's lyrics come first, then LRCLIB.
+  - **Now Playing**: a big cover, the song, a small spectrum, the audio quality, and what plays next.
+- **Full-screen view** (Ctrl Shift F): the cover over the album gradient, with tabs for lyrics, a spectrum
+  and an oscilloscope.
+- **Visualisers**: the bars rise fast and fall slowly, and peak caps hold for a moment, as in the Tauri app.
+  The style can be Bars, Mirrored or Glow. They run only while they're on screen, and after a pause until
+  the bars have settled. Low performance turns them off.
+- **Hold to confirm**: Delete playlist and Sign out fill up while you hold them (1.1 s) and spring back
+  when you let go. **Button to progress**: Save as playlist shows a spinner, then a tick or a cross.
+- **Collapsible sidebar** (Ctrl B, or the button at its top): Your Library shrinks to icons and covers,
+  named in tooltips. It glides on a spring and is remembered.
+- **Keyboard shortcuts sheet**: press ? anywhere (or Ctrl /). It lists every shortcut and mouse action,
+  with ⌘ and ⌥ on macOS.
+
 ## Next
 
-3. Everything else in the brief: artist, album, show, Your Episodes, top music; queue panel with
-   drag-anywhere reorder and tilt; lyrics, Now Playing and full screen; devices menu, sleep timer, context
-   menus that grow from the click; EQ UI with curve and presets; Winamp mini player; spectrum and
-   oscilloscope; hold-to-confirm and button-to-progress.
-4. GitHub Actions for Windows, macOS and Linux.
+- Artist, show, Your Episodes and top music pages.
+- Devices menu, sleep timer, and the EQ with its curve and presets.
+- Winamp-style mini player with .wsz skins.
+- Menus that grow from the click.
+
+GitHub Actions build and test every push on Windows, macOS and Linux (`native-ci.yml`), and a tag
+publishes the installers (`release.yml`).
 
 ## Screenshots (demo mode, software renderer)
 
@@ -162,6 +186,17 @@ Glass and Clean:
 ![Clean, Home](native/look-clean-home.png)
 ![Glass, Settings](native/look-glass-settings.png)
 ![Clean, Settings](native/look-clean-settings.png)
+
+Step 3:
+
+![Queue panel](native/step3-queue.png)
+![Synced lyrics](native/step3-lyrics.png)
+![Now Playing](native/step3-nowplaying.png)
+![Full-screen lyrics](native/step3-full-lyrics.png)
+![Full-screen spectrum](native/step3-full-spectrum.png)
+![Full-screen oscilloscope](native/step3-full-scope.png)
+![Keyboard shortcuts](native/step3-shortcuts.png)
+![Sidebar collapsed to covers](native/step3-sidebar-collapsed.png)
 
 Step 2:
 
