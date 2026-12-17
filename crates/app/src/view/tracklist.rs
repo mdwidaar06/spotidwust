@@ -43,9 +43,9 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     let hovered = list.is_some_and(|l| l.hovered == Some(index));
     let playing = app.player.item.as_ref().is_some_and(|i| i.uri == item.uri);
     let show_album = wide && !matches!(page, Page::Album(_));
-    let accent = if playing { theme::ROSE } else { theme::TEXT };
+    let accent = if playing { theme::accent() } else { theme::TEXT };
     let number: Element<'a, Message> = if playing && app.player.playing {
-        icon(Icon::AudioLines, theme::ICON_ROW, theme::ROSE)
+        icon(Icon::AudioLines, theme::ICON_ROW, theme::accent())
     } else if hovered {
         super::icon_filled(Icon::Play, theme::ICON_ROW - 2.0, theme::TEXT)
     } else {
@@ -83,7 +83,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     // While dragging over a playlist, a line shows where the song will land.
     let drop_here = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Row(page, index)));
     let body: Element<'a, Message> = if drop_here {
-        let line = container(Space::new().height(2)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::ROSE)), border: Border { radius: 1.0.into(), ..Border::default() }, ..Default::default() });
+        let line = container(Space::new().height(2)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::accent())), border: Border { radius: 1.0.into(), ..Border::default() }, ..Default::default() });
         stack![body, column![line]].into()
     } else {
         body.into()

@@ -928,13 +928,14 @@ impl App {
                 self.search.query = q;
                 self.search.seq += 1;
                 let seq = self.search.seq;
+                let go = if self.page != Page::Search && !self.query_is_empty() { self.go(Page::Search, true) } else { Task::none() };
                 if self.query_is_empty() {
                     self.search.loading = false;
-                    return self.entry_covers();
+                    return Task::batch([go, self.entry_covers()]);
                 }
                 // Search once typing pauses; pasted links open at once.
                 let wait = if web::parse_spotify_link(self.search.query.trim()).is_some() { 0 } else { 280 };
-                return Task::perform(tokio::time::sleep(Duration::from_millis(wait)), move |_| Message::Lib(Lib::Fire(seq)));
+                return Task::batch([go, Task::perform(tokio::time::sleep(Duration::from_millis(wait)), move |_| Message::Lib(Lib::Fire(seq)))]);
             }
             Lib::Fire(seq) if seq == self.search.seq => return self.run_search(),
             Lib::Fire(_) => {}

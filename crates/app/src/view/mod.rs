@@ -10,7 +10,7 @@ use crate::app::{nav_index, App, Message, Page};
 use crate::gfx::glass;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
-use iced::widget::{button, column, container, mouse_area, row, space, stack, svg, text, tooltip, Space};
+use iced::widget::{button, column, container, mouse_area, row, space, stack, svg, text, text_input, tooltip, Space};
 use iced::{window, Alignment, Element, Font, Length, Padding};
 
 pub const BOLD: Font = Font { weight: iced::font::Weight::Bold, ..Font::DEFAULT };
@@ -105,6 +105,7 @@ pub fn time(ms: u32) -> String {
 pub fn view(app: &App) -> Element<'_, Message> {
     SCENE.with(|s| s.set(app.scene));
     theme::set_look(app.prefs.look);
+    theme::set_accent((app.prefs.album_colors && app.player.item.is_some()).then_some(app.scene.album));
     let body = row![sidebar(app), main_panel(app)].spacing(GAP).padding(Padding { top: 0.0, right: GAP, bottom: 0.0, left: GAP }).height(Length::Fill);
     let layout = column![title_bar(app), body, Space::new().height(PLAYER_HEIGHT + GAP * 2.0)];
 
@@ -136,13 +137,41 @@ fn title_bar(app: &App) -> Element<'_, Message> {
         icon_button(Icon::ChevronRight, "Forward (Alt →)", Message::Forward, false),
     ]
     .spacing(2);
-    let drag = mouse_area(
-        container(text(if app.player.playing { app.player.item.as_ref().map(|i| i.name.as_str()).unwrap_or("") } else { "" }).size(theme::T_SMALL).color(theme::FAINT))
-            .center_x(Length::Fill)
-            .center_y(Length::Fill),
-    )
-    .on_press(Message::Drag)
-    .on_double_click(Message::ToggleMaximize);
+    // Spotify-style: Home and the search field sit in the middle of the
+    // title bar; the empty space either side still drags the window.
+    let drag = || mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::Drag).on_double_click(Message::ToggleMaximize);
+    let home = tip_for(
+        button(container(icon(Icon::House, theme::ICON_PLAYER, if app.page == Page::Home { theme::TEXT } else { theme::DIM })).center(Length::Fill))
+            .width(32)
+            .height(32)
+            .padding(0)
+            .style(|_, st| button::Style {
+                background: Some(iced::Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::active() } else { theme::well() })),
+                border: iced::Border { radius: 16.0.into(), ..iced::Border::default() },
+                ..button::Style::default()
+            })
+            .on_press(Message::Go(Page::Home)),
+        "Home",
+    );
+    let field = text_input("What do you want to play?", &app.search.query)
+        .id(crate::app::library::Search::input_id())
+        .on_input(|q| Message::Lib(Lib::Query(q)))
+        .on_submit(Message::Lib(Lib::Submit))
+        .padding(Padding { top: 6.0, right: theme::S3, bottom: 6.0, left: 34.0 })
+        .size(theme::T_BODY)
+        .style(|t, st| {
+            let mut style = theme::input(t, st);
+            style.border.radius = 999.0.into();
+            style
+        });
+    let glass_icon = container(icon(Icon::Search, theme::ICON_ROW, theme::DIM)).padding(Padding { left: 12.0, ..Padding::ZERO }).center_y(Length::Fill);
+    let mut search = stack![field, glass_icon];
+    if !app.search.query.is_empty() {
+        let clear = button(container(icon(Icon::X, 14.0, theme::DIM)).center(Length::Fill)).width(28).height(28).padding(0).style(|_, _| button::Style::default()).on_press(Message::Lib(Lib::Query(String::new())));
+        search = search.push(container(clear).align_right(Length::Fill).center_y(Length::Fill).padding(Padding { right: 4.0, ..Padding::ZERO }));
+    }
+    let search = container(search).width(Length::Fill).max_width(420).height(32);
+    let middle = container(row![home, search].spacing(theme::S2).align_y(Alignment::Center)).width(Length::FillPortion(3)).max_width(470);
     let controls = row![
         window_button(Icon::Minus, Message::Minimize, false),
         window_button(if app.maximized { Icon::Copy } else { Icon::Square }, Message::ToggleMaximize, false),
@@ -154,7 +183,9 @@ fn title_bar(app: &App) -> Element<'_, Message> {
             mouse_area(row![logo, text("Spotidwid").size(theme::T_BODY).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
                 .on_press(Message::Drag),
             nav,
-            drag,
+            drag(),
+            middle,
+            drag(),
             controls
         ]
         .spacing(theme::S3)
@@ -182,7 +213,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     let nav_button = |page: Page, i: Icon, label: &'static str| -> Element<'_, Message> {
         let selected = app.page == page;
         let color = if selected { theme::TEXT } else { theme::DIM };
-        let accent = if selected && !theme::clean() { theme::ROSE } else { color };
+        let accent = if selected && !theme::clean() { theme::accent() } else { color };
         let b = button(container(row![icon(i, theme::ICON_ROW, accent), text(label).size(theme::T_LABEL).color(color).font(if selected { SEMIBOLD } else { Font::DEFAULT })].spacing(theme::S3).align_y(Alignment::Center)).center_y(Length::Fill))
             .width(Length::Fill)
             .height(NAV_ITEM)
@@ -244,8 +275,8 @@ fn sidebar(app: &App) -> Element<'_, Message> {
 
 fn drop_style(target: bool) -> iced::widget::container::Style {
     iced::widget::container::Style {
-        border: iced::Border { color: if target { theme::ROSE } else { iced::Color::TRANSPARENT }, width: if target { 1.5 } else { 0.0 }, radius: theme::RADIUS_SM.into() },
-        background: target.then(|| iced::Background::Color(theme::with_alpha(theme::ROSE, 0.12))),
+        border: iced::Border { color: if target { theme::accent() } else { iced::Color::TRANSPARENT }, width: if target { 1.5 } else { 0.0 }, radius: theme::RADIUS_SM.into() },
+        background: target.then(|| iced::Background::Color(theme::with_alpha(theme::accent(), 0.12))),
         ..Default::default()
     }
 }
@@ -269,7 +300,7 @@ fn sidebar_playlists(app: &App) -> Element<'_, Message> {
             None => container(icon(Icon::ListMusic, 14.0, theme::FAINT)).center(32).style(theme::rounded(4.0, theme::well())).into(),
         };
         let label = column![
-            text(p.name.as_str()).size(theme::T_BODY).color(if active { theme::ROSE } else { theme::TEXT }).wrapping(text::Wrapping::None),
+            text(p.name.as_str()).size(theme::T_BODY).color(if active { theme::accent() } else { theme::TEXT }).wrapping(text::Wrapping::None),
             text(p.creator.as_str()).size(theme::T_CAPTION).color(theme::DIM).wrapping(text::Wrapping::None),
         ]
         .width(Length::Fill)
@@ -318,7 +349,7 @@ fn main_panel(app: &App) -> Element<'_, Message> {
 
 fn toasts(app: &App) -> Element<'_, Message> {
     let list = column(app.toasts.iter().map(|t| {
-        container(row![icon(Icon::Music, theme::ICON_ROW, theme::ROSE), text(t.as_str()).size(theme::T_BODY)].spacing(theme::S3).align_y(Alignment::Center))
+        container(row![icon(Icon::Music, theme::ICON_ROW, theme::accent()), text(t.as_str()).size(theme::T_BODY)].spacing(theme::S3).align_y(Alignment::Center))
             .padding([theme::S3, theme::S4])
             .max_width(420)
             .style(theme::card)

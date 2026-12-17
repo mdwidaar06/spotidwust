@@ -24,7 +24,7 @@ fn header<'a>(eyebrow: &'a str, title: String, subtitle: String) -> Element<'a, 
 fn play_pill<'a>(label: &'a str, message: Option<Message>) -> Element<'a, Message> {
     let mut b = button(row![icon_filled(Icon::Play, 14.0, Color::WHITE), text(label).size(theme::T_LABEL).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
         .padding([theme::S2, theme::S4 + 2.0])
-        .style(theme::pill(theme::ROSE));
+        .style(theme::pill(theme::accent()));
     if let Some(m) = message {
         b = b.on_press(m);
     }
@@ -81,7 +81,7 @@ fn step<'a>(n: u32, done: bool, title: &'a str, body: Element<'a, Message>) -> E
     let badge = container(if done { icon(Icon::Check, 14.0, Color::WHITE) } else { text(n).size(13).font(BOLD).into() })
         .center(28)
         .style(move |_| container::Style {
-            background: Some(Background::Color(if done { theme::ROSE } else { theme::active() })),
+            background: Some(Background::Color(if done { theme::accent() } else { theme::active() })),
             border: Border { radius: 14.0.into(), ..Border::default() },
             text_color: Some(theme::TEXT),
             ..container::Style::default()
@@ -98,17 +98,17 @@ pub fn onboarding(app: &App) -> Element<'_, Message> {
             button(text("Save").size(14)).padding([10, 18]).style(theme::ghost).on_press(Message::SaveClientId),
         ]
         .spacing(8),
-        button(text("Open the developer dashboard").size(13)).padding(0).style(|_, _| button::Style { text_color: theme::ROSE, ..Default::default() }).on_press(Message::OpenUrl("https://developer.spotify.com/dashboard".into())),
+        button(text("Open the developer dashboard").size(13)).padding(0).style(|_, _| button::Style { text_color: theme::accent(), ..Default::default() }).on_press(Message::OpenUrl("https://developer.spotify.com/dashboard".into())),
     ]
     .spacing(10);
     let sign_in = column![
         text("Your library, playlists and search use your own Client ID.").size(13).color(theme::DIM),
-        button(text("Sign in to Spotify").size(14)).padding([10, 18]).style(theme::pill(theme::ROSE)).on_press_maybe((a.client_id_valid && !a.web && app.busy.is_none()).then_some(Message::SignIn(Kind::Web))),
+        button(text("Sign in to Spotify").size(14)).padding([10, 18]).style(theme::pill(theme::accent())).on_press_maybe((a.client_id_valid && !a.web && app.busy.is_none()).then_some(Message::SignIn(Kind::Web))),
     ]
     .spacing(10);
     let playback = column![
         text("Spotidwid plays Spotify's own streams on this computer (Premium needed).").size(13).color(theme::DIM),
-        button(text("Set up playback here").size(14)).padding([10, 18]).style(theme::pill(theme::ROSE)).on_press_maybe((!a.playback && app.busy.is_none()).then_some(Message::SignIn(Kind::Playback))),
+        button(text("Set up playback here").size(14)).padding([10, 18]).style(theme::pill(theme::accent())).on_press_maybe((!a.playback && app.busy.is_none()).then_some(Message::SignIn(Kind::Playback))),
     ]
     .spacing(10);
     let mut card = column![
@@ -120,7 +120,7 @@ pub fn onboarding(app: &App) -> Element<'_, Message> {
     .spacing(26)
     .max_width(560);
     if let Some(busy) = app.busy {
-        card = card.push(text(busy).size(13).color(theme::ROSE));
+        card = card.push(text(busy).size(13).color(theme::accent()));
     }
     scrollable(container(container(card).padding(32).style(theme::card)).center_x(Length::Fill).padding(40)).style(theme::scroll).into()
 }
@@ -153,7 +153,7 @@ fn switch<'a>(on: bool, f: fn(bool) -> Message) -> Element<'a, Message> {
 pub fn toggler_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style {
     let on = matches!(status, toggler::Status::Active { is_toggled: true } | toggler::Status::Hovered { is_toggled: true });
     toggler::Style {
-        background: Background::Color(if on { theme::ROSE } else { Color::from_rgba(1.0, 1.0, 1.0, 0.16) }),
+        background: Background::Color(if on { theme::accent() } else { Color::from_rgba(1.0, 1.0, 1.0, 0.16) }),
         background_border_width: 0.0,
         background_border_color: Color::TRANSPARENT,
         foreground: Background::Color(Color::WHITE),
@@ -218,6 +218,7 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                     )
                 ),
                 setting("Visualiser behind the player", "Drawn only while music plays and the window is visible.", switch(app.prefs.visualiser, Message::SetVisualiser)),
+                setting("Use album colours", "Highlights, buttons, toggles and panels take the colour of the album that's playing.", switch(app.prefs.album_colors, Message::SetAlbumColors)),
                 setting("Pulse with the bass", "The album gradient swells and glows with the music (Glass look, motion on).", switch(app.prefs.pulse, Message::SetPulse)),
             ]
         ),

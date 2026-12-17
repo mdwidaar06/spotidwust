@@ -49,6 +49,66 @@ pub const RADIUS_SM: f32 = 10.0;
 
 thread_local! {
     static LOOK: Cell<Look> = const { Cell::new(Look::Glass) };
+    static ACCENT: Cell<Color> = const { Cell::new(ROSE) };
+    static TINT: Cell<Option<Color>> = const { Cell::new(None) };
+}
+
+/// Set once per frame by the view. Rose, or a vivid album colour when the
+/// interface follows the album (then panels also take a faint tint of it).
+pub fn set_accent(album: Option<[f32; 3]>) {
+    let c = album.map(vivid).unwrap_or(ROSE);
+    ACCENT.with(|a| a.set(c));
+    TINT.with(|t| t.set(album.map(|_| c)));
+}
+
+/// The accent colour: highlights, the active page, primary buttons, toggles.
+pub fn accent() -> Color {
+    ACCENT.with(|a| a.get())
+}
+
+/// An album colour made bright and saturated enough to read as an accent
+/// on dark panels.
+pub fn vivid(c: [f32; 3]) -> Color {
+    let (r, g, b) = (c[0], c[1], c[2]);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d < 0.04 {
+        // Near grey: fall back to the house rose rather than a dull accent.
+        return ROSE;
+    }
+    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } / 6.0;
+    let (s, l) = (s.max(0.6), l.clamp(0.56, 0.66));
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let p = 2.0 * l - q;
+    let ch = |t: f32| {
+        let t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    Color::from_rgb(ch(h + 1.0 / 3.0), ch(h), ch(h - 1.0 / 3.0))
+}
+
+fn tinted(base: Color, amount: f32) -> Color {
+    match TINT.with(|t| t.get()) {
+        Some(t) => Color { r: base.r + (t.r - base.r) * amount, g: base.g + (t.g - base.g) * amount, b: base.b + (t.b - base.b) * amount, a: base.a },
+        None => base,
+    }
 }
 
 /// Set once per frame by the view; styles read it when they are drawn.
@@ -61,11 +121,11 @@ pub fn clean() -> bool {
 }
 
 pub fn surface() -> Color {
-    if clean() { CLEAN_PANEL } else { Color::from_rgba(0.11, 0.11, 0.125, 0.5) }
+    tinted(if clean() { CLEAN_PANEL } else { Color::from_rgba(0.11, 0.11, 0.125, 0.5) }, 0.06)
 }
 
 pub fn surface_strong() -> Color {
-    if clean() { CLEAN_PANEL } else { Color::from_rgba(0.14, 0.14, 0.165, 0.9) }
+    tinted(if clean() { CLEAN_PANEL } else { Color::from_rgba(0.14, 0.14, 0.165, 0.9) }, 0.06)
 }
 
 /// Hairline borders: about 5 % white in Glass, a 1 px divider in Clean.
@@ -199,11 +259,11 @@ pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
     let focused = matches!(status, text_input::Status::Focused { .. });
     text_input::Style {
         background: Background::Color(Color::from_rgba(1.0, 1.0, 1.0, if focused { 0.1 } else { 0.06 })),
-        border: Border { color: if focused { with_alpha(ROSE, 0.7) } else { border() }, width: 1.0, radius: RADIUS_SM.into() },
+        border: Border { color: if focused { with_alpha(accent(), 0.7) } else { border() }, width: 1.0, radius: RADIUS_SM.into() },
         icon: DIM,
         placeholder: FAINT,
         value: TEXT,
-        selection: with_alpha(ROSE, 0.35),
+        selection: with_alpha(accent(), 0.35),
     }
 }
 
@@ -319,4 +379,19 @@ pub fn popup(_: &Theme) -> container::Style {
 
 pub fn scrim(_: &Theme) -> container::Style {
     container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..container::Style::default() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vivid_brightens_dark_album_colours_and_keeps_the_hue() {
+        let c = vivid([0.3, 0.12, 0.02]); // a dark brown-orange
+        let l = (c.r.max(c.g).max(c.b) + c.r.min(c.g).min(c.b)) / 2.0;
+        assert!((0.55..=0.67).contains(&l), "lightness {l}");
+        assert!(c.r > c.g && c.g > c.b, "hue kept: {c:?}");
+        // Greys fall back to the house rose.
+        assert_eq!(vivid([0.4, 0.4, 0.41]), ROSE);
+    }
 }

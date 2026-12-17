@@ -144,9 +144,9 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         vol,
     ]
     .spacing(theme::S1)
-    .align_y(Alignment::Center)
-    .width(Length::FillPortion(3));
-    let right = container(right).align_right(Length::FillPortion(3));
+    .align_y(Alignment::Center);
+    // Pinned to the right edge, as in Spotify.
+    let right = container(right).align_right(Length::FillPortion(3)).align_y(Alignment::Center);
 
     let content = container(row![left, centre, right].spacing(theme::S4).align_y(Alignment::Center).padding([0.0, theme::S3]))
         .height(PLAYER_HEIGHT)

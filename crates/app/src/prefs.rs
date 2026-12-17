@@ -123,6 +123,8 @@ pub struct Prefs {
     pub visualiser: bool,
     /// The album gradient swells and brightens with the bass.
     pub pulse: bool,
+    /// Accent and panels follow the colours of the album that's playing.
+    pub album_colors: bool,
     pub seek_style: SeekStyle,
     pub window: Option<Geometry>,
     pub last_page: Option<String>,
@@ -141,6 +143,7 @@ impl Default for Prefs {
             motion: true,
             visualiser: true,
             pulse: true,
+            album_colors: false,
             seek_style: SeekStyle::Wave,
             window: None,
             last_page: None,

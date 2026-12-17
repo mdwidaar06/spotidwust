@@ -269,6 +269,7 @@ pub enum Message {
     SetMotion(bool),
     SetVisualiser(bool),
     SetPulse(bool),
+    SetAlbumColors(bool),
     SetLook(crate::prefs::Look),
     SetSeekStyle(crate::prefs::SeekStyle),
     SetCloseToTray(bool),
@@ -1062,6 +1063,10 @@ impl App {
                 if !on {
                     self.scene.bass = 0.0;
                 }
+                self.save_prefs();
+            }
+            Message::SetAlbumColors(on) => {
+                self.prefs.album_colors = on;
                 self.save_prefs();
             }
             Message::SetLook(look) => {

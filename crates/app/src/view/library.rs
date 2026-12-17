@@ -93,7 +93,7 @@ fn entry_row<'a>(app: &'a App, e: &'a Entry, active: bool) -> Element<'a, Messag
     let content = row![
         cover(app, e.thumb(), 40.0, round, placeholder_icon(e.kind)),
         column![
-            text(e.name.as_str()).size(theme::T_LABEL).color(if active { theme::ROSE } else { theme::TEXT }).font(SEMIBOLD).wrapping(text::Wrapping::None),
+            text(e.name.as_str()).size(theme::T_LABEL).color(if active { theme::accent() } else { theme::TEXT }).font(SEMIBOLD).wrapping(text::Wrapping::None),
             text(e.sub.as_str()).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)
         ]
         .spacing(1)
@@ -220,19 +220,9 @@ fn liked_row(app: &App) -> Element<'_, Message> {
 
 pub fn search(app: &App) -> Element<'_, Message> {
     let s = &app.search;
-    let input = text_input("What do you want to play?", &s.query)
-        .id(crate::app::library::Search::input_id())
-        .on_input(|q| m(Lib::Query(q)))
-        .on_submit(m(Lib::Submit))
-        .padding([10.0, theme::S4])
-        .size(theme::T_LABEL)
-        .style(|t, st| {
-            let mut style = theme::input(t, st);
-            style.border.radius = 999.0.into();
-            style
-        });
-    let field = container(row![icon(Icon::Search, theme::ICON_PLAYER, theme::DIM), input].spacing(theme::S3).align_y(Alignment::Center)).max_width(520);
-    let mut head = column![field].spacing(theme::S3);
+    // The search field lives in the title bar, as in Spotify.
+    let title = if app.query_is_empty() { "Search" } else { "Results" };
+    let mut head = column![text(title).size(theme::T_TITLE).font(SEMIBOLD)].spacing(theme::S3);
     if !app.query_is_empty() {
         head = head.push(chips(&SearchTab::ALL, s.tab, SearchTab::label, |t| m(Lib::SearchTab(t))));
     }
@@ -389,10 +379,10 @@ pub fn collection(app: &App, page: Page) -> Element<'_, Message> {
     let header = row![art, info.width(Length::Fill)].spacing(theme::S5).align_y(Alignment::End);
 
     let playing_this = app.player.playing && !c.uri.is_empty() && app.queue.context_uri.as_deref() == Some(c.uri.as_str());
-    let play = button(container(icon_filled(if playing_this { Icon::Pause } else { Icon::Play }, 20.0, theme::on(theme::ROSE))).center(44))
+    let play = button(container(icon_filled(if playing_this { Icon::Pause } else { Icon::Play }, 20.0, theme::on(theme::accent()))).center(44))
         .padding(0)
         .style(move |_, st| {
-            let mut s = theme::pill(theme::ROSE)(&iced::Theme::Dark, st);
+            let mut s = theme::pill(theme::accent())(&iced::Theme::Dark, st);
             s.border.radius = 22.0.into();
             s
         })
@@ -518,7 +508,7 @@ pub fn editor(app: &App) -> Option<Element<'_, Message>> {
     }
     buttons = buttons.push(Space::new().width(Length::Fill));
     buttons = buttons.push(button(text("Cancel").size(theme::T_LABEL)).padding([8.0, theme::S4]).style(theme::ghost).on_press(m(Lib::CancelEdit)));
-    buttons = buttons.push(button(text(if e.saving { "Saving…" } else { "Save" }).size(theme::T_LABEL).font(SEMIBOLD)).padding([8.0, theme::S5]).style(theme::pill(theme::ROSE)).on_press_maybe((!e.saving).then_some(m(Lib::SaveEdit))));
+    buttons = buttons.push(button(text(if e.saving { "Saving…" } else { "Save" }).size(theme::T_LABEL).font(SEMIBOLD)).padding([8.0, theme::S5]).style(theme::pill(theme::accent())).on_press_maybe((!e.saving).then_some(m(Lib::SaveEdit))));
     body = body.push(buttons);
     let dialog = container(body).padding(theme::S5).width(540).style(theme::popup);
     // The scrim closes the editor. Reporting a cursor over the dialog keeps
@@ -603,7 +593,7 @@ pub fn ghost(app: &App) -> Option<Element<'_, Message>> {
         }),
         None => None,
     };
-    let mut body = row![icon(Icon::Music, 14.0, theme::ROSE), text(d.payload.label()).size(theme::T_BODY).font(SEMIBOLD).wrapping(text::Wrapping::None)].spacing(theme::S2).align_y(Alignment::Center);
+    let mut body = row![icon(Icon::Music, 14.0, theme::accent()), text(d.payload.label()).size(theme::T_BODY).font(SEMIBOLD).wrapping(text::Wrapping::None)].spacing(theme::S2).align_y(Alignment::Center);
     if let Some(h) = hint {
         body = body.push(text(h).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None));
     }

@@ -109,6 +109,13 @@ minimised or hidden.
 Not tested here: real Spotify playback (no account in the build container), the tray and the media overlay
 (no D-Bus session in the container), Mica on Windows.
 
+## Album colours
+
+With **Settings → Use album colours** on, the accent follows the album that's playing. That covers the
+active page, the playing row, primary buttons, toggles, focus rings and drop targets, and the panels take a
+faint (6 %) tint. The album colour is pushed to at least 60 % saturation and 56–66 % lightness, so it stays
+readable on dark panels. Near-grey covers keep the house rose. It's off by default.
+
 ## Step 2 checkpoint (done)
 
 - **Library**, in the sidebar and as a page. It has playlists, albums, artists and podcasts, with a filter,
@@ -134,6 +141,10 @@ Not tested here: real Spotify playback (no account in the build container), the 
 - **Right-click menu on songs**: play, play next, add to queue, add to playlist…, remove from this
   playlist, like or unlike, go to album, copy link.
 - **Shortcuts**: Ctrl K / Ctrl L focus search.
+- **Spotify-style layout**:
+  - Home and the search field sit in the middle of the title bar. Typing on any page opens the results,
+    and the space either side still drags the window.
+  - Lyrics, queue, devices and volume are pinned to the right edge of the player bar.
 
 ## Next
 
@@ -160,6 +171,8 @@ Step 2:
 ![Dragging a song onto a sidebar playlist](native/step2-drag.png)
 ![Song menu](native/step2-menu.png)
 ![Edit details, Clean](native/step2-editor-clean.png)
+![Album colours (Glass)](native/album-colors-glass.png)
+![Search in the title bar (Clean, album colours)](native/titlebar-search-clean.png)
 
 Step 1:
 
