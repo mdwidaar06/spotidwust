@@ -34,6 +34,10 @@ export interface UiPrefs {
   vizStyle: 'bars' | 'mirror' | 'glow';
   customCss: string;
   themePreset: string;
+  /** Glass: real refraction at the edges of the player bar, search and menus. */
+  refraction: boolean;
+  /** Title bar search: always a field, or a button that opens into one. */
+  searchBar: 'full' | 'compact';
 }
 
 export const defaultPrefs: UiPrefs = {
@@ -53,6 +57,8 @@ export const defaultPrefs: UiPrefs = {
   vizStyle: 'glow',
   customCss: '',
   themePreset: 'liquid',
+  refraction: true,
+  searchBar: 'full',
 };
 
 export function prefsOf(s: Settings | null | undefined): UiPrefs {
@@ -127,6 +133,7 @@ export function applyTheme(s: Settings) {
   root.dataset.animations = p.animations ? 'on' : 'off';
   root.dataset.sidebar = p.sidebarCollapsed ? 'collapsed' : 'full';
   root.dataset.viz = p.vizStyle;
+  root.dataset.refraction = p.refraction && s.layout === 'glass' ? 'on' : 'off';
 
   const chosen = s.layout === 'glass' ? s.accent || '#fa2d48' : p.classicAccent || '#1ed760';
   const accent = p.accentMode === 'album' && dynamicAccent ? dynamicAccent : chosen;
@@ -153,6 +160,8 @@ export function applyTheme(s: Settings) {
     set('--gap', `${d.gap}px`);
     const blur = clamp(p.blur, 0, 80, 36);
     set('--blur', blur ? `blur(${blur}px) saturate(185%)` : 'none');
+    // Liquid glass stays clearer than frosted panels so the bending shows.
+    set('--liquid-blur', String(Math.round(blur * 0.12 * 10) / 10));
     const op = clamp(p.opacity, 0.15, 0.95, 0.52);
     set('--surface', dark ? `rgba(28, 28, 32, ${op})` : `rgba(255, 255, 255, ${op})`);
     set('--surface-strong', dark ? `rgba(36, 36, 42, ${Math.min(0.97, op + 0.26)})` : `rgba(255, 255, 255, ${Math.min(0.97, op + 0.25)})`);

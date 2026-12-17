@@ -96,7 +96,7 @@
   .greet { font-family: var(--font-display); font-size: 32px; margin: 8px 0 18px; letter-spacing: -0.02em; }
   .quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
   .q { display: flex; align-items: center; gap: 14px; height: 60px; border-radius: var(--radius-sm); background: var(--surface-active); overflow: hidden; text-align: left; transition: background .15s; }
-  :root[data-layout='glass'] .q { background: var(--surface); backdrop-filter: var(--blur); border: 1px solid var(--border); }
+  :root[data-layout='glass'] .q { background: var(--surface); border: 1px solid var(--border); }
   .q:hover { background: var(--surface-hover); filter: brightness(1.15); }
   .q img, .liked { width: 60px; height: 60px; object-fit: cover; flex: none; }
   .liked { display: grid; place-items: center; background: linear-gradient(135deg, #4a2be0, #9fd7c8); color: #fff; font-size: 22px; }

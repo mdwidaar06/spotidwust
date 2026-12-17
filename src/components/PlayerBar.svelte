@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { thumb } from '../lib/spotify';
+  import { liquid } from '../lib/liquid';
   import Icon from './Icon.svelte';
   import Slider from './Slider.svelte';
   import Waveform from '../viz/Waveform.svelte';
@@ -22,12 +24,12 @@
   }
 </script>
 
-<footer class="bar glass album-tint">
+<footer class="bar glass frost album-tint" use:liquid={{ depth: 40, bezel: 26 }}>
   {#if player.isLocal}<BarGlow />{/if}
   <div class="now">
     {#if item}
       <button class="art" onclick={() => panel('nowplaying')} aria-label="Show now playing">
-        {#key item.image}<img src={item.image ?? ''} alt="" />{/key}
+        {#key item.image}<img src={thumb(item.image) ?? ''} alt="" />{/key}
       </button>
       <div class="meta">
         <button class="t ellipsis link" onclick={() => (item.show ? ui.go({ name: 'show', id: item.show.id }) : item.album && ui.go({ name: 'album', id: item.album.id }))}>{item.name}</button>

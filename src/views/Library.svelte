@@ -64,7 +64,7 @@
 
 <style>
   .bar { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
-  .chips { display: flex; gap: 8px; margin-right: auto; }
+  .chips { display: inline-flex; gap: 2px; margin-right: auto; }
   .filter { width: 200px; padding: 7px 12px; font-size: 13px; }
   .sort { width: auto; padding: 7px 12px; font-size: 13px; }
 </style>

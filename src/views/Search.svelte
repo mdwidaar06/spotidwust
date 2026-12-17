@@ -209,7 +209,7 @@
 </div>
 
 <style>
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
+  .chips { display: inline-flex; flex-wrap: wrap; gap: 2px; margin-bottom: 4px; align-self: flex-start; }
   .head { display: flex; align-items: baseline; justify-content: space-between; }
   .link { font-size: 13px; font-weight: 600; }
   .link:hover { color: var(--text); }

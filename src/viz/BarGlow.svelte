@@ -10,14 +10,21 @@
   let canvas: HTMLCanvasElement;
   let raf = 0;
   let mounted = false;
-  const N = 48;
+  const N = 32;
   let level = new Float32Array(N);
   let energy = 0;
   let presence = 0; // fades the whole effect in and out
 
+  let cached = '', cachedAt = 0;
+  /** The album colour, read at most twice a second (style reads aren't free). */
   function colour() {
-    const c = getComputedStyle(box).getPropertyValue('--album').trim() || getComputedStyle(box).getPropertyValue('--accent').trim();
-    return c || '#fa2d48';
+    const now = performance.now();
+    if (now - cachedAt > 500) {
+      const st = getComputedStyle(box);
+      cached = st.getPropertyValue('--album').trim() || st.getPropertyValue('--accent').trim() || '#fa2d48';
+      cachedAt = now;
+    }
+    return cached;
   }
 
   function rgb(c: string): [number, number, number] {
@@ -30,10 +37,10 @@
   const lighten = ([r, g, b]: [number, number, number], k: number): [number, number, number] => [r + (255 - r) * k, g + (255 - g) * k, b + (255 - b) * k];
 
   function resize() {
-    const dpr = window.devicePixelRatio || 1;
+    // A soft glow needs no detail: draw at half resolution and let it scale.
     const r = box.getBoundingClientRect();
-    canvas.width = Math.max(1, Math.round(r.width * dpr));
-    canvas.height = Math.max(1, Math.round(r.height * dpr));
+    canvas.width = Math.max(1, Math.round(r.width * 0.5));
+    canvas.height = Math.max(1, Math.round(r.height * 0.5));
   }
 
   function frame() {
@@ -54,7 +61,7 @@
     presence += ((src ? 1 : 0) - presence) * (src ? 0.06 : 0.04);
     if (presence > 0.01) active = true;
     draw();
-    if (src || active) raf = requestAnimationFrame(frame);
+    if (!src && active) raf = requestAnimationFrame(frame);
   }
 
   function draw() {
@@ -96,10 +103,8 @@
     ctx.fill();
     // A soft bright rim along the top of the liquid.
     ctx.globalAlpha = 0.5 * presence;
-    ctx.lineWidth = 1.5 * (window.devicePixelRatio || 1);
+    ctx.lineWidth = 1;
     ctx.strokeStyle = rgba(lighten(col, 0.4), 1);
-    ctx.shadowColor = rgba(col, 1);
-    ctx.shadowBlur = 12 * (window.devicePixelRatio || 1);
     ctx.beginPath();
     ctx.moveTo(pts[0][0], pts[0][1]);
     for (let p = 1; p < pts.length; p++) {
@@ -107,7 +112,6 @@
       ctx.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
     }
     ctx.stroke();
-    ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }
 

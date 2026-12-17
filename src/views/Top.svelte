@@ -42,5 +42,5 @@
 
 <style>
   .h { font: 700 32px var(--font-display); margin: 8px 0 14px; }
-  .chips { display: flex; gap: 8px; }
+  .chips { display: inline-flex; gap: 2px; }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { liquid } from '../lib/liquid';
   import { popFrom } from '../lib/motion';
   import Icon from './Icon.svelte';
   import { ui, toast } from '../lib/ui.svelte';
@@ -54,14 +55,14 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && close()} onblur={close} />
 {#if m && first}
   <div class="scrim" role="presentation" onclick={close} oncontextmenu={(e) => { e.preventDefault(); close(); }}></div>
-  <div class="menu glass" role="menu" bind:this={el} style="left:{pos.x}px;top:{pos.y}px" use:popFrom={m ? { x: m.x, y: m.y } : null}>
+  <div class="menu glass frost" role="menu" use:liquid={{ depth: 26, bezel: 18 }} bind:this={el} style="left:{pos.x}px;top:{pos.y}px" use:popFrom={m ? { x: m.x, y: m.y } : null}>
     <button role="menuitem" onclick={() => { player.addToQueue(m.items); close(); }}><Icon name="queue" size={16} />Add to queue</button>
     <button role="menuitem" onclick={() => { player.addToQueue(m.items, true); close(); }}><Icon name="next" size={16} />Play next</button>
     <hr />
     <div class="has-sub" role="presentation" onmouseenter={() => (sub = true)} onmouseleave={() => (sub = false)}>
       <button role="menuitem" onclick={() => (sub = !sub)}><Icon name="plus" size={16} />Add to playlist<span class="chev">›</span></button>
       {#if sub}
-        <div class="submenu glass pop-in" style="transform-origin: left top">
+        <div class="submenu glass frost pop-in" style="transform-origin: left top">
           <button onclick={newPlaylist}><Icon name="plus" size={16} />New playlist</button>
           <hr />
           {#each owned as p (p.id)}<button class="ellipsis" onclick={() => addTo(p.id, p.name)}>{p.name}</button>{/each}

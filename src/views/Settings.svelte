@@ -294,9 +294,8 @@
   .eq-wrap { border-top: 1px solid var(--border); padding-top: 14px; }
   @container (max-width: 860px) {
     .layout { grid-template-columns: 1fr; gap: 14px; }
-    .snav { position: sticky; top: 0; z-index: 3; flex-direction: row; gap: 4px; overflow-x: auto; scrollbar-width: none; padding: 6px; border-radius: 999px; background: var(--surface-strong); backdrop-filter: blur(var(--blur)); -webkit-backdrop-filter: blur(var(--blur)); }
+    .snav { position: sticky; top: 0; z-index: 3; flex-direction: row; gap: 4px; overflow-x: auto; scrollbar-width: none; padding: 4px; border-radius: 999px; background: color-mix(in srgb, var(--surface-strong) 70%, transparent); backdrop-filter: blur(28px) saturate(170%); -webkit-backdrop-filter: blur(28px) saturate(170%); box-shadow: inset 0 0 0 1px var(--border), 0 8px 24px rgba(0,0,0,.25); }
     .snav button { white-space: nowrap; border-radius: 999px; padding: 7px 14px; }
-    .snav button.on { box-shadow: none; background: var(--accent); color: var(--accent-text); }
     .sections > section { scroll-margin-top: 64px; }
   }
   h1 { font: 700 32px var(--font-display); margin: 8px 0 20px; }
@@ -313,9 +312,6 @@
   .link { color: var(--accent); font-weight: 600; }
   .small { font-size: 12.5px; margin: 0; }
   .ellipsis { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .seg { display: inline-flex; background: var(--surface-hover); border-radius: 999px; padding: 3px; }
-  .seg button { padding: 6px 12px; border-radius: 999px; font-size: 13px; color: var(--text-dim); }
-  .seg button.on { background: var(--accent); color: var(--accent-text); }
   .primary { background: var(--accent); color: var(--accent-text); }
   :global(.danger) { align-self: flex-start; color: #ff6b6b; }
   .quit { align-self: flex-start; }

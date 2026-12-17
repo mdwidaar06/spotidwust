@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { thumb } from '../lib/spotify';
   import { glide } from '../lib/motion';
   // Full-screen now playing: big artwork backdrop, lyrics, waveform and visualisers.
   import Icon from '../components/Icon.svelte';
@@ -16,7 +17,7 @@
 </script>
 
 <div class="np album-tint">
-  {#if item?.image}<div class="backdrop" style={`background-image:url("${item.image}")`}></div>{/if}
+  {#if item?.image}<div class="backdrop" style={`background-image:url("${thumb(item.image, 300)}")`}></div>{/if}
   <div class="shade"></div>
   <button class="icon-btn close" title="Close (Esc)" onclick={() => ui.goBack()}><Icon name="chevron-down" /></button>
   <div class="layout">
@@ -50,7 +51,7 @@
 
 <style>
   .np { position: absolute; inset: 0; overflow: hidden; color: #fff; z-index: 5; border-radius: inherit; }
-  .backdrop { position: absolute; inset: -80px; background-size: cover; background-position: center; filter: blur(80px) saturate(1.6); transform: scale(1.2); animation: drift 40s ease-in-out infinite alternate; }
+  .backdrop { position: absolute; inset: -80px; background-size: cover; background-position: center; filter: blur(40px) saturate(1.6); transform: scale(1.2); animation: drift 40s steps(80) infinite alternate; will-change: transform; }
   .shade { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.42); }
   @keyframes drift { to { transform: scale(1.35) rotate(8deg); } }
   .close { position: absolute; top: 16px; left: 16px; z-index: 2; color: #fff; }

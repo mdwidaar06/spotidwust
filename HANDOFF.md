@@ -16,6 +16,15 @@ State of Spotidwid on 17 Dec 2026 (v0.2.0).
   - Settings page has a section nav (sticky side list, or a pill bar when the window is narrow). Keyboard shortcut overlay on `?` / Ctrl /.
 - Checks run here (Linux): `npm run check` 0 errors/warnings, `npx vitest run` 13 tests, `cargo test --lib` 11 tests, `npm run build`, and `cargo check --lib --target x86_64-pc-windows-gnu` (compiles the Windows-only SMTC/HWND and CREATE_NO_WINDOW code). The new pages were screenshot-checked in a browser with mocked Tauri and Spotify responses, both layouts.
 
+- Latest round (Tauri app, on `main`):
+  - Motion toolkit `src/lib/motion.ts` (glide, magnetic, tilt, popFrom, stagger, portal), `LikeButton`, `HoldButton`, `ProgressButton`; side panels glide in; search can fold into a button (Settings → Appearance).
+  - Liquid refraction `src/lib/liquid.ts`: per-element SVG displacement filter in `backdrop-filter` (Chromium only) on the player bar, search and menus. The player bar floats over the content in the glass layout.
+  - Album colour is `--album` (player bar, visualisers, the faint drifting hue); `src/viz/BarGlow.svelte` is the full-width bar visualiser.
+  - Queue reordering uses pointer events (`QueuePanel.svelte`); `dragDropEnabled: false` in tauri.conf.json so HTML drag works on Windows.
+  - Mini player snaps the window to the skin size at 1×/2×/3× (Ctrl+D, right-click menu).
+  - Performance: large panels no longer run a live backdrop blur (only `.frost` floating pieces do); the clock ticks 4×/s while playing, 1×/s paused; visualisers draw only on new data; the hue drifts in steps; list thumbnails use 64 px covers; off-screen track rows use content-visibility; the backend stops sending visualiser frames while the window is hidden or minimised; WebView2 is set to its low memory target while hidden. Measured in headless Chromium: main-thread CPU paused 2.5% → 0.9%, playing 4.9% → 3.6%. WebView2 itself needs roughly 100–150 MB, so a much smaller footprint needs the native port.
+- Next: the native port, see `docs/PORT-NATIVE-ICED.md`.
+
 ## Not yet tested
 - Nothing has been run against a real Spotify account. Sign-in, playback, the 2026 endpoint fallbacks, Soloist and lyrics all need a real test on Windows with Premium.
 - Soloist: only the launch flags (`--device-name`, `--api-key`) are taken from Spotify's docs; developer.spotify.com wasn't reachable from the build machine, so its WebSocket API isn't used. If Soloist needs extra flags (pairing mode, bind address), add them in `soloist.rs`.

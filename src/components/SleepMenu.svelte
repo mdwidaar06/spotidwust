@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { liquid } from '../lib/liquid';
   import { popFrom, portal } from '../lib/motion';
   import Icon from './Icon.svelte';
   import { player } from '../lib/player.svelte';
@@ -30,7 +31,7 @@
   </button>
   {#if open}
     <div class="scrim" use:portal role="presentation" onclick={() => (open = false)}></div>
-    <div class="menu glass" role="menu" use:portal use:popFrom={anchor} style={place(anchor)}>
+    <div class="menu glass frost" role="menu" use:liquid={{ depth: 30, bezel: 20 }} use:portal use:popFrom={anchor} style={place(anchor)}>
       <h4>Sleep timer</h4>
       {#each [5, 15, 30, 45, 60, 90] as m}<button role="menuitem" onclick={() => set(m)}>{m} minutes</button>{/each}
       <button role="menuitem" onclick={() => set('end')}>End of this song</button>

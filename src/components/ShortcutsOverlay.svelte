@@ -8,7 +8,7 @@
 </script>
 
 <div class="scrim" role="presentation" onclick={onclose}></div>
-<div class="sheet glass" role="dialog" aria-label="Keyboard shortcuts">
+<div class="sheet glass frost" role="dialog" aria-label="Keyboard shortcuts">
   <header><h2>Keyboard shortcuts</h2><button class="pill" onclick={onclose}>Close</button></header>
   <div class="cols">
     {#each groups as [title, keys]}

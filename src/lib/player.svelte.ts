@@ -58,18 +58,21 @@ class Player {
     await events.mediaSeek((ms) => this.seek(ms));
     await events.mediaSeekBy((ms) => this.seekBy(ms));
     await events.mediaVolume((v) => this.setVolume(v));
+    // The clock: 4 updates a second while playing (smooth enough for the time,
+    // progress bar and lyrics), 1 a second when paused. Not every frame: every
+    // update re-renders whatever shows the position.
     const tick = () => {
       const a = this.anchor;
       const p = a.playing ? a.pos + (performance.now() - a.at) : a.pos;
-      this.positionMs = Math.min(p, this.durationMs || p);
+      this.positionMs = Math.round(Math.min(p, this.durationMs || p));
       const sleep = this.sleep;
       if (sleep && 'until' in sleep && Date.now() >= sleep.until) {
         this.sleep = null;
         if (this.state.playing) { this.pause(); toast('Sleep timer: paused'); }
       }
-      requestAnimationFrame(tick);
+      setTimeout(tick, document.hidden ? 2000 : a.playing ? 250 : 1000);
     };
-    requestAnimationFrame(tick);
+    tick();
     this.pollTimer = window.setInterval(() => this.remote && this.pollRemote(), 3000);
   }
 
@@ -84,6 +87,7 @@ class Player {
     const previousTrack = this.state.item?.uri;
     this.state = s;
     this.anchor = { pos: s.positionMs, at: performance.now(), playing: s.playing };
+    this.positionMs = s.positionMs;
     if (s.item?.uri !== previousTrack) this.trackChanged(previousTrack);
     this.publish();
   }
@@ -179,6 +183,7 @@ class Player {
   previous() { return this.remote ? this.guard(() => spotify.remotePrevious().then(() => setTimeout(() => this.pollRemote(), 500))) : this.guard(() => backend.transport('previous')); }
   seek(ms: number) {
     this.anchor = { pos: ms, at: performance.now(), playing: this.state.playing };
+    this.positionMs = ms;
     return this.remote ? this.guard(() => spotify.remoteSeek(ms)) : this.guard(() => backend.transport('seek', ms));
   }
   seekBy(deltaMs: number) { return this.seek(Math.max(0, Math.min(this.durationMs, this.positionMs + deltaMs))); }

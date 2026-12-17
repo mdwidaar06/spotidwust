@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { thumb } from '../lib/spotify';
   import { glide } from '../lib/motion';
   import Icon from './Icon.svelte';
   import { ui, toast } from '../lib/ui.svelte';
@@ -77,7 +78,7 @@
         {#if r.key === 'liked'}
           <div class="liked"><Icon name="heart" size={18} fill /></div>
         {:else}
-          <img src={r.image ?? ''} alt="" class:round={r.round} loading="lazy" />
+          <img src={thumb(r.image) ?? ''} alt="" class:round={r.round} loading="lazy" decoding="async" />
         {/if}
         <div class="txt">
           <div class="t ellipsis" class:accent={playingHere}>{r.title}</div>
@@ -100,9 +101,9 @@
   .head { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; }
   .title { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; color: var(--text-dim); }
   .title:hover { color: var(--text); }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px 10px; }
+  .chips { display: flex; gap: 2px; margin: 6px 8px 10px; overflow-x: auto; scrollbar-width: none; }
   .filter { margin: 0 8px 8px; width: auto; padding: 7px 12px; font-size: 13px; }
-  .rows { overflow-y: auto; flex: 1; padding-bottom: 8px; }
+  .rows { overflow-y: auto; flex: 1; padding-bottom: calc(var(--under-bar, 0px) + 8px); }
   .row { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: var(--radius-sm); cursor: pointer; color: var(--accent); }
   .row:hover { background: var(--surface-hover); }
   .row.active { background: var(--surface-active); }

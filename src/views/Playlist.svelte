@@ -183,7 +183,7 @@
 
 {#if editing}
   <div class="modal-scrim" role="presentation" onclick={() => (editing = false)}></div>
-  <form class="modal glass" onsubmit={(e) => { e.preventDefault(); saveDetails(); }}>
+  <form class="modal glass frost" onsubmit={(e) => { e.preventDefault(); saveDetails(); }}>
     <h3>Edit details</h3>
     <div class="edit">
       <label class="cover" title="Choose a picture">

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { thumb } from '../lib/spotify';
   import { stagger } from '../lib/motion';
   import Icon from './Icon.svelte';
   import { player } from '../lib/player.svelte';
@@ -76,7 +77,7 @@
   {#each tracks as t, i (i + t.uri)}
     {@const current = player.item?.uri === t.uri}
     <div
-      class="row"
+      class="row cv-row"
       class:no-album={!showAlbum}
       class:with-added={!!addedAt}
       class:current
@@ -100,7 +101,7 @@
         <button class="p" aria-label="Play {t.name}" onclick={() => (current ? player.toggle() : play(i))}><Icon name={current && player.playing ? 'pause' : 'play'} size={14} fill /></button>
       </span>
       <span class="title">
-        {#if showCover}<img src={t.image ?? ''} alt="" loading="lazy" class:empty={!t.image} />{/if}
+        {#if showCover}<img src={thumb(t.image) ?? ''} alt="" loading="lazy" decoding="async" class:empty={!t.image} />{/if}
         <span class="ellipsis">
           <span class="name ellipsis" class:accent={current}>{t.name}</span>
           <span class="sub ellipsis">
@@ -154,8 +155,9 @@
   .more { opacity: 0; color: var(--text-dim); display: grid; }
   .row:hover .more { opacity: 1; }
   .eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 14px; }
-  .eq i { width: 3px; background: var(--accent); animation: eq 0.9s ease-in-out infinite; border-radius: 1px; }
+  .eq i { width: 3px; height: 14px; background: var(--accent); animation: eq 0.9s ease-in-out infinite; border-radius: 1px; transform-origin: bottom; will-change: transform; }
   .eq i:nth-child(2) { animation-delay: -0.3s; }
   .eq i:nth-child(3) { animation-delay: -0.6s; }
-  @keyframes eq { 0%, 100% { height: 4px; } 50% { height: 14px; } }
+  /* transform, not height: runs on the compositor without repainting. */
+  @keyframes eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
 </style>

@@ -39,7 +39,7 @@
 
 <style>
   .panel { min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
-  .scroll { overflow-y: auto; padding: 16px; }
+  .scroll { overflow-y: auto; padding: 16px 16px calc(var(--under-bar, 0px) + 16px); }
   h3 { margin: 0 0 14px; font-size: 16px; }
   .art { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-sm); box-shadow: 0 16px 40px rgba(0,0,0,.4); }
   .row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }

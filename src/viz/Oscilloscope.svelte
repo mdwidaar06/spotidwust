@@ -48,7 +48,7 @@
       if (Math.abs(pts[i]) > 0.002) active = true;
     }
     draw();
-    if (scope || active) raf = requestAnimationFrame(frame);
+    if (!scope && active) raf = requestAnimationFrame(frame);
   }
 
   function draw() {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { thumb } from './lib/spotify';
   import { onMount } from 'svelte';
   import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
   import TitleBar from './components/TitleBar.svelte';
@@ -49,7 +50,7 @@
     const image = player.item?.image;
     void prefs.accentMode;
     if (!image) { setDynamicAccent(null, ui.settings); return; }
-    coverColor(image).then((c) => player.item?.image === image && setDynamicAccent(c, ui.settings));
+    coverColor(thumb(image) ?? image).then((c) => player.item?.image === image && setDynamicAccent(c, ui.settings));
   });
 
   const needsSetup = $derived(loaded && (!auth?.clientIdValid || !auth?.web));
@@ -200,7 +201,7 @@
 
 {#if ui.settings?.layout === 'glass' && !ui.mini}
   {#if prefs.backdrop === 'art' && player.item?.image}
-    <div class="art-glow" style={`background-image:url("${player.item.image}")`}></div>
+    <div class="art-glow" style={`background-image:url("${thumb(player.item.image)}")`}></div>
   {:else if prefs.backdrop === 'gradient' || (prefs.backdrop === 'art' && !player.item)}
     <div class="ambient"></div>
   {:else}
@@ -267,7 +268,7 @@
     <footer class="bar"><PlayerBar bind:waveMode /></footer>
   </div>
   {#if auth && !auth.playback && ui.settings?.engine !== 'soloist'}
-    <div class="setup-hint glass">
+    <div class="setup-hint glass frost">
       <span>Music plays on your other devices until you set up playback here.</span>
       <button class="pill primary" onclick={() => ui.go({ name: 'settings' })}>Set up</button>
     </div>
@@ -292,13 +293,19 @@
   .scroll { height: 100%; overflow-y: auto; overflow-x: hidden; }
   .right { grid-area: right; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
   .bar { grid-area: bar; }
+  /* Liquid Glass: the player floats over the bottom of the panels and the
+     content scrolls underneath it, so you can see it bend through the glass. */
+  :global(:root[data-layout='glass']) .shell { grid-template-rows: auto 1fr 0px; padding-bottom: 0; --under-bar: 96px; }
+  :global(:root[data-layout='glass']) .bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 30; pointer-events: none; }
+  :global(:root[data-layout='glass']) .bar > :global(*) { pointer-events: auto; }
+  :global(:root[data-layout='glass']) .scroll { padding-bottom: var(--under-bar); }
   .right > :global(*) { flex: 1; min-height: 0; }
   /* Side panels (queue, lyrics, now playing) glide in from the player bar's side. */
   .panel-in { display: flex; flex-direction: column; min-height: 0; animation: panel-in var(--dur-4) var(--ease-spring) both; transform-origin: right bottom; }
   .panel-in > :global(*) { flex: 1; min-height: 0; }
   @keyframes panel-in { from { opacity: 0; translate: 28px 12px; scale: .97; filter: blur(6px); } 55% { filter: blur(0); } to { opacity: 1; translate: 0 0; scale: 1; } }
   .lyrics { overflow: hidden; display: flex; flex-direction: column; }
-  .art-glow { position: fixed; inset: -20%; background-size: cover; background-position: center; filter: blur(120px) saturate(1.5); opacity: var(--glow, .35); pointer-events: none; z-index: -1; transition: background-image 1s; }
+  .art-glow { position: fixed; inset: -20%; background-size: cover; background-position: center; filter: blur(48px) saturate(1.5); opacity: var(--glow, .35); pointer-events: none; z-index: -1; transition: background-image 1s; }
   :global(:root[data-appearance='light']) .art-glow { opacity: calc(var(--glow, .35) * .7); }
   .shell.collapsed { grid-template-columns: 76px 1fr; }
   .shell.collapsed.panel { grid-template-columns: 76px 1fr minmax(280px, 340px); }
@@ -308,11 +315,14 @@
   @keyframes bar { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(.45); } }
   @keyframes mark-in { from { opacity: 0; scale: .7; } to { opacity: 1; scale: 1; } }
   /* Faint album-colour hue drifting across the whole window. */
-  .hue { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; opacity: calc(var(--glow, .35) * .55); transition: opacity 1s; }
-  .hue i { position: absolute; width: 70vmax; height: 70vmax; border-radius: 50%; background: radial-gradient(closest-side, var(--album), transparent); filter: blur(40px); will-change: transform; }
-  .hue i:nth-child(1) { left: -20vmax; top: -25vmax; animation: hue-a 46s ease-in-out infinite alternate; }
-  .hue i:nth-child(2) { right: -25vmax; top: 10vmax; opacity: .6; animation: hue-b 58s ease-in-out infinite alternate; }
-  .hue i:nth-child(3) { left: 20vmax; bottom: -40vmax; opacity: .45; animation: hue-c 52s ease-in-out infinite alternate; }
+  /* Faint album-colour hue drifting across the window. Soft radial gradients
+     (no blur filter) moved by transform in small steps, about twice a second:
+     the drift still reads as slow motion but costs almost nothing. */
+  .hue { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; opacity: calc(var(--glow, .35) * .55); transition: opacity 1s; contain: strict; }
+  .hue i { position: absolute; width: 80vmax; height: 80vmax; border-radius: 50%; background: radial-gradient(closest-side, var(--album), transparent 100%); will-change: transform; }
+  .hue i:nth-child(1) { left: -25vmax; top: -30vmax; animation: hue-a 46s steps(92) infinite alternate; }
+  .hue i:nth-child(2) { right: -30vmax; top: 5vmax; opacity: .6; animation: hue-b 58s steps(116) infinite alternate; }
+  .hue i:nth-child(3) { left: 15vmax; bottom: -45vmax; opacity: .45; animation: hue-c 52s steps(104) infinite alternate; }
   @keyframes hue-a { to { transform: translate(18vmax, 12vmax) scale(1.15); } }
   @keyframes hue-b { to { transform: translate(-16vmax, 14vmax) scale(.9); } }
   @keyframes hue-c { to { transform: translate(-10vmax, -16vmax) scale(1.1); } }

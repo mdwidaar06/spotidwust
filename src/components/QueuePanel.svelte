@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { thumb } from '../lib/spotify';
   import ProgressButton from './ProgressButton.svelte';
   import Icon from './Icon.svelte';
   import { player } from '../lib/player.svelte';
@@ -129,7 +130,7 @@
     oncontextmenu={(e) => { e.preventDefault(); ui.menu = { x: e.clientX, y: e.clientY, items: [item] }; }}
   >
     {#if editable}<span class="grip" aria-hidden="true"><Icon name="drag" size={16} /></span>{/if}
-    {#if item.image}<img src={item.image} alt="" loading="lazy" draggable="false" />{:else}<span class="noart"><Icon name="music" size={16} /></span>{/if}
+    {#if item.image}<img src={thumb(item.image)} alt="" loading="lazy" decoding="async" draggable="false" />{:else}<span class="noart"><Icon name="music" size={16} /></span>{/if}
     <div class="txt">
       <div class="t ellipsis">{item.name}</div>
       <div class="s ellipsis">{artistsText(item)}</div>
@@ -185,7 +186,7 @@
   .head .note { order: 3; flex-basis: 100%; }
   h3 { margin: 0; font-size: 17px; }
   .note { font-size: 11px; color: var(--text-dim); }
-  .scroll { overflow-y: auto; padding: 0 8px 16px; flex: 1; }
+  .scroll { overflow-y: auto; padding: 0 8px calc(var(--under-bar, 0px) + 16px); flex: 1; }
   h4 { margin: 16px 8px 8px; font-size: 14px; }
   .sub { display: flex; justify-content: space-between; align-items: center; }
   .clear { font-size: 12px; color: var(--text-dim); margin-right: 8px; }

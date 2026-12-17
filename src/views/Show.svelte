@@ -87,8 +87,5 @@
   .about p { font-size: 14px; line-height: 1.55; margin: 0 0 8px; white-space: pre-line; }
   .clamp { display: -webkit-box; -webkit-line-clamp: 8; line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
   .link { font-weight: 600; font-size: 13px; }
-  .seg { display: inline-flex; background: var(--surface-hover); border-radius: 999px; padding: 3px; }
-  .seg button { padding: 5px 12px; border-radius: 999px; font-size: 13px; color: var(--text-dim); }
-  .seg button.on { background: var(--accent); color: var(--accent-text); }
   @media (max-width: 1100px) { .cols { grid-template-columns: 1fr; } .about { position: static; } }
 </style>

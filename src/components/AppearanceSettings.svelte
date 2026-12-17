@@ -100,6 +100,10 @@
   <div class="row"><span>Visualiser</span>
     <span class="seg" use:glide>{#each [['bars', 'Bars'], ['mirror', 'Mirrored'], ['glow', 'Glow']] as [v, l]}<button class:on={p.vizStyle === v} onclick={() => setPref({ vizStyle: v as UiPrefs['vizStyle'] })}>{l}</button>{/each}</span>
   </div>
+  <div class="row"><span>Search in the title bar<small class="dim">A button opens it when you need it (or press Ctrl K)</small></span>
+    <span class="seg" use:glide>{#each [['full', 'Always show'], ['compact', 'Button']] as [v, l]}<button class:on={p.searchBar === v} onclick={() => setPref({ searchBar: v as UiPrefs['searchBar'] })}>{l}</button>{/each}</span>
+  </div>
+  {#if s.layout === 'glass'}<label class="row"><span>Liquid refraction<small class="dim">The player bar, search and menus bend what's behind them</small></span><input type="checkbox" class="switch" checked={p.refraction} onchange={(e) => setPref({ refraction: e.currentTarget.checked })} /></label>{/if}
   <label class="row"><span>Animations</span><input type="checkbox" class="switch" checked={p.animations} onchange={(e) => setPref({ animations: e.currentTarget.checked })} /></label>
   <label class="row"><span>Collapse Your Library to covers<small class="dim">Ctrl B</small></span><input type="checkbox" class="switch" checked={p.sidebarCollapsed} onchange={(e) => setPref({ sidebarCollapsed: e.currentTarget.checked })} /></label>
 </div>
@@ -169,9 +173,6 @@
   .font[data-font='serif'] b { font-family: Georgia, Cambria, serif; }
   .font[data-font='mono'] b { font-family: 'Cascadia Code', Consolas, monospace; }
   .font[data-font='condensed'] b { font-family: 'Bahnschrift SemiBold Condensed', Bahnschrift, 'Arial Narrow', sans-serif; }
-  .seg { display: inline-flex; background: var(--surface-hover); border-radius: 999px; padding: 3px; flex-wrap: wrap; }
-  .seg button { padding: 6px 12px; border-radius: 999px; font-size: 13px; color: var(--text-dim); transition: background .15s, color .15s; }
-  .seg button.on { background: var(--accent); color: var(--accent-text); }
   .small { font-size: 12.5px; margin: 0; }
   .ellipsis { max-width: 200px; }
   .css summary { cursor: pointer; font-weight: 600; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { liquid } from '../lib/liquid';
   import { popFrom, portal } from '../lib/motion';
   import Icon from './Icon.svelte';
   import { player, type Device } from '../lib/player.svelte';
@@ -19,7 +20,7 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
 <div class="scrim" use:portal role="presentation" onclick={onclose}></div>
-<div class="menu glass" role="menu" use:portal use:popFrom={anchor} style={place(anchor)}>
+<div class="menu glass frost" role="menu" use:liquid={{ depth: 30, bezel: 20 }} use:portal use:popFrom={anchor} style={place(anchor)}>
   <h4>Connect to a device</h4>
   <button class="dev" class:on={!player.remote} onclick={() => pick(null)}>
     <Icon name="computer" /> <span><b>This computer</b><small>Spotidwid · built-in player · full queue editing</small></span>

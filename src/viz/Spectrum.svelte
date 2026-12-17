@@ -52,7 +52,7 @@
 
   function resize() {
     if (!canvas || !box) return;
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     const r = box.getBoundingClientRect();
     canvas.width = Math.max(1, Math.round(r.width * dpr));
     canvas.height = Math.max(1, Math.round(r.height * dpr));
@@ -87,13 +87,13 @@
       if (levels[i] > 0.002 || peaks[i] > 0.002) active = true;
     }
     draw(n);
-    if (live || active) raf = requestAnimationFrame(frame);
+    if (!live && active) raf = requestAnimationFrame(frame);
   }
 
   function draw(n: number) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     const W = canvas.width;
     const H = canvas.height;
     ctx.clearRect(0, 0, W, H);
@@ -115,7 +115,7 @@
         ctx.shadowBlur = 0;
       } else if (glow) {
         ctx.shadowColor = col;
-        ctx.shadowBlur = 12 * dpr;
+        ctx.shadowBlur = 6 * dpr;
       }
       ctx.fillStyle = col;
       ctx.beginPath();

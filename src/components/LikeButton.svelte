@@ -53,8 +53,10 @@
   .liquid { transform: translateY(24px); transition: transform 700ms var(--ease-in-out); }
   .liked .liquid { transform: translateY(-2px); }
   .wave { fill: var(--accent); }
-  .w2 { opacity: .45; animation: slosh 1.6s linear infinite reverse; }
-  .w1 { animation: slosh 1.1s linear infinite; }
+  .w2 { opacity: .45; }
+  /* The liquid sloshes while it fills, then settles (no endless animation). */
+  .liked .w2 { animation: slosh 1.6s linear 1 reverse; }
+  .liked .w1 { animation: slosh 1.1s linear 2; }
   @keyframes slosh { from { transform: translateX(0); } to { transform: translateX(12px); } }
   @keyframes pop { 0% { scale: .78; } 45% { scale: 1.28; } 70% { scale: .94; } 100% { scale: 1; } }
   .drops { position: absolute; inset: 0; pointer-events: none; }

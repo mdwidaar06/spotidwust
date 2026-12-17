@@ -159,7 +159,7 @@
 <style>
   .more { margin: 10px 14px; font-weight: 600; font-size: 13px; }
   .more:hover { color: var(--text); }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .chips { display: inline-flex; flex-wrap: wrap; gap: 2px; margin-bottom: 14px; }
   .top-row { display: grid; grid-template-columns: 3fr minmax(240px, 1fr); gap: 24px; align-items: start; }
   .popular { min-width: 0; }
   .release { display: flex; flex-direction: column; gap: 12px; padding: 16px; width: 100%; text-align: left; }

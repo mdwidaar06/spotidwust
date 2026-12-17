@@ -1,13 +1,19 @@
 <script lang="ts">
+  import { liquid } from '../lib/liquid';
   import Icon from './Icon.svelte';
   import { ui } from '../lib/ui.svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
+  import { prefsOf } from '../lib/theme';
 
   let { minimal = false }: { minimal?: boolean } = $props();
   const win = getCurrentWindow();
   let query = $state('');
   let input: HTMLInputElement | undefined = $state();
   let timer: number | undefined;
+  let focused = $state(false);
+  const compact = $derived(prefsOf(ui.settings).searchBar === 'compact');
+  // Compact search folds into a button unless you're typing or on the search page.
+  const folded = $derived(compact && !focused && !query && ui.route.name !== 'search');
 
   $effect(() => {
     if (ui.searchFocus) input?.focus();
@@ -36,9 +42,9 @@
   <div class="center" data-tauri-drag-region>
     {#if !minimal}
     <button class="icon-btn home" class:on={ui.route.name === 'home'} aria-label="Home" onclick={() => ui.go({ name: 'home' })}><Icon name="home" /></button>
-    <label class="search">
+    <label class="search" class:folded use:liquid={{ depth: 22, bezel: 16 }} title={folded ? 'Search (Ctrl K)' : undefined}>
       <Icon name="search" size={18} />
-      <input bind:this={input} bind:value={query} oninput={onInput} onfocus={() => ui.route.name !== 'search' && ui.go({ name: 'search', q: query })} placeholder="What do you want to play?" spellcheck="false" />
+      <input bind:this={input} bind:value={query} oninput={onInput} onfocus={() => { focused = true; if (ui.route.name !== 'search') ui.go({ name: 'search', q: query }); }} onblur={() => (focused = false)} placeholder="What do you want to play?" spellcheck="false" aria-label="Search" />
       <span class="kbd">Ctrl K</span>
     </label>
     {/if}
@@ -71,6 +77,11 @@
   /* Search expand: compact at rest, opens up when you focus it. */
   .center { justify-content: center; }
   .search { flex: 1; max-width: 360px; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px; border-radius: 999px; background: var(--surface-active); color: var(--text-dim); border: 1px solid transparent; transition: max-width var(--dur-4) var(--ease-spring), border-color var(--dur-2), background var(--dur-2), box-shadow var(--dur-3) var(--ease-out); }
+  /* Folded: a round button that springs open into the field. */
+  .search.folded { max-width: 44px; padding: 0 13px; cursor: pointer; gap: 0; }
+  .search.folded input, .search.folded .kbd { opacity: 0; width: 0; flex: 0; padding: 0; pointer-events: none; }
+  .search input { transition: opacity var(--dur-2) var(--ease-out); }
+  .search.folded:hover { background: var(--surface-hover); }
   .search:focus-within { max-width: 560px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent), 0 10px 30px rgba(0,0,0,.25); }
   .search :global(svg) { transition: color var(--dur-2), scale var(--dur-3) var(--ease-spring); }
   .search:focus-within :global(svg) { color: var(--text); scale: 1.08; }

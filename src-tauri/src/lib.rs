@@ -425,6 +425,7 @@ fn quit_app(app: AppHandle) {
 pub(crate) fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
+        memory_target(&window, false);
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -559,8 +560,17 @@ pub fn run() {
                         .ok()
                         .and_then(|slot| slot.as_ref().map(|e| e.is_playing()))
                         .unwrap_or(was_playing);
-                    if playing || was_playing {
+                    // Nothing to draw while the window is hidden in the tray or
+                    // minimised: skip the frames (the waveform is still recorded
+                    // by the analyser and fetched again when the window returns).
+                    let visible = handle
+                        .get_webview_window("main")
+                        .map(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false))
+                        .unwrap_or(true);
+                    if visible && (playing || was_playing) {
                         let _ = handle.emit("viz", analyzer.frame());
+                    } else if !visible {
+                        std::thread::sleep(Duration::from_millis(200));
                     }
                     was_playing = playing;
                 }
@@ -568,11 +578,19 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Focused(focused) if window.label() == "main" => {
+                // Minimised or hidden: let WebView2 drop caches and memory it can rebuild.
+                if let Some(w) = window.app_handle().get_webview_window("main") {
+                    let hidden = !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false);
+                    memory_target(&w, !*focused && hidden);
+                }
+            }
             tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 let state = window.state::<AppState>();
                 if state.settings.lock().close_to_tray {
                     api.prevent_close();
                     let _ = window.hide();
+                    if let Some(w) = window.app_handle().get_webview_window("main") { memory_target(&w, true); }
                 }
             }
             tauri::WindowEvent::Destroyed if window.label() == "main" => {
@@ -625,3 +643,24 @@ pub fn run() {
             }
         });
 }
+
+/// WebView2's memory target: "low" while the window is hidden or minimised
+/// makes it release caches and memory it can rebuild; "normal" when shown.
+#[cfg(windows)]
+fn memory_target(window: &tauri::WebviewWindow, low: bool) {
+    let _ = window.with_webview(move |wv| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core::Interface;
+        if let Ok(core) = wv.controller().CoreWebView2() {
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let level = if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+                let _ = core19.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn memory_target(_window: &tauri::WebviewWindow, _low: bool) {}

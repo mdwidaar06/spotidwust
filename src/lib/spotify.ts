@@ -65,6 +65,16 @@ export const img = (images?: { url: string; width?: number | null }[] | null, si
   return (sorted.find((i) => (i.width ?? 640) >= size) ?? sorted[sorted.length - 1]).url;
 };
 
+/**
+ * A smaller copy of a Spotify album cover, for thumbnails: decoding a 300 px
+ * cover for a 40 px row wastes memory. Other images are returned unchanged.
+ */
+export function thumb(url: string | null | undefined, px: 64 | 300 | 640 = 64): string | null {
+  if (!url) return null;
+  const code = px === 64 ? '4851' : px === 300 ? '1e02' : 'b273';
+  return url.replace(/(\/image\/ab67616d0000)(4851|1e02|b273)/, `$1${code}`);
+}
+
 /** The track (or episode) inside a playlist or library entry. Spotify renamed
  *  `track` to `item` in 2026; accept both. */
 export const entryTrack = (x: any) => x?.item ?? x?.track ?? null;
