@@ -1,22 +1,90 @@
-//! Colours and widget styles. Dark "Liquid Glass" look: translucent panels
-//! over the backdrop, rose-red accent, album colour only on the player bar and
-//! the visualisers.
+//! Colours, spacing, type and widget styles.
+//!
+//! Two looks share one layout. Glass: translucent panels over the backdrop,
+//! glass on floating pieces. Clean: flat opaque surfaces and 1 px dividers,
+//! no glass anywhere. The album colour tints the player and the visualiser
+//! (in Clean only the play button, the seek fill and the visualiser).
+use crate::prefs::Look;
 use iced::border::Radius;
 use iced::widget::{button, container, scrollable, text_input};
 use iced::{Background, Border, Color, Shadow, Theme, Vector};
+use std::cell::Cell;
+
+// --- Spacing scale --------------------------------------------------------
+pub const S1: f32 = 4.0;
+pub const S2: f32 = 8.0;
+pub const S3: f32 = 12.0;
+pub const S4: f32 = 16.0;
+pub const S5: f32 = 24.0;
+
+// --- Type scale -----------------------------------------------------------
+pub const T_CAPTION: f32 = 11.0;
+pub const T_SMALL: f32 = 12.0;
+pub const T_BODY: f32 = 13.0;
+pub const T_LABEL: f32 = 14.0;
+pub const T_HEADING: f32 = 16.0;
+pub const T_TITLE: f32 = 26.0;
+
+// --- Icon sizes (whole pixels) and Lucide stroke --------------------------
+pub const ICON_ROW: f32 = 16.0;
+pub const ICON_PLAYER: f32 = 18.0;
+/// Lucide stroke width in tenths of a pixel at 24 px.
+pub const STROKE: u8 = 17;
 
 pub const ROSE: Color = Color::from_rgb(0.98, 0.176, 0.282);
 pub const TEXT: Color = Color::from_rgb(0.96, 0.96, 0.97);
 pub const DIM: Color = Color::from_rgba(0.92, 0.92, 0.96, 0.62);
 pub const FAINT: Color = Color::from_rgba(0.92, 0.92, 0.96, 0.36);
-pub const SURFACE: Color = Color::from_rgba(0.11, 0.11, 0.125, 0.52);
-pub const SURFACE_STRONG: Color = Color::from_rgba(0.14, 0.14, 0.165, 0.86);
-pub const HOVER: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.075);
-pub const ACTIVE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.13);
-pub const BORDER: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.09);
 
-pub const RADIUS: f32 = 22.0;
-pub const RADIUS_SM: f32 = 12.0;
+/// Clean surfaces: window, panels, raised (hover, selection, controls).
+pub const CLEAN_BG: Color = Color::from_rgb(0x12 as f32 / 255.0, 0x12 as f32 / 255.0, 0x14 as f32 / 255.0);
+pub const CLEAN_PANEL: Color = Color::from_rgb(0x1a as f32 / 255.0, 0x1a as f32 / 255.0, 0x1d as f32 / 255.0);
+pub const CLEAN_RAISED: Color = Color::from_rgb(0x22 as f32 / 255.0, 0x22 as f32 / 255.0, 0x26 as f32 / 255.0);
+/// Selection pills and hover beads in Clean: one step above raised.
+pub const CLEAN_BEAD: Color = Color::from_rgb(0x2e as f32 / 255.0, 0x2e as f32 / 255.0, 0x33 as f32 / 255.0);
+pub const CLEAN_DIVIDER: Color = Color::from_rgb(0x2a as f32 / 255.0, 0x2a as f32 / 255.0, 0x2f as f32 / 255.0);
+
+pub const RADIUS: f32 = 16.0;
+pub const RADIUS_SM: f32 = 10.0;
+
+thread_local! {
+    static LOOK: Cell<Look> = const { Cell::new(Look::Glass) };
+}
+
+/// Set once per frame by the view; styles read it when they are drawn.
+pub fn set_look(look: Look) {
+    LOOK.with(|l| l.set(look));
+}
+
+pub fn clean() -> bool {
+    LOOK.with(|l| l.get()) == Look::Clean
+}
+
+pub fn surface() -> Color {
+    if clean() { CLEAN_PANEL } else { Color::from_rgba(0.11, 0.11, 0.125, 0.5) }
+}
+
+pub fn surface_strong() -> Color {
+    if clean() { CLEAN_PANEL } else { Color::from_rgba(0.14, 0.14, 0.165, 0.9) }
+}
+
+/// Hairline borders: about 5 % white in Glass, a 1 px divider in Clean.
+pub fn border() -> Color {
+    if clean() { CLEAN_DIVIDER } else { Color::from_rgba(1.0, 1.0, 1.0, 0.05) }
+}
+
+pub fn hover() -> Color {
+    if clean() { CLEAN_RAISED } else { Color::from_rgba(1.0, 1.0, 1.0, 0.06) }
+}
+
+pub fn active() -> Color {
+    if clean() { Color::from_rgb(0.165, 0.165, 0.18) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.11) }
+}
+
+/// A quiet fill for wells (segmented controls, placeholders).
+pub fn well() -> Color {
+    if clean() { CLEAN_RAISED } else { Color::from_rgba(1.0, 1.0, 1.0, 0.05) }
+}
 
 pub fn rgb(c: [f32; 3]) -> Color {
     Color::from_rgb(c[0], c[1], c[2])
@@ -50,8 +118,8 @@ pub fn theme() -> Theme {
 /// hairline border and a soft top highlight.
 pub fn panel(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(SURFACE)),
-        border: Border { color: BORDER, width: 1.0, radius: RADIUS.into() },
+        background: Some(Background::Color(surface())),
+        border: Border { color: border(), width: 1.0, radius: RADIUS.into() },
         text_color: Some(TEXT),
         ..container::Style::default()
     }
@@ -59,10 +127,10 @@ pub fn panel(_: &Theme) -> container::Style {
 
 pub fn card(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(SURFACE_STRONG)),
-        border: Border { color: BORDER, width: 1.0, radius: RADIUS.into() },
+        background: Some(Background::Color(surface_strong())),
+        border: Border { color: border(), width: 1.0, radius: RADIUS.into() },
         text_color: Some(TEXT),
-        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.35), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
+        shadow: if clean() { Shadow::default() } else { Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.3), offset: Vector::new(0.0, 8.0), blur_radius: 28.0 } },
         ..container::Style::default()
     }
 }
@@ -81,14 +149,14 @@ pub fn window_button(close: bool) -> impl Fn(&Theme, button::Status) -> button::
         let bg = match status {
             button::Status::Hovered if close => Some(Color::from_rgb(0.9, 0.17, 0.2)),
             button::Status::Pressed if close => Some(Color::from_rgb(0.75, 0.12, 0.16)),
-            button::Status::Hovered => Some(HOVER),
-            button::Status::Pressed => Some(ACTIVE),
+            button::Status::Hovered => Some(hover()),
+            button::Status::Pressed => Some(active()),
             _ => None,
         };
         button::Style {
             background: bg.map(Background::Color),
             text_color: TEXT,
-            border: Border { radius: 8.0.into(), ..Border::default() },
+            border: Border { radius: 0.0.into(), ..Border::default() },
             ..button::Style::default()
         }
     }
@@ -117,12 +185,12 @@ pub fn pill(color: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
 pub fn ghost(_: &Theme, status: button::Status) -> button::Style {
     button::Style {
         background: Some(Background::Color(match status {
-            button::Status::Hovered => ACTIVE,
+            button::Status::Hovered => active(),
             button::Status::Pressed => Color::from_rgba(1.0, 1.0, 1.0, 0.18),
-            _ => HOVER,
+            _ => hover(),
         })),
         text_color: TEXT,
-        border: Border { color: BORDER, width: 1.0, radius: Radius::new(999.0) },
+        border: Border { color: border(), width: 1.0, radius: Radius::new(999.0) },
         ..button::Style::default()
     }
 }
@@ -131,7 +199,7 @@ pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
     let focused = matches!(status, text_input::Status::Focused { .. });
     text_input::Style {
         background: Background::Color(Color::from_rgba(1.0, 1.0, 1.0, if focused { 0.1 } else { 0.06 })),
-        border: Border { color: if focused { with_alpha(ROSE, 0.7) } else { BORDER }, width: 1.0, radius: RADIUS_SM.into() },
+        border: Border { color: if focused { with_alpha(ROSE, 0.7) } else { border() }, width: 1.0, radius: RADIUS_SM.into() },
         icon: DIM,
         placeholder: FAINT,
         value: TEXT,
@@ -156,8 +224,8 @@ pub fn scroll(_: &Theme, status: scrollable::Status) -> scrollable::Style {
         horizontal_rail: rail,
         gap: None,
         auto_scroll: scrollable::AutoScroll {
-            background: Background::Color(SURFACE_STRONG),
-            border: Border { radius: 999.0.into(), width: 1.0, color: BORDER },
+            background: Background::Color(surface_strong()),
+            border: Border { radius: 999.0.into(), width: 1.0, color: border() },
             shadow: Shadow::default(),
             icon: TEXT,
         },
@@ -167,7 +235,7 @@ pub fn scroll(_: &Theme, status: scrollable::Status) -> scrollable::Style {
 pub fn tooltip(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(Color::from_rgba(0.12, 0.12, 0.14, 0.96))),
-        border: Border { color: BORDER, width: 1.0, radius: 8.0.into() },
+        border: Border { color: border(), width: 1.0, radius: 8.0.into() },
         text_color: Some(TEXT),
         shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: Vector::new(0.0, 4.0), blur_radius: 14.0 },
         ..container::Style::default()

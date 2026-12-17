@@ -12,7 +12,10 @@ use iced::advanced::{mouse, overlay, Clipboard, Shell};
 use iced::wgpu;
 use iced::widget::shader::{self, Primitive};
 use iced::{Element, Event, Length, Rectangle, Size, Vector};
+use crate::ui::spring::Spring;
+use crate::ui::theme;
 use std::collections::HashMap;
+use std::time::Instant;
 
 /// Everything behind the glass that changes over time. Copied into every
 /// glass element each frame it is drawn.
@@ -31,6 +34,14 @@ pub struct Scene {
     pub spectrum: [f32; 64],
     /// Blur taps per sample (Performance setting): 0 makes the glass plain frosted tint.
     pub taps: u32,
+    /// The two other colours of the album gradient.
+    pub palette: [[f32; 3]; 2],
+    /// Smoothed bass (0..1) for the pulse; 0 when the pulse is off.
+    pub bass: f32,
+    /// The Clean look: no glass, flat surfaces.
+    pub clean: bool,
+    /// Animation allowed (beads fade in with a spring rather than appearing).
+    pub motion: bool,
 }
 
 impl Default for Scene {
@@ -45,6 +56,10 @@ impl Default for Scene {
             level: 0.0,
             spectrum: [0.0; 64],
             taps: 12,
+            palette: [[0.55, 0.2, 0.75], [0.95, 0.45, 0.3]],
+            bass: 0.0,
+            clean: false,
+            motion: true,
         }
     }
 }
@@ -53,6 +68,8 @@ impl Default for Scene {
 pub enum Mode {
     Backdrop,
     Glass { radius: f32, tint: [f32; 3], tint_amount: f32, refraction: f32, blur: f32 },
+    /// A small, quiet frosted disc behind an icon button: no refraction, no shadow.
+    Bead { radius: f32, tint: [f32; 3], tint_amount: f32 },
 }
 
 impl Mode {
@@ -72,6 +89,8 @@ struct Uniforms {
     base: [f32; 4],
     blur: [f32; 4],
     extra: [f32; 4],
+    palette_a: [f32; 4],
+    palette_b: [f32; 4],
     spectrum: [[f32; 4]; 16],
 }
 
@@ -85,6 +104,7 @@ pub struct GlassPrimitive {
     scene: Scene,
     mode: Mode,
     rect: Rectangle,
+    opacity: f32,
 }
 
 impl GlassPrimitive {
@@ -98,6 +118,7 @@ impl GlassPrimitive {
         let (radius, mode, tint, tint_amount, refraction, blur) = match self.mode {
             Mode::Backdrop => (0.0, 0.0, [0.0; 3], 0.0, 0.0, 0.0),
             Mode::Glass { radius, tint, tint_amount, refraction, blur } => (radius, 1.0, tint, tint_amount, refraction, blur),
+            Mode::Bead { radius, tint, tint_amount } => (radius, 2.0, tint, tint_amount, 0.0, 10.0),
         };
         // No blur taps (Low performance): one sample, plain tint.
         let taps = s.taps.max(1) as f32;
@@ -110,7 +131,9 @@ impl GlassPrimitive {
             tint: [tint[0], tint[1], tint[2], refraction],
             base: s.base,
             blur: [blur, taps, if s.dark { 1.0 } else { 0.35 }, s.level],
-            extra: [self.shadow, if self.shadow < 12.0 { 0.55 } else { 1.0 }, 0.0, 0.0],
+            extra: [self.shadow, if self.shadow < 12.0 { 0.55 } else { 1.0 }, self.opacity, 0.0],
+            palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], s.bass],
+            palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], 0.0],
             spectrum,
         }
     }
@@ -244,9 +267,18 @@ pub enum Show {
     Hover,
 }
 
-#[derive(Default)]
+/// Hover state of a `Show::Hover` slab, with a spring so a bead fades in
+/// rather than popping on.
 struct HoverState {
     hovered: bool,
+    fade: Spring,
+    last: Option<Instant>,
+}
+
+impl Default for HoverState {
+    fn default() -> Self {
+        Self { hovered: false, fade: Spring::with(0.0, 420.0, 34.0), last: None }
+    }
 }
 
 pub fn backdrop<'a, Message>(scene: Scene, content: impl Into<Element<'a, Message>>) -> Glass<'a, Message> {
@@ -315,28 +347,71 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
         use iced_wgpu::primitive::Renderer as _;
         let bounds = layout.bounds();
         let child = layout.children().next().unwrap();
-        if self.show == Show::Hover && !tree.state.downcast_ref::<HoverState>().hovered {
+        let opacity = match self.show {
+            Show::Always => 1.0,
+            Show::Hover => tree.state.downcast_ref::<HoverState>().fade.value.clamp(0.0, 1.0),
+        };
+        let content = |renderer: &mut iced::Renderer| {
             self.content.as_widget().draw(&tree.children[0], renderer, theme, style, child, cursor, viewport);
+        };
+        if opacity < 0.01 {
+            content(renderer);
+            return;
+        }
+        let quad = |renderer: &mut iced::Renderer, radius: f32, fill: iced::Color, border: iced::Color| {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds,
+                    border: iced::Border { radius: radius.into(), width: if border.a > 0.0 { 1.0 } else { 0.0 }, color: border },
+                    ..Default::default()
+                },
+                fill,
+            );
+        };
+        let base = iced::Color::from_rgba(self.scene.base[0], self.scene.base[1], self.scene.base[2], self.scene.base[3]);
+        if self.scene.clean {
+            // Clean: flat, opaque surfaces and 1 px dividers. No shader at all.
+            match self.mode {
+                Mode::Backdrop => quad(renderer, 0.0, base, iced::Color::TRANSPARENT),
+                Mode::Glass { radius, .. } => quad(renderer, radius, theme::CLEAN_PANEL, theme::CLEAN_DIVIDER),
+                Mode::Bead { radius, tint, tint_amount } => {
+                    let t = (tint_amount * 2.0).min(1.0);
+                    let r = theme::CLEAN_BEAD;
+                    let fill = iced::Color::from_rgba(
+                        r.r + (tint[0] * 0.5 - r.r) * t * 0.35,
+                        r.g + (tint[1] * 0.5 - r.g) * t * 0.35,
+                        r.b + (tint[2] * 0.5 - r.b) * t * 0.35,
+                        opacity,
+                    );
+                    quad(renderer, radius, fill, iced::Color::TRANSPARENT);
+                }
+            }
+            content(renderer);
             return;
         }
         let area = match self.mode {
             Mode::Backdrop => bounds,
             Mode::Glass { .. } => bounds.expand(self.shadow),
+            Mode::Bead { .. } => bounds,
         };
-        // A plain fill underneath, for the software renderer (no GPU). The
-        // GPU path draws the primitive over it.
-        let (fill, radius) = match self.mode {
-            Mode::Backdrop => (iced::Color::from_rgba(self.scene.base[0], self.scene.base[1], self.scene.base[2], self.scene.base[3]), 0.0),
-            Mode::Glass { radius, .. } => (iced::Color::from_rgba(0.16, 0.16, 0.19, 0.92), radius),
-        };
-        renderer.fill_quad(
-            renderer::Quad { bounds, border: iced::Border { radius: radius.into(), ..Default::default() }, ..Default::default() },
-            fill,
+        // The software renderer (no GPU) can't draw the primitive: give it a
+        // plain fill instead.
+        if matches!(renderer, iced::Renderer::Secondary(_)) {
+            match self.mode {
+                Mode::Backdrop => quad(renderer, 0.0, base, iced::Color::TRANSPARENT),
+                Mode::Glass { radius, .. } => quad(renderer, radius, iced::Color::from_rgba(0.16, 0.16, 0.19, 0.92), theme::border()),
+                Mode::Bead { radius, .. } => {
+                    quad(renderer, radius, iced::Color::from_rgba(1.0, 1.0, 1.0, 0.08 * opacity), iced::Color::from_rgba(1.0, 1.0, 1.0, 0.1 * opacity))
+                }
+            }
+            content(renderer);
+            return;
+        }
+        renderer.draw_primitive(
+            area,
+            GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, mode: self.mode, rect: bounds, opacity },
         );
-        renderer.draw_primitive(area, GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, mode: self.mode, rect: bounds });
-        renderer.with_layer(*viewport, |renderer| {
-            self.content.as_widget().draw(&tree.children[0], renderer, theme, style, child, cursor, viewport);
-        });
+        renderer.with_layer(*viewport, content);
     }
 
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
@@ -356,13 +431,32 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
         viewport: &Rectangle,
     ) {
         if self.show == Show::Hover {
-            if let Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) = event {
-                let over = cursor.is_over(layout.bounds());
-                let state = tree.state.downcast_mut::<HoverState>();
-                if state.hovered != over {
-                    state.hovered = over;
-                    shell.request_redraw();
+            let state = tree.state.downcast_mut::<HoverState>();
+            match event {
+                Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                    let over = cursor.is_over(layout.bounds());
+                    if state.hovered != over {
+                        state.hovered = over;
+                        let target = if over { 1.0 } else { 0.0 };
+                        if self.scene.motion {
+                            state.fade.set(target);
+                            state.last = None;
+                        } else {
+                            state.fade.snap(target);
+                        }
+                        shell.request_redraw();
+                    }
                 }
+                Event::Window(iced::window::Event::RedrawRequested(now)) if !state.fade.settled() => {
+                    // Step the fade only while it moves; settled beads cost nothing.
+                    let dt = state.last.map(|t| now.saturating_duration_since(t).as_secs_f32()).unwrap_or(1.0 / 60.0).min(0.05);
+                    state.last = Some(*now);
+                    state.fade.step(dt);
+                    if !state.fade.settled() {
+                        shell.request_redraw();
+                    }
+                }
+                _ => {}
             }
         }
         let child = layout.children().next().unwrap();

@@ -14,20 +14,28 @@ use iced::{window, Alignment, Element, Font, Length, Padding};
 pub const BOLD: Font = Font { weight: iced::font::Weight::Bold, ..Font::DEFAULT };
 pub const SEMIBOLD: Font = Font { weight: iced::font::Weight::Semibold, ..Font::DEFAULT };
 
-const NAV_ITEM: f32 = 40.0;
-const NAV_GAP: f32 = 4.0;
-pub const PLAYER_HEIGHT: f32 = 92.0;
+const NAV_ITEM: f32 = 34.0;
+const NAV_GAP: f32 = 2.0;
+const SIDEBAR: f32 = 220.0;
+const TITLE_BAR: f32 = 38.0;
+/// Gap between the panels and around the window edge (Spotify-like).
+pub const GAP: f32 = theme::S2;
+pub const PLAYER_HEIGHT: f32 = 76.0;
 
+/// A Lucide icon, snapped to whole pixels, one stroke width everywhere.
 pub fn icon<'a>(i: Icon, size: f32, color: iced::Color) -> Element<'a, Message> {
-    svg(icons::handle(i, false, 20))
+    let size = size.round();
+    svg(icons::handle(i, false, theme::STROKE))
         .width(size)
         .height(size)
         .style(move |_, _| svg::Style { color: Some(color) })
         .into()
 }
 
+/// Filled icons: only play, pause, skip and the liked heart.
 pub fn icon_filled<'a>(i: Icon, size: f32, color: iced::Color) -> Element<'a, Message> {
-    svg(icons::handle(i, true, 15))
+    let size = size.round();
+    svg(icons::handle(i, true, theme::STROKE))
         .width(size)
         .height(size)
         .style(move |_, _| svg::Style { color: Some(color) })
@@ -51,32 +59,37 @@ pub fn key_of(text: &str) -> u64 {
     h.finish() | 1 << 63
 }
 
-/// A liquid-glass bead: appears under the pointer, and stays (tinted with the
-/// album colour) while `active`.
-pub fn bead<'a>(key: &str, radius: f32, active: bool, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+/// The bead mode: a quiet frosted fill, gently tinted with the album colour
+/// while `active`.
+pub fn bead_mode(radius: f32, active: bool) -> glass::Mode {
     let s = scene();
-    let (tint, amount) = if active { ([s.album[0] * 0.6 + 0.4, s.album[1] * 0.6 + 0.4, s.album[2] * 0.6 + 0.4], 0.16) } else { ([1.0, 1.0, 1.0], 0.10) };
-    let mode = glass::Mode::Glass { radius, tint, tint_amount: amount, refraction: 9.0, blur: 9.0 };
-    glass::glass(key_of(key), mode, s, content)
+    // In Clean the album colour stays on the play button, seek fill and visualiser.
+    let (tint, tint_amount) = if active && !s.clean { (s.album, 0.22) } else if active { ([1.0, 1.0, 1.0], 0.12) } else { ([1.0, 1.0, 1.0], 0.0) };
+    glass::Mode::Bead { radius, tint, tint_amount }
+}
+
+/// A subtle bead: fades in under the pointer, and stays while `active`.
+pub fn bead<'a>(key: &str, radius: f32, active: bool, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    glass::glass(key_of(key), bead_mode(radius, active), scene(), content)
         .show(if active { glass::Show::Always } else { glass::Show::Hover })
-        .shadow(8.0)
+        .shadow(0.0)
         .into()
 }
 
-/// A round icon button with a glass bead on hover and a hover tooltip.
+/// A round icon button with a bead on hover and a hover tooltip.
 pub fn icon_button<'a>(i: Icon, tip: &'a str, message: Message, active: bool) -> Element<'a, Message> {
     let color = if active { theme::TEXT } else { theme::DIM };
-    let b = button(container(icon(i, 18.0, color)).center(Length::Fill))
-        .width(34)
-        .height(34)
+    let b = button(container(icon(i, theme::ICON_PLAYER, color)).center(Length::Fill))
+        .width(32)
+        .height(32)
         .padding(0)
         .style(|_, _| iced::widget::button::Style::default())
         .on_press(message);
-    tip_for(bead(tip, 17.0, active, b), tip)
+    tip_for(bead(tip, 16.0, active, b), tip)
 }
 
 pub fn tip_for<'a>(content: impl Into<Element<'a, Message>>, tip: &'a str) -> Element<'a, Message> {
-    tooltip(content, container(text(tip).size(12)).padding([5, 9]).style(theme::tooltip), tooltip::Position::Top)
+    tooltip(content, container(text(tip).size(theme::T_SMALL)).padding([4, 8]).style(theme::tooltip), tooltip::Position::Top)
         .gap(6)
         .delay(std::time::Duration::from_millis(450))
         .into()
@@ -89,13 +102,11 @@ pub fn time(ms: u32) -> String {
 
 pub fn view(app: &App) -> Element<'_, Message> {
     SCENE.with(|s| s.set(app.scene));
-    let body = row![sidebar(app), main_panel(app)].spacing(10).padding(Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 10.0 }).height(Length::Fill);
-    let layout = column![title_bar(app), body, Space::new().height(PLAYER_HEIGHT + 22.0)];
+    theme::set_look(app.prefs.look);
+    let body = row![sidebar(app), main_panel(app)].spacing(GAP).padding(Padding { top: 0.0, right: GAP, bottom: 0.0, left: GAP }).height(Length::Fill);
+    let layout = column![title_bar(app), body, Space::new().height(PLAYER_HEIGHT + GAP * 2.0)];
 
-    let player = column![
-        space::vertical(),
-        container(player::bar(app)).padding(Padding { top: 0.0, right: 12.0, bottom: 12.0, left: 12.0 })
-    ];
+    let player = column![space::vertical(), container(player::bar(app)).padding(GAP)];
 
     let mut layers = stack![layout, player].width(Length::Fill).height(Length::Fill);
     if !app.toasts.is_empty() {
@@ -108,14 +119,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
 }
 
 fn title_bar(app: &App) -> Element<'_, Message> {
-    let logo = svg(icons::LOGO.clone()).width(20).height(20);
+    let logo = svg(icons::LOGO.clone()).width(18).height(18);
     let nav = row![
         icon_button(Icon::ChevronLeft, "Back (Alt ←)", Message::Back, false),
         icon_button(Icon::ChevronRight, "Forward (Alt →)", Message::Forward, false),
     ]
     .spacing(2);
     let drag = mouse_area(
-        container(text(if app.player.playing { app.player.item.as_ref().map(|i| i.name.as_str()).unwrap_or("") } else { "" }).size(12).color(theme::FAINT))
+        container(text(if app.player.playing { app.player.item.as_ref().map(|i| i.name.as_str()).unwrap_or("") } else { "" }).size(theme::T_SMALL).color(theme::FAINT))
             .center_x(Length::Fill)
             .center_y(Length::Fill),
     )
@@ -129,25 +140,25 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     .spacing(2);
     container(
         row![
-            mouse_area(row![logo, text("Spotidwid").size(13).font(SEMIBOLD)].spacing(8).align_y(Alignment::Center))
+            mouse_area(row![logo, text("Spotidwid").size(theme::T_BODY).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
                 .on_press(Message::Drag),
             nav,
             drag,
             controls
         ]
-        .spacing(10)
+        .spacing(theme::S3)
         .align_y(Alignment::Center),
     )
-    .padding(Padding { top: 6.0, right: 8.0, bottom: 6.0, left: 16.0 })
-    .height(46)
+    .padding(Padding { top: 0.0, right: 0.0, bottom: 0.0, left: theme::S4 })
+    .height(TITLE_BAR)
     .into()
 }
 
 fn window_button(i: Icon, message: Message, close: bool) -> Element<'static, Message> {
-    let size = if i == Icon::Square || i == Icon::Copy { 13.0 } else { 16.0 };
-    button(container(icon(i, size, theme::TEXT)).center(Length::Fill))
-        .width(40)
-        .height(30)
+    let size = if i == Icon::Square || i == Icon::Copy { 12.0 } else { theme::ICON_ROW };
+    button(container(icon(i, size, theme::DIM)).center(Length::Fill))
+        .width(44)
+        .height(TITLE_BAR)
         .padding(0)
         .style(theme::window_button(close))
         .on_press(message)
@@ -160,12 +171,13 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     let nav_button = |page: Page, i: Icon, label: &'static str| -> Element<'_, Message> {
         let selected = app.page == page;
         let color = if selected { theme::TEXT } else { theme::DIM };
-        button(container(row![icon(i, 18.0, if selected { theme::ROSE } else { color }), text(label).size(14).color(color).font(if selected { SEMIBOLD } else { Font::DEFAULT })].spacing(12).align_y(Alignment::Center)).center_y(Length::Fill))
+        let accent = if selected && !theme::clean() { theme::ROSE } else { color };
+        button(container(row![icon(i, theme::ICON_ROW, accent), text(label).size(theme::T_LABEL).color(color).font(if selected { SEMIBOLD } else { Font::DEFAULT })].spacing(theme::S3).align_y(Alignment::Center)).center_y(Length::Fill))
             .width(Length::Fill)
             .height(NAV_ITEM)
-            .padding([0, 12])
+            .padding([0.0, theme::S3])
             .style(move |_, status| iced::widget::button::Style {
-                background: matches!(status, iced::widget::button::Status::Hovered).then_some(iced::Background::Color(theme::with_alpha(theme::HOVER, 0.5))),
+                background: matches!(status, iced::widget::button::Status::Hovered).then_some(iced::Background::Color(theme::with_alpha(theme::hover(), 0.5))),
                 border: iced::Border { radius: theme::RADIUS_SM.into(), ..Default::default() },
                 text_color: color,
                 ..Default::default()
@@ -198,25 +210,24 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     let user = app.user_name.as_deref().unwrap_or(if app.auth.web { "Signed in" } else { "Not signed in" });
     container(
         column![
-            text("Browse").size(11).color(theme::FAINT).font(SEMIBOLD),
+            container(text("Browse").size(theme::T_CAPTION).color(theme::FAINT).font(SEMIBOLD)).padding([0.0, theme::S3]),
             nav,
             space::vertical(),
-            row![icon(Icon::User, 16.0, theme::DIM), text(user).size(13).color(theme::DIM)].spacing(10).padding([0, 12]).align_y(Alignment::Center),
+            row![icon(Icon::User, theme::ICON_ROW, theme::DIM), text(user).size(theme::T_BODY).color(theme::DIM)].spacing(theme::S3).padding([0.0, theme::S3]).align_y(Alignment::Center),
             settings_selected,
         ]
-        .spacing(10),
+        .spacing(theme::S2),
     )
-    .padding(12)
-    .width(232)
+    .padding(theme::S2)
+    .width(SIDEBAR)
     .height(Length::Fill)
     .style(theme::panel)
     .into()
 }
 
-/// The sidebar selector: a glass pill that glides between items.
+/// The sidebar selector: a quiet frosted pill that glides between items.
 fn nav_glass<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    let mode = glass::Mode::Glass { radius: theme::RADIUS_SM, tint: [1.0, 1.0, 1.0], tint_amount: 0.12, refraction: 10.0, blur: 10.0 };
-    glass::glass(2, mode, scene(), content).shadow(10.0).into()
+    glass::glass(2, bead_mode(theme::RADIUS_SM, false), scene(), content).shadow(0.0).into()
 }
 
 fn main_panel(app: &App) -> Element<'_, Message> {
@@ -236,18 +247,18 @@ fn main_panel(app: &App) -> Element<'_, Message> {
 
 fn toasts(app: &App) -> Element<'_, Message> {
     let list = column(app.toasts.iter().map(|t| {
-        container(row![icon(Icon::Music, 16.0, theme::ROSE), text(t.as_str()).size(13)].spacing(10).align_y(Alignment::Center))
-            .padding([10, 14])
+        container(row![icon(Icon::Music, theme::ICON_ROW, theme::ROSE), text(t.as_str()).size(theme::T_BODY)].spacing(theme::S3).align_y(Alignment::Center))
+            .padding([theme::S3, theme::S4])
             .max_width(420)
             .style(theme::card)
             .into()
     }))
-    .spacing(8)
+    .spacing(theme::S2)
     .align_x(Alignment::End);
     container(mouse_area(list).on_press(Message::DismissToast))
         .align_right(Length::Fill)
         .align_bottom(Length::Fill)
-        .padding(Padding { top: 0.0, right: 24.0, bottom: PLAYER_HEIGHT + 36.0, left: 0.0 })
+        .padding(Padding { top: 0.0, right: theme::S5, bottom: PLAYER_HEIGHT + GAP * 2.0 + theme::S4, left: 0.0 })
         .into()
 }
 

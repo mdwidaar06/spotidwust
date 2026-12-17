@@ -86,7 +86,7 @@ pub fn fill(app: &mut App) {
     for i in 0..6 {
         let (handle, color) = cover(i);
         app.covers.want(&format!("demo://cover/{i}"));
-        app.covers.put(format!("demo://cover/{i}"), Some(Loaded { handle, color }));
+        app.covers.put(format!("demo://cover/{i}"), Some(Loaded { handle, color, palette: None }));
     }
     let list = items();
     app.home.items = list[..40].to_vec();
@@ -118,7 +118,9 @@ pub fn spectrum(t: f32, out: &mut [f32; 64]) {
     }
 }
 
-/// The colour of the playing demo song's cover.
-pub fn album_color() -> spotidwid_core::color::Rgb {
-    cover(2).1.unwrap_or(spotidwid_core::color::Rgb::ROSE)
+/// The gradient colours of the playing demo song's cover: its own amber with
+/// a warm red and a violet, like a real cover's palette.
+pub fn album_palette() -> [spotidwid_core::color::Rgb; 3] {
+    use spotidwid_core::color::Rgb;
+    [cover(2).1.unwrap_or(Rgb::ROSE), Rgb(0xe0, 0x3a, 0x52), Rgb(0x7a, 0x4c, 0xe6)]
 }

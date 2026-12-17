@@ -1,7 +1,8 @@
 // Spotidwid's backdrop and liquid glass.
 //
 // One function, `backdrop(p)`, describes what is behind every floating
-// element: the dark base, a faint album-coloured hue that drifts slowly, and
+// element: the dark base, a slowly flowing gradient of the cover's colours
+// (which can swell with the bass), and
 // the liquid visualiser along the bottom of the window. The window background
 // draws it directly (mode 0). Glass elements (mode 1: player bar, menus,
 // search) evaluate the same function at refracted positions and blur it, so
@@ -14,7 +15,7 @@ struct Uniforms {
     viewport: vec4<f32>,
     // The glass shape in logical px: x, y, width, height.
     rect: vec4<f32>,
-    // Corner radius, mode (0 backdrop, 1 glass), visualiser strength, glass tint strength.
+    // Corner radius, mode (0 backdrop, 1 glass, 2 bead), visualiser strength, tint strength.
     params: vec4<f32>,
     // Album colour (rgb) and how strongly it tints the hue (a).
     album: vec4<f32>,
@@ -24,8 +25,12 @@ struct Uniforms {
     base: vec4<f32>,
     // Blur radius in px, number of blur taps, light (0) / dark (1), level (0..1).
     blur: vec4<f32>,
-    // Shadow reach in px (fits the room around the element), shadow strength.
+    // Shadow reach in px, shadow strength, opacity (fade-in), unused.
     extra: vec4<f32>,
+    // Second gradient colour (rgb) and the smoothed bass for the pulse (a).
+    palette_a: vec4<f32>,
+    // Third gradient colour (rgb), unused.
+    palette_b: vec4<f32>,
     // 64 spectrum bands, 0..1.
     spectrum: array<vec4<f32>, 16>,
 };
@@ -76,20 +81,53 @@ fn blob(p: vec2<f32>, c: vec2<f32>, r: f32) -> f32 {
     return exp(-d * d);
 }
 
+fn hash(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+}
+
+// The album gradient: four soft colour fields that circle each other, with a
+// gentle warp, blended by weight so the colours flow into one another like
+// Apple Music's animated backgrounds. Returns the colour and its coverage.
+fn gradient(p: vec2<f32>, size: vec2<f32>, t: f32) -> vec4<f32> {
+    let s = max(size.x, size.y);
+    let aspect = size / s;
+    let q = p / s;
+    let bass = u.palette_a.w;
+    let warp = vec2<f32>(sin(q.y * 3.1 + t * 0.21), cos(q.x * 2.7 - t * 0.17)) * 0.07;
+    let r = q + warp;
+    let mid = aspect * 0.5;
+    let c1 = mid + vec2<f32>(cos(t * 0.11), sin(t * 0.13)) * aspect * 0.34;
+    let c2 = mid + vec2<f32>(cos(t * 0.09 + 2.1), sin(t * 0.12 + 2.1)) * aspect * 0.38;
+    let c3 = mid + vec2<f32>(cos(t * 0.07 + 4.2), sin(t * 0.10 + 4.2)) * aspect * 0.32;
+    let c4 = mid + vec2<f32>(sin(t * 0.05), cos(t * 0.06)) * aspect * 0.14;
+    // On a kick the fields swell a little.
+    let swell = 1.0 + bass * 0.24;
+    let w1 = blob(r, c1, 0.44 * swell);
+    let w2 = blob(r, c2, 0.40 * swell);
+    let w3 = blob(r, c3, 0.38 * swell);
+    let w4 = blob(r, c4, 0.30 * swell) * 0.7;
+    let a = u.album.rgb;
+    let b = u.palette_a.rgb;
+    let c = u.palette_b.rgb;
+    let colour = (a * w1 + b * w2 + c * w3 + mix(a, c, 0.5) * w4) / max(w1 + w2 + w3 + w4, 1e-4);
+    return vec4<f32>(colour, clamp(w1 + w2 + w3 + w4, 0.0, 1.0));
+}
+
 fn backdrop(p: vec2<f32>) -> vec3<f32> {
     let size = u.viewport.xy;
     let t = u.viewport.w;
     let q = p / max(size, vec2<f32>(1.0));
     var col = u.base.rgb;
 
-    // A faint album-coloured hue: three soft blobs that drift very slowly.
-    let s = min(size.x, size.y);
-    let c1 = vec2<f32>(0.18 + 0.06 * sin(t * 0.031), 0.12 + 0.05 * cos(t * 0.027)) * size;
-    let c2 = vec2<f32>(0.86 + 0.05 * cos(t * 0.023), 0.30 + 0.07 * sin(t * 0.019)) * size;
-    let c3 = vec2<f32>(0.50 + 0.10 * sin(t * 0.017), 1.05) * size;
-    let hue = blob(p, c1, s * 0.75) * 0.9 + blob(p, c2, s * 0.6) * 0.6 + blob(p, c3, s * 0.7) * 0.8;
-    let deep = u.album.rgb * 0.55 + vec3<f32>(0.02, 0.0, 0.04);
-    col = mix(col, deep, clamp(hue * u.album.a, 0.0, 1.0));
+    if u.album.a > 0.001 {
+        let g = gradient(p, size, t);
+        let bass = u.palette_a.w;
+        // Kept deep so text on the panels stays readable; brighter on a kick.
+        let deep = g.rgb * (0.52 + 0.24 * bass);
+        col = mix(col, deep, g.a * u.album.a);
+        // A soft glow that breathes with the bass.
+        col += g.rgb * g.a * bass * 0.07 * u.album.a;
+    }
 
     // A soft vignette keeps the edges calm.
     let v = q - 0.5;
@@ -108,7 +146,8 @@ fn backdrop(p: vec2<f32>) -> vec3<f32> {
         let glow = exp(-max(surface - p.y, 0.0) / 46.0) * (1.0 - edge);
         col += u.album.rgb * glow * 0.22 * strength;
     }
-    return col;
+    // A touch of noise so the soft gradient never bands.
+    return col + (hash(p) - 0.5) / 255.0;
 }
 
 // Signed distance to a rounded rectangle centred at the origin.
@@ -156,20 +195,38 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let local = p - centre;
     let sd = sd_round_rect(local, half_size, radius);
 
+    let opacity = u.extra.z;
+    let d = -sd;
+    let edge = clamp(0.5 - sd, 0.0, 1.0);
+
+    // --- Bead: a small, quiet frosted disc behind an icon button ----------------
+    // No refraction and no shadow: a low-alpha frosted fill and a 1 px rim.
+    if u.params.y > 1.5 {
+        if sd > 0.5 {
+            return vec4<f32>(0.0);
+        }
+        var bead = frosted(p, u.blur.x, max(i32(u.blur.y) / 2, 1));
+        bead = mix(bead * 1.1 + vec3<f32>(0.05), u.tint.rgb, u.params.w);
+        let ring = 1.0 - smoothstep(0.0, 1.0, d);
+        let fill_a = 0.34;
+        let a = mix(fill_a, 0.5, ring) * edge * opacity;
+        let c = mix(bead, vec3<f32>(1.0), ring * 0.28);
+        return vec4<f32>(c * a, a);
+    }
+
     // Soft drop shadow outside the shape.
     if sd > 0.0 {
         let reach = max(u.extra.x, 1.0);
         let shadow_sd = sd_round_rect(local - vec2<f32>(0.0, reach * 0.22), half_size, radius);
         let a = ((1.0 - smoothstep(-reach * 0.15, reach * 0.85, shadow_sd)) * 0.32 * u.blur.z
             + (1.0 - smoothstep(-2.0, reach * 0.4, shadow_sd)) * 0.08) * u.extra.y;
-        return vec4<f32>(0.0, 0.0, 0.0, a);
+        return vec4<f32>(0.0, 0.0, 0.0, a * opacity);
     }
 
     // Lens: flat in the middle, curving at the rim, so whatever passes behind
     // the edge is bent inward and magnified (with a touch of colour fringing).
     let n = sd_gradient(local, half_size, radius);
     let bezel = min(max(radius, 10.0) * 1.1, min(half_size.x, half_size.y));
-    let d = -sd;
     let tt = clamp(1.0 - d / bezel, 0.0, 1.0);
     let m = tt * tt * (3.0 - 2.0 * tt) * tt;
     let strength = u.tint.a;
@@ -178,8 +235,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let blur_r = u.blur.x;
     let taps = i32(u.blur.y);
     var col: vec3<f32>;
-    if m > 0.02 {
-        let r = frosted(p + offset * 1.12, blur_r, taps).r;
+    if m > 0.05 {
+        // Soft colour fringing: red bends a little further than green and blue.
+        let r = frosted(p + offset * 1.04, blur_r, taps).r;
         let gb = frosted(p + offset, blur_r, taps).gb;
         col = vec3<f32>(r, gb);
     } else {
@@ -194,14 +252,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Specular rim: light from the top left, strongest right at the edge.
     let light = normalize(vec2<f32>(-0.55, -0.85));
     let facing = max(dot(n, light), 0.0);
-    let rim = 1.0 - smoothstep(0.0, 1.6, d);
-    let inner = 1.0 - smoothstep(0.0, 9.0, d);
-    col += vec3<f32>(1.0) * (rim * (0.10 + 0.45 * pow(facing, 2.0)) + inner * 0.05 * facing);
+    // A thin, quiet rim: about a pixel wide.
+    let rim = 1.0 - smoothstep(0.0, 1.0, d);
+    let inner = 1.0 - smoothstep(0.0, 6.0, d);
+    col += vec3<f32>(1.0) * (rim * (0.06 + 0.24 * pow(facing, 2.0)) + inner * 0.025 * facing);
     // The opposite rim catches a little reflected light.
     let back = max(dot(n, -light), 0.0);
-    col += vec3<f32>(1.0) * rim * 0.12 * pow(back, 3.0);
+    col += vec3<f32>(1.0) * rim * 0.06 * pow(back, 3.0);
 
-    // Anti-aliased edge.
-    let alpha = clamp(0.5 - sd, 0.0, 1.0);
+    let alpha = edge * opacity;
     return vec4<f32>(col * alpha, alpha);
 }

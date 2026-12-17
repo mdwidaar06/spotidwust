@@ -50,6 +50,27 @@ impl Performance {
     }
 }
 
+/// The overall look. Both share one layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    /// Translucent panels, liquid glass on floating pieces.
+    #[default]
+    Glass,
+    /// Flat opaque surfaces and 1 px dividers; no glass at all.
+    Clean,
+}
+
+impl Look {
+    pub const ALL: [Look; 2] = [Look::Glass, Look::Clean];
+    pub fn label(self) -> &'static str {
+        match self {
+            Look::Glass => "Glass",
+            Look::Clean => "Clean",
+        }
+    }
+}
+
 /// How the seek bar in the player looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -94,11 +115,14 @@ pub struct Geometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    pub look: Look,
     pub performance: Performance,
     /// Interface animation (also off when the OS asks for reduced motion).
     pub motion: bool,
     /// The liquid visualiser behind the player bar.
     pub visualiser: bool,
+    /// The album gradient swells and brightens with the bass.
+    pub pulse: bool,
     pub seek_style: SeekStyle,
     pub window: Option<Geometry>,
     pub last_page: Option<String>,
@@ -110,9 +134,11 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            look: Look::Glass,
             performance: Performance::Balanced,
             motion: true,
             visualiser: true,
+            pulse: true,
             seek_style: SeekStyle::Wave,
             window: None,
             last_page: None,

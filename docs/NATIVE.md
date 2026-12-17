@@ -40,18 +40,41 @@ Linux needs: `libasound2-dev libdbus-1-dev libgtk-3-dev libxdo-dev pkg-config li
 (runtime: `libxkbcommon-x11-0`, `libayatana-appindicator3-1` for the tray).
 `vergen` stays pinned at 9.0.6 in `Cargo.lock`.
 
-## The glass
+## Looks: Glass and Clean
 
-`glass.wgsl` defines one function, `backdrop(p)`: the dark base, the faint album hue (three soft blobs that
-drift slowly) and the liquid visualiser along the bottom. The window background draws it; glass elements
-evaluate the same function at refracted positions (a rounded-lens offset that bends the rim inward, as
-`liquid.ts` did) with a Vogel-disc blur, chromatic fringing at the rim, a tint and a specular edge. So the
-player bar really refracts and frosts what is behind it — the hue and the visualiser — without reading
-the framebuffer back. Limitation: iced can't sample already-drawn widgets, so text or covers scrolling
-*under* a glass element are not refracted; the layout keeps content above the player bar.
-Glass is used on floating things only: the player bar, the sidebar selector, the selected segment of
-segmented controls, and beads on icon buttons (shown on hover, kept and album-tinted while a toggle is on).
-The software renderer (no GPU) falls back to plain translucent fills.
+Both looks share one layout and one spacing scale (4/8/12/16/24 px) and type scale (11–26 px) in
+`ui/theme.rs`. The sizes follow Spotify's desktop client: 38 px title bar, 220 px sidebar with 34 px items,
+48 px song rows with 36 px covers, a 76 px player bar and 8 px gaps between the panels. Icons are Lucide
+at one stroke width (1.7), 16 px in rows and the sidebar and 18 px in the player, snapped to whole pixels.
+Only play, pause, skip and the liked heart are filled.
+
+- **Glass** (default): translucent panels with a 5 % hairline and a 16 px radius over the album gradient.
+  Strong liquid glass is kept for the player bar. Icon buttons get a quiet frosted bead (low alpha, 1 px
+  rim, no refraction or shadow) that fades in on hover with a spring and takes a gentle album tint while a
+  toggle is on. The sidebar selector and the selected segment use the same bead.
+- **Clean**: no glass and no shader effects. Flat opaque surfaces (#121214, #1a1a1d, #222226), 1 px
+  dividers and a solid player bar. The album colour appears only on the play button, the seek fill and
+  the visualiser.
+
+Change the look in Settings → Look and feel → Look.
+
+## The album gradient
+
+`glass.wgsl` defines one function, `backdrop(p)`: the dark base, the album gradient and the liquid
+visualiser along the bottom. The gradient works like Apple Music's animated backgrounds. Four soft
+colour fields circle each other with a light warp and blend by weight, so the colours flow into one
+another. The three colours come from the cover (`color::pick_palette`: the strongest hues at least 40°
+apart, with derived shades when the cover has only one). They change with a spring when the song changes.
+The gradient moves only while music plays, and a little faster when the music is loud. **Pulse with the
+bass** (Settings, on by default) makes the fields swell and glow on each kick. It reads the same spectrum
+as the visualiser, so it costs no extra redraws, and it is off when motion is off. A touch of noise keeps
+the soft gradient from banding.
+
+Glass elements evaluate the same `backdrop` at refracted positions (a rounded-lens offset that bends the
+rim inward) with a Vogel-disc blur, soft colour fringing, a tint and a thin specular rim. So the player bar
+really refracts and frosts what is behind it without reading the framebuffer back. Limitation: iced can't
+sample already-drawn widgets, so text or covers scrolling *under* a glass element are not refracted. The
+layout keeps content above the player bar. The software renderer (no GPU) falls back to plain fills.
 
 ## Step 1 checkpoint (done)
 
@@ -99,6 +122,15 @@ Not tested here: real Spotify playback (no account in the build container), the 
 4. GitHub Actions for Windows, macOS and Linux.
 
 ## Screenshots (demo mode, software renderer)
+
+Glass and Clean:
+
+![Glass, Home](native/look-glass-home.png)
+![Clean, Home](native/look-clean-home.png)
+![Glass, Settings](native/look-glass-settings.png)
+![Clean, Settings](native/look-clean-settings.png)
+
+Step 1:
 
 ![Home](native/step1-home.png)
 ![Settings](native/step1-settings.png)

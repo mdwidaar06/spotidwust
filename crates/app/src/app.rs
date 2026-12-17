@@ -24,7 +24,7 @@ use spotidwid_core::{Core, Event as CoreEvent, Transport};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub const ROW_HEIGHT: f32 = 56.0;
+pub const ROW_HEIGHT: f32 = 48.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
@@ -97,6 +97,8 @@ pub struct Motion {
     pub heart: Spring,
     /// Album colour channels.
     pub album: [Spring; 3],
+    /// The two other gradient colours (rgb, rgb).
+    pub palette: [Spring; 6],
     /// Visualiser strength (fades in/out with playback).
     pub viz: Spring,
 }
@@ -106,10 +108,11 @@ impl Motion {
         [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz]
             .into_iter()
             .chain(self.album.iter_mut())
+            .chain(self.palette.iter_mut())
     }
     pub fn moving(&self) -> bool {
         let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz];
-        s.iter().any(|s| !s.settled()) || self.album.iter().any(|s| !s.settled())
+        s.iter().any(|s| !s.settled()) || self.album.iter().chain(&self.palette).any(|s| !s.settled())
     }
 }
 
@@ -140,6 +143,8 @@ pub struct App {
     pub covers: Covers,
     pub scene: Scene,
     pub motion: Motion,
+    /// When the gradient last moved on.
+    pub flow_last: Instant,
     pub visible: bool,
     pub focused: bool,
     pub maximized: bool,
@@ -208,6 +213,8 @@ pub enum Message {
     SetPerformance(Performance),
     SetMotion(bool),
     SetVisualiser(bool),
+    SetPulse(bool),
+    SetLook(crate::prefs::Look),
     SetSeekStyle(crate::prefs::SeekStyle),
     SetCloseToTray(bool),
     SetNotifications(bool),
@@ -268,6 +275,7 @@ impl App {
                 play_scale: Spring::bouncy(1.0),
                 heart: Spring::bouncy(1.0),
                 album: rose.map(Spring::new),
+                palette: [0.55, 0.2, 0.75, 0.95, 0.45, 0.3].map(Spring::new),
                 viz: Spring::new(0.0),
             },
             visible: true,
@@ -278,6 +286,7 @@ impl App {
             toasts: Vec::new(),
             see_through: false,
             started: Instant::now(),
+            flow_last: Instant::now(),
             tray: None,
             _keys: None,
             now_playing: media::NowPlaying::default(),
@@ -291,10 +300,9 @@ impl App {
         let mut app = app;
         if app.demo {
             crate::demo::fill(&mut app);
-            app.set_album(crate::demo::album_color());
-            let target = app.motion.album.map(|s| s.target);
-            for (s, t) in app.motion.album.iter_mut().zip(target) {
-                s.snap(t);
+            app.set_palette(crate::demo::album_palette());
+            for s in app.motion.album.iter_mut().chain(app.motion.palette.iter_mut()) {
+                s.snap(s.target);
             }
             app.motion.viz.snap(1.0);
             app.sync_scene();
@@ -507,10 +515,11 @@ impl App {
         }
     }
 
-    fn set_album(&mut self, c: Rgb) {
-        let target = [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0];
+    fn set_palette(&mut self, p: [Rgb; 3]) {
+        let f = |c: Rgb| [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0];
+        let target = f(p[0]).into_iter().chain(f(p[1])).chain(f(p[2]));
         let motion = self.motion_on();
-        for (s, t) in self.motion.album.iter_mut().zip(target) {
+        for (s, t) in self.motion.album.iter_mut().chain(self.motion.palette.iter_mut()).zip(target) {
             if motion {
                 s.set(t)
             } else {
@@ -520,9 +529,49 @@ impl App {
         self.sync_scene();
     }
 
+    /// Moves the gradient on: slowly, and a little faster when the music is loud.
+    fn flow(&mut self) {
+        let now = Instant::now();
+        let dt = now.duration_since(self.flow_last).as_secs_f32().min(1.1);
+        self.flow_last = now;
+        if self.motion_on() {
+            self.scene.time += dt * (0.6 + 1.4 * self.scene.level.clamp(0.0, 1.0));
+        }
+    }
+
+    /// After a visualiser frame: the bass for the pulse, and the gradient's flow.
+    fn after_viz(&mut self) {
+        if self.pulse_on() {
+            let bass = self.scene.spectrum[..6].iter().sum::<f32>() / 6.0;
+            // A quick swell on each kick, a softer release.
+            let k = if bass > self.scene.bass { 0.55 } else { 0.12 };
+            self.scene.bass += (bass.clamp(0.0, 1.0) - self.scene.bass) * k;
+        } else {
+            self.scene.bass = 0.0;
+        }
+        self.flow();
+    }
+
+    pub fn pulse_on(&self) -> bool {
+        self.prefs.pulse && self.motion_on() && self.prefs.look == crate::prefs::Look::Glass
+    }
+
     /// Copies animated values into the scene the shaders read.
     fn sync_scene(&mut self) {
         self.scene.album = [self.motion.album[0].value, self.motion.album[1].value, self.motion.album[2].value];
+        let p = &self.motion.palette;
+        self.scene.palette = [[p[0].value, p[1].value, p[2].value], [p[3].value, p[4].value, p[5].value]];
+        self.scene.clean = self.prefs.look == crate::prefs::Look::Clean;
+        self.scene.motion = self.motion_on();
+        crate::ui::theme::set_look(self.prefs.look);
+        if self.scene.clean {
+            self.scene.hue = 0.0;
+            let c = crate::ui::theme::CLEAN_BG;
+            self.scene.base[..3].copy_from_slice(&[c.r, c.g, c.b]);
+        } else {
+            self.scene.hue = 0.85;
+            self.scene.base[..3].copy_from_slice(&[0.045, 0.045, 0.058]);
+        }
         self.scene.viz = self.motion.viz.value.clamp(0.0, 1.0);
         self.scene.taps = self.prefs.performance.taps();
         self.scene.base[3] = if self.see_through { 0.72 } else { 1.0 };
@@ -649,6 +698,7 @@ impl App {
                     *out = if v > *out { *out * 0.4 + v * 0.6 } else { *out * 0.86 + v * 0.14 };
                 }
                 self.scene.level = 0.5 + 0.2 * (t * 3.0).sin();
+                self.after_viz();
             }
             Message::Viz => {
                 let frame = self.core.viz_frame();
@@ -657,6 +707,7 @@ impl App {
                     *out = if *v > *out { *out * 0.4 + v * 0.6 } else { *out * 0.86 + v * 0.14 };
                 }
                 self.scene.level = self.scene.level * 0.7 + frame.level.min(1.0) * 0.3;
+                self.after_viz();
                 if frame.track == self.waveform_track && !frame.buckets.is_empty() {
                     let end = frame.bucket_start + frame.buckets.len();
                     if self.waveform.len() < end {
@@ -668,9 +719,7 @@ impl App {
                     }
                 }
             }
-            Message::Drift => {
-                self.scene.time = self.started.elapsed().as_secs_f32();
-            }
+            Message::Drift => self.flow(),
             Message::Go(page) => return self.go(page, true),
             Message::Back => {
                 if let Some(page) = self.back.pop() {
@@ -784,7 +833,11 @@ impl App {
             Message::Cover(url, loaded) => self.covers.put(url, loaded),
             Message::AlbumColor(url, loaded) => {
                 if let Some(l) = &loaded {
-                    self.set_album(l.color.unwrap_or(Rgb::ROSE));
+                    let first = l.color.unwrap_or(Rgb::ROSE);
+                    let mut p = l.palette.unwrap_or([first; 3]);
+                    // The picked accent stays the readable one; the palette adds depth.
+                    p[0] = first;
+                    self.set_palette(p);
                 }
                 self.covers.put(url, loaded);
             }
@@ -880,10 +933,10 @@ impl App {
             }
             Message::PlayHover(point) => {
                 // Magnetic play button: it leans toward the pointer.
-                let (x, y) = point.map(|p| ((p.x - 28.0) * 0.22, (p.y - 28.0) * 0.22)).unwrap_or((0.0, 0.0));
+                let (x, y) = point.map(|p| ((p.x - 24.0) * 0.2, (p.y - 20.0) * 0.12)).unwrap_or((0.0, 0.0));
                 if self.motion_on() {
-                    self.motion.play_x.set(x.clamp(-7.0, 7.0));
-                    self.motion.play_y.set(y.clamp(-7.0, 7.0));
+                    self.motion.play_x.set(x.clamp(-4.0, 4.0));
+                    self.motion.play_y.set(y.clamp(-2.0, 2.0));
                     self.motion.play_scale.set(if point.is_some() { 1.06 } else { 1.0 });
                 }
             }
@@ -911,6 +964,18 @@ impl App {
                 self.save_prefs();
                 let old = self.player.clone();
                 return self.after_player_change(&old);
+            }
+            Message::SetPulse(on) => {
+                self.prefs.pulse = on;
+                if !on {
+                    self.scene.bass = 0.0;
+                }
+                self.save_prefs();
+            }
+            Message::SetLook(look) => {
+                self.prefs.look = look;
+                self.sync_scene();
+                self.save_prefs();
             }
             Message::SetSeekStyle(style) => {
                 self.prefs.seek_style = style;
@@ -1087,7 +1152,7 @@ impl App {
             subs.push(window::frames().map(Message::Frame));
         }
         let perf = self.prefs.performance;
-        let viz_on = self.prefs.visualiser && perf.viz_fps() > 0 && self.player.playing;
+        let viz_on = (self.prefs.visualiser || self.pulse_on()) && perf.viz_fps() > 0 && self.player.playing;
         if viz_on {
             subs.push(time::every(Duration::from_millis(1000 / perf.viz_fps())).map(|_| Message::Viz));
         } else if self.player.playing {
