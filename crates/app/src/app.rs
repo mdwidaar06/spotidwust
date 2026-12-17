@@ -629,7 +629,8 @@ impl App {
         let now = Instant::now();
         let dt = now.duration_since(self.flow_last).as_secs_f32().min(1.1);
         self.flow_last = now;
-        if self.motion_on() {
+        // Low has no drift, even while a visualiser you opened brings frames.
+        if self.motion_on() && self.prefs.performance.drift_ms().is_some() {
             self.scene.time += dt * (0.6 + 1.4 * self.scene.level.clamp(0.0, 1.0));
         }
     }
@@ -648,7 +649,7 @@ impl App {
     }
 
     pub fn pulse_on(&self) -> bool {
-        self.prefs.pulse && self.motion_on() && self.prefs.look == crate::prefs::Look::Glass
+        self.prefs.pulse && self.motion_on() && self.prefs.look == crate::prefs::Look::Glass && self.prefs.performance.viz_fps() > 0
     }
 
     /// Copies animated values into the scene the shaders read.
