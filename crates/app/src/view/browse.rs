@@ -75,6 +75,16 @@ fn play_button<'a>(playing: bool, message: Option<Message>) -> Element<'a, Messa
     tip_for(b, if playing { "Pause" } else { "Play" })
 }
 
+/// The Play pill of Liked Songs, for its podcast twin, Your Episodes.
+fn play_pill<'a>(playing: bool, message: Option<Message>) -> Element<'a, Message> {
+    let (i, label) = if playing { (Icon::Pause, "Pause") } else { (Icon::Play, "Play") };
+    button(row![icon_filled(i, 14.0, theme::on(theme::accent())), text(label).size(theme::T_LABEL).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
+        .padding([theme::S2, theme::S4 + 2.0])
+        .style(theme::pill(theme::accent()))
+        .on_press_maybe(message)
+        .into()
+}
+
 /// Follow or Following: an outlined pill, waiting until Spotify says which.
 fn follow_button<'a>(page: Page, following: Option<bool>) -> Element<'a, Message> {
     button(text(if following == Some(true) { "Following" } else { "Follow" }).size(theme::T_BODY).font(SEMIBOLD))
@@ -155,10 +165,17 @@ fn skeleton_rows<'a>(n: usize) -> Element<'a, Message> {
             .spacing(theme::S3)
             .align_y(Alignment::Center)
             .height(crate::app::ROW_HEIGHT)
-            .padding(sides(theme::S2 + 32.0, 0.0))
+            // Where a row's padding and number column end.
+            .padding(sides(theme::S2 + 24.0 + theme::S3, 0.0))
             .into()
     }))
     .into()
+}
+
+/// A grey card while a shelf loads, spaced like real ones.
+fn card_skeleton<'a>() -> Element<'a, Message> {
+    let art = container(Space::new()).width(CARD - 16.0).height(CARD - 16.0).style(theme::rounded(8.0, theme::well()));
+    container(column![art, bar(96.0, 10.0), bar(64.0, 8.0)].spacing(theme::S2)).padding(theme::S2).into()
 }
 
 /// A card: cover, name, second line. Click opens; releases also play on
@@ -218,7 +235,7 @@ pub fn artist(app: &App, page: Page) -> Element<'_, Message> {
     }
     // The layout follows the panel's width (side panels make it narrower).
     let body = responsive(move |size| artist_body(app, page, a, size.width)).height(Length::Shrink);
-    scrollable(body).id(page.scroll_id()).on_scroll(move |v| m(Browse::Scrolled(page, v))).style(theme::scroll).height(Length::Fill).into()
+    scrollable(body).id(page.scroll_id()).on_scroll(move |v| m(Browse::Scrolled(page, v))).style(theme::scroll).width(Length::Fill).height(Length::Fill).into()
 }
 
 fn artist_body<'a>(app: &'a App, page: Page, a: &'a ArtistPage, width: f32) -> Element<'a, Message> {
@@ -314,7 +331,7 @@ fn latest_card<'a>(app: &'a App, r: &'a Release) -> Element<'a, Message> {
 fn discography<'a>(app: &'a App, page: Page, a: &'a ArtistPage, width: f32) -> Element<'a, Message> {
     let n = fit(width - PAGE.left - PAGE.right + theme::S2 * 2.0);
     if a.releases_loading {
-        let cards = (0..n).map(|_| container(Space::new()).width(CARD - 16.0).height(CARD - 16.0).padding(theme::S2).style(theme::rounded(8.0, theme::well())).into()).collect();
+        let cards = (0..n).map(|_| card_skeleton()).collect();
         return shelf(section_title("Discography"), None, cards, false);
     }
     if a.releases_error.is_some() {
@@ -383,7 +400,13 @@ fn show_head<'a>(app: &'a App, page: Page, s: &'a ShowPage, width: f32) -> Eleme
 pub fn episodes(app: &App) -> Element<'_, Message> {
     let eps = &app.browse.saved;
     let count = eps.saved_count();
-    let sub = if eps.list.loading { "Loading…".to_string() } else { state::episode_count(count as u64) };
+    let sub = if eps.list.loading {
+        "Loading…".to_string()
+    } else if eps.list.error.is_some() {
+        "Saved episodes".to_string()
+    } else {
+        state::episode_count(count as u64)
+    };
     let playing = app.player.playing && app.context_is(Page::Episodes);
     let info = column![
         column![
@@ -392,7 +415,7 @@ pub fn episodes(app: &App) -> Element<'_, Message> {
             text(sub).size(theme::T_BODY).color(theme::DIM)
         ]
         .spacing(2),
-        play_button(playing, (count > 0).then_some(m(Browse::Play(Page::Episodes, false)))),
+        play_pill(playing, (count > 0).then_some(m(Browse::Play(Page::Episodes, false)))),
     ]
     .spacing(theme::S3);
     let top = row![episodes_art(112.0), info].spacing(theme::S5).align_y(Alignment::End);
@@ -430,7 +453,7 @@ pub fn episode_list<'a>(app: &'a App, page: Page, eps: &'a Episodes, head: Optio
         col.push(container(column(rows)).padding(rows_pad()).into());
     }
     col.push(Space::new().height(theme::S5).into());
-    scrollable(column(col)).id(page.scroll_id()).on_scroll(move |v| m(Browse::Scrolled(page, v))).style(theme::scroll).height(Length::Fill).into()
+    scrollable(column(col)).id(page.scroll_id()).on_scroll(move |v| m(Browse::Scrolled(page, v))).style(theme::scroll).width(Length::Fill).height(Length::Fill).into()
 }
 
 fn episode_skeleton<'a>() -> Element<'a, Message> {
@@ -517,10 +540,12 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
         .into()
 }
 
-/// How far into an episode you got.
+/// How far into an episode you got: in the accent colour on Glass, quietly
+/// white on Clean (like the play buttons).
 fn progress<'a>(p: f32) -> Element<'a, Message> {
     const W: f32 = 64.0;
-    let done = container(Space::new()).width(W * p).height(4).style(theme::rounded(2.0, theme::accent()));
+    let fill = if theme::clean() { theme::TEXT } else { theme::accent() };
+    let done = container(Space::new()).width(W * p).height(4).style(theme::rounded(2.0, fill));
     container(done).width(W).height(4).style(theme::rounded(2.0, theme::active())).into()
 }
 
@@ -541,7 +566,7 @@ fn save_button<'a>(page: Page, index: usize, saved: bool) -> Element<'a, Message
 
 pub fn top(app: &App) -> Element<'_, Message> {
     let body = responsive(move |size| top_body(app, size.width)).height(Length::Shrink);
-    scrollable(body).id(Page::Top.scroll_id()).on_scroll(|v| m(Browse::Scrolled(Page::Top, v))).style(theme::scroll).height(Length::Fill).into()
+    scrollable(body).id(Page::Top.scroll_id()).on_scroll(|v| m(Browse::Scrolled(Page::Top, v))).style(theme::scroll).width(Length::Fill).height(Length::Fill).into()
 }
 
 fn top_body(app: &App, width: f32) -> Element<'_, Message> {

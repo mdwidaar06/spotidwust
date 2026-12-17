@@ -942,6 +942,10 @@ impl App {
 
     /// A pasted episode link: its podcast opens and the episode plays.
     pub(super) fn open_episode_link(&mut self, id: String) -> Task<Message> {
+        if self.demo {
+            self.toast("Episode links open once you sign in.");
+            return Task::none();
+        }
         let core = self.core.clone();
         Task::perform(async move { core.web.episode(&id).await.map_err(err) }, |r| Message::Browse(Browse::LinkEpisode(r)))
     }
@@ -1258,6 +1262,7 @@ impl App {
             }
             Browse::SavedEpisodes(r) => {
                 let eps = &mut self.browse.saved;
+                let loaded = r.is_ok();
                 match r {
                     Ok(list) => {
                         let rows = list
@@ -1281,7 +1286,9 @@ impl App {
                     }
                 }
                 let mut tasks = vec![self.show_covers(Page::Episodes)];
-                if matches!(self.page, Page::Show(_)) {
+                // The podcast on screen learns which of its episodes are saved.
+                // Not after a failure: in demo mode that would load again, and fail again.
+                if loaded && matches!(self.page, Page::Show(_)) {
                     tasks.push(self.check_saved(self.page));
                 }
                 return Task::batch(tasks);
