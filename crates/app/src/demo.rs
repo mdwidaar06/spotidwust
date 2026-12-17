@@ -292,6 +292,8 @@ const GENRES: [&[&str]; 8] = [
 ];
 const FOLLOWERS: [u64; 8] = [2_481_902, 873_455, 5_120_330, 312_908, 1_045_771, 64_210, 7_402_118, 19_377];
 /// Compilations by various artists that some demo artists appear on.
+/// Older singles of the best-known demo artist: enough for "Show all".
+const OLDER_SINGLES: [&str; 5] = ["Paper Moon", "Low Tide", "Glass Garden", "Slow Motion", "Static Hearts"];
 const VARIOUS: [(&str, &str); 2] = [("Night Drive Essentials", "2026-06-12"), ("Indie Rooftops 2026", "2025-12-05")];
 
 /// One of an artist's other songs: on their second album, EP or latest single.
@@ -362,6 +364,15 @@ fn releases(j: usize) -> Vec<(serde_json::Value, Vec<Item>)> {
     let id = format!("rel{j:02}04");
     let latest = SINGLES[r];
     out.push((release_json(&id, latest, "single", &format!("2026-11-{:02}", 20 - r), (j + 5) % 6, 1, me.clone()), vec![extra_track(j, 8, (&id, latest), (j + 5) % 6)]));
+    // The best-known artist put out a single most years.
+    if r == 0 {
+        for (k, title) in OLDER_SINGLES.iter().enumerate() {
+            let id = format!("rel{j:02}1{k}");
+            let cover = (j + k + 1) % 6;
+            let track = Item { name: title.to_string(), ..extra_track(j, 9 + k, (&id, title), cover) };
+            out.push((release_json(&id, title, "single", &format!("{}-05-{:02}", 2021 - k, 10 + k), cover, 1, me.clone()), vec![track]));
+        }
+    }
     // Every other artist has an early-years compilation.
     if r.is_multiple_of(2) {
         let id = format!("rel{j:02}05");
@@ -429,7 +440,12 @@ pub fn artist(id: &str) -> (serde_json::Value, Vec<serde_json::Value>, Vec<serde
 const SHOWS: [(&str, &str, &str, usize); 4] = [
     ("The Long Way Round", "Northwind Audio", "Slow travel stories from night trains, ferries and back roads, told by the people who live along the way.", 86),
     ("Signal & Noise", "Lumen Studios", "How music gets made. Each week a producer, engineer or songwriter takes one song apart, layer by layer.", 24),
-    ("Small Kitchen Radio", "Ana Ruiz", "Weeknight cooking for tiny kitchens: one recipe, one story and twenty minutes, twice a week.", 240),
+    (
+        "Small Kitchen Radio",
+        "Ana Ruiz",
+        "Weeknight cooking for tiny kitchens: one recipe, one story and twenty minutes, twice a week. Ana cooks along with listeners in flats, bedsits and camper vans, swapping big equipment for good habits: a sharp knife, one heavy pan and a well-stocked spice drawer. Every episode ends with a shopping list you can screenshot, and the recipes are on the show's website. Send in your own small-kitchen wins and disasters; the best ones are read out on Fridays.",
+        240,
+    ),
     ("Night Shift Science", "Polaroid Media", "Curious questions answered by the scientists who work while the rest of us sleep.", 12),
 ];
 const TOPICS: [&[&str]; 4] = [
