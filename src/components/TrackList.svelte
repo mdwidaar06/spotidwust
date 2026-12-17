@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { stagger } from '../lib/motion';
   import Icon from './Icon.svelte';
   import { player } from '../lib/player.svelte';
   import { ui, fmt } from '../lib/ui.svelte';
@@ -64,7 +65,7 @@
   const reorderable = $derived(owned && !!onReorder);
 </script>
 
-<div class="list" role="grid" aria-rowcount={tracks.length}>
+<div class="list" role="grid" aria-rowcount={tracks.length} use:stagger={{ selector: '.row:not(.head)', max: 18, step: 22 }}>
   <div class="row head" class:no-album={!showAlbum} class:with-added={!!addedAt}>
     <span class="num">#</span>
     <span>Title</span>

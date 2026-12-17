@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HoldButton from '../components/HoldButton.svelte';
   import Skeleton from '../components/Skeleton.svelte';
   import CollectionHeader from '../components/CollectionHeader.svelte';
   import TrackList from '../components/TrackList.svelte';
@@ -108,7 +109,6 @@
   }
 
   async function deletePlaylist() {
-    if (!confirm(`Remove “${info.name}” from Your Library? Spotify keeps playlists you made, so you can still find it by link.`)) return;
     try {
       await spotify.unfollowPlaylist(id);
       ui.playlists = ui.playlists.filter((p) => p.id !== id);
@@ -201,7 +201,7 @@
       <label class="check"><input type="checkbox" bind:checked={collaborative} /> Collaborative (people you share it with can add songs)</label>
     {/if}
     <div class="row">
-      {#if info.owner?.id === ui.me?.id}<button type="button" class="pill danger" onclick={deletePlaylist}>Delete</button>{/if}
+      {#if info.owner?.id === ui.me?.id}<HoldButton class="danger" onconfirm={deletePlaylist}>Delete</HoldButton>{/if}
       <span class="grow"></span>
       <button type="button" class="pill" onclick={() => (editing = false)}>Cancel</button><button class="pill primary">Save</button>
     </div>
@@ -225,7 +225,7 @@
   .cover:hover span { opacity: 1; }
   .fields { flex: 1; display: flex; flex-direction: column; gap: 10px; }
   .check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
-  .danger { color: #ff6b6b; }
+  :global(.danger) { color: #ff6b6b; }
   .finder { margin-top: 32px; display: flex; flex-direction: column; gap: 6px; }
   .finder .field { max-width: 420px; margin-bottom: 8px; }
   .found { display: grid; grid-template-columns: 40px minmax(160px, 2fr) minmax(100px, 1fr) auto; gap: 12px; align-items: center; padding: 6px 8px; border-radius: var(--radius-sm); }

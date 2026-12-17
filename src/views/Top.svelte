@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glide } from '../lib/motion';
   import Skeleton from '../components/Skeleton.svelte';
   import TrackList from '../components/TrackList.svelte';
   import Card from '../components/Card.svelte';
@@ -26,7 +27,7 @@
 
 <div class="page-pad">
   <h1 class="h">Your top music</h1>
-  <div class="chips">{#each labels as [r, l]}<button class="chip" class:on={range === r} onclick={() => (range = r)}>{l}</button>{/each}</div>
+  <div class="chips" use:glide>{#each labels as [r, l]}<button class="chip" class:on={range === r} onclick={() => (range = r)}>{l}</button>{/each}</div>
   {#if loading}<Skeleton kind="list" />{/if}
   {#if artists.length}
     <h2 class="section-title">Top artists · {name}</h2>

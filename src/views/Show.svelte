@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glide } from '../lib/motion';
   import Skeleton from '../components/Skeleton.svelte';
   import CollectionHeader from '../components/CollectionHeader.svelte';
   import EpisodeList from '../components/EpisodeList.svelte';
@@ -59,7 +60,7 @@
     <section>
       <div class="head">
         <h2 class="section-title">All episodes</h2>
-        <span class="seg">
+        <span class="seg" use:glide>
           <button class:on={order === 'newest'} onclick={() => (order = 'newest')}>Newest</button>
           <button class:on={order === 'oldest'} onclick={() => (order = 'oldest')}>Oldest</button>
         </span>

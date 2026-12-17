@@ -61,7 +61,7 @@
     const accent = resolve(style, '--accent', '#1db954');
     const dim = resolve(style, '--text-dim', '#888');
 
-    const wave = player.waveform;
+    const wave = player.waveform ?? [];
     const dur = duration;
     const buckets = dur > 0 ? Math.ceil(dur / 100) : wave.length;
     const { n, used, offset } = layout(W / dpr);

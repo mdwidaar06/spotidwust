@@ -62,13 +62,20 @@
 </header>
 
 <style>
-  .bar { height: 56px; display: grid; grid-template-columns: 1fr minmax(300px, 520px) 1fr; align-items: center; gap: 12px; padding: 0 0 0 14px; }
+  .bar { height: 56px; display: grid; grid-template-columns: 1fr minmax(300px, 620px) 1fr; align-items: center; gap: 12px; padding: 0 0 0 14px; }
   .left, .right, .center { display: flex; align-items: center; gap: 4px; }
   .right { justify-content: flex-end; }
   .logo { width: 26px; height: 26px; margin-right: 8px; }
   .center { gap: 8px; }
   .home { width: 44px; height: 44px; background: var(--surface-active); }
-  .search { flex: 1; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px; border-radius: 999px; background: var(--surface-active); color: var(--text-dim); border: 1px solid transparent; transition: border-color .15s, background .15s; }
+  /* Search expand: compact at rest, opens up when you focus it. */
+  .center { justify-content: center; }
+  .search { flex: 1; max-width: 360px; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px; border-radius: 999px; background: var(--surface-active); color: var(--text-dim); border: 1px solid transparent; transition: max-width var(--dur-4) var(--ease-spring), border-color var(--dur-2), background var(--dur-2), box-shadow var(--dur-3) var(--ease-out); }
+  .search:focus-within { max-width: 560px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent), 0 10px 30px rgba(0,0,0,.25); }
+  .search :global(svg) { transition: color var(--dur-2), scale var(--dur-3) var(--ease-spring); }
+  .search:focus-within :global(svg) { color: var(--text); scale: 1.08; }
+  .kbd { transition: opacity var(--dur-2), translate var(--dur-3) var(--ease-out); }
+  .search:focus-within .kbd { opacity: 0; translate: 6px 0; }
   :root[data-layout='glass'] .search { background: var(--surface); backdrop-filter: var(--blur); border-color: var(--border); }
   .search:focus-within { border-color: var(--text-dim); }
   .search input { flex: 1; background: none; border: 0; outline: none; color: var(--text); font-size: 15px; min-width: 0; }

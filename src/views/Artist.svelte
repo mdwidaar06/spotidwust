@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glide } from '../lib/motion';
   import Skeleton from '../components/Skeleton.svelte';
   import CollectionHeader from '../components/CollectionHeader.svelte';
   import TrackList from '../components/TrackList.svelte';
@@ -121,7 +122,7 @@
     </div>
 
     <h2 class="section-title">Discography</h2>
-    <div class="chips">
+    <div class="chips" use:glide>
       {#each groups as [g, label]}
         {#if g === 'popular' || counts[g as Exclude<Group, 'popular'>]}
           <button class="chip" class:on={group === g} onclick={() => (group = g)}>{label}</button>

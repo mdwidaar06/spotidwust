@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glide } from '../lib/motion';
   import Icon from './Icon.svelte';
   import { ui, toast } from '../lib/ui.svelte';
   import { player } from '../lib/player.svelte';
@@ -61,7 +62,7 @@
     <button class="title" title={collapsed ? 'Expand Your Library (Ctrl+B)' : 'Collapse Your Library (Ctrl+B)'} onclick={() => ontoggle?.()}><Icon name="library" /> <span class="label">Your Library</span></button>
     <button class="icon-btn create" aria-label="Create playlist" title="Create playlist" onclick={createPlaylist}><Icon name="plus" /></button>
   </div>
-  <div class="chips">
+  <div class="chips" use:glide>
     {#each ['all', 'playlists', 'albums', 'artists'] as k}
       <button class="chip" class:on={kind === k} onclick={() => (kind = k as typeof kind)}>{k[0].toUpperCase() + k.slice(1)}</button>
     {/each}

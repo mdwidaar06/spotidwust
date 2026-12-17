@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glide } from '../lib/motion';
   import Skeleton from '../components/Skeleton.svelte';
   import { untrack } from 'svelte';
   import Card from '../components/Card.svelte';
@@ -40,7 +41,7 @@
 <div class="page-pad">
   <h2 class="section-title">Your Library</h2>
   <div class="bar">
-    <div class="chips">{#each ['playlists', 'albums', 'artists', 'podcasts'] as t}<button class="chip" class:on={tab === t} onclick={() => (tab = t as Tab)}>{t[0].toUpperCase() + t.slice(1)}</button>{/each}</div>
+    <div class="chips" use:glide>{#each ['playlists', 'albums', 'artists', 'podcasts'] as t}<button class="chip" class:on={tab === t} onclick={() => (tab = t as Tab)}>{t[0].toUpperCase() + t.slice(1)}</button>{/each}</div>
     <input class="field filter" placeholder="Filter" bind:value={filter} />
     <select class="field sort" bind:value={sort} aria-label="Sort by">
       <option value="recent">Recently added</option>

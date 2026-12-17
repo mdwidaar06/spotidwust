@@ -7,7 +7,7 @@
   const viz = $derived(prefsOf(ui.settings).vizStyle);
 </script>
 
-<aside class="panel glass">
+<aside class="panel glass album-tint">
   {#if player.item}
     {@const item = player.item}
     <div class="scroll">

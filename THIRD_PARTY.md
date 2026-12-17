@@ -7,3 +7,7 @@
 - Winamp `.wsz` skins belong to their authors. Spotidwid ships none; its built-in mini player look is original.
 
 Spotidwid is a personal project. It is not made by, endorsed by or affiliated with Spotify AB or Apple Inc. "Spotify" and "Apple Music" are their owners' trademarks.
+
+## Lucide icons
+Interface icons come from [Lucide](https://lucide.dev) (`lucide` on npm), ISC licence.
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.

@@ -43,11 +43,12 @@
   const prefs = $derived(prefsOf(ui.settings));
   let showShortcuts = $state(false);
 
-  // "Accent from album art": recolour the app with each song's cover.
+  // Each song's cover colour: tints the player and visualisers (and the whole
+  // accent when "accent from album art" is on).
   $effect(() => {
     const image = player.item?.image;
-    const mode = prefs.accentMode;
-    if (mode !== 'album') { setDynamicAccent(null, ui.settings); return; }
+    void prefs.accentMode;
+    if (!image) { setDynamicAccent(null, ui.settings); return; }
     coverColor(image).then((c) => player.item?.image === image && setDynamicAccent(c, ui.settings));
   });
 
@@ -104,7 +105,16 @@
     return () => media.removeEventListener('change', onScheme);
   });
 
-  // Mini player: shrink the window to the skin's size and keep it on top.
+  // Mini player: the window becomes exactly the skin's size, at whole-number
+  // scales only (1×, 2×, 3×) so every pixel stays crisp, like Winamp.
+  let miniScale = $state(Number(localStorage.getItem('spotidwid:mini-scale')) || 2);
+  let miniSize = $state<{ w: number; h: number } | null>(null);
+  let miniMenu = $state<{ x: number; y: number } | null>(null);
+  function setMiniScale(n: number) {
+    miniScale = Math.max(1, Math.min(3, Math.round(n)));
+    localStorage.setItem('spotidwid:mini-scale', String(miniScale));
+    miniMenu = null;
+  }
   $effect(() => {
     const mini = ui.mini;
     (async () => {
@@ -112,19 +122,37 @@
         try {
           if (ui.settings?.skin_path) skin = parseWsz(await backend.readSkin(ui.settings.skin_path), ui.settings.skin_path.split(/[\\/]/).pop());
         } catch (e) { toast(`That skin could not be loaded: ${e}`); skin = null; }
-        const size = await win.innerSize();
-        savedSize = size.toLogical(await win.scaleFactor());
-        await win.setMinSize(new LogicalSize(275, 14));
-        await win.setSize(new LogicalSize(550, 464));
+        if (!savedSize) {
+          const size = await win.innerSize();
+          savedSize = size.toLogical(await win.scaleFactor());
+        }
+        document.documentElement.dataset.mini = '1';
+        if (ui.settings) applyTheme(ui.settings);
         await win.setAlwaysOnTop(true);
       } else if (savedSize) {
+        delete document.documentElement.dataset.mini;
+        if (ui.settings) applyTheme(ui.settings);
         await win.setAlwaysOnTop(false);
+        await win.setResizable(true);
         await win.setMinSize(new LogicalSize(900, 600));
         await win.setSize(savedSize);
         savedSize = null;
+        miniSize = null;
         if (skin) { disposeSkin(skin); skin = null; }
       }
     })();
+  });
+  // Snap the window to the player's exact size whenever it changes (scale, shade, playlist).
+  $effect(() => {
+    const sz = miniSize;
+    if (!ui.mini || !sz) return;
+    (async () => {
+      await win.setResizable(false);
+      await win.setMinSize(new LogicalSize(sz.w, sz.h));
+      await win.setMaxSize(new LogicalSize(sz.w, sz.h));
+      await win.setSize(new LogicalSize(sz.w, sz.h));
+      await win.setMaxSize(null);
+    })().catch(() => {});
   });
 
   async function toggleSidebar() {
@@ -146,6 +174,7 @@
     if (ctrl && k === 'b') return run(() => toggleSidebar());
     if (e.key === 'Escape' && showShortcuts) return run(() => (showShortcuts = false));
     if (ctrl && k === 'm' && !e.shiftKey) return run(() => (ui.mini = !ui.mini));
+    if (ui.mini && ctrl && k === 'd' && !e.shiftKey) return run(() => setMiniScale(miniScale === 1 ? 2 : 1));
     if (e.key === 'Escape' && route.name === 'nowplaying') return run(() => ui.goBack());
     if (e.altKey && e.key === 'ArrowLeft') return run(() => ui.goBack());
     if (e.altKey && e.key === 'ArrowRight') return run(() => ui.goForward());
@@ -174,15 +203,31 @@
     <div class="art-glow" style={`background-image:url("${player.item.image}")`}></div>
   {:else if prefs.backdrop === 'gradient' || (prefs.backdrop === 'art' && !player.item)}
     <div class="ambient"></div>
+  {:else}
+    <div class="hue" aria-hidden="true"><i></i><i></i><i></i></div>
   {/if}
 {/if}
 
 {#if ui.mini}
-  <div class="mini" data-tauri-drag-region>
-    <WinampPlayer {skin} scale={2} onClose={() => (ui.mini = false)} onMinimize={() => win.minimize()} onEject={() => ui.go({ name: 'settings' })} />
+  <div class="mini" role="presentation" data-tauri-drag-region oncontextmenu={(e) => { e.preventDefault(); miniMenu = { x: e.clientX, y: e.clientY }; }}>
+    <WinampPlayer {skin} scale={miniScale} onSize={(w, h) => (miniSize = { w, h })} onClose={() => (ui.mini = false)} onMinimize={() => win.minimize()} onEject={() => ui.go({ name: 'settings' })} />
+    {#if miniMenu}
+      <div class="mm-scrim" role="presentation" onclick={() => (miniMenu = null)} oncontextmenu={(e) => { e.preventDefault(); miniMenu = null; }}></div>
+      <div class="mm" role="menu" style={`left:${Math.min(miniMenu.x, (miniSize?.w ?? 275) - 150)}px;top:${Math.min(miniMenu.y, (miniSize?.h ?? 116) - 120)}px`}>
+        {#each [1, 2, 3] as n}<button role="menuitemradio" aria-checked={miniScale === n} class:on={miniScale === n} onclick={() => setMiniScale(n)}><span>{miniScale === n ? '✓' : ''}</span>{n === 1 ? 'Normal size' : n === 2 ? 'Double size' : 'Triple size'}{#if n === 2}<kbd>Ctrl+D</kbd>{/if}</button>{/each}
+        <hr />
+        <button role="menuitem" onclick={() => { miniMenu = null; ui.mini = false; }}><span></span>Back to Spotidwid</button>
+      </div>
+    {/if}
   </div>
 {:else if !loaded}
-  <div class="splash" data-tauri-drag-region><img src="/logo.svg" alt="Spotidwid" width="88" height="88" /></div>
+  <div class="splash" data-tauri-drag-region>
+    <svg class="mark" viewBox="0 0 1024 1024" width="96" height="96" role="img" aria-label="Spotidwid">
+      <defs><linearGradient id="sp-bg" x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0" stop-color="#ff6a7f" /><stop offset="0.5" stop-color="#fb2c5a" /><stop offset="1" stop-color="#c3175f" /></linearGradient></defs>
+      <rect width="1024" height="1024" rx="230" fill="url(#sp-bg)" />
+      <g fill="#fff">{#each [[262, 160], [380, 380], [498, 560], [616, 320], [734, 120]] as [x, h], i}<rect class="b" style={`--i:${i};--h:${h}`} x={x} y={512 - h / 2} width="76" height={h} rx="38" />{/each}</g>
+    </svg>
+  </div>
 {:else if needsSetup}
   <TitleBar minimal />
   <Onboarding {auth} ondone={refreshAuth} />
@@ -210,9 +255,13 @@
     </main>
     {#if ui.rightPanel}
       <aside class="right">
-        {#if ui.rightPanel === 'queue'}<QueuePanel />
-        {:else if ui.rightPanel === 'lyrics'}<div class="glass lyrics"><LyricsPanel /></div>
-        {:else}<NowPlayingPanel />{/if}
+        {#key ui.rightPanel}
+          <div class="panel-in">
+            {#if ui.rightPanel === 'queue'}<QueuePanel />
+            {:else if ui.rightPanel === 'lyrics'}<div class="glass lyrics"><LyricsPanel /></div>
+            {:else}<NowPlayingPanel />{/if}
+          </div>
+        {/key}
       </aside>
     {/if}
     <footer class="bar"><PlayerBar bind:waveMode /></footer>
@@ -244,15 +293,39 @@
   .right { grid-area: right; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
   .bar { grid-area: bar; }
   .right > :global(*) { flex: 1; min-height: 0; }
+  /* Side panels (queue, lyrics, now playing) glide in from the player bar's side. */
+  .panel-in { display: flex; flex-direction: column; min-height: 0; animation: panel-in var(--dur-4) var(--ease-spring) both; transform-origin: right bottom; }
+  .panel-in > :global(*) { flex: 1; min-height: 0; }
+  @keyframes panel-in { from { opacity: 0; translate: 28px 12px; scale: .97; filter: blur(6px); } 55% { filter: blur(0); } to { opacity: 1; translate: 0 0; scale: 1; } }
   .lyrics { overflow: hidden; display: flex; flex-direction: column; }
   .art-glow { position: fixed; inset: -20%; background-size: cover; background-position: center; filter: blur(120px) saturate(1.5); opacity: var(--glow, .35); pointer-events: none; z-index: -1; transition: background-image 1s; }
   :global(:root[data-appearance='light']) .art-glow { opacity: calc(var(--glow, .35) * .7); }
   .shell.collapsed { grid-template-columns: 76px 1fr; }
   .shell.collapsed.panel { grid-template-columns: 76px 1fr minmax(280px, 340px); }
   .splash { height: 100%; display: grid; place-items: center; }
-  .splash img { animation: pulse 1.4s ease-in-out infinite; }
-  @keyframes pulse { 50% { transform: scale(0.92); opacity: .7; } }
-  .mini { height: 100%; display: flex; align-items: flex-start; justify-content: flex-start; }
+  .mark { animation: mark-in var(--dur-4) var(--ease-spring) both; filter: drop-shadow(0 18px 40px rgba(251, 44, 90, .35)); }
+  .mark .b { transform-box: fill-box; transform-origin: center; animation: bar 1.1s var(--ease-in-out) infinite; animation-delay: calc(var(--i) * 110ms); }
+  @keyframes bar { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(.45); } }
+  @keyframes mark-in { from { opacity: 0; scale: .7; } to { opacity: 1; scale: 1; } }
+  /* Faint album-colour hue drifting across the whole window. */
+  .hue { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; opacity: calc(var(--glow, .35) * .55); transition: opacity 1s; }
+  .hue i { position: absolute; width: 70vmax; height: 70vmax; border-radius: 50%; background: radial-gradient(closest-side, var(--album), transparent); filter: blur(40px); will-change: transform; }
+  .hue i:nth-child(1) { left: -20vmax; top: -25vmax; animation: hue-a 46s ease-in-out infinite alternate; }
+  .hue i:nth-child(2) { right: -25vmax; top: 10vmax; opacity: .6; animation: hue-b 58s ease-in-out infinite alternate; }
+  .hue i:nth-child(3) { left: 20vmax; bottom: -40vmax; opacity: .45; animation: hue-c 52s ease-in-out infinite alternate; }
+  @keyframes hue-a { to { transform: translate(18vmax, 12vmax) scale(1.15); } }
+  @keyframes hue-b { to { transform: translate(-16vmax, 14vmax) scale(.9); } }
+  @keyframes hue-c { to { transform: translate(-10vmax, -16vmax) scale(1.1); } }
+  :global(:root[data-appearance='light']) .hue { opacity: calc(var(--glow, .35) * .4); }
+  .mini { height: 100%; display: flex; align-items: flex-start; justify-content: flex-start; overflow: hidden; background: #000; }
+  .mm-scrim { position: fixed; inset: 0; z-index: 50; }
+  /* Winamp-style right-click menu: small, square, system font. */
+  .mm { position: fixed; z-index: 51; min-width: 150px; padding: 2px; background: #f0f0f0; color: #000; border: 1px solid #999; box-shadow: 2px 2px 6px rgba(0,0,0,.4); font: 12px 'Segoe UI', Tahoma, sans-serif; }
+  .mm button { display: flex; align-items: center; gap: 4px; width: 100%; padding: 3px 8px 3px 2px; text-align: left; color: #000; border-radius: 0; }
+  .mm button span { width: 16px; text-align: center; }
+  .mm button:hover { background: #0078d7; color: #fff; }
+  .mm kbd { margin-left: auto; padding-left: 16px; font: inherit; opacity: .7; }
+  .mm hr { border: 0; border-top: 1px solid #ccc; margin: 2px 0; }
   .setup-hint { position: fixed; right: 20px; bottom: 110px; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; font-size: 13px; z-index: 20; }
   @media (max-width: 1100px) { .shell.panel { grid-template-columns: 72px 1fr minmax(260px, 320px); } }
 </style>

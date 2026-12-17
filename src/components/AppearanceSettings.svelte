@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glide } from '../lib/motion';
   import { open } from '@tauri-apps/plugin-dialog';
   import { ui } from '../lib/ui.svelte';
   import { applyTheme, applyWindowEffect, prefsOf, themePresets, accentSwatches, defaultPrefs, type UiPrefs, type ThemePreset } from '../lib/theme';
@@ -51,13 +52,13 @@
 
 <div class="group">
   <div class="row"><span>Layout</span>
-    <span class="seg">
+    <span class="seg" use:glide>
       <button class:on={s.layout === 'glass'} onclick={() => save({ layout: 'glass' })}>Liquid Glass</button>
       <button class:on={s.layout === 'classic'} onclick={() => save({ layout: 'classic' })}>Classic</button>
     </span>
   </div>
   <div class="row"><span>Appearance</span>
-    <span class="seg">{#each ['dark', 'light', 'system'] as a}<button class:on={s.appearance === a} onclick={() => save({ appearance: a as Settings['appearance'] })}>{a[0].toUpperCase() + a.slice(1)}</button>{/each}</span>
+    <span class="seg" use:glide>{#each ['dark', 'light', 'system'] as a}<button class:on={s.appearance === a} onclick={() => save({ appearance: a as Settings['appearance'] })}>{a[0].toUpperCase() + a.slice(1)}</button>{/each}</span>
   </div>
   {#if s.layout === 'classic' && s.appearance !== 'dark'}<p class="dim small">The Classic layout is always dark, like Spotify's own app.</p>{/if}
 </div>
@@ -69,17 +70,17 @@
       <label class="sw custom" title="Pick any colour" style={`--c:${currentAccent}`}><input type="color" value={currentAccent} onchange={(e) => setAccent(e.currentTarget.value)} /></label>
     </span>
   </div>
-  <label class="row"><span>Take the accent from the album art<small class="dim">Recolours the app with every song</small></span><input type="checkbox" class="switch" checked={p.accentMode === 'album'} onchange={(e) => setPref({ accentMode: e.currentTarget.checked ? 'album' : 'custom' })} /></label>
+  <label class="row"><span>Take the accent from the album art<small class="dim">The player and visualisers always follow the cover; this recolours the rest of the app too</small></span><input type="checkbox" class="switch" checked={p.accentMode === 'album'} onchange={(e) => setPref({ accentMode: e.currentTarget.checked ? 'album' : 'custom' })} /></label>
   <label class="row"><span>Colour-matched headers<small class="dim">Album, playlist and artist pages take their colour from the cover</small></span><input type="checkbox" class="switch" checked={p.headerColor} onchange={(e) => setPref({ headerColor: e.currentTarget.checked })} /></label>
 </div>
 
 {#if s.layout === 'glass'}
   <div class="group">
     <div class="row"><span>Window material</span>
-      <span class="seg">{#each [['mica', 'Mica'], ['acrylic', 'Acrylic'], ['none', 'Solid']] as [v, l]}<button class:on={s.window_effect === v} onclick={() => { save({ window_effect: v as Settings['window_effect'] }); applyWindowEffect(v as Settings['window_effect']); }}>{l}</button>{/each}</span>
+      <span class="seg" use:glide>{#each [['mica', 'Mica'], ['acrylic', 'Acrylic'], ['none', 'Solid']] as [v, l]}<button class:on={s.window_effect === v} onclick={() => { save({ window_effect: v as Settings['window_effect'] }); applyWindowEffect(v as Settings['window_effect']); }}>{l}</button>{/each}</span>
     </div>
     <div class="row stack-narrow"><span>Behind the panels</span>
-      <span class="seg">{#each [['art', 'Album art'], ['gradient', 'Moving gradient'], ['plain', 'Nothing']] as [v, l]}<button class:on={p.backdrop === v} onclick={() => setPref({ backdrop: v as UiPrefs['backdrop'] })}>{l}</button>{/each}</span>
+      <span class="seg" use:glide>{#each [['art', 'Album art'], ['gradient', 'Moving gradient'], ['plain', 'Subtle hue']] as [v, l]}<button class:on={p.backdrop === v} onclick={() => setPref({ backdrop: v as UiPrefs['backdrop'] })}>{l}</button>{/each}</span>
     </div>
     <div class="row slider"><span>Colour strength</span><input class="range" type="range" min="0" max="1" step="0.05" value={p.glow} oninput={(e) => live({ glow: Number(e.currentTarget.value) })} /><output>{Math.round(p.glow * 100)}%</output></div>
     <div class="row slider"><span>Glass blur</span><input class="range" type="range" min="0" max="80" step="2" value={p.blur} oninput={(e) => live({ blur: Number(e.currentTarget.value) })} /><output>{p.blur}px</output></div>
@@ -91,13 +92,13 @@
   <div class="row slider"><span>Corner roundness</span><input class="range" type="range" min="0" max="32" step="1" value={p.radius} oninput={(e) => live({ radius: Number(e.currentTarget.value) })} /><output>{p.radius}px</output></div>
   <div class="row slider"><span>Interface size</span><input class="range" type="range" min="0.85" max="1.3" step="0.05" value={p.scale} oninput={(e) => live({ scale: Number(e.currentTarget.value) })} /><output>{Math.round(p.scale * 100)}%</output></div>
   <div class="row"><span>Density</span>
-    <span class="seg">{#each [['compact', 'Compact'], ['comfortable', 'Comfortable'], ['spacious', 'Spacious']] as [v, l]}<button class:on={p.density === v} onclick={() => setPref({ density: v as UiPrefs['density'] })}>{l}</button>{/each}</span>
+    <span class="seg" use:glide>{#each [['compact', 'Compact'], ['comfortable', 'Comfortable'], ['spacious', 'Spacious']] as [v, l]}<button class:on={p.density === v} onclick={() => setPref({ density: v as UiPrefs['density'] })}>{l}</button>{/each}</span>
   </div>
   <div class="row stack"><span>Font</span>
     <span class="fonts">{#each fonts as [v, l]}<button class="font" class:on={p.font === v} data-font={v} onclick={() => setPref({ font: v })}><b>Aa</b><small>{l}</small></button>{/each}</span>
   </div>
   <div class="row"><span>Visualiser</span>
-    <span class="seg">{#each [['bars', 'Bars'], ['mirror', 'Mirrored'], ['glow', 'Glow']] as [v, l]}<button class:on={p.vizStyle === v} onclick={() => setPref({ vizStyle: v as UiPrefs['vizStyle'] })}>{l}</button>{/each}</span>
+    <span class="seg" use:glide>{#each [['bars', 'Bars'], ['mirror', 'Mirrored'], ['glow', 'Glow']] as [v, l]}<button class:on={p.vizStyle === v} onclick={() => setPref({ vizStyle: v as UiPrefs['vizStyle'] })}>{l}</button>{/each}</span>
   </div>
   <label class="row"><span>Animations</span><input type="checkbox" class="switch" checked={p.animations} onchange={(e) => setPref({ animations: e.currentTarget.checked })} /></label>
   <label class="row"><span>Collapse Your Library to covers<small class="dim">Ctrl B</small></span><input type="checkbox" class="switch" checked={p.sidebarCollapsed} onchange={(e) => setPref({ sidebarCollapsed: e.currentTarget.checked })} /></label>

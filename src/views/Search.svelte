@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glide } from '../lib/motion';
   import Card from '../components/Card.svelte';
   import TrackList from '../components/TrackList.svelte';
   import Icon from '../components/Icon.svelte';
@@ -154,7 +155,7 @@
   {:else if parseSpotifyLink(q)}
     <p class="dim">Opening link…</p>
   {:else}
-    <div class="chips">{#each Object.keys(LABEL) as t}<button class="chip" class:on={tab === t} onclick={() => (tab = t as Tab)}>{LABEL[t as Tab]}</button>{/each}</div>
+    <div class="chips" use:glide>{#each Object.keys(LABEL) as t}<button class="chip" class:on={tab === t} onclick={() => (tab = t as Tab)}>{LABEL[t as Tab]}</button>{/each}</div>
     {#if failed}
       <p class="dim">Search didn't work: {failed}</p>
     {:else if !results}

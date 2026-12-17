@@ -12,6 +12,7 @@
     onEject,
     onClose,
     onMinimize,
+    onSize,
     showPlaylist = true,
   }: {
     skin: Skin | null;
@@ -19,6 +20,8 @@
     onEject?: () => void;
     onClose?: () => void;
     onMinimize?: () => void;
+    /** Exact pixel size of everything shown (main window + playlist), so the OS window can match it. */
+    onSize?: (w: number, h: number) => void;
     showPlaylist?: boolean;
   } = $props();
 
@@ -406,6 +409,7 @@
   const mainStyle = $derived(
     `width:${W}px;height:${mainH}px;transform:scale(${s});` + (skin?.images.main && !shaded ? `background-image:url("${skin.images.main}");` : ''),
   );
+  $effect(() => { onSize?.(W * s, mainH * s + (plOpen ? PL_H * s : 0)); });
   const press = (k: string) => () => (pressed = k);
   const pr = (k: string) => pressed === k;
 </script>

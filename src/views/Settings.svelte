@@ -1,4 +1,6 @@
 <script lang="ts">
+  import HoldButton from '../components/HoldButton.svelte';
+  import { glide } from '../lib/motion';
   import { open } from '@tauri-apps/plugin-dialog';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { backend } from '../lib/backend';
@@ -136,7 +138,7 @@
 <div class="page-pad settings" bind:this={root}>
   <h1>Settings</h1>
   <div class="layout">
-  <nav class="snav" aria-label="Settings sections">
+  <nav class="snav" aria-label="Settings sections" use:glide>
     {#each sections as [id, label]}<button class:on={active === id} onclick={() => jump(id)}>{label}</button>{/each}
   </nav>
   <div class="sections">
@@ -172,13 +174,13 @@
       <button class="pill" disabled={busy} onclick={() => signIn('playback')}>{auth?.playback ? 'Sign in again' : 'Set up playback'}</button>
     </div>
     <p class="dim small">Playback needs Spotify Premium. Sign-ins are kept in Windows Credential Manager, never in plain files.</p>
-    {#if auth?.web || auth?.playback}<button class="pill danger" onclick={signOut}>Sign out of everything</button>{/if}
+    {#if auth?.web || auth?.playback}<HoldButton class="danger" onconfirm={signOut}>Sign out of everything</HoldButton>{/if}
   </section>
 
   <section class="glass box" id="set-engine">
     <h2>Playback engine</h2>
     <label class="row"><span>Play music with</span>
-      <span class="seg">
+      <span class="seg" use:glide>
         <button class:on={s.engine === 'librespot'} onclick={() => setEngine('librespot')}>Built-in player</button>
         <button class:on={s.engine === 'soloist'} onclick={() => setEngine('soloist')}>Spotify Soloist</button>
       </span>
@@ -227,7 +229,7 @@
   <section class="glass box" id="set-audio">
     <h2>Audio &amp; equalizer</h2>
     <label class="row"><span>Streaming quality</span>
-      <span class="seg">{#each [[96, 'Normal'], [160, 'High'], [320, 'Very high']] as [v, l]}<button class:on={s.bitrate === v} onclick={() => save({ bitrate: v as number })}>{l} · {v} kbps</button>{/each}</span>
+      <span class="seg" use:glide>{#each [[96, 'Normal'], [160, 'High'], [320, 'Very high']] as [v, l]}<button class:on={s.bitrate === v} onclick={() => save({ bitrate: v as number })}>{l} · {v} kbps</button>{/each}</span>
     </label>
     <label class="row"><span>Volume normalisation</span><input type="checkbox" class="switch" checked={s.normalisation} onchange={(e) => save({ normalisation: e.currentTarget.checked })} /></label>
     <label class="row"><span>Gapless playback</span><input type="checkbox" class="switch" checked={s.gapless} onchange={(e) => save({ gapless: e.currentTarget.checked })} /></label>
@@ -242,7 +244,7 @@
   <section class="glass box" id="set-lyrics">
     <h2>Lyrics</h2>
     <label class="row"><span>Lyrics source</span>
-      <span class="seg">{#each [['auto', 'Spotify, then LRCLIB'], ['spotify', 'Spotify'], ['lrclib', 'LRCLIB'], ['off', 'Off']] as [v, l]}<button class:on={s.lyrics_source === v} onclick={() => save({ lyrics_source: v as Settings['lyrics_source'] })}>{l}</button>{/each}</span>
+      <span class="seg" use:glide>{#each [['auto', 'Spotify, then LRCLIB'], ['spotify', 'Spotify'], ['lrclib', 'LRCLIB'], ['off', 'Off']] as [v, l]}<button class:on={s.lyrics_source === v} onclick={() => save({ lyrics_source: v as Settings['lyrics_source'] })}>{l}</button>{/each}</span>
     </label>
     <p class="dim small">Spotify's lyrics need the built-in player to be signed in. LRCLIB is a free, open lyrics database.</p>
   </section>
@@ -250,7 +252,7 @@
   <section class="glass box" id="set-behaviour">
     <h2>Behaviour</h2>
     <label class="row"><span>Start on</span>
-      <span class="seg">{#each [['home', 'Home'], ['library', 'Library'], ['liked', 'Liked Songs'], ['last', 'Last page']] as [v, l]}<button class:on={s.start_page === v} onclick={() => save({ start_page: v as Settings['start_page'] })}>{l}</button>{/each}</span>
+      <span class="seg" use:glide>{#each [['home', 'Home'], ['library', 'Library'], ['liked', 'Liked Songs'], ['last', 'Last page']] as [v, l]}<button class:on={s.start_page === v} onclick={() => save({ start_page: v as Settings['start_page'] })}>{l}</button>{/each}</span>
     </label>
     <label class="row"><span>Close button keeps Spotidwid playing in the tray</span><input type="checkbox" class="switch" checked={s.close_to_tray} onchange={(e) => save({ close_to_tray: e.currentTarget.checked })} /></label>
     <label class="row"><span>Notify me when the song changes (while in the background)</span><input type="checkbox" class="switch" checked={s.notifications} onchange={(e) => save({ notifications: e.currentTarget.checked })} /></label>
@@ -263,7 +265,7 @@
     <div class="row"><span>Downloaded audio and waveforms</span><span class="dim">{info ? `${(info.cacheBytes / 1048576).toFixed(0)} MB of up to 2 GB` : '…'}</span></div>
     <div class="row tight left">
       <button class="pill" onclick={() => clearCache(false)}>Clear audio cache</button>
-      <button class="pill" onclick={() => clearCache(true)}>Clear audio and waveforms</button>
+      <HoldButton onconfirm={() => clearCache(true)}>Clear audio and waveforms</HoldButton>
     </div>
     {#if info}
       <p class="dim small">Settings: <code>{info.configDir}</code><br />Cache: <code>{info.cacheDir}</code></p>
@@ -315,7 +317,7 @@
   .seg button { padding: 6px 12px; border-radius: 999px; font-size: 13px; color: var(--text-dim); }
   .seg button.on { background: var(--accent); color: var(--accent-text); }
   .primary { background: var(--accent); color: var(--accent-text); }
-  .danger { align-self: flex-start; color: #ff6b6b; }
+  :global(.danger) { align-self: flex-start; color: #ff6b6b; }
   .quit { align-self: flex-start; }
   .row.left { justify-content: flex-start; }
   .narrow { width: 260px; flex: none !important; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glide } from '../lib/motion';
   // Full-screen now playing: big artwork backdrop, lyrics, waveform and visualisers.
   import Icon from '../components/Icon.svelte';
   import LyricsPanel from '../components/LyricsPanel.svelte';
@@ -14,7 +15,7 @@
   const viz2 = $derived(prefsOf(ui.settings).vizStyle);
 </script>
 
-<div class="np">
+<div class="np album-tint">
   {#if item?.image}<div class="backdrop" style={`background-image:url("${item.image}")`}></div>{/if}
   <div class="shade"></div>
   <button class="icon-btn close" title="Close (Esc)" onclick={() => ui.goBack()}><Icon name="chevron-down" /></button>
@@ -36,7 +37,7 @@
       </div>
     </div>
     <div class="right">
-      <div class="tabs">{#each [['lyrics', 'Lyrics'], ['spectrum', 'Spectrum'], ['scope', 'Oscilloscope']] as [v, l]}<button class="chip" class:on={viz === v} onclick={() => (viz = v as typeof viz)}>{l}</button>{/each}</div>
+      <div class="tabs" use:glide>{#each [['lyrics', 'Lyrics'], ['spectrum', 'Spectrum'], ['scope', 'Oscilloscope']] as [v, l]}<button class="chip" class:on={viz === v} onclick={() => (viz = v as typeof viz)}>{l}</button>{/each}</div>
       <div class="panel">
         {#if viz === 'lyrics'}<LyricsPanel big />
         {:else if viz === 'spectrum'}<div class="fill"><Spectrum bars={72} mirror={viz2 !== 'bars'} glow={viz2 === 'glow'} /></div>

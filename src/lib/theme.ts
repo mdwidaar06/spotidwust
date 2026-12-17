@@ -22,7 +22,7 @@ export interface UiPrefs {
   /** Interface size, 0.85..1.3. */
   scale: number;
   font: FontChoice;
-  /** Glass: what shows behind the panels when there's no Mica. */
+  /** Glass: what shows behind the panels. "plain" is a faint drifting hue of the album colour. */
   backdrop: Backdrop;
   /** How strongly the album art tints the window, 0..1. */
   glow: number;
@@ -39,13 +39,13 @@ export interface UiPrefs {
 export const defaultPrefs: UiPrefs = {
   accentMode: 'custom',
   classicAccent: '#1ed760',
-  blur: 36,
-  opacity: 0.52,
+  blur: 46,
+  opacity: 0.4,
   radius: 22,
   density: 'comfortable',
   scale: 1,
   font: 'system',
-  backdrop: 'art',
+  backdrop: 'plain',
   glow: 0.35,
   headerColor: true,
   animations: true,
@@ -71,7 +71,7 @@ export interface ThemePreset {
 }
 
 export const themePresets: ThemePreset[] = [
-  { id: 'liquid', name: 'Liquid Glass', layout: 'glass', appearance: 'dark', accent: '#fa2d48', prefs: { blur: 36, opacity: 0.52, radius: 22, backdrop: 'art', glow: 0.35, font: 'system' }, swatch: ['#2a1630', '#fa2d48'] },
+  { id: 'liquid', name: 'Liquid Glass', layout: 'glass', appearance: 'dark', accent: '#fa2d48', prefs: { blur: 46, opacity: 0.4, radius: 22, backdrop: 'plain', glow: 0.35, font: 'system' }, swatch: ['#2a1630', '#fa2d48'] },
   { id: 'aurora', name: 'Aurora', layout: 'glass', appearance: 'dark', accent: '#4ee6b5', prefs: { blur: 48, opacity: 0.42, radius: 26, backdrop: 'gradient', glow: 0.45, font: 'rounded' }, swatch: ['#0b2a3a', '#4ee6b5'] },
   { id: 'sunset', name: 'Sunset', layout: 'glass', appearance: 'dark', accent: '#ff8a3d', prefs: { blur: 40, opacity: 0.5, radius: 24, backdrop: 'gradient', glow: 0.5, font: 'system' }, swatch: ['#3a1622', '#ff8a3d'] },
   { id: 'midnight', name: 'Midnight', layout: 'glass', appearance: 'dark', accent: '#7c8cff', prefs: { blur: 24, opacity: 0.78, radius: 16, backdrop: 'plain', glow: 0.15, font: 'system' }, swatch: ['#0d0f1a', '#7c8cff'] },
@@ -107,7 +107,11 @@ export function textOn(hex: string): string {
 }
 
 let dynamicAccent: string | null = null;
-/** Called with the current cover's colour when accentMode is "album". */
+/**
+ * Called with the current cover's colour. The player bar, the visualisers and
+ * the faint window hue always follow it (as --album); with accentMode "album"
+ * the whole app's accent follows it too.
+ */
 export function setDynamicAccent(color: string | null, s: Settings | null) {
   dynamicAccent = color;
   if (s) applyTheme(s);
@@ -129,6 +133,9 @@ export function applyTheme(s: Settings) {
   const set = (k: string, v: string) => root.style.setProperty(k, v);
   set('--accent', accent);
   set('--accent-text', textOn(accent));
+  const album = dynamicAccent ?? accent;
+  set('--album', album);
+  set('--album-text', textOn(album));
 
   const [font, display] = FONTS[p.font] ?? FONTS.system;
   set('--font', font);
@@ -153,7 +160,8 @@ export function applyTheme(s: Settings) {
     for (const k of ['--gap', '--blur', '--surface', '--surface-strong']) root.style.removeProperty(k);
   }
   set('--glow', String(clamp(p.glow, 0, 1, 0.35)));
-  root.style.setProperty('zoom', String(clamp(p.scale, 0.8, 1.4, 1)));
+  // The mini player is drawn at whole-pixel scales, so interface size doesn't apply there.
+  root.style.setProperty('zoom', root.dataset.mini === '1' ? '1' : String(clamp(p.scale, 0.8, 1.4, 1)));
 
   let style = document.getElementById('spotidwid-custom-css') as HTMLStyleElement | null;
   if (!style) {
