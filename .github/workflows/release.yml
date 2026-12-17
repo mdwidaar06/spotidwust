@@ -7,11 +7,15 @@ name: Release
 #   https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-macOS.dmg
 #   https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-x86_64.AppImage
 #   https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-amd64.deb
-# Run it by hand (Actions → Release → Run workflow) to build the installers
-# as downloadable artifacts without publishing anything.
+# Pushing a packaging change to native-iced, or running it by hand (Actions →
+# Release → Run workflow), builds the installers as downloadable artifacts
+# without publishing anything. See docs/RELEASING.md.
 on:
   push:
     tags: ['v*']
+    # Packaging changes build the installers as artifacts, without publishing.
+    branches: [native-iced]
+    paths: ['packaging/**', '.github/workflows/release.yml']
   workflow_dispatch:
 
 permissions:
@@ -75,22 +79,52 @@ jobs:
         if: runner.os == 'Windows' && env.AZURE_CLIENT_ID != ''
         run: cargo install trusted-signing-cli --locked
 
+      - name: AppImage tools
+        if: runner.os == 'Linux'
+        run: |
+          # cargo-packager would download these itself, but it saves AppRun
+          # without execute permission for others, and appimagetool now
+          # refuses that. Files already here are used as they are.
+          T="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
+          mkdir -p "$T" && cd "$T"
+          curl -fsSL -o AppRun-x86_64 https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          curl -fsSL -o linuxdeploy-x86_64.AppImage https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-x86_64.AppImage
+          curl -fsSL -o linuxdeploy-plugin-appimage.AppImage https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage
+          chmod 755 ./*
+
       - name: Packaging config for this build
         shell: bash
         run: |
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="$(jq -r .version packaging/packager.json)"; fi
-          IDENTITY="${APPLE_SIGNING_IDENTITY:--}"   # "-" = ad-hoc signature
-          jq --arg v "$VERSION" --arg id "$IDENTITY" --arg os "$RUNNER_OS" '
+          # The app's own version (shown in Settings) comes from Cargo.toml; a tag must match it.
+          VERSION="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "spotidwid") | .version')"
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "${GITHUB_REF_NAME#v}" != "$VERSION" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match the version in Cargo.toml ($VERSION). Bump [workspace.package] version first."
+            exit 1
+          fi
+          SIGN_WIN=""
+          if [[ "$RUNNER_OS" == "Windows" && ( -n "$WINDOWS_CERTIFICATE" || -n "$AZURE_CLIENT_ID" ) ]]; then
+            # Absolute path: makensis runs this from a temporary folder to sign the uninstaller.
+            SIGN_WIN="pwsh -NoProfile -File $(cygpath -m "$GITHUB_WORKSPACE/packaging/sign-windows.ps1") %1"
+          fi
+          jq --arg v "$VERSION" --arg id "${APPLE_SIGNING_IDENTITY:-}" --arg win "$SIGN_WIN" --arg os "$RUNNER_OS" '
             .version = $v
+            | if $win != "" then .windows.signCommand = $win else . end
             | if $os == "macOS" then
-                .macos.signingIdentity = $id
-                | .beforePackagingCommand = "bash packaging/build-macos-universal.sh"
+                (if $id != "" then .macos.signingIdentity = $id else . end)
+                | .beforePackagingCommand = {script: "bash packaging/build-macos-universal.sh", dir: ".."}
               else . end' packaging/packager.json > packaging/ci.json
           cat packaging/ci.json
 
       - name: Build installers
         shell: bash
-        run: cargo packager -c packaging/ci.json -f ${{ matrix.formats }} -v
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            bash packaging/package-macos.sh packaging/ci.json
+          else
+            cargo packager -c packaging/ci.json -f ${{ matrix.formats }} -v
+          fi
 
       - name: Give the files fixed names
         shell: bash

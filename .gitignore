@@ -8,3 +8,5 @@ src-tauri/gen/
 .env.*
 !.env.example
 /target/
+out/
+packaging/ci.json

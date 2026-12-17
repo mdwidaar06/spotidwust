@@ -145,8 +145,8 @@ impl Analyzer {
     pub fn push(&self, samples: &[f64]) {
         let mut state = self.state.lock();
         let mut sum = 0.0f32;
-        for frame in samples.chunks_exact(2) {
-            let mono = ((frame[0] + frame[1]) * 0.5) as f32;
+        for &[left, right] in samples.as_chunks::<2>().0 {
+            let mono = ((left + right) * 0.5) as f32;
             sum += mono * mono;
             let pos = state.ring_pos;
             state.ring[pos] = mono;

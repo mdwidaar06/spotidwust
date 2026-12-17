@@ -66,8 +66,8 @@ struct Acc {
 pub fn pick_color(rgba: &[u8]) -> Option<Rgb> {
     let mut buckets = [Acc::default(); 18];
     let mut grey = Acc::default();
-    for px in rgba.chunks_exact(4) {
-        let (r, g, b, a) = (px[0] as f32, px[1] as f32, px[2] as f32, px[3]);
+    for &[r, g, b, a] in rgba.as_chunks::<4>().0 {
+        let (r, g, b) = (r as f32, g as f32, b as f32);
         if a < 128 {
             continue;
         }
@@ -105,8 +105,8 @@ pub fn pick_color(rgba: &[u8]) -> Option<Rgb> {
 pub fn pick_palette(rgba: &[u8]) -> Option<[Rgb; 3]> {
     let mut buckets = [Acc::default(); 18];
     let mut grey = Acc::default();
-    for px in rgba.chunks_exact(4) {
-        let (r, g, b, a) = (px[0] as f32, px[1] as f32, px[2] as f32, px[3]);
+    for &[r, g, b, a] in rgba.as_chunks::<4>().0 {
+        let (r, g, b) = (r as f32, g as f32, b as f32);
         if a < 128 {
             continue;
         }

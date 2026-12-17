@@ -1,10 +1,39 @@
 <p align="center"><img src="public/logo.svg" width="96" alt="Spotidwid logo"></p>
 
-# Spotidwid
+<h1 align="center">Spotidwid</h1>
 
-A fast, good-looking Spotify desktop player for Windows, in the spirit of [Spotifast](https://github.com/crmne/spotifast): a queue you can drag around, the best audio quality Spotify gives third-party players, a Liquid Glass look or a classic Spotify-style layout, Winamp skins and a live waveform.
+<p align="center">A fast, good-looking Spotify player for Windows, macOS and Linux.</p>
 
-Built with a Rust core (Tauri 2 + librespot) and a Svelte interface, so it starts quickly and uses little memory.
+<p align="center">
+  <a href="https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Setup-x64.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows-e11d48?style=for-the-badge"></a>
+  <a href="https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-macOS.dmg"><img alt="Download for macOS" src="https://img.shields.io/badge/Download-macOS-e11d48?style=for-the-badge"></a>
+  <a href="https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-x86_64.AppImage"><img alt="Download for Linux" src="https://img.shields.io/badge/Download-Linux-e11d48?style=for-the-badge"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/mdwidaar06/spotidwust/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mdwidaar06/spotidwust?label=latest&color=e11d48"></a>
+  <a href="https://github.com/mdwidaar06/spotidwust/actions/workflows/native-ci.yml"><img alt="Native CI" src="https://github.com/mdwidaar06/spotidwust/actions/workflows/native-ci.yml/badge.svg?branch=native-iced"></a>
+</p>
+
+A Spotify desktop player in the spirit of [Spotifast](https://github.com/crmne/spotifast): a queue you can drag around, the best audio quality Spotify gives third-party players, a Liquid Glass look or a clean Spotify-style layout, and a live waveform.
+
+Native Rust ([iced](https://iced.rs) and librespot), with no webview, so it starts quickly and uses little memory. The port from the original Tauri + Svelte app (still in `src-tauri/` and `src/`) is going step by step; [docs/NATIVE.md](docs/NATIVE.md) says what's done.
+
+## Download
+
+| System | Download |
+|---|---|
+| **Windows 10 and 11** | [Installer (.exe)](https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Setup-x64.exe) · [Portable, no install (.exe)](https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Portable-x64.exe) |
+| **macOS 11 or later** (Apple Silicon and Intel) | [Disk image (.dmg)](https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-macOS.dmg) |
+| **Linux** (x86-64) | [AppImage](https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-x86_64.AppImage) · [Debian / Ubuntu (.deb)](https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-amd64.deb) |
+
+These links always give the newest version. Release notes, older versions and SHA-256 checksums are on the [Releases page](https://github.com/mdwidaar06/spotidwust/releases).
+
+**First launch, until the installers are code-signed:**
+
+- **Windows** may show *Windows protected your PC*. Choose **More info → Run anyway**.
+- **macOS** may say it can't check the app for malicious software. Open **System Settings → Privacy & Security** and press **Open Anyway** (on macOS 14 and earlier, right-click the app and choose **Open**).
+- **Linux:** make the AppImage executable first (`chmod +x Spotidwid-Linux-x86_64.AppImage`), or install the .deb with `sudo apt install ./Spotidwid-Linux-amd64.deb`.
 
 ## What it does
 
@@ -41,7 +70,7 @@ Built with a Rust core (Tauri 2 + librespot) and a Svelte interface, so it start
 - **Some Spotify features are closed to new developer apps:** Spotify-made playlists like Discover Weekly and Daily Mix, recommendations, related artists, browse categories and Spotify's own audio analysis. In February 2026 Spotify also removed artist top tracks and new releases for new apps and renamed several endpoints. Spotidwid tries the current endpoints first and falls back to the older ones, builds *Popular* from search when it has to, and hides sections Spotify won't answer. The waveform is built from the sound itself and fills in as a song plays the first time.
 - **Spotidwid doesn't appear in your phone's device list** when it uses the built-in player; control it from the computer. (With Soloist it does, as a Spotify Connect device.)
 - **With Soloist** the waveform, spectrum and queue reordering aren't available, because the audio is played by Soloist rather than Spotidwid.
-- **Not yet:** Windows Media Player `.wmz` skins, MilkDrop visualisations, macOS builds.
+- **Not yet:** Windows Media Player `.wmz` skins, MilkDrop visualisations.
 
 ## Setting up on Windows
 
@@ -79,7 +108,7 @@ Sign-ins are stored in Windows Credential Manager. Settings live in `%APPDATA%\c
 
 ### Easiest: download the installer
 
-Every push to `main` builds a Windows installer with GitHub Actions. Open the repo's **Actions** tab → the latest **Windows build** → **Artifacts** → `Spotidwid-Windows-installer`. Unzip it and run the `.exe` (or `.msi`). Windows SmartScreen may warn because the installer isn't code-signed; choose *More info → Run anyway*.
+Use the links under [Download](#download). Each tagged version is built for Windows, macOS and Linux by GitHub Actions and published on the [Releases page](https://github.com/mdwidaar06/spotidwust/releases).
 
 ### Build it yourself
 

@@ -7,27 +7,46 @@
   "description": "A fast, beautiful desktop Spotify player",
   "longDescription": "Spotidwid is a native desktop Spotify player with a liquid-glass look, a draggable queue, lyrics and a live waveform. No webview.",
   "homepage": "https://github.com/mdwidaar06/spotidwust",
-  "authors": ["Spotidwid contributors"],
+  "authors": [
+    "Spotidwid contributors"
+  ],
   "copyright": "MIT License",
   "category": "Music",
-  "licenseFile": "LICENSE",
-  "outDir": "dist",
-  "binariesDir": "target/release",
-  "beforePackagingCommand": "cargo build --release --locked -p spotidwid",
-  "binaries": [{ "path": "spotidwid", "main": true }],
-  "icons": ["crates/app/assets/icon-256.png", "crates/app/assets/icon-64.png", "crates/app/assets/icon.ico"],
-  "windows": {
-    "signCommand": "pwsh -NoProfile -File packaging/sign-windows.ps1 %1"
+  "licenseFile": "../LICENSE",
+  "outDir": "../dist",
+  "binariesDir": "../target/release",
+  "beforePackagingCommand": {
+    "script": "cargo build --release --locked -p spotidwid",
+    "dir": ".."
   },
+  "binaries": [
+    {
+      "path": "spotidwid",
+      "main": true
+    }
+  ],
+  "icons": [
+    "../crates/app/assets/icon-256.png",
+    "../crates/app/assets/icon-64.png",
+    "../crates/app/assets/icon.ico",
+    "../crates/app/assets/icon.icns"
+  ],
   "nsis": {
     "installMode": "currentUser",
-    "installerIcon": "crates/app/assets/icon.ico"
+    "installerIcon": "../crates/app/assets/icon.ico"
   },
   "macos": {
     "minimumSystemVersion": "11.0"
   },
   "deb": {
     "section": "sound",
-    "depends": ["libgtk-3-0", "libxdo3", "libasound2t64 | libasound2", "libdbus-1-3", "libxkbcommon0", "libayatana-appindicator3-1 | libappindicator3-1"]
+    "depends": [
+      "libgtk-3-0",
+      "libxdo3",
+      "libasound2t64 | libasound2",
+      "libdbus-1-3",
+      "libxkbcommon0",
+      "libayatana-appindicator3-1 | libappindicator3-1"
+    ]
   }
 }
