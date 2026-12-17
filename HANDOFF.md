@@ -1,5 +1,7 @@
 # Handoff notes
 
+> Native port in progress on branch `native-iced` (repo Spotidwust): see `docs/NATIVE.md` for its status, layout and measurements.
+
 State of Spotidwid on 17 Dec 2026 (v0.2.0).
 
 ## Done and checked

@@ -1,0 +1,151 @@
+//! Interface preferences of the native app, kept inside settings.json under
+//! `ui.native` (the core keeps `ui` as free-form JSON for the interface).
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Performance {
+    /// No glass blur, no hue drift, visualisers off: lowest CPU and GPU.
+    Low,
+    #[default]
+    Balanced,
+    /// More blur taps, smoother hue drift and 60 fps visualisers.
+    Rich,
+}
+
+impl Performance {
+    pub const ALL: [Performance; 3] = [Performance::Low, Performance::Balanced, Performance::Rich];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Performance::Low => "Low",
+            Performance::Balanced => "Balanced",
+            Performance::Rich => "Rich",
+        }
+    }
+    /// Blur taps per glass sample.
+    pub fn taps(self) -> u32 {
+        match self {
+            Performance::Low => 0,
+            Performance::Balanced => 12,
+            Performance::Rich => 20,
+        }
+    }
+    /// Visualiser frames per second (0: off).
+    pub fn viz_fps(self) -> u64 {
+        match self {
+            Performance::Low => 0,
+            Performance::Balanced => 30,
+            Performance::Rich => 60,
+        }
+    }
+    /// How often the background hue moves (None: never).
+    pub fn drift_ms(self) -> Option<u64> {
+        match self {
+            Performance::Low => None,
+            Performance::Balanced => Some(1000),
+            Performance::Rich => Some(250),
+        }
+    }
+}
+
+/// How the seek bar in the player looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SeekStyle {
+    /// Bars centred on the line.
+    #[default]
+    Wave,
+    /// Bars rising from the bottom, SoundCloud style.
+    Peaks,
+    /// A row of dots sized by loudness.
+    Dots,
+    /// No waveform: a plain line.
+    Line,
+}
+
+impl SeekStyle {
+    pub const ALL: [SeekStyle; 4] = [SeekStyle::Wave, SeekStyle::Peaks, SeekStyle::Dots, SeekStyle::Line];
+    pub fn label(self) -> &'static str {
+        match self {
+            SeekStyle::Wave => "Waveform",
+            SeekStyle::Peaks => "Peaks",
+            SeekStyle::Dots => "Dots",
+            SeekStyle::Line => "Off",
+        }
+    }
+    pub fn next(self) -> Self {
+        let i = Self::ALL.iter().position(|s| *s == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Geometry {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    pub performance: Performance,
+    /// Interface animation (also off when the OS asks for reduced motion).
+    pub motion: bool,
+    /// The liquid visualiser behind the player bar.
+    pub visualiser: bool,
+    pub seek_style: SeekStyle,
+    pub window: Option<Geometry>,
+    pub last_page: Option<String>,
+    /// Scroll offset per page, in px.
+    pub scroll: HashMap<String, f32>,
+    pub volume_before_mute: f64,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            performance: Performance::Balanced,
+            motion: true,
+            visualiser: true,
+            seek_style: SeekStyle::Wave,
+            window: None,
+            last_page: None,
+            scroll: HashMap::new(),
+            volume_before_mute: 0.8,
+        }
+    }
+}
+
+impl Prefs {
+    pub fn from_ui(ui: &serde_json::Value) -> Self {
+        serde_json::from_value(ui["native"].clone()).unwrap_or_default()
+    }
+
+    pub fn store(&self, ui: &mut serde_json::Value) {
+        if !ui.is_object() {
+            *ui = serde_json::Value::Object(Default::default());
+        }
+        ui["native"] = serde_json::to_value(self).unwrap_or_default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_through_ui_json() {
+        let mut ui = serde_json::json!({ "theme": "keep me" });
+        let prefs = Prefs { performance: Performance::Rich, last_page: Some("liked".into()), ..Prefs::default() };
+        prefs.store(&mut ui);
+        assert_eq!(ui["theme"], "keep me");
+        assert_eq!(Prefs::from_ui(&ui), prefs);
+        assert_eq!(Prefs::from_ui(&serde_json::Value::Null), Prefs::default());
+    }
+}

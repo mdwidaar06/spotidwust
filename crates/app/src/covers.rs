@@ -1,0 +1,67 @@
+//! Cover art: downloaded once, decoded off the UI thread into RGBA at the
+//! size it is shown (64 px thumbnails in lists), cached in memory.
+use iced::widget::image;
+use spotidwid_core::color::{pick_color, Rgb};
+use std::collections::HashMap;
+
+pub enum Entry {
+    Loading,
+    Ready(image::Handle),
+    Failed,
+}
+
+#[derive(Default)]
+pub struct Covers {
+    map: HashMap<String, Entry>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Loaded {
+    pub handle: image::Handle,
+    pub color: Option<Rgb>,
+}
+
+const MAX: usize = 600;
+
+impl Covers {
+    pub fn get(&self, url: &str) -> Option<&image::Handle> {
+        match self.map.get(url) {
+            Some(Entry::Ready(h)) => Some(h),
+            _ => None,
+        }
+    }
+
+    /// True when the caller should start a download for `url`.
+    pub fn want(&mut self, url: &str) -> bool {
+        if self.map.contains_key(url) {
+            return false;
+        }
+        if self.map.len() >= MAX {
+            // Simple and bounded: start over rather than track recency.
+            self.map.retain(|_, e| matches!(e, Entry::Loading));
+        }
+        self.map.insert(url.to_string(), Entry::Loading);
+        true
+    }
+
+    pub fn put(&mut self, url: String, loaded: Option<Loaded>) {
+        self.map.insert(url, loaded.map(|l| Entry::Ready(l.handle)).unwrap_or(Entry::Failed));
+    }
+}
+
+/// Downloads and decodes a cover to `px` square, picking its colour on the way.
+pub async fn fetch(http: reqwest::Client, url: String, px: u32) -> Option<Loaded> {
+    let bytes = http.get(&url).send().await.ok()?.error_for_status().ok()?.bytes().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let img = ::image::load_from_memory(&bytes).ok()?;
+        let small = img.thumbnail_exact(32, 32).into_rgba8();
+        let color = pick_color(small.as_raw());
+        let img = if img.width() > px { img.thumbnail(px, px) } else { img };
+        let rgba = img.into_rgba8();
+        let (w, h) = rgba.dimensions();
+        Some(Loaded { handle: image::Handle::from_rgba(w, h, rgba.into_raw()), color })
+    })
+    .await
+    .ok()
+    .flatten()
+}

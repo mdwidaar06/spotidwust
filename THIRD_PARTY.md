@@ -9,5 +9,5 @@
 Spotidwid is a personal project. It is not made by, endorsed by or affiliated with Spotify AB or Apple Inc. "Spotify" and "Apple Music" are their owners' trademarks.
 
 ## Lucide icons
-Interface icons come from [Lucide](https://lucide.dev) (`lucide` on npm), ISC licence.
+Interface icons come from [Lucide](https://lucide.dev) (`lucide` on npm; the native app embeds SVGs from `lucide-static` in `crates/app/assets/icons`), ISC licence.
 Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.

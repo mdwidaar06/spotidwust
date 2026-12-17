@@ -1,0 +1,1148 @@
+//! The application: state, messages, update and subscriptions. Views live
+//! in `view/`.
+//!
+//! Redraw policy (the efficiency rules): nothing ticks while idle. Timers run
+//! only while they have something to show: the clock while a song plays, the
+//! visualiser while it is on screen and the window is visible, the hue drift
+//! at a low rate when motion is on, and animation frames only while a spring
+//! is moving. Everything stops while the window is minimised or hidden.
+use crate::covers::{self, Covers};
+use crate::gfx::glass::Scene;
+use crate::platform::{self, media, Ext};
+use crate::prefs::{Geometry, Performance, Prefs};
+use crate::ui::spring::{Clock, Spring};
+use iced::keyboard::{self, key::Named, Key, Modifiers};
+use iced::widget::operation::{self as op, AbsoluteOffset};
+use iced::{event, mouse, time, window, Event, Point, Size, Subscription, Task};
+use serde_json::Value;
+use spotidwid_core::auth::Kind;
+use spotidwid_core::color::Rgb;
+use spotidwid_core::engine::PlayerState;
+use spotidwid_core::queue::{Item, Repeat, Snapshot};
+use spotidwid_core::service::AuthStatus;
+use spotidwid_core::{Core, Event as CoreEvent, Transport};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub const ROW_HEIGHT: f32 = 56.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Page {
+    Home,
+    Search,
+    Library,
+    Liked,
+    Settings,
+}
+
+impl Page {
+    pub fn key(self) -> &'static str {
+        match self {
+            Page::Home => "home",
+            Page::Search => "search",
+            Page::Library => "library",
+            Page::Liked => "liked",
+            Page::Settings => "settings",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Page> {
+        Some(match s {
+            "home" => Page::Home,
+            "search" => Page::Search,
+            "library" => Page::Library,
+            "liked" => Page::Liked,
+            "settings" => Page::Settings,
+            _ => return None,
+        })
+    }
+    pub fn scroll_id(self) -> iced::widget::Id {
+        iced::widget::Id::new(self.key())
+    }
+}
+
+/// A list of playable songs shown on a page, with its selection.
+#[derive(Debug, Default)]
+pub struct TrackList {
+    pub items: Vec<Item>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub selected: Option<usize>,
+    pub hovered: Option<usize>,
+    /// Scroll offset and visible height, for virtualisation.
+    pub offset: f32,
+    pub height: f32,
+    pub name: Option<String>,
+    pub uri: Option<String>,
+}
+
+impl TrackList {
+    /// The rows worth building: what is on screen plus a few either side.
+    pub fn window(&self) -> std::ops::Range<usize> {
+        let first = (self.offset / ROW_HEIGHT).floor().max(0.0) as usize;
+        let count = ((self.height.max(600.0)) / ROW_HEIGHT).ceil() as usize + 8;
+        let start = first.saturating_sub(4).min(self.items.len());
+        start..(start + count).min(self.items.len())
+    }
+}
+
+/// Animated bits of the interface.
+pub struct Motion {
+    pub clock: Clock,
+    /// Nav selector position (index), glides between items.
+    pub nav: Spring,
+    /// Magnetic play button offset.
+    pub play_x: Spring,
+    pub play_y: Spring,
+    pub play_scale: Spring,
+    pub heart: Spring,
+    /// Album colour channels.
+    pub album: [Spring; 3],
+    /// Visualiser strength (fades in/out with playback).
+    pub viz: Spring,
+}
+
+impl Motion {
+    fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
+        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz]
+            .into_iter()
+            .chain(self.album.iter_mut())
+    }
+    pub fn moving(&self) -> bool {
+        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz];
+        s.iter().any(|s| !s.settled()) || self.album.iter().any(|s| !s.settled())
+    }
+}
+
+pub struct App {
+    pub core: Arc<Core>,
+    pub window: Option<window::Id>,
+    pub prefs: Prefs,
+    pub reduced_motion_os: bool,
+    pub auth: AuthStatus,
+    pub client_id_input: String,
+    pub busy: Option<&'static str>,
+    pub player: PlayerState,
+    /// When `player.position_ms` was true.
+    pub anchor: Instant,
+    pub queue: Snapshot,
+    pub waveform: Vec<f32>,
+    pub waveform_track: String,
+    /// Seek preview while dragging the seek bar (0..1).
+    pub seeking: Option<f32>,
+    pub volume_preview: Option<f32>,
+    pub liked_current: bool,
+    pub page: Page,
+    pub back: Vec<Page>,
+    pub forward: Vec<Page>,
+    pub home: TrackList,
+    pub liked: TrackList,
+    pub user_name: Option<String>,
+    pub covers: Covers,
+    pub scene: Scene,
+    pub motion: Motion,
+    pub visible: bool,
+    pub focused: bool,
+    pub maximized: bool,
+    pub geometry: Option<Geometry>,
+    pub toasts: Vec<String>,
+    pub see_through: bool,
+    started: Instant,
+    tray: Option<platform::tray::Tray>,
+    _keys: Option<platform::hotkeys::Keys>,
+    now_playing: media::NowPlaying,
+    pub demo: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Ext(Ext),
+    WindowOpened(window::Id),
+    WindowEvent(window::Event),
+    Minimized(Option<bool>),
+    PlatformReady { see_through: bool, hwnd: Option<usize> },
+    Drag,
+    Minimize,
+    ToggleMaximize,
+    Close,
+    ResizeFrom(window::Direction),
+    // Animation and timers
+    Frame(Instant),
+    Clock,
+    Viz,
+    Drift,
+    // Navigation
+    Go(Page),
+    Back,
+    Forward,
+    Scrolled(Page, iced::widget::scrollable::Viewport),
+    // Sign-in and setup
+    ClientId(String),
+    SaveClientId,
+    SignIn(Kind),
+    SignedIn(Kind, Result<(), String>),
+    Auth(AuthStatus),
+    EngineStarted(Result<PlayerState, String>),
+    OpenUrl(String),
+    // Data
+    Me(Result<Value, String>),
+    Recent(Result<Vec<Item>, String>),
+    Liked(Result<Vec<Item>, String>),
+    Cover(String, Option<covers::Loaded>),
+    AlbumColor(String, Option<covers::Loaded>),
+    LikedCurrent(String, bool),
+    // Playback
+    Transport(Transport),
+    Done(Result<(), String>),
+    SeekPreview(f32),
+    SeekCommit(f32),
+    VolumePreview(f32),
+    VolumeCommit(f32),
+    ToggleMute,
+    ToggleLike,
+    PlayRow(Page, usize),
+    SelectRow(Page, usize),
+    HoverRow(Page, Option<usize>),
+    PlayHover(Option<Point>),
+    PlayPress,
+    // Settings
+    SetPerformance(Performance),
+    SetMotion(bool),
+    SetVisualiser(bool),
+    SetSeekStyle(crate::prefs::SeekStyle),
+    SetCloseToTray(bool),
+    SetNotifications(bool),
+    SignOut,
+    Key(keyboard::Key, Modifiers),
+    Mouse(mouse::Button),
+    DismissToast,
+    /// A control whose screen hasn't been ported yet.
+    NotYet(&'static str),
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+impl App {
+    pub fn boot(core: Arc<Core>, bus: futures::channel::mpsc::UnboundedReceiver<Ext>) -> (Self, Task<Message>) {
+        let settings = core.settings();
+        let prefs = Prefs::from_ui(&settings.ui);
+        let page = prefs.last_page.as_deref().and_then(Page::parse).filter(|_| settings.start_page == "last");
+        let page = page.unwrap_or(match settings.start_page.as_str() {
+            "liked" => Page::Liked,
+            "library" => Page::Library,
+            _ => Page::Home,
+        });
+        let reduced_motion_os = platform::motion::os_prefers_reduced();
+        let mut scene = Scene { taps: prefs.performance.taps(), ..Scene::default() };
+        let rose = [0.98, 0.176, 0.282];
+        scene.album = rose;
+        let app = App {
+            client_id_input: settings.client_id.clone(),
+            core: core.clone(),
+            window: None,
+            reduced_motion_os,
+            auth: AuthStatus::default(),
+            busy: None,
+            player: PlayerState { volume: settings.volume, ..PlayerState::default() },
+            anchor: Instant::now(),
+            queue: Snapshot::default(),
+            waveform: Vec::new(),
+            waveform_track: String::new(),
+            seeking: None,
+            volume_preview: None,
+            liked_current: false,
+            page,
+            back: Vec::new(),
+            forward: Vec::new(),
+            home: TrackList::default(),
+            liked: TrackList::default(),
+            user_name: None,
+            covers: Covers::default(),
+            scene,
+            motion: Motion {
+                clock: Clock::default(),
+                nav: Spring::new(nav_index(page)),
+                play_x: Spring::new(0.0),
+                play_y: Spring::new(0.0),
+                play_scale: Spring::bouncy(1.0),
+                heart: Spring::bouncy(1.0),
+                album: rose.map(Spring::new),
+                viz: Spring::new(0.0),
+            },
+            visible: true,
+            focused: true,
+            maximized: prefs.window.map(|g| g.maximized).unwrap_or(false),
+            geometry: prefs.window,
+            prefs,
+            toasts: Vec::new(),
+            see_through: false,
+            started: Instant::now(),
+            tray: None,
+            _keys: None,
+            now_playing: media::NowPlaying::default(),
+            demo: crate::demo::enabled(),
+        };
+        let auth = Task::perform({
+            let core = core.clone();
+            async move { core.auth_status().await }
+        }, Message::Auth);
+        let bus = Task::run(bus, Message::Ext);
+        let mut app = app;
+        if app.demo {
+            crate::demo::fill(&mut app);
+            app.set_album(crate::demo::album_color());
+            let target = app.motion.album.map(|s| s.target);
+            for (s, t) in app.motion.album.iter_mut().zip(target) {
+                s.snap(t);
+            }
+            app.motion.viz.snap(1.0);
+            app.sync_scene();
+            return (app, bus);
+        }
+        (app, Task::batch([auth, bus]))
+    }
+
+    pub fn motion_on(&self) -> bool {
+        self.prefs.motion && !self.reduced_motion_os
+    }
+
+    /// Where the song is now, counting time since the last report.
+    pub fn position_ms(&self) -> u32 {
+        let extra = if self.player.playing { self.anchor.elapsed().as_millis() as u32 } else { 0 };
+        let pos = self.player.position_ms.saturating_add(extra);
+        match &self.player.item {
+            Some(item) if item.duration_ms > 0 => pos.min(item.duration_ms),
+            _ => pos,
+        }
+    }
+
+    pub fn volume(&self) -> f32 {
+        self.volume_preview.unwrap_or(self.player.volume as f32)
+    }
+
+    pub fn list(&self, page: Page) -> Option<&TrackList> {
+        match page {
+            Page::Home => Some(&self.home),
+            Page::Liked => Some(&self.liked),
+            _ => None,
+        }
+    }
+
+    fn list_mut(&mut self, page: Page) -> Option<&mut TrackList> {
+        match page {
+            Page::Home => Some(&mut self.home),
+            Page::Liked => Some(&mut self.liked),
+            _ => None,
+        }
+    }
+
+    fn transport(&self, action: Transport) -> Task<Message> {
+        if self.demo {
+            // Nothing to play in demo mode; the interface already shows the change.
+            return Task::none();
+        }
+        let core = self.core.clone();
+        Task::perform(async move { core.transport(action).await.map_err(err) }, Message::Done)
+    }
+
+    fn cover(&mut self, url: &str, px: u32) -> Task<Message> {
+        if !self.covers.want(url) {
+            return Task::none();
+        }
+        let http = self.core.http.clone();
+        let url = url.to_string();
+        Task::perform(covers::fetch(http, url.clone(), px), move |l| Message::Cover(url.clone(), l))
+    }
+
+    /// Covers for the rows on screen.
+    fn visible_covers(&mut self, page: Page) -> Task<Message> {
+        let Some(list) = self.list(page) else { return Task::none() };
+        let urls: Vec<String> = list.items[list.window()]
+            .iter()
+            .filter_map(|i| i.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64)))
+            .collect();
+        Task::batch(urls.iter().map(|u| self.cover(u, 64)).collect::<Vec<_>>())
+    }
+
+    fn load_page(&mut self, page: Page) -> Task<Message> {
+        if !self.auth.web {
+            return Task::none();
+        }
+        let core = self.core.clone();
+        match page {
+            Page::Home if self.home.items.is_empty() && !self.home.loading => {
+                self.home.loading = true;
+                let me = {
+                    let core = core.clone();
+                    Task::perform(async move { core.web.me().await.map_err(err) }, Message::Me)
+                };
+                let recent = Task::perform(
+                    async move {
+                        let r = core.web.recently_played().await.map_err(err)?;
+                        let mut seen = std::collections::HashSet::new();
+                        Ok(r["items"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|e| spotidwid_core::web::to_item(&e["track"], None))
+                                    .filter(|i| seen.insert(i.uri.clone()))
+                                    .collect()
+                            })
+                            .unwrap_or_default())
+                    },
+                    Message::Recent,
+                );
+                Task::batch([me, recent])
+            }
+            Page::Liked if self.liked.items.is_empty() && !self.liked.loading => {
+                self.liked.loading = true;
+                Task::perform(
+                    async move {
+                        let entries = core.web.liked_tracks(10_000).await.map_err(err)?;
+                        Ok(entries.iter().filter_map(|e| spotidwid_core::web::to_item(spotidwid_core::web::entry_track(e), None)).collect())
+                    },
+                    Message::Liked,
+                )
+            }
+            _ => Task::none(),
+        }
+    }
+
+    fn go(&mut self, page: Page, record: bool) -> Task<Message> {
+        if page == self.page {
+            return Task::none();
+        }
+        if record {
+            self.back.push(self.page);
+            self.forward.clear();
+        }
+        self.page = page;
+        self.prefs.last_page = Some(page.key().into());
+        if self.motion_on() {
+            self.motion.nav.set(nav_index(page));
+        } else {
+            self.motion.nav.snap(nav_index(page));
+        }
+        let offset = self.prefs.scroll.get(page.key()).copied().unwrap_or(0.0);
+        let restore = op::scroll_to(page.scroll_id(), AbsoluteOffset { x: 0.0, y: offset });
+        Task::batch([self.load_page(page), restore, self.visible_covers(page)])
+    }
+
+    fn toast(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        log::warn!("{text}");
+        self.toasts.push(text);
+        if self.toasts.len() > 3 {
+            self.toasts.remove(0);
+        }
+    }
+
+    fn save_prefs(&mut self) {
+        self.prefs.window = self.geometry.map(|g| Geometry { maximized: self.maximized, ..g });
+        let prefs = self.prefs.clone();
+        if let Err(e) = self.core.update_settings(|s| prefs.store(&mut s.ui)) {
+            log::warn!("couldn't save settings: {e}");
+        }
+    }
+
+    fn after_player_change(&mut self, old: &PlayerState) -> Task<Message> {
+        let mut tasks = Vec::new();
+        let new_uri = self.player.item.as_ref().map(|i| i.uri.clone());
+        let old_uri = old.item.as_ref().map(|i| i.uri.clone());
+        if new_uri != old_uri {
+            if let Some(item) = self.player.item.clone() {
+                let track = item.track_id().to_string();
+                self.waveform = self.core.waveform(&track);
+                self.waveform_track = track.clone();
+                if let Some(url) = &item.image {
+                    let small = spotidwid_core::web::thumb(url, 64);
+                    let http = self.core.http.clone();
+                    let key = small.clone();
+                    tasks.push(Task::perform(covers::fetch(http, small, 64), move |l| Message::AlbumColor(key.clone(), l)));
+                }
+                if self.auth.web && !item.uri.starts_with("spotify:episode:") {
+                    let core = self.core.clone();
+                    let id = track.clone();
+                    tasks.push(Task::perform(
+                        async move { core.web.library_has(spotidwid_core::web::Kind::Track, &[id]).await.map(|v| v.first().copied().unwrap_or(false)) },
+                        move |r| Message::LikedCurrent(track.clone(), r.unwrap_or(false)),
+                    ));
+                }
+                let artist = item.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+                if let Some(tray) = &self.tray {
+                    tray.set_tooltip(&format!("{} · {}", item.name, artist));
+                }
+                if self.core.settings().notifications && !(self.visible && self.focused) {
+                    platform::notify::song(&item.name, &artist);
+                }
+            }
+        }
+        let target = if self.player.playing && self.prefs.visualiser && self.prefs.performance.viz_fps() > 0 { 1.0 } else { 0.0 };
+        if self.motion_on() {
+            self.motion.viz.set(target);
+        } else {
+            self.motion.viz.snap(target);
+        }
+        self.update_media();
+        Task::batch(tasks)
+    }
+
+    fn update_media(&mut self) {
+        let now = match &self.player.item {
+            Some(item) => media::NowPlaying {
+                title: Some(item.name.clone()),
+                artist: Some(item.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
+                album: item.album.as_ref().map(|a| a.name.clone()),
+                cover: item.image.clone(),
+                duration_ms: Some(item.duration_ms as u64),
+                position_ms: Some(self.position_ms() as u64),
+                playing: self.player.playing,
+            },
+            None => media::NowPlaying::default(),
+        };
+        if now != self.now_playing {
+            media::update(&now);
+            self.now_playing = now;
+        }
+    }
+
+    fn set_album(&mut self, c: Rgb) {
+        let target = [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0];
+        let motion = self.motion_on();
+        for (s, t) in self.motion.album.iter_mut().zip(target) {
+            if motion {
+                s.set(t)
+            } else {
+                s.snap(t)
+            }
+        }
+        self.sync_scene();
+    }
+
+    /// Copies animated values into the scene the shaders read.
+    fn sync_scene(&mut self) {
+        self.scene.album = [self.motion.album[0].value, self.motion.album[1].value, self.motion.album[2].value];
+        self.scene.viz = self.motion.viz.value.clamp(0.0, 1.0);
+        self.scene.taps = self.prefs.performance.taps();
+        self.scene.base[3] = if self.see_through { 0.72 } else { 1.0 };
+    }
+
+    fn play_list(&self, page: Page, index: usize) -> Task<Message> {
+        let Some(list) = self.list(page) else { return Task::none() };
+        let items = list.items.clone();
+        let name = list.name.clone();
+        let uri = list.uri.clone();
+        let core = self.core.clone();
+        Task::perform(async move { core.play_context(items, index, name, uri, 0).await.map_err(err) }, Message::Done)
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Ext(ext) => return self.external(ext),
+            Message::WindowOpened(id) => {
+                self.window = Some(id);
+                let effect = self.core.settings().window_effect;
+                return window::run(id, move |w| {
+                    let see_through = platform::vibrancy::apply(w, &effect);
+                    let hwnd = hwnd_of(w);
+                    (see_through, hwnd)
+                })
+                .map(|(see_through, hwnd)| Message::PlatformReady { see_through, hwnd });
+            }
+            Message::PlatformReady { see_through, hwnd } => {
+                self.see_through = see_through;
+                self.sync_scene();
+                // The tray and the media overlay need the event loop running
+                // (and the HWND on Windows), so they start here.
+                self.tray = Some(platform::tray::start());
+                if !media::init(hwnd.map(|h| h as *mut std::ffi::c_void)) {
+                    self._keys = platform::hotkeys::register();
+                }
+                self.update_media();
+            }
+            Message::WindowEvent(event) => match event {
+                window::Event::Moved(p) => {
+                    if !self.maximized {
+                        let g = self.geometry.get_or_insert(Geometry { x: p.x, y: p.y, width: 1280.0, height: 820.0, maximized: false });
+                        g.x = p.x;
+                        g.y = p.y;
+                    }
+                }
+                window::Event::Resized(size) => {
+                    // A zero size is how Windows reports minimising.
+                    self.visible = size.width > 1.0 && size.height > 1.0;
+                    if self.visible && !self.maximized {
+                        let g = self.geometry.get_or_insert(Geometry { x: 80.0, y: 60.0, width: size.width, height: size.height, maximized: false });
+                        g.width = size.width;
+                        g.height = size.height;
+                    }
+                    let h = (size.height - 200.0).max(300.0);
+                    self.home.height = h;
+                    self.liked.height = h;
+                }
+                window::Event::Focused => {
+                    self.focused = true;
+                    self.visible = true;
+                    self.motion.clock.reset();
+                }
+                window::Event::Unfocused => {
+                    self.focused = false;
+                    if let Some(id) = self.window {
+                        return window::is_minimized(id).map(Message::Minimized);
+                    }
+                }
+                window::Event::CloseRequested => return self.update(Message::Close),
+                _ => {}
+            },
+            Message::Minimized(m) => {
+                if let Some(m) = m {
+                    self.visible = !m;
+                }
+            }
+            Message::Drag => {
+                if let Some(id) = self.window {
+                    return window::drag(id);
+                }
+            }
+            Message::ResizeFrom(direction) => {
+                if let Some(id) = self.window {
+                    return window::drag_resize(id, direction);
+                }
+            }
+            Message::Minimize => {
+                if let Some(id) = self.window {
+                    self.visible = false;
+                    return window::minimize(id, true);
+                }
+            }
+            Message::ToggleMaximize => {
+                if let Some(id) = self.window {
+                    self.maximized = !self.maximized;
+                    return window::maximize(id, self.maximized);
+                }
+            }
+            Message::Close => {
+                self.save_prefs();
+                if self.core.settings().close_to_tray {
+                    if let Some(id) = self.window {
+                        self.visible = false;
+                        return window::set_mode(id, window::Mode::Hidden);
+                    }
+                }
+                self.core.shutdown();
+                return iced::exit();
+            }
+            Message::Frame(now) => {
+                let dt = self.motion.clock.tick(now);
+                for s in self.motion.springs() {
+                    s.step(dt);
+                }
+                self.sync_scene();
+            }
+            Message::Clock => self.update_media(),
+            Message::Viz if self.demo => {
+                let t = self.started.elapsed().as_secs_f32();
+                let mut target = [0.0; 64];
+                crate::demo::spectrum(t, &mut target);
+                for (out, v) in self.scene.spectrum.iter_mut().zip(target) {
+                    *out = if v > *out { *out * 0.4 + v * 0.6 } else { *out * 0.86 + v * 0.14 };
+                }
+                self.scene.level = 0.5 + 0.2 * (t * 3.0).sin();
+            }
+            Message::Viz => {
+                let frame = self.core.viz_frame();
+                for (out, v) in self.scene.spectrum.iter_mut().zip(&frame.spectrum) {
+                    // Rise fast, fall slowly: reads as liquid rather than jittery.
+                    *out = if *v > *out { *out * 0.4 + v * 0.6 } else { *out * 0.86 + v * 0.14 };
+                }
+                self.scene.level = self.scene.level * 0.7 + frame.level.min(1.0) * 0.3;
+                if frame.track == self.waveform_track && !frame.buckets.is_empty() {
+                    let end = frame.bucket_start + frame.buckets.len();
+                    if self.waveform.len() < end {
+                        self.waveform.resize(end, 0.0);
+                    }
+                    for (i, v) in frame.buckets.iter().enumerate() {
+                        let slot = &mut self.waveform[frame.bucket_start + i];
+                        *slot = slot.max(*v);
+                    }
+                }
+            }
+            Message::Drift => {
+                self.scene.time = self.started.elapsed().as_secs_f32();
+            }
+            Message::Go(page) => return self.go(page, true),
+            Message::Back => {
+                if let Some(page) = self.back.pop() {
+                    self.forward.push(self.page);
+                    return self.go(page, false);
+                }
+            }
+            Message::Forward => {
+                if let Some(page) = self.forward.pop() {
+                    self.back.push(self.page);
+                    return self.go(page, false);
+                }
+            }
+            Message::Scrolled(page, viewport) => {
+                let y = viewport.absolute_offset().y;
+                self.prefs.scroll.insert(page.key().into(), y);
+                if let Some(list) = self.list_mut(page) {
+                    list.offset = y;
+                    list.height = viewport.bounds().height;
+                }
+                return self.visible_covers(page);
+            }
+            Message::ClientId(s) => self.client_id_input = s,
+            Message::SaveClientId => {
+                let mut settings = self.core.settings();
+                settings.client_id = self.client_id_input.trim().to_string();
+                if let Err(e) = self.core.save_settings(settings) {
+                    self.toast(e.to_string());
+                }
+                let core = self.core.clone();
+                return Task::perform(async move { core.auth_status().await }, Message::Auth);
+            }
+            Message::SignIn(kind) => {
+                self.busy = Some(if kind == Kind::Web { "Waiting for Spotify sign-in…" } else { "Setting up playback…" });
+                let core = self.core.clone();
+                return Task::perform(
+                    async move {
+                        core.sign_in(kind, |url| {
+                            let _ = open::that_detached(url);
+                        })
+                        .await
+                        .map_err(err)
+                    },
+                    move |r| Message::SignedIn(kind, r),
+                );
+            }
+            Message::SignedIn(kind, result) => {
+                self.busy = None;
+                if let Err(e) = result {
+                    self.toast(e);
+                }
+                let core = self.core.clone();
+                let status = Task::perform(async move { core.auth_status().await }, Message::Auth);
+                if kind == Kind::Playback {
+                    return Task::batch([status, self.start_engine()]);
+                }
+                return status;
+            }
+            Message::Auth(status) => {
+                let first = !self.auth.web && status.web;
+                let engine = status.playback && !status.engine_ready;
+                self.auth = status;
+                let mut tasks = vec![];
+                if first {
+                    tasks.push(self.load_page(self.page));
+                }
+                if engine {
+                    tasks.push(self.start_engine());
+                }
+                return Task::batch(tasks);
+            }
+            Message::EngineStarted(result) => {
+                self.busy = None;
+                match result {
+                    Ok(state) => {
+                        self.auth.engine_ready = true;
+                        let old = std::mem::replace(&mut self.player, state);
+                        self.anchor = Instant::now();
+                        return self.after_player_change(&old);
+                    }
+                    Err(e) => self.toast(format!("Playback couldn't start: {e}")),
+                }
+            }
+            Message::OpenUrl(url) => {
+                let _ = open::that_detached(url);
+            }
+            Message::Me(r) => {
+                if let Ok(me) = r {
+                    self.user_name = me["display_name"].as_str().map(str::to_string);
+                }
+            }
+            Message::Recent(r) => {
+                self.home.loading = false;
+                self.home.name = Some("Recently played".into());
+                match r {
+                    Ok(items) => self.home.items = items,
+                    Err(e) => self.home.error = Some(e),
+                }
+                return self.visible_covers(Page::Home);
+            }
+            Message::Liked(r) => {
+                self.liked.loading = false;
+                self.liked.name = Some("Liked Songs".into());
+                self.liked.uri = Some("spotify:collection:tracks".into());
+                match r {
+                    Ok(items) => self.liked.items = items,
+                    Err(e) => self.liked.error = Some(e),
+                }
+                return self.visible_covers(Page::Liked);
+            }
+            Message::Cover(url, loaded) => self.covers.put(url, loaded),
+            Message::AlbumColor(url, loaded) => {
+                if let Some(l) = &loaded {
+                    self.set_album(l.color.unwrap_or(Rgb::ROSE));
+                }
+                self.covers.put(url, loaded);
+            }
+            Message::LikedCurrent(track, liked) => {
+                if track == self.waveform_track {
+                    self.liked_current = liked;
+                }
+            }
+            Message::Transport(action) => {
+                // Answer at once; the engine confirms with a state event.
+                match action {
+                    Transport::Toggle if self.player.item.is_some() => {
+                        let pos = self.position_ms();
+                        self.player.playing = !self.player.playing;
+                        self.player.position_ms = pos;
+                        self.anchor = Instant::now();
+                        if self.motion_on() {
+                            self.motion.play_scale.kick(-3.0);
+                        }
+                    }
+                    Transport::Shuffle(on) => self.player.shuffle = on,
+                    Transport::Repeat(r) => self.player.repeat = r,
+                    _ => {}
+                }
+                return self.transport(action);
+            }
+            Message::Done(r) => {
+                if let Err(e) = r {
+                    self.toast(e);
+                }
+            }
+            Message::SeekPreview(v) => self.seeking = Some(v),
+            Message::SeekCommit(v) => {
+                self.seeking = None;
+                if let Some(item) = &self.player.item {
+                    let ms = (v * item.duration_ms as f32) as u32;
+                    self.player.position_ms = ms;
+                    self.anchor = Instant::now();
+                    return self.transport(Transport::Seek(ms));
+                }
+            }
+            Message::VolumePreview(v) => self.volume_preview = Some(v),
+            Message::VolumeCommit(v) => {
+                self.volume_preview = None;
+                self.player.volume = v as f64;
+                return self.transport(Transport::Volume(v as f64));
+            }
+            Message::ToggleMute => {
+                let v = if self.player.volume > 0.001 {
+                    self.prefs.volume_before_mute = self.player.volume;
+                    0.0
+                } else {
+                    self.prefs.volume_before_mute.max(0.05)
+                };
+                self.player.volume = v;
+                return self.transport(Transport::Volume(v));
+            }
+            Message::ToggleLike => {
+                let Some(item) = self.player.item.clone() else { return Task::none() };
+                self.liked_current = !self.liked_current;
+                if self.motion_on() {
+                    self.motion.heart.value = 0.6;
+                    self.motion.heart.kick(9.0);
+                }
+                let save = self.liked_current;
+                let core = self.core.clone();
+                let id = item.track_id().to_string();
+                if save {
+                    self.liked.items.insert(0, item);
+                } else {
+                    self.liked.items.retain(|i| i.track_id() != id);
+                }
+                return Task::perform(
+                    async move { core.web.library_set(spotidwid_core::web::Kind::Track, &[id], save).await.map_err(err) },
+                    Message::Done,
+                );
+            }
+            Message::PlayRow(page, index) => {
+                if let Some(list) = self.list_mut(page) {
+                    list.selected = Some(index);
+                }
+                return self.play_list(page, index);
+            }
+            Message::SelectRow(page, index) => {
+                if let Some(list) = self.list_mut(page) {
+                    list.selected = Some(index);
+                }
+            }
+            Message::HoverRow(page, index) => {
+                if let Some(list) = self.list_mut(page) {
+                    list.hovered = index;
+                }
+            }
+            Message::PlayHover(point) => {
+                // Magnetic play button: it leans toward the pointer.
+                let (x, y) = point.map(|p| ((p.x - 28.0) * 0.22, (p.y - 28.0) * 0.22)).unwrap_or((0.0, 0.0));
+                if self.motion_on() {
+                    self.motion.play_x.set(x.clamp(-7.0, 7.0));
+                    self.motion.play_y.set(y.clamp(-7.0, 7.0));
+                    self.motion.play_scale.set(if point.is_some() { 1.06 } else { 1.0 });
+                }
+            }
+            Message::PlayPress => return self.update(Message::Transport(Transport::Toggle)),
+            Message::SetPerformance(p) => {
+                self.prefs.performance = p;
+                self.sync_scene();
+                self.save_prefs();
+                let old = self.player.clone();
+                return self.after_player_change(&old);
+            }
+            Message::SetMotion(on) => {
+                self.prefs.motion = on;
+                if !self.motion_on() {
+                    let targets: Vec<f32> = self.motion.springs().map(|s| s.target).collect();
+                    for (s, t) in self.motion.springs().zip(targets) {
+                        s.snap(t);
+                    }
+                    self.sync_scene();
+                }
+                self.save_prefs();
+            }
+            Message::SetVisualiser(on) => {
+                self.prefs.visualiser = on;
+                self.save_prefs();
+                let old = self.player.clone();
+                return self.after_player_change(&old);
+            }
+            Message::SetSeekStyle(style) => {
+                self.prefs.seek_style = style;
+                self.save_prefs();
+            }
+            Message::SetCloseToTray(on) => {
+                if let Err(e) = self.core.update_settings(|s| s.close_to_tray = on) {
+                    self.toast(e.to_string());
+                }
+            }
+            Message::SetNotifications(on) => {
+                if let Err(e) = self.core.update_settings(|s| s.notifications = on) {
+                    self.toast(e.to_string());
+                }
+            }
+            Message::SignOut => {
+                let core = self.core.clone();
+                self.home = TrackList::default();
+                self.liked = TrackList::default();
+                return Task::perform(
+                    async move {
+                        let _ = core.sign_out().await;
+                        core.auth_status().await
+                    },
+                    Message::Auth,
+                );
+            }
+            Message::Key(key, mods) => return self.key(key, mods),
+            Message::Mouse(button) => match button {
+                mouse::Button::Back => return self.update(Message::Back),
+                mouse::Button::Forward => return self.update(Message::Forward),
+                _ => {}
+            },
+            Message::NotYet(what) => self.toast(format!("{what} arrives in a later step of the native port.")),
+            Message::DismissToast => {
+                if !self.toasts.is_empty() {
+                    self.toasts.remove(0);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn start_engine(&mut self) -> Task<Message> {
+        self.busy = Some("Starting playback…");
+        let core = self.core.clone();
+        Task::perform(async move { core.engine_start().await.map_err(err) }, Message::EngineStarted)
+    }
+
+    fn external(&mut self, ext: Ext) -> Task<Message> {
+        match ext {
+            Ext::Core(event) => match *event {
+                CoreEvent::PlayerState(state) => {
+                    let old = std::mem::replace(&mut self.player, state);
+                    self.anchor = Instant::now();
+                    return self.after_player_change(&old);
+                }
+                CoreEvent::Queue(snapshot) => self.queue = snapshot,
+                CoreEvent::PlayerError(e) => self.toast(e),
+                CoreEvent::SoloistLog(line) => log::info!("soloist: {line}"),
+            },
+            Ext::Show => {
+                if let Some(id) = self.window {
+                    self.visible = true;
+                    return Task::batch([window::set_mode(id, window::Mode::Windowed), window::minimize(id, false), window::gain_focus(id)]);
+                }
+            }
+            Ext::Quit => {
+                self.save_prefs();
+                self.core.shutdown();
+                return iced::exit();
+            }
+            Ext::Toggle => return self.update(Message::Transport(Transport::Toggle)),
+            Ext::Play => return self.transport(Transport::Play),
+            Ext::Pause => return self.transport(Transport::Pause),
+            Ext::Next => return self.transport(Transport::Next),
+            Ext::Previous => return self.transport(Transport::Previous),
+            Ext::SeekBy(ms) => {
+                let to = (self.position_ms() as i64 + ms).max(0) as u32;
+                return self.transport(Transport::Seek(to));
+            }
+            Ext::SeekTo(ms) => return self.transport(Transport::Seek(ms as u32)),
+            Ext::Volume(v) => return self.update(Message::VolumeCommit(v as f32)),
+            Ext::MiniPlayer => self.toast("The Winamp mini player arrives in a later step of the port."),
+        }
+        Task::none()
+    }
+
+    /// The keyboard shortcuts of the Tauri app.
+    fn key(&mut self, key: Key, mods: Modifiers) -> Task<Message> {
+        let ctrl = mods.command();
+        match key.as_ref() {
+            Key::Named(Named::Space) if !ctrl => return self.update(Message::Transport(Transport::Toggle)),
+            Key::Named(Named::ArrowRight) if ctrl => return self.transport(Transport::Next),
+            Key::Named(Named::ArrowLeft) if ctrl => return self.transport(Transport::Previous),
+            Key::Named(Named::ArrowRight) if mods.shift() => return self.external(Ext::SeekBy(10_000)),
+            Key::Named(Named::ArrowLeft) if mods.shift() => return self.external(Ext::SeekBy(-10_000)),
+            Key::Named(Named::ArrowLeft) if mods.alt() => return self.update(Message::Back),
+            Key::Named(Named::ArrowRight) if mods.alt() => return self.update(Message::Forward),
+            Key::Named(Named::ArrowUp) if ctrl => {
+                let v = (self.player.volume + 0.05).min(1.0) as f32;
+                return self.update(Message::VolumeCommit(v));
+            }
+            Key::Named(Named::ArrowDown) if ctrl => {
+                let v = (self.player.volume - 0.05).max(0.0) as f32;
+                return self.update(Message::VolumeCommit(v));
+            }
+            Key::Named(Named::ArrowDown | Named::ArrowUp) => {
+                let down = matches!(key.as_ref(), Key::Named(Named::ArrowDown));
+                let page = self.page;
+                if let Some(list) = self.list_mut(page) {
+                    if list.items.is_empty() {
+                        return Task::none();
+                    }
+                    let last = list.items.len() - 1;
+                    let next = match (list.selected, down) {
+                        (None, _) => 0,
+                        (Some(i), true) => (i + 1).min(last),
+                        (Some(i), false) => i.saturating_sub(1),
+                    };
+                    list.selected = Some(next);
+                    // Keep the selection on screen.
+                    let top = next as f32 * ROW_HEIGHT;
+                    let view_top = list.offset;
+                    let view_bottom = list.offset + list.height - ROW_HEIGHT * 2.0;
+                    if top < view_top || top > view_bottom {
+                        let y = if top < view_top { top } else { top - list.height + ROW_HEIGHT * 3.0 };
+                        return op::scroll_to(page.scroll_id(), AbsoluteOffset { x: 0.0, y: y.max(0.0) });
+                    }
+                }
+            }
+            Key::Named(Named::Enter) => {
+                let page = self.page;
+                if let Some(i) = self.list(page).and_then(|l| l.selected) {
+                    return self.play_list(page, i);
+                }
+            }
+            Key::Named(Named::Escape) => self.toasts.clear(),
+            Key::Character(c) if ctrl => match c {
+                "s" => return self.update(Message::Transport(Transport::Shuffle(!self.player.shuffle))),
+                "r" => {
+                    let next = match self.player.repeat {
+                        Repeat::Off => Repeat::Context,
+                        Repeat::Context => Repeat::Track,
+                        Repeat::Track => Repeat::Off,
+                    };
+                    return self.update(Message::Transport(Transport::Repeat(next)));
+                }
+                "m" | "M" if mods.shift() => return self.update(Message::ToggleMute),
+                "k" | "l" => return self.update(Message::Go(Page::Search)),
+                "," => return self.update(Message::Go(Page::Settings)),
+                _ => {}
+            },
+            _ => {}
+        }
+        Task::none()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut subs = vec![
+            window::events().map(|(_, e)| Message::WindowEvent(e)),
+            window::open_events().map(Message::WindowOpened),
+            event::listen_with(|event, status, _| match (event, status) {
+                (Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }), event::Status::Ignored) => Some(Message::Key(key, modifiers)),
+                (Event::Mouse(mouse::Event::ButtonPressed(b @ (mouse::Button::Back | mouse::Button::Forward))), _) => Some(Message::Mouse(b)),
+                _ => None,
+            }),
+        ];
+        if !self.visible {
+            // Minimised or hidden: no animation, no visualiser, no clock.
+            return Subscription::batch(subs);
+        }
+        if self.motion.moving() {
+            subs.push(window::frames().map(Message::Frame));
+        }
+        let perf = self.prefs.performance;
+        let viz_on = self.prefs.visualiser && perf.viz_fps() > 0 && self.player.playing;
+        if viz_on {
+            subs.push(time::every(Duration::from_millis(1000 / perf.viz_fps())).map(|_| Message::Viz));
+        } else if self.player.playing {
+            // The seek bar and the clock.
+            subs.push(time::every(Duration::from_millis(250)).map(|_| Message::Clock));
+        }
+        // The hue drifts only while music plays: paused or idle, nothing redraws.
+        if self.motion_on() && self.player.playing {
+            if let Some(ms) = perf.drift_ms() {
+                subs.push(time::every(Duration::from_millis(ms)).map(|_| Message::Drift));
+            }
+        }
+        if !self.toasts.is_empty() {
+            subs.push(time::every(Duration::from_secs(6)).map(|_| Message::DismissToast));
+        }
+        Subscription::batch(subs)
+    }
+
+}
+
+pub fn window_settings(prefs: &Prefs) -> window::Settings {
+    let g = prefs.window;
+    window::Settings {
+        size: g.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0)),
+        position: g.map(|g| window::Position::Specific(Point::new(g.x, g.y))).unwrap_or(window::Position::Centered),
+        maximized: g.map(|g| g.maximized).unwrap_or(false),
+        min_size: Some(Size::new(760.0, 520.0)),
+        decorations: false,
+        transparent: true,
+        exit_on_close_request: false,
+        icon: window::icon::from_file_data(include_bytes!("../assets/icon-256.png"), None).ok(),
+        ..window::Settings::default()
+    }
+}
+
+pub fn nav_index(page: Page) -> f32 {
+    match page {
+        Page::Home => 0.0,
+        Page::Search => 1.0,
+        Page::Library => 2.0,
+        Page::Liked => 3.0,
+        Page::Settings => 4.0,
+    }
+}
+
+#[allow(unused_variables)]
+fn hwnd_of(w: &dyn window::Window) -> Option<usize> {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(handle) = w.window_handle() {
+            if let RawWindowHandle::Win32(h) = handle.as_raw() {
+                return Some(h.hwnd.get() as usize);
+            }
+        }
+    }
+    None
+}

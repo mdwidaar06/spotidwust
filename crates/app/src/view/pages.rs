@@ -1,0 +1,240 @@
+//! Pages: Home, Liked Songs, Settings, onboarding.
+use super::{icon, icon_filled, tracklist, BOLD, SEMIBOLD};
+use crate::app::{App, Message, Page};
+use crate::prefs::{Performance, SeekStyle};
+use crate::ui::icons::Icon;
+use crate::ui::theme;
+use iced::widget::{button, column, container, row, scrollable, text, text_input, toggler, Space};
+use iced::{gradient, Alignment, Background, Border, Color, Element, Length, Radians};
+use spotidwid_core::auth::Kind;
+
+fn header<'a>(eyebrow: &'a str, title: String, subtitle: String) -> Element<'a, Message> {
+    column![
+        text(eyebrow).size(12).color(theme::FAINT).font(SEMIBOLD),
+        text(title).size(32).font(BOLD),
+        text(subtitle).size(13).color(theme::DIM)
+    ]
+    .spacing(4)
+    .into()
+}
+
+fn play_pill<'a>(label: &'a str, message: Option<Message>) -> Element<'a, Message> {
+    let mut b = button(row![icon_filled(Icon::Play, 14.0, Color::WHITE), text(label).size(14).font(SEMIBOLD)].spacing(8).align_y(Alignment::Center))
+        .padding([10, 20])
+        .style(theme::pill(theme::ROSE));
+    if let Some(m) = message {
+        b = b.on_press(m);
+    }
+    b.into()
+}
+
+pub fn home(app: &App) -> Element<'_, Message> {
+    let hour = chrono_hour();
+    let greeting = match hour {
+        5..=11 => "Good morning",
+        12..=17 => "Good afternoon",
+        _ => "Good evening",
+    };
+    let title = match &app.user_name {
+        Some(n) => format!("{greeting}, {n}"),
+        None => greeting.to_string(),
+    };
+    let top = row![
+        header("HOME", title, "Jump back in: what you played recently.".into()),
+        Space::new().width(Length::Fill),
+        play_pill("Play", (!app.home.items.is_empty()).then_some(Message::PlayRow(Page::Home, 0))),
+    ]
+    .align_y(Alignment::End);
+    column![container(top).padding([24, 28]), tracklist::list(app, Page::Home, &app.home)].into()
+}
+
+pub fn liked(app: &App) -> Element<'_, Message> {
+    let art = container(icon_filled(Icon::Heart, 44.0, Color::WHITE)).center(132).style(|_| container::Style {
+        background: Some(Background::Gradient(
+            gradient::Linear::new(Radians(2.4))
+                .add_stop(0.0, Color::from_rgb8(0x4f, 0x2d, 0xf5))
+                .add_stop(1.0, Color::from_rgb8(0xc6, 0xb8, 0xf7))
+                .into(),
+        )),
+        border: Border { radius: 18.0.into(), ..Border::default() },
+        shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: iced::Vector::new(0.0, 12.0), blur_radius: 30.0 },
+        ..container::Style::default()
+    });
+    let count = app.liked.items.len();
+    let top = row![
+        art,
+        column![
+            header("PLAYLIST", "Liked Songs".into(), if app.liked.loading { "Loading…".into() } else { format!("{count} songs") }),
+            play_pill("Play", (count > 0).then_some(Message::PlayRow(Page::Liked, 0))),
+        ]
+        .spacing(14)
+    ]
+    .spacing(24)
+    .align_y(Alignment::End);
+    column![container(top).padding([24, 28]), tracklist::list(app, Page::Liked, &app.liked)].into()
+}
+
+pub fn later<'a>(_app: &'a App, i: Icon, title: &'a str, note: &'a str) -> Element<'a, Message> {
+    container(column![icon(i, 40.0, theme::FAINT), text(title).size(24).font(BOLD), text(note).size(14).color(theme::DIM).align_x(Alignment::Center)].spacing(12).align_x(Alignment::Center).max_width(420))
+        .center(Length::Fill)
+        .into()
+}
+
+fn step<'a>(n: u32, done: bool, title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
+    let badge = container(if done { icon(Icon::Check, 14.0, Color::WHITE) } else { text(n).size(13).font(BOLD).into() })
+        .center(28)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(if done { theme::ROSE } else { theme::ACTIVE })),
+            border: Border { radius: 14.0.into(), ..Border::default() },
+            text_color: Some(theme::TEXT),
+            ..container::Style::default()
+        });
+    row![badge, column![text(title).size(16).font(SEMIBOLD), body].spacing(8).width(Length::Fill)].spacing(16).into()
+}
+
+pub fn onboarding(app: &App) -> Element<'_, Message> {
+    let a = &app.auth;
+    let client = column![
+        text(format!("Create an app in the Spotify developer dashboard, add the redirect URI {} and paste its Client ID here.", a.redirect_uri)).size(13).color(theme::DIM),
+        row![
+            text_input("32-character Client ID", &app.client_id_input).on_input(Message::ClientId).on_submit(Message::SaveClientId).padding(10).style(theme::input),
+            button(text("Save").size(14)).padding([10, 18]).style(theme::ghost).on_press(Message::SaveClientId),
+        ]
+        .spacing(8),
+        button(text("Open the developer dashboard").size(13)).padding(0).style(|_, _| button::Style { text_color: theme::ROSE, ..Default::default() }).on_press(Message::OpenUrl("https://developer.spotify.com/dashboard".into())),
+    ]
+    .spacing(10);
+    let sign_in = column![
+        text("Your library, playlists and search use your own Client ID.").size(13).color(theme::DIM),
+        button(text("Sign in to Spotify").size(14)).padding([10, 18]).style(theme::pill(theme::ROSE)).on_press_maybe((a.client_id_valid && !a.web && app.busy.is_none()).then_some(Message::SignIn(Kind::Web))),
+    ]
+    .spacing(10);
+    let playback = column![
+        text("Spotidwid plays Spotify's own streams on this computer (Premium needed).").size(13).color(theme::DIM),
+        button(text("Set up playback here").size(14)).padding([10, 18]).style(theme::pill(theme::ROSE)).on_press_maybe((!a.playback && app.busy.is_none()).then_some(Message::SignIn(Kind::Playback))),
+    ]
+    .spacing(10);
+    let mut card = column![
+        row![iced::widget::svg(crate::ui::icons::LOGO.clone()).width(44).height(44), column![text("Welcome to Spotidwid").size(26).font(BOLD), text("Three steps and the music starts.").size(14).color(theme::DIM)].spacing(2)].spacing(16).align_y(Alignment::Center),
+        step(1, a.client_id_valid, "Your Spotify app", client.into()),
+        step(2, a.web, "Sign in", sign_in.into()),
+        step(3, a.playback, "Playback", playback.into()),
+    ]
+    .spacing(26)
+    .max_width(560);
+    if let Some(busy) = app.busy {
+        card = card.push(text(busy).size(13).color(theme::ROSE));
+    }
+    scrollable(container(container(card).padding(32).style(theme::card)).center_x(Length::Fill).padding(40)).style(theme::scroll).into()
+}
+
+fn section<'a>(title: &'a str, rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    column![text(title).size(13).color(theme::FAINT).font(SEMIBOLD), container(column(rows).spacing(2)).padding(6).style(theme::rounded(16.0, Color::from_rgba(1.0, 1.0, 1.0, 0.04)))]
+        .spacing(8)
+        .into()
+}
+
+fn setting<'a>(label: &'a str, note: &'a str, control: Element<'a, Message>) -> Element<'a, Message> {
+    row![column![text(label).size(14), text(note).size(12).color(theme::DIM)].spacing(2).width(Length::Fill), control]
+        .spacing(16)
+        .padding([10, 12])
+        .align_y(Alignment::Center)
+        .into()
+}
+
+fn switch<'a>(on: bool, f: fn(bool) -> Message) -> Element<'a, Message> {
+    toggler(on)
+        .on_toggle(f)
+        .size(20)
+        .style(move |_, status| {
+            let on = matches!(status, toggler::Status::Active { is_toggled: true } | toggler::Status::Hovered { is_toggled: true });
+            toggler::Style {
+                background: Background::Color(if on { theme::ROSE } else { Color::from_rgba(1.0, 1.0, 1.0, 0.16) }),
+                background_border_width: 0.0,
+                background_border_color: Color::TRANSPARENT,
+                foreground: Background::Color(Color::WHITE),
+                foreground_border_width: 0.0,
+                foreground_border_color: Color::TRANSPARENT,
+                text_color: None,
+                border_radius: None,
+                padding_ratio: 0.1,
+            }
+        })
+        .into()
+}
+
+/// An Apple-style segmented control; the chosen option sits on a glass pill.
+fn segmented<'a>(key: &str, options: Vec<(&'static str, Message)>, selected: usize) -> Element<'a, Message> {
+    let buttons = options.into_iter().enumerate().map(|(i, (label, message))| {
+        let on = i == selected;
+        let b = button(text(label).size(13).font(if on { SEMIBOLD } else { iced::Font::DEFAULT }))
+            .padding([6, 14])
+            .style(move |_, status| button::Style {
+                background: (!on && matches!(status, button::Status::Hovered)).then_some(Background::Color(theme::HOVER)),
+                text_color: if on { theme::TEXT } else { theme::DIM },
+                border: Border { radius: 9.0.into(), ..Border::default() },
+                ..button::Style::default()
+            })
+            .on_press(message);
+        if on {
+            let mode = crate::gfx::glass::Mode::Glass { radius: 9.0, tint: [1.0, 1.0, 1.0], tint_amount: 0.14, refraction: 8.0, blur: 8.0 };
+            crate::gfx::glass::glass(super::key_of(key), mode, super::scene(), b).shadow(8.0).into()
+        } else {
+            b.into()
+        }
+    });
+    container(row(buttons).spacing(2)).padding(3).style(theme::rounded(11.0, Color::from_rgba(1.0, 1.0, 1.0, 0.07))).into()
+}
+
+pub fn settings(app: &App) -> Element<'_, Message> {
+    let s = app.core.settings();
+    let motion_note = if app.reduced_motion_os { "Off: your system asks for reduced motion." } else { "Springs, gliding selectors and the drifting hue." };
+    let body = column![
+        header("SETTINGS", "Settings".into(), format!("Spotidwid {} (native)", env!("CARGO_PKG_VERSION"))),
+        section(
+            "Look and feel",
+            vec![
+                setting("Performance", "Low turns off blur, drift and visualisers. Rich adds blur detail and 60 fps.", segmented(
+                    "seg-performance",
+                    Performance::ALL.iter().map(|p| (p.label(), Message::SetPerformance(*p))).collect(),
+                    Performance::ALL.iter().position(|p| *p == app.prefs.performance).unwrap_or(1)
+                )),
+                setting("Motion", motion_note, switch(app.prefs.motion, Message::SetMotion)),
+                setting(
+                    "Seek bar",
+                    "The song's waveform in the player, or a plain line. Right-click the seek bar to switch.",
+                    segmented(
+                        "seg-seek",
+                        SeekStyle::ALL.iter().map(|s| (s.label(), Message::SetSeekStyle(*s))).collect(),
+                        SeekStyle::ALL.iter().position(|s| *s == app.prefs.seek_style).unwrap_or(0)
+                    )
+                ),
+                setting("Visualiser behind the player", "Drawn only while music plays and the window is visible.", switch(app.prefs.visualiser, Message::SetVisualiser)),
+            ]
+        ),
+        section(
+            "Window",
+            vec![
+                setting("Close to the tray", "The close button hides Spotidwid; music keeps playing.", switch(s.close_to_tray, Message::SetCloseToTray)),
+                setting("Song notifications", "When the song changes while Spotidwid is in the background.", switch(s.notifications, Message::SetNotifications)),
+            ]
+        ),
+        section(
+            "Account",
+            vec![setting(
+                "Spotify",
+                if app.auth.web { "Signed in. Refresh tokens are kept in the system keyring." } else { "Not signed in." },
+                button(text("Sign out").size(13)).padding([7, 14]).style(theme::ghost).on_press(Message::SignOut).into()
+            )]
+        ),
+    ]
+    .spacing(24)
+    .padding([24, 28])
+    .max_width(760);
+    scrollable(body).id(Page::Settings.scroll_id()).on_scroll(|v| Message::Scrolled(Page::Settings, v)).style(theme::scroll).into()
+}
+
+fn chrono_hour() -> u32 {
+    use chrono::Timelike;
+    chrono::Local::now().hour()
+}

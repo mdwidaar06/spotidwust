@@ -1,0 +1,157 @@
+//! The floating liquid-glass player bar. Album colour tints only this bar
+//! (and the visualiser behind it).
+use super::{icon, icon_button, icon_filled, time, tip_for, BOLD, PLAYER_HEIGHT};
+use crate::app::{App, Message};
+use crate::gfx::glass::{self, Mode};
+use crate::ui::icons::Icon;
+use crate::ui::slider::slider;
+use crate::ui::theme;
+use iced::widget::{button, column, container, image, mouse_area, row, text, Space};
+use iced::{Alignment, Background, Border, Color, Element, Length, Shadow, Vector};
+use spotidwid_core::queue::Repeat;
+use spotidwid_core::Transport;
+
+pub fn bar(app: &App) -> Element<'_, Message> {
+    let album = theme::rgb(app.scene.album);
+    let item = app.player.item.as_ref();
+
+    // --- Left: cover, title, artist, heart -----------------------------------
+    let cover: Element<'_, Message> = match item.and_then(|i| i.image.as_deref()).map(|u| spotidwid_core::web::thumb(u, 64)).and_then(|u| app.covers.get(&u).cloned()) {
+        Some(handle) => image(handle).width(56).height(56).border_radius(10).into(),
+        None => container(icon(Icon::Music, 22.0, theme::FAINT))
+            .center(56)
+            .style(theme::rounded(10.0, Color::from_rgba(1.0, 1.0, 1.0, 0.06)))
+            .into(),
+    };
+    let title = item.map(|i| i.name.as_str()).unwrap_or("Nothing playing");
+    let subtitle = item
+        .map(|i| match &i.show {
+            Some(show) => show.name.clone(),
+            None => i.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "),
+        })
+        .unwrap_or_else(|| if app.auth.engine_ready { "Pick something to play".into() } else { "Playback isn't set up yet".into() });
+    let heart_scale = app.motion.heart.value.max(0.3);
+    let heart: Element<'_, Message> = if item.is_some() {
+        let (i, c) = if app.liked_current { (icon_filled(Icon::Heart, 18.0 * heart_scale, album), true) } else { (icon(Icon::Heart, 18.0 * heart_scale, theme::DIM), false) };
+        tip_for(
+            super::bead("heart", 17.0, c, button(container(i).center(Length::Fill)).width(34).height(34).padding(0).style(|_, _| button::Style::default()).on_press(Message::ToggleLike)),
+            if app.liked_current { "Remove from Liked Songs" } else { "Save to Liked Songs" },
+        )
+    } else {
+        Space::new().into()
+    };
+    let left = row![
+        cover,
+        column![text(title).size(14).font(BOLD).wrapping(text::Wrapping::None), text(subtitle).size(12).color(theme::DIM).wrapping(text::Wrapping::None)]
+            .spacing(2)
+            .width(Length::Fill)
+            .clip(true),
+        heart,
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center)
+    .width(Length::FillPortion(3));
+
+    // --- Centre: transport and the waveform seek bar --------------------------
+    let shuffle = icon_button(Icon::Shuffle, "Shuffle (Ctrl S)", Message::Transport(Transport::Shuffle(!app.player.shuffle)), app.player.shuffle);
+    let next_repeat = match app.player.repeat {
+        Repeat::Off => Repeat::Context,
+        Repeat::Context => Repeat::Track,
+        Repeat::Track => Repeat::Off,
+    };
+    let repeat = icon_button(
+        if app.player.repeat == Repeat::Track { Icon::Repeat1 } else { Icon::Repeat },
+        "Repeat (Ctrl R)",
+        Message::Transport(Transport::Repeat(next_repeat)),
+        app.player.repeat != Repeat::Off,
+    );
+    let prev = transport_button(Icon::SkipBack, "Previous (Ctrl ←)", Message::Transport(Transport::Previous));
+    let next = transport_button(Icon::SkipForward, "Next (Ctrl →)", Message::Transport(Transport::Next));
+
+    // Magnetic play button: leans toward the pointer, squashes when pressed.
+    let scale = app.motion.play_scale.value.clamp(0.7, 1.3);
+    let d = 40.0 * scale;
+    let glyph = if app.player.playing { icon_filled(Icon::Pause, 18.0 * scale, theme::on(album)) } else { icon_filled(Icon::Play, 18.0 * scale, theme::on(album)) };
+    let ball = container(glyph).center(d).style(move |_| container::Style {
+        background: Some(Background::Color(album)),
+        border: Border { radius: (d / 2.0).into(), ..Border::default() },
+        shadow: Shadow { color: theme::with_alpha(album, 0.45), offset: Vector::new(0.0, 4.0), blur_radius: 16.0 },
+        ..container::Style::default()
+    });
+    let (ox, oy) = (app.motion.play_x.value, app.motion.play_y.value);
+    let positioned = container(ball)
+        .padding(iced::Padding { left: (8.0 + ox - (d - 40.0) / 2.0).max(0.0), top: (4.0 + oy - (d - 40.0) / 2.0).max(0.0), right: 0.0, bottom: 0.0 })
+        .width(56)
+        .height(48);
+    let play = tip_for(
+        mouse_area(positioned)
+            .on_press(Message::PlayPress)
+            .on_move(|p| Message::PlayHover(Some(p)))
+            .on_exit(Message::PlayHover(None))
+            .interaction(iced::mouse::Interaction::Pointer),
+        if app.player.playing { "Pause (Space)" } else { "Play (Space)" },
+    );
+    let controls = row![shuffle, prev, play, next, repeat].spacing(6).align_y(Alignment::Center);
+
+    let duration = item.map(|i| i.duration_ms).unwrap_or(0);
+    let pos = app.seeking.map(|v| (v * duration as f32) as u32).unwrap_or_else(|| app.position_ms());
+    let fraction = if duration > 0 { pos as f32 / duration as f32 } else { 0.0 };
+    // A wheel notch skips five seconds.
+    let step = if duration > 0 { 5000.0 / duration as f32 } else { 0.0 };
+    let seek = slider(fraction, Message::SeekPreview)
+        .on_release(Message::SeekCommit)
+        .step(step)
+        .height(if app.waveform.is_empty() || app.prefs.seek_style == crate::prefs::SeekStyle::Line { 14.0 } else { 22.0 })
+        .color(album)
+        .wave(&app.waveform)
+        .wave_style(app.prefs.seek_style);
+    // Right-click the seek bar to change its look.
+    let seek = mouse_area(seek).on_right_press(Message::SetSeekStyle(app.prefs.seek_style.next()));
+    let seek_row = row![
+        text(time(pos)).size(11).color(theme::DIM).width(38).align_x(iced::alignment::Horizontal::Right),
+        seek,
+        text(time(duration)).size(11).color(theme::DIM).width(38)
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+    let centre = column![controls, seek_row].spacing(2).align_x(Alignment::Center).width(Length::FillPortion(4)).max_width(620);
+
+    // --- Right: panels and volume ---------------------------------------------
+    let volume = app.volume();
+    let vol_icon = if volume < 0.001 { Icon::VolumeX } else if volume < 0.5 { Icon::Volume1 } else { Icon::Volume2 };
+    let mute = tip_for(
+        mouse_area(super::bead("mute", 17.0, false, button(container(icon(vol_icon, 18.0, theme::DIM)).center(Length::Fill)).width(34).height(34).padding(0).style(|_, _| button::Style::default()).on_press(Message::ToggleMute)))
+            .on_middle_press(Message::ToggleMute),
+        "Mute (Ctrl Shift M, or middle-click)",
+    );
+    let vol = slider(volume, Message::VolumePreview).on_release(Message::VolumeCommit).step(0.05).width(104).color(Color::WHITE);
+    let right = row![
+        icon_button(Icon::MicVocal, "Lyrics (Ctrl Shift L)", Message::NotYet("The lyrics panel"), false),
+        icon_button(Icon::ListMusic, "Queue (Ctrl Shift Q)", Message::NotYet("The queue panel"), false),
+        icon_button(Icon::MonitorSpeaker, "Devices", Message::NotYet("The devices menu"), false),
+        mute,
+        vol,
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center)
+    .width(Length::FillPortion(3));
+    let right = container(right).align_right(Length::FillPortion(3));
+
+    let content = container(row![left, centre, right].spacing(16).align_y(Alignment::Center).padding([10, 14]))
+        .height(PLAYER_HEIGHT)
+        .width(Length::Fill);
+
+    let tint = [app.scene.album[0] * 0.5 + 0.5, app.scene.album[1] * 0.5 + 0.5, app.scene.album[2] * 0.5 + 0.5];
+    let mode = match Mode::glass(26.0) {
+        Mode::Glass { radius, refraction, blur, .. } => Mode::Glass { radius, tint, tint_amount: 0.09, refraction, blur },
+        m => m,
+    };
+    glass::glass(1, mode, app.scene, content).into()
+}
+
+fn transport_button<'a>(i: Icon, tip: &'a str, message: Message) -> Element<'a, Message> {
+    tip_for(
+        super::bead(tip, 18.0, false, button(container(icon_filled(i, 18.0, theme::TEXT)).center(Length::Fill)).width(36).height(36).padding(0).style(|_, _| button::Style::default()).on_press(message)),
+        tip,
+    )
+}
