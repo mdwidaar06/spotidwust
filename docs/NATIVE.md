@@ -16,9 +16,14 @@ crates/core           spotidwid-core: no UI code
   color.rs            cover colour picker (port of color.ts)
 crates/app            the iced interface (binary "spotidwid")
   app.rs              state, messages, update, subscriptions (redraw policy)
+  app/saving.rs       Liked Songs as a playlist, the add button and the Save in picker
+  app/mini.rs         the Winamp-style mini player (Ctrl M), a mode of the main window
+  app/widget.rs       the pop-out player (Ctrl Shift P), a second window (the app runs as an iced daemon)
+  skin.rs             classic Winamp 2 skins (.wsz): sprite sheets, viscolor.txt, pledit.txt
   gfx/glass.wgsl/.rs  backdrop + liquid glass shader (custom wgpu primitive)
-  ui/                 springs, Lucide icons, theme, wheel-aware slider / waveform seek bar
-  view/               window, title bar, sidebar, pages, player bar, virtualised track list
+  ui/                 springs, Lucide icons, theme, wheel-aware slider / waveform seek bar, pull handle
+  view/               window, title bar, sidebar, pages, player bar, virtualised track list,
+                      mini player, pop-out player, Save in
   platform/           single instance, tray (tray-icon), media overlay (souvlaki), media keys
                       (global-hotkey), notifications (notify-rust), reduced motion, Mica (window-vibrancy)
   demo.rs             SPOTIDWID_DEMO=1: made-up content, no sign-in, for screenshots and measuring
@@ -198,9 +203,73 @@ Not tested against a real account yet: Spotify Connect and the browse pages' Web
 catalogue stands in). While another device plays, the queue panel still shows the queue here, and its
 actions stay local apart from Add to queue.
 
+## Step 4 checkpoint (done)
+
+- **Liked Songs is a playlist** like the others:
+  - It sits pinned at the top of Your playlists and of Your Library, with its song count.
+  - Its page has the playlist header, play and shuffle, a filter, and sorting (Date added, Title, Artist,
+    Album, Duration).
+  - When the sidebar is collapsed, Liked Songs is the first cover.
+- **The add button works as Spotify's does now.** Every song row and the player bar have a ⊕ next to the
+  song:
+  - The first click saves the song to Liked Songs and turns the button into a tick.
+  - Clicking the tick opens **Save in**: Liked Songs and your playlists, each ticked if the song is in
+    it, plus a search and **New playlist**.
+  - Change any ticks, then press Done. Only the changes are sent, and a toast says what happened.
+  - Alt Shift B saves the song that's playing.
+- **Drag songs by their names.** Grab a song's title in a song list and drop it on a playlist in the
+  sidebar, Liked Songs included, or on a collapsed sidebar's covers. A label under the pointer names the
+  song and where it will go. Clicking the title without dragging still selects the row, and a double-click
+  plays it.
+- **Album names in song rows** are links to the album, like the artist names.
+- **A calmer play button.** It leans at most 2 px towards the pointer, settles without overshoot, and
+  grows 3 % on hover. Nothing else follows the pointer.
+- **Winamp-style mini player** (Ctrl M, the tray, or Settings): the main window becomes a classic Winamp
+  main window plus a playlist, drawn from a `.wsz` skin, or from a built-in look when none is set.
+  - **Skins draw in full.** Nothing is cut off at 1×, 2× or 3× (Ctrl D cycles the size). At 125 %, 150 %
+    and 200 % display scaling, a skin matches its 1× drawing pixel for pixel. On Windows 11 the window
+    asks for square corners.
+  - **The skin's own fonts.** The clock uses the skin's number images, the scrolling title its letter
+    images, and the playlist the font named in pledit.txt, or the closest one installed.
+  - **What was checked:** 14 real skins load, including odd zips (folders, upper-case names, Mac
+    metadata, duplicate files) and Winamp's run-length encoded sheets.
+  - **What differs from Winamp:** fonts packed inside a .wsz aren't loaded (Winamp 2 doesn't load them
+    either), and nothing blinks while paused.
+  - **Leaving:** Ctrl M again restores the full window as it was.
+- **Pop-out player** (Ctrl Shift P, the button to the right of the volume, the tray, or Settings): a
+  small, frameless, rounded window, 380 px wide.
+  - **Like the player bar:** it has the album gradient and the look (Glass or Clean), the waveform seek
+    bar, the controls, the same ⊕ / tick, and a volume button (the wheel changes the volume, a middle
+    click mutes).
+  - **The drawer:** a handle pulls down a drawer with **Queue** (drag to reorder) or **Lyrics** (synced;
+    click a line to seek).
+    - The window grows first and then the drawer springs out. Closing reverses that.
+    - Near the bottom of the screen the window lifts to make room.
+  - **Pin:** keeps it on top, and is on by default.
+  - **Keys** in the pop-out player drive playback only: Space, Ctrl ←/→, Shift ←/→, Ctrl ↑/↓, Ctrl S,
+    Ctrl R, Ctrl Shift M, and Esc to close the drawer.
+  - **Remembered:** its position, pin, drawer and tab.
+  - **Alongside the mini player:** both can be open at once, and the shortcuts don't clash.
+  - **Measured** in demo mode with software rendering:
+    - Open, it adds about 18 MB, nearly all of it the second window's swapchain. Opening and closing it
+      doesn't add more.
+    - Paused, it draws nothing.
+    - With the main window in the tray, it draws about 4 frames a second while a song plays.
+- **Closing to the tray now stops drawing.** A window hidden in the tray used to be counted as visible
+  again once it lost focus, so the visualiser and the gradient kept running behind it. Now it stays
+  hidden and draws an empty frame until it's shown again.
+
+Not tested yet:
+- On real Windows 11 and macOS, with a window manager: always-on-top, hiding from the taskbar, and the
+  mini player's square corners. The test screen has no window manager.
+- On Wayland the pop-out player can't be positioned, so its position isn't restored.
+
 ## Next
 
-- Winamp-style mini player with .wsz skins (in progress).
+- Try Liked Songs, Save in and the browse pages against a real account. The demo catalogue stands in
+  so far.
+- Dragging songs between the main window and the pop-out player. Reordering already works inside its
+  drawer.
 
 GitHub Actions build and test every push on Windows, macOS and Linux (`native-ci.yml`), and a tag
 publishes the installers (`release.yml`).
@@ -213,6 +282,19 @@ Glass and Clean:
 ![Clean, Home](native/look-clean-home.png)
 ![Glass, Settings](native/look-glass-settings.png)
 ![Clean, Settings](native/look-clean-settings.png)
+
+Step 4:
+
+![Liked Songs as a playlist](native/step4-liked.png)
+![Save in, from a song's tick](native/step4-save-in.png)
+![Dragging a song by its name onto Liked Songs (collapsed sidebar)](native/step4-drag-liked.png)
+![Pop-out player, Glass](native/widget-glass.png)
+![Pop-out player with the queue, Glass](native/widget-glass-queue.png)
+![Pop-out player with lyrics, Glass](native/widget-glass-lyrics.png)
+![Pop-out player, Clean](native/widget-clean.png)
+![Pop-out player with the queue, Clean](native/widget-clean-queue.png)
+![Pop-out player with lyrics, Clean](native/widget-clean-lyrics.png)
+![Mini player, built-in look at 2×](native/mini-builtin-2x.png)
 
 Step 3:
 
