@@ -301,6 +301,24 @@ Not tested yet:
 - On a real Wayland desktop: closing to the tray and showing again.
 - The tray's Show bringing back the mini player. The test screen has no tray to click.
 
+## Playback engine (Settings)
+
+Settings → Playback engine chooses between the built-in player and Spotify Soloist (`app/engine.rs`,
+`view/engine.rs`). With the built-in player it's a single row. With Soloist it also has: where `soloist.exe`
+is (Browse… or Reset), a link to download it, the API key (saved straight to the system keyring with
+`secrets::set`, or read from `.env`; the field never shows or logs it), the device name (cleaned and saved
+on Enter or when the field loses focus), and Start or Stop with a live status line.
+
+- Choosing Soloist saves the setting and, once Soloist and a key are there, starts it. Spotidwid then looks
+  for it among the Spotify Connect devices (every 1.5 s, up to 20 times) and hands what plays here over to
+  it, as the devices menu does. With Soloist as the engine, it starts at launch instead of the built-in
+  player; then it only becomes the device the controls drive (nothing starts playing by itself, unlike the
+  Tauri app), and the welcome screen doesn't ask for the playback sign-in.
+- Choosing Built-in stops Soloist, brings the player bar back here, and starts the built-in player if it
+  isn't running yet.
+- Soloist's status is read every 4 s only while Settings shows it. Demo mode keeps the key in memory (it
+  never writes to the keyring) and pretends to start Soloist.
+
 ## Next
 
 - Try Liked Songs, Save in and the browse pages against a real account. The demo catalogue stands in
@@ -314,8 +332,11 @@ Not tested yet:
   [RELEASING.md](RELEASING.md#code-signing)). The pipeline itself is proven: a run with a throwaway
   certificate (18 Dec 2026) signed the installer, the portable exe, the installed app and the
   uninstaller, and Windows reported all four as Valid with a DigiCert timestamp.
-- A Settings page for the playback engine (Spotify Soloist) and the optional secrets. For now they're
-  set in `settings.json` and `.env` ([SETUP-WINDOWS.md](../SETUP-WINDOWS.md#spotify-soloist-optional-playback-engine)).
+- A Settings row for the optional Client Secret. For now it's set in `.env`
+  ([SETUP-WINDOWS.md](../SETUP-WINDOWS.md#optional-secrets)). The playback engine and the Soloist API key
+  have theirs: Settings → Playback engine.
+- Try Spotify Soloist with a real `soloist.exe` and API key on Windows: starting it, the hand-over once it
+  shows up as a device, and switching back to the built-in player. Demo mode only pretends to start it.
 
 GitHub Actions build and test every push on Windows, macOS and Linux (`native-ci.yml`), and a tag
 publishes the installers (`release.yml`). Every Windows installer build installs the setup silently,

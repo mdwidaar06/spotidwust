@@ -88,7 +88,7 @@ Paste the Client ID into Spotidwid's welcome screen (or later under **Settings â
 
 ### Secrets stay on your computer
 
-Spotidwid doesn't need your app's Client Secret (it signs in with PKCE). If you want to use one anyway, or you use the Soloist engine and need its API key, put them in a `.env` file next to `spotidwid.exe`, in `%APPDATA%\com.dwidar.spotidwid\`, or in the repo folder when running from source (values saved in the old Tauri version's Settings, in Windows Credential Manager, still work):
+Spotidwid doesn't need your app's Client Secret (it signs in with PKCE). If you want to use one anyway, or you use the Soloist engine and need its API key (which you can also save in **Settings â†’ Playback engine**), put them in a `.env` file next to `spotidwid.exe`, in `%APPDATA%\com.dwidar.spotidwid\`, or in the repo folder when running from source (values saved in the old Tauri version's Settings, in Windows Credential Manager, still work):
 
 ```
 SPOTIDWID_CLIENT_SECRET=...

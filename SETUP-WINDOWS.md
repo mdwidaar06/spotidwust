@@ -149,7 +149,8 @@ your phone or another device (the devices button in the player bar).
 
 Spotidwid never stores secrets in the repository or in `settings.json`. Sign-ins
 are kept in Windows Credential Manager. For the two optional secrets, use a
-`.env` file: copy [`.env.example`](.env.example) to `.env` and fill in what you
+`.env` file (the Soloist API key can also be saved in
+[Settings → Playback engine](#spotify-soloist-optional-playback-engine)): copy [`.env.example`](.env.example) to `.env` and fill in what you
 need. Spotidwid looks for `.env` next to `spotidwid.exe`, then in
 `%APPDATA%\com.dwidar.spotidwid\`, then in the current folder (the repo folder
 when you run from source). `.env` is in `.gitignore`, so it won't be committed.
@@ -167,23 +168,39 @@ Credential Manager.
 
 [Spotify Soloist](https://developer.spotify.com/documentation/soloist) is
 Spotify's own Spotify Connect player for desktop computers. Spotidwid can use it
-instead of its built-in player. The native version doesn't have a Settings page
-for it yet, so for now it's set up by hand:
+instead of its built-in player. Set it up in **Settings → Playback engine**:
 
-1. In the Spotify developer dashboard, download Soloist for **Windows x86_64**
-   and create a **Soloist API key** (the account needs Premium). Put the key in
-   `.env` as `SOLOIST_API_KEY=...` (see above). Keep it private.
-2. Put `soloist.exe` next to `spotidwid.exe` (or anywhere on your PATH).
-3. Quit Spotidwid, open `%APPDATA%\com.dwidar.spotidwid\settings.json` in
-   Notepad and change `"engine": "librespot"` to `"engine": "soloist"`. Save
-   and start Spotidwid.
-4. The first time only: open Spotify on your phone, tap the devices button and
-   choose the device called **Spotidwid** to pair Soloist with your account.
+1. Set **Engine** to **Spotify Soloist**. The rows to set it up appear below.
+2. **Get Soloist → Open page** takes you to Spotify for Developers. Download
+   Soloist for **Windows x86_64** there and create a **Soloist API key** (the
+   account needs Premium). Keep the key private.
+3. Next to **soloist.exe location**, press **Browse…** and choose
+   `soloist.exe`. (Spotidwid also finds it by itself next to `spotidwid.exe` or
+   on your PATH; **Reset** goes back to looking there.)
+4. Paste the key into **API key** and press **Save**. It goes to Windows
+   Credential Manager, never into `settings.json` or the log, and the field
+   empties again. The row then says *Saved in the system keyring*; **Remove**
+   deletes it.
+5. If you like, change the **Device name**: how Soloist shows up in Spotify
+   Connect (**Spotidwid** unless you change it).
+6. Press **Start**. The status line says when Soloist is running, and as soon
+   as it shows up as a device, what's playing moves to it. From then on
+   Spotidwid starts Soloist by itself when it opens (the music waits for you
+   to press play).
+7. The first time only: open Spotify on your phone, tap the devices button and
+   choose the device called **Spotidwid** (or the name you gave it) to pair
+   Soloist with your account.
 
-With Soloist, Spotidwid controls playback through Spotify Connect, so the live
-waveform, spectrum, equalizer and queue reordering (which need the built-in
-player) aren't available. Change `"engine"` back to `"librespot"` to switch
-back.
+Instead of saving the key in Settings, you can put it in `.env` as
+`SOLOIST_API_KEY=...` (see [Optional secrets](#optional-secrets)). Settings
+then says the key is read from your `.env` file; a key saved in Settings takes
+its place.
+
+With Soloist you don't need **Set up playback here** on the welcome screen.
+Spotidwid controls playback through Spotify Connect, so the live waveform,
+spectrum, equalizer and queue reordering (which need the built-in player)
+aren't available. To switch back, set **Engine** to **Built-in**: Soloist
+stops and the built-in player takes over.
 
 ## Everyday tips
 
@@ -210,7 +227,8 @@ back.
 | Library loads but nothing plays | Press **Set up playback here**, and check the account has Premium. |
 | No sound | Check the Windows output device and volume mixer; Spotidwid plays to the default output device. |
 | A section such as *New releases* or *Popular* is empty | Spotify closed some Web API features to new developer apps in 2026. Spotidwid hides or works around them (Popular songs come from search instead). |
-| Soloist doesn't appear as a device | Pair it once from the Spotify app on your phone (step 4 above). |
+| Soloist doesn't appear as a device | Pair it once from the Spotify app on your phone (step 7 above). |
+| Settings says Soloist is *Not found* | Press **Browse…** next to **soloist.exe location** and choose `soloist.exe`. |
 | *Windows protected your PC* | See [Windows warnings](#windows-warnings). |
 | The installer says *Spotidwid is running! Click OK to kill it* | Press **OK** and it closes Spotidwid for you, or press **Cancel**, quit Spotidwid from its tray icon (**Quit Spotidwid**) and run the installer again. |
 
