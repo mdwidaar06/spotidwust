@@ -171,12 +171,12 @@ fn entry_list<'a>(app: &'a App, entries: Vec<&'a Entry>, rows: crate::app::libra
         col.push(entry_row(app, e, active));
     }
     col.push(Space::new().height((entries.len() - w.end) as f32 * ENTRY_HEIGHT).into());
-    scrollable(column(col).padding([0.0, theme::S2]))
+    let list = scrollable(column(col).padding([0.0, theme::S2]))
         .id(page.scroll_id())
         .on_scroll(move |v| m(on_scroll(v)))
         .style(theme::scroll)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+    crate::ui::bounce::bounce(list, app.motion_on()).into()
 }
 
 // --- Your Library -----------------------------------------------------------------
@@ -272,7 +272,8 @@ pub fn search(app: &App) -> Element<'_, Message> {
     let head = container(head).padding(PAGE);
 
     if app.query_is_empty() {
-        return column![head, scrollable(container(search_home(app)).padding(Padding { top: 0.0, ..PAGE })).style(theme::scroll).height(Length::Fill)].into();
+        let home = scrollable(container(search_home(app)).padding(Padding { top: 0.0, ..PAGE })).style(theme::scroll).height(Length::Fill);
+        return column![head, crate::ui::bounce::bounce(home, app.motion_on())].into();
     }
     if let Some(e) = &s.error {
         return column![head, empty(Icon::Search, "Search didn't work", e.clone())].into();
@@ -283,7 +284,11 @@ pub fn search(app: &App) -> Element<'_, Message> {
     }
     let body: Element<'_, Message> = match s.tab {
         SearchTab::All if nothing => empty(Icon::Search, "No results", format!("Nothing for “{}”. Check the spelling, or try fewer words.", s.shown_query)),
-        SearchTab::All => scrollable(container(search_all(app)).padding(Padding { top: 0.0, ..PAGE })).id(Page::Search.scroll_id()).style(theme::scroll).height(Length::Fill).into(),
+        SearchTab::All => crate::ui::bounce::bounce(
+            scrollable(container(search_all(app)).padding(Padding { top: 0.0, ..PAGE })).id(Page::Search.scroll_id()).style(theme::scroll).height(Length::Fill),
+            app.motion_on(),
+        )
+        .into(),
         SearchTab::Songs => tracklist::list(app, Page::Search, &s.songs),
         tab => {
             let list = s.entries(tab);

@@ -188,15 +188,15 @@ pub fn queue_body(app: &App, surface: Surface) -> Element<'_, Message> {
         col = col.push(e);
     }
     col = col.push(Space::new().height(below + theme::S3));
-    scrollable(col)
+    let list = scrollable(col)
         .id(surface.queue_id())
         .on_scroll(move |v| match surface {
             Surface::Panel => m(Pnl::QueueScrolled(v)),
             Surface::Drawer => Message::Widget(Wgt::QueueScrolled(v)),
         })
         .style(theme::scroll)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+    crate::ui::bounce::bounce(list, app.motion_on()).into()
 }
 
 fn queue_part<'a>(app: &'a App, part: &Part<'a>, surface: Surface) -> Element<'a, Message> {
@@ -377,7 +377,8 @@ pub fn lyrics_body(app: &App, geom: LyricsGeom, surface: Surface) -> Element<'_,
         col = col.push(b);
     }
     col = col.push(Space::new().height(pad));
-    scrollable(col).id(surface.lyrics_id()).on_scroll(move |v| m(Pnl::LyricsScrolled(surface, v))).style(theme::scroll).height(Length::Fill).into()
+    let list = scrollable(col).id(surface.lyrics_id()).on_scroll(move |v| m(Pnl::LyricsScrolled(surface, v))).style(theme::scroll).height(Length::Fill);
+    crate::ui::bounce::bounce(list, app.motion_on()).into()
 }
 
 // --- Now Playing panel ----------------------------------------------------------------
@@ -449,7 +450,8 @@ fn now_playing(app: &App) -> Element<'_, Message> {
             ..Default::default()
         }));
     }
-    column![header(title, None), scrollable(body.push(Space::new().height(theme::S3))).style(theme::scroll).height(Length::Fill)].into()
+    let list = scrollable(body.push(Space::new().height(theme::S3))).style(theme::scroll).height(Length::Fill);
+    column![header(title, None), crate::ui::bounce::bounce(list, app.motion_on())].into()
 }
 
 // --- Full-screen Now Playing ----------------------------------------------------------

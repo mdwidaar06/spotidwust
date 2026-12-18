@@ -272,7 +272,8 @@ pub fn settings(app: &App) -> Element<'_, Message> {
     .spacing(theme::S5)
     .padding(HEADER)
     .max_width(760);
-    scrollable(body).id(Page::Settings.scroll_id()).on_scroll(|v| Message::Scrolled(Page::Settings, v)).style(theme::scroll).into()
+    let list = scrollable(body).id(Page::Settings.scroll_id()).on_scroll(|v| Message::Scrolled(Page::Settings, v)).style(theme::scroll);
+    crate::ui::bounce::bounce(list, app.motion_on()).into()
 }
 
 fn chrono_hour() -> u32 {

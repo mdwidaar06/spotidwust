@@ -470,7 +470,7 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
         use iced::widget::scrollable::{Direction, Scrollbar};
         scroll = scroll.direction(Direction::Vertical(Scrollbar::new().width(3).scroller_width(3)));
     }
-    column![head, scroll].spacing(theme::S1).height(Length::Fill).into()
+    column![head, crate::ui::bounce::bounce(scroll, app.motion_on())].spacing(theme::S1).height(Length::Fill).into()
 }
 
 /// Liked Songs in the sidebar, pinned first among the playlists like in

@@ -1,3 +1,4 @@
+pub mod bounce;
 pub mod grab;
 pub mod grow;
 pub mod hold;

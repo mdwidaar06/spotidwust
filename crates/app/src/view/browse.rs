@@ -235,7 +235,8 @@ pub fn artist(app: &App, page: Page) -> Element<'_, Message> {
     }
     // The layout follows the panel's width (side panels make it narrower).
     let body = responsive(move |size| artist_body(app, page, a, size.width)).height(Length::Shrink);
-    scrollable(body).id(page.scroll_id()).on_scroll(move |v| m(Browse::Scrolled(page, v))).style(theme::scroll).width(Length::Fill).height(Length::Fill).into()
+    let list = scrollable(body).id(page.scroll_id()).on_scroll(move |v| m(Browse::Scrolled(page, v))).style(theme::scroll).width(Length::Fill).height(Length::Fill);
+    crate::ui::bounce::bounce(list, app.motion_on()).into()
 }
 
 fn artist_body<'a>(app: &'a App, page: Page, a: &'a ArtistPage, width: f32) -> Element<'a, Message> {
@@ -453,7 +454,8 @@ pub fn episode_list<'a>(app: &'a App, page: Page, eps: &'a Episodes, head: Optio
         col.push(container(column(rows)).padding(rows_pad()).into());
     }
     col.push(Space::new().height(theme::S5).into());
-    scrollable(column(col)).id(page.scroll_id()).on_scroll(move |v| m(Browse::Scrolled(page, v))).style(theme::scroll).width(Length::Fill).height(Length::Fill).into()
+    let list = scrollable(column(col)).id(page.scroll_id()).on_scroll(move |v| m(Browse::Scrolled(page, v))).style(theme::scroll).width(Length::Fill).height(Length::Fill);
+    crate::ui::bounce::bounce(list, app.motion_on()).into()
 }
 
 fn episode_skeleton<'a>() -> Element<'a, Message> {
@@ -566,7 +568,8 @@ fn save_button<'a>(page: Page, index: usize, saved: bool) -> Element<'a, Message
 
 pub fn top(app: &App) -> Element<'_, Message> {
     let body = responsive(move |size| top_body(app, size.width)).height(Length::Shrink);
-    scrollable(body).id(Page::Top.scroll_id()).on_scroll(|v| m(Browse::Scrolled(Page::Top, v))).style(theme::scroll).width(Length::Fill).height(Length::Fill).into()
+    let list = scrollable(body).id(Page::Top.scroll_id()).on_scroll(|v| m(Browse::Scrolled(Page::Top, v))).style(theme::scroll).width(Length::Fill).height(Length::Fill);
+    crate::ui::bounce::bounce(list, app.motion_on()).into()
 }
 
 fn top_body(app: &App, width: f32) -> Element<'_, Message> {

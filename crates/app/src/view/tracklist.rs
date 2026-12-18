@@ -27,12 +27,12 @@ pub fn list<'a>(app: &'a App, page: Page, list: &'a TrackList) -> Element<'a, Me
         rows.push(row(app, page, index, &list.items[index], true));
     }
     rows.push(Space::new().height((list.items.len() - range.end) as f32 * ROW_HEIGHT).into());
-    scrollable(column(rows).padding([0.0, theme::S2]))
+    let list = scrollable(column(rows).padding([0.0, theme::S2]))
         .id(page.scroll_id())
         .on_scroll(move |v| Message::Scrolled(page, v))
         .style(theme::scroll)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+    crate::ui::bounce::bounce(list, app.motion_on()).into()
 }
 
 /// One song row. `wide` adds the album column (off in the narrow song list
