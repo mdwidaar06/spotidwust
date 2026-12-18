@@ -110,7 +110,7 @@ pub fn fill(app: &mut App) {
     app.queue = queue.snapshot();
     // Every third song is in Liked Songs, so rows show both the add button and the tick.
     for (i, item) in list.iter().enumerate() {
-        app.saving.known.insert(item.uri.clone(), i % 3 == 0);
+        app.saving.known.insert(item.uri.clone(), demo_liked(i));
     }
     app.saving.total = Some(liked_songs().len() as u64);
     let item = queue.current().cloned().unwrap_or_default();
@@ -321,7 +321,13 @@ fn artist_json(i: usize) -> serde_json::Value {
 
 /// The demo's Liked Songs: every third song, newest first.
 fn liked_songs() -> Vec<Item> {
-    items().into_iter().step_by(3).collect()
+    items().into_iter().enumerate().filter(|(i, _)| demo_liked(*i)).map(|(_, item)| item).collect()
+}
+
+/// Whether demo song `i` is in Liked Songs: every third song, shifted by one
+/// each time the song names come round again, so that every name appears.
+fn demo_liked(i: usize) -> bool {
+    i % 3 == (i / SONGS.len()) % 3
 }
 
 /// Liked Songs as the Web API sends it: each song with when it was saved, newest first.

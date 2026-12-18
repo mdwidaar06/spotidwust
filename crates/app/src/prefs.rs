@@ -162,6 +162,10 @@ pub struct Prefs {
     /// The spectrum in the Now Playing panel and the full view.
     pub viz_style: VizStyle,
     pub window: Option<Geometry>,
+    /// The mini player's size: 1×, 2× or 3× the classic 275×116.
+    pub mini_scale: u8,
+    /// The mini player's Winamp skin (.wsz); none: the built-in look.
+    pub mini_skin: Option<String>,
     pub last_page: Option<String>,
     /// Scroll offset per page, in px.
     pub scroll: HashMap<String, f32>,
@@ -188,6 +192,8 @@ impl Default for Prefs {
             seek_style: SeekStyle::Wave,
             viz_style: VizStyle::Glow,
             window: None,
+            mini_scale: 2,
+            mini_skin: None,
             last_page: None,
             scroll: HashMap::new(),
             volume_before_mute: 0.8,

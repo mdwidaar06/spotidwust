@@ -589,7 +589,9 @@ impl App {
         let side = !self.panel.full && self.prefs.panel == Some(Panel::NowPlaying) && fps > 0;
         // Another device's audio never reaches the visualisers.
         let playing = self.player.playing && self.ctl.devices.remote.is_none();
-        if !self.visible || !(full || side) || !(playing || self.panel.viz.active) {
+        // In the mini player only its own visualiser shows, and only while music plays.
+        let showing = if self.mini.open { self.mini.viz_showing() && playing } else { full || side };
+        if !self.visible || !showing || !(playing || self.panel.viz.active) {
             return 0;
         }
         fps.max(30)

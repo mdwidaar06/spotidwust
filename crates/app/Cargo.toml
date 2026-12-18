@@ -18,7 +18,9 @@ tokio.workspace = true
 reqwest.workspace = true
 env_logger = "0.11"
 bytemuck = { version = "1", features = ["derive"] }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
+# Winamp skins (.wsz) for the mini player.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 base64 = "0.22"
 open = "5"
 futures = "0.3"
@@ -38,7 +40,7 @@ gtk = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 window-vibrancy = "0.6"
-windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Dwm"] }
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]

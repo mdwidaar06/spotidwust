@@ -4,6 +4,7 @@ mod browse;
 mod controls;
 mod eq;
 mod library;
+mod mini;
 mod pages;
 mod help;
 mod panel;
@@ -124,6 +125,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     SCENE.with(|s| s.set(app.scene));
     theme::set_look(app.prefs.look);
     theme::set_accent((app.prefs.album_colors && app.player.item.is_some()).then_some(app.scene.album));
+    if app.mini.open {
+        return mini::view(app);
+    }
     let sides = Padding { top: 0.0, right: GAP, bottom: 0.0, left: GAP };
     let body: Element<'_, Message> = if app.panel.full {
         // Full-screen Now Playing: the album gradient behind big lyrics.
