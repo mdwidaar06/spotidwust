@@ -334,6 +334,35 @@ on Enter or when the field loses focus), and Start or Stop with a live status li
 - Soloist's status is read every 4 s only while Settings shows it. Demo mode keeps the key in memory (it
   never writes to the keyring) and pretends to start Soloist.
 
+## Account button and friend activity
+
+- **Account button** (top right of the title bar, as in Spotify): your profile picture from `/me`, loaded
+  through the cover cache, or the first letter of your name on a quiet colour. It replaces the plain
+  person icon and name at the bottom of the sidebar, which had no room in the collapsed sidebar.
+  - Click it for a menu that grows out of the button like the player bar's popovers: your name and plan
+    (`/me` has no e-mail address without the `user-read-email` scope, which the app doesn't ask for),
+    **Account** and **Profile** (open in the browser), **Friend activity**, **Settings**, and **Sign out**
+    (hold to confirm, as on the Settings page).
+  - Demo mode shows "Demo" with the stand-in picture.
+- **Friend activity** (the people button left of your picture, or the account menu): what the people you
+  follow are listening to, in the right panel next to the queue and lyrics. The open panel is remembered.
+  - Each friend has their picture (with a green dot while listening), their name, how long ago
+    ("now" within five minutes, then "12 min", "3 h", "2 d"), the song and artist, and the playlist or
+    album it was played from. Click the song to play it, the artist, album or playlist to open its page.
+  - It's fetched when the panel opens and then every 60 s, only while the panel is open and the window is
+    on screen. The timer is a subscription that exists only then, so nothing runs otherwise.
+  - It shows a set-up message until playback is set up, a note when the list is empty (Spotify's own
+    Friend Activity setting has to be on for the people you follow), and an error with a Try again
+    button.
+  - **Unofficial and untested.** Spotify's public Web API has no friend activity endpoint. The panel
+    asks the same internal service Spotify's own app uses, `GET /presence-view/v1/buddylist` on spclient,
+    through librespot with the playback session's token (`crates/core/src/friends.rs`). It could only be
+    tried with the parser's tests and in demo mode here, never against a real account, and it can stop
+    working whenever Spotify changes it. The panel says so in a line at its bottom.
+
+![The account menu](native/account-menu.png)
+![Friend activity](native/friend-activity.png)
+
 ## Next
 
 - Try Liked Songs, Save in and the browse pages against a real account. The demo catalogue stands in

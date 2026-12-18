@@ -108,6 +108,9 @@ pub fn fill(app: &mut App) {
     app.auth.client_id_valid = true;
     app.user_name = Some("Demo".into());
     app.me_id = Some("demo".into());
+    // No picture: the account button shows its stand-in. The profile link
+    // goes to Spotify's front page rather than anybody's real profile.
+    app.account.profile = Some("https://open.spotify.com/".into());
     app.library.lists[0] = playlists().iter().filter_map(crate::app::library::Entry::from_playlist).collect();
     app.library.lists[1] = distinct(|s| s.2).into_iter().filter_map(|i| crate::app::library::Entry::from_album(&album_json(i))).collect();
     app.library.lists[2] = distinct(|s| s.1).into_iter().take(7).filter_map(|i| crate::app::library::Entry::from_artist(&artist_json(i))).collect();
@@ -153,6 +156,63 @@ pub fn play(app: &mut App, item: Item, position_ms: u32) {
     app.player.playing = true;
     app.anchor = std::time::Instant::now();
     app.player.item = Some(item);
+}
+
+/// Made-up friends for the friend activity panel: a couple listening now,
+/// the rest minutes to days ago, some with a picture (a demo cover) and some
+/// with the stand-in. They have no user URI, so no profile link leads to a
+/// real account.
+pub fn friends(now_ms: u64) -> Vec<spotidwid_core::friends::Friend> {
+    use spotidwid_core::friends::{Friend, Link};
+    let list = items();
+    // Name, minutes ago, song, picture, and where from.
+    enum Place {
+        Playlist(usize),
+        Album,
+        Artist,
+    }
+    let people: [(&str, u64, usize, Option<usize>, Place); 6] = [
+        ("Nora Lindqvist", 0, 14, Some(2), Place::Playlist(0)),
+        ("Theo Brandt", 3, 27, None, Place::Album),
+        ("Sam Okafor", 12, 7, Some(4), Place::Playlist(5)),
+        ("Iris Moreau", 190, 22, None, Place::Artist),
+        ("Kenji Arai", 60 * 26, 45, Some(1), Place::Playlist(1)),
+        ("Lena Park", 60 * 50, 16, None, Place::Album),
+    ];
+    people
+        .into_iter()
+        .map(|(name, minutes, song, picture, place)| {
+            let item = &list[song];
+            let artist = item.artists.first().cloned().unwrap_or_default();
+            let album = item.album.clone().unwrap_or_default();
+            let artist = Link { name: artist.name, uri: format!("spotify:artist:{}", artist.id) };
+            let album = Link { name: album.name, uri: format!("spotify:album:{}", album.id) };
+            let context = match place {
+                Place::Playlist(i) => {
+                    let p = playlist_json(i);
+                    Link { name: p["name"].as_str().unwrap_or_default().into(), uri: p["uri"].as_str().unwrap_or_default().into() }
+                }
+                Place::Album => album.clone(),
+                Place::Artist => Link { name: format!("{} Radio", artist.name), uri: artist.uri.clone() },
+            };
+            Friend {
+                name: name.into(),
+                uri: String::new(),
+                image: picture.map(|n| format!("demo://cover/{n}")),
+                track: Link { name: item.name.clone(), uri: item.uri.clone() },
+                track_image: item.image.clone(),
+                artist,
+                album,
+                context,
+                timestamp: now_ms.saturating_sub(minutes * 60_000 + 20_000),
+            }
+        })
+        .collect()
+}
+
+/// The demo song a friend played, with its length.
+pub fn friend_item(uri: &str) -> Option<Item> {
+    items().into_iter().find(|i| i.uri == uri)
 }
 
 /// A moving spectrum for the visualiser.

@@ -32,11 +32,12 @@ pub fn right(app: &App) -> Option<Element<'_, Message>> {
         Panel::Queue => queue(app),
         Panel::Lyrics => lyrics_panel(app),
         Panel::NowPlaying => now_playing(app),
+        Panel::Friends => super::friends::panel(app),
     };
     Some(container(content).padding(p::PANEL_PAD).width(p::panel_width(app.window_size.width)).height(Length::Fill).style(theme::panel).clip(true).into())
 }
 
-fn header<'a>(title: impl text::IntoFragment<'a>, extra: Option<Element<'a, Message>>) -> Element<'a, Message> {
+pub(super) fn header<'a>(title: impl text::IntoFragment<'a>, extra: Option<Element<'a, Message>>) -> Element<'a, Message> {
     let mut r = row![text(title).size(theme::T_HEADING).font(BOLD).wrapping(text::Wrapping::None).width(Length::Fill)].spacing(theme::S2).align_y(Alignment::Center);
     if let Some(e) = extra {
         r = r.push(e);

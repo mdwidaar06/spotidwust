@@ -87,6 +87,9 @@ pub enum Icon {
     PanelLeftOpen,
     Users,
     X,
+    CircleUserRound,
+    ExternalLink,
+    LogOut,
 }
 
 impl Icon {
@@ -171,6 +174,9 @@ impl Icon {
             Icon::Users => include_str!("../../assets/icons/users.svg"),
             Icon::X => include_str!("../../assets/icons/x.svg"),
             Icon::SquarePlay => include_str!("../../assets/icons/square-play.svg"),
+            Icon::CircleUserRound => include_str!("../../assets/icons/circle-user-round.svg"),
+            Icon::ExternalLink => include_str!("../../assets/icons/external-link.svg"),
+            Icon::LogOut => include_str!("../../assets/icons/log-out.svg"),
         }
     }
 }
