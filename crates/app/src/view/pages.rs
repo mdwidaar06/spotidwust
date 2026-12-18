@@ -4,7 +4,7 @@ use crate::app::{App, Message, Page};
 use crate::prefs::{Look, Motion, Performance, SeekStyle, Visualiser, VizStyle};
 use crate::ui::icons::Icon;
 use crate::ui::theme;
-use iced::widget::{button, column, container, row, scrollable, text, text_input, toggler, Space};
+use iced::widget::{button, column, container, row, scrollable, text, text_input, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 use spotidwid_core::auth::Kind;
 
@@ -121,23 +121,8 @@ pub(super) fn setting<'a>(label: &'a str, note: impl text::IntoFragment<'a>, con
         .into()
 }
 
-fn switch<'a>(on: bool, f: fn(bool) -> Message) -> Element<'a, Message> {
-    toggler(on).on_toggle(f).size(18).style(toggler_style).into()
-}
-
-pub fn toggler_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style {
-    let on = matches!(status, toggler::Status::Active { is_toggled: true } | toggler::Status::Hovered { is_toggled: true });
-    toggler::Style {
-        background: Background::Color(if on { theme::accent() } else { Color::from_rgba(1.0, 1.0, 1.0, 0.16) }),
-        background_border_width: 0.0,
-        background_border_color: Color::TRANSPARENT,
-        foreground: Background::Color(Color::WHITE),
-        foreground_border_width: 0.0,
-        foreground_border_color: Color::TRANSPARENT,
-        text_color: None,
-        border_radius: None,
-        padding_ratio: 0.1,
-    }
+fn switch<'a>(app: &App, on: bool, f: fn(bool) -> Message) -> Element<'a, Message> {
+    crate::ui::switch::switch(on, app.motion_on()).on_toggle(f).into()
 }
 
 /// An Apple-style segmented control; the chosen option sits on a quiet
@@ -218,8 +203,8 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                         VizStyle::ALL.iter().position(|v| *v == app.prefs.viz_style).unwrap_or(2)
                     )
                 ),
-                setting("Use album colours", "Highlights, buttons, toggles and panels take the colour of the album that's playing.", switch(app.prefs.album_colors, Message::SetAlbumColors)),
-                setting("Pulse with the bass", "The album gradient swells and glows with the music (Glass look, motion on).", switch(app.prefs.pulse, Message::SetPulse)),
+                setting("Use album colours", "Highlights, buttons, toggles and panels take the colour of the album that's playing.", switch(app, app.prefs.album_colors, Message::SetAlbumColors)),
+                setting("Pulse with the bass", "The album gradient swells and glows with the music (Glass look, motion on).", switch(app, app.prefs.pulse, Message::SetPulse)),
             ]
         ),
         section("Playback engine", super::engine::rows(app)),
@@ -227,8 +212,8 @@ pub fn settings(app: &App) -> Element<'_, Message> {
         section(
             "Window",
             vec![
-                setting("Close to the tray", "The close button hides Spotidwid; music keeps playing.", switch(s.close_to_tray, Message::SetCloseToTray)),
-                setting("Song notifications", "When the song changes while Spotidwid is in the background.", switch(s.notifications, Message::SetNotifications)),
+                setting("Close to the tray", "The close button hides Spotidwid; music keeps playing.", switch(app, s.close_to_tray, Message::SetCloseToTray)),
+                setting("Song notifications", "When the song changes while Spotidwid is in the background.", switch(app, s.notifications, Message::SetNotifications)),
                 setting(
                     "Collapse Your Library",
                     if cfg!(target_os = "macos") {
@@ -236,7 +221,7 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                     } else {
                         "Icons and covers only in the sidebar. It also folds in a narrow window with a panel open; Ctrl B opens or folds it."
                     },
-                    switch(app.prefs.sidebar_collapsed, Message::SetSidebarCollapsed)
+                    switch(app, app.prefs.sidebar_collapsed, Message::SetSidebarCollapsed)
                 ),
                 setting(
                     "Pop-out player",

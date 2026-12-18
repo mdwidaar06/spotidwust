@@ -8,7 +8,7 @@ use crate::gfx::glass::{self, Mode};
 use crate::ui::icons::Icon;
 use crate::ui::slider::slider;
 use crate::ui::theme;
-use iced::widget::{button, column, container, image, mouse_area, rich_text, row, span, text};
+use iced::widget::{button, column, container, image, mouse_area, rich_text, row, span, stack, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow, Vector};
 use spotidwid_core::queue::Repeat;
 use spotidwid_core::Transport;
@@ -67,7 +67,13 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     let glyph_size = theme::ICON_PLAYER * scale;
     let glyph = if app.player.playing { icon_filled(Icon::Pause, glyph_size, theme::on(album)) } else { icon_filled(Icon::Play, glyph_size, theme::on(album)) };
     let clean = theme::clean();
-    let ball = container(glyph).center(d).style(move |_| container::Style {
+    // While the audio is on its way, a ring turns inside the button's rim.
+    let face: Element<'_, Message> = if app.player.playing && app.player.buffering {
+        stack![container(glyph).center(d), crate::ui::progress::waiting(theme::on(album), app.motion_on(), d)].into()
+    } else {
+        container(glyph).center(d).into()
+    };
+    let ball = container(face).center(d).style(move |_| container::Style {
         background: Some(Background::Color(album)),
         border: Border { radius: (d / 2.0).into(), ..Border::default() },
         shadow: if clean { Shadow::default() } else { Shadow { color: theme::with_alpha(album, 0.4), offset: Vector::new(0.0, 3.0), blur_radius: 12.0 } },

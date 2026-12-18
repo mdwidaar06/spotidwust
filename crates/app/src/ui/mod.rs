@@ -9,4 +9,6 @@ pub mod pull;
 pub mod slide;
 pub mod slider;
 pub mod spring;
+pub mod stagger;
+pub mod switch;
 pub mod theme;

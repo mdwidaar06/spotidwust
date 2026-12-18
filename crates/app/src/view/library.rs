@@ -6,7 +6,7 @@ use crate::app::{App, Message, Page, Sid};
 use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
 use crate::ui::theme;
-use iced::widget::{button, column, container, image, mouse_area, pick_list, row, scrollable, text, text_input, toggler, Space};
+use iced::widget::{button, column, container, image, mouse_area, pick_list, row, scrollable, text, text_input, Space};
 use iced::{gradient, Alignment, Background, Border, Color, Element, Length, Padding, Point, Radians};
 
 pub(super) const PAGE: Padding = Padding { top: 20.0, right: 24.0, bottom: 12.0, left: 24.0 };
@@ -542,11 +542,12 @@ pub fn editor(app: &App) -> Option<Element<'_, Message>> {
     .width(Length::Fill);
     let mut body = column![text("Edit details").size(theme::T_HEADING + 2.0).font(BOLD), row![picture, fields].spacing(theme::S4)].spacing(theme::S4);
     if owned {
-        let toggle = |label: &'static str, note: &'static str, on: bool, f: fn(bool) -> Lib, i: Icon| -> Element<'_, Message> {
+        let motion = app.motion_on();
+        let toggle = move |label: &'static str, note: &'static str, on: bool, f: fn(bool) -> Lib, i: Icon| -> Element<'_, Message> {
             row![
                 icon(i, theme::ICON_ROW, theme::DIM),
                 column![text(label).size(theme::T_LABEL), text(note).size(theme::T_SMALL).color(theme::DIM)].spacing(1).width(Length::Fill),
-                toggler(on).on_toggle(move |v| m(f(v))).size(18).style(super::pages::toggler_style),
+                crate::ui::switch::switch(on, motion).on_toggle(move |v| m(f(v))),
             ]
             .spacing(theme::S3)
             .align_y(Alignment::Center)

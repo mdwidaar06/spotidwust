@@ -1,6 +1,6 @@
 //! The equalizer in Settings: a switch, the presets, a response curve with
 //! a point to drag for each band, and the preamp.
-use super::{icon, pages::toggler_style, SEMIBOLD};
+use super::{icon, SEMIBOLD};
 use crate::app::controls::{snap_db, Ctl};
 use crate::app::{App, Message};
 use crate::ui::icons::Icon;
@@ -12,7 +12,7 @@ use iced::advanced::widget::{tree, Operation, Tree, Widget};
 use iced::advanced::{mouse, overlay, renderer, Clipboard, Shell};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{self, gradient, Canvas, Frame, Geometry, LineCap, LineDash, LineJoin, Path, Stroke};
-use iced::widget::{button, column, container, pick_list, row, stack, text, toggler, Space};
+use iced::widget::{button, column, container, pick_list, row, stack, text, Space};
 use iced::{Alignment, Background, Border, Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Renderer, Size, Theme, Vector};
 use spotidwid_core::eq::{EqSettings, Preset, Response, FREQUENCIES, PRESETS};
 use std::cell::Cell;
@@ -34,7 +34,7 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
     // Spotify Soloist plays its own audio, out of the equalizer's reach.
     let live = app.core.settings().engine != "soloist";
     let note = if live { "Ten bands, from deep bass at 32 Hz to air at 16 kHz." } else { "The equalizer only applies to the built-in player. Spotify Soloist plays its own audio." };
-    let switch = toggler(eq.enabled && live).on_toggle_maybe(live.then_some(|on| Message::Ctl(Ctl::EqEnabled(on)))).size(18).style(toggler_style);
+    let switch = crate::ui::switch::switch(eq.enabled && live, app.motion_on()).on_toggle_maybe(live.then_some(|on| Message::Ctl(Ctl::EqEnabled(on))));
 
     let current = Preset::find(&eq.preset).map(Choice::Preset).unwrap_or(Choice::Custom);
     let presets: Element<'_, Message> = if live {

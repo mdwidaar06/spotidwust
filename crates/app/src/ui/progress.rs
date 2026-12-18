@@ -57,6 +57,75 @@ pub fn progress_button_maybe(glyph: Icon, label: &str, phase: Progress, on_press
     button(body).padding([5.0, 10.0]).style(style).on_press_maybe(on_press.filter(|_| idle)).into()
 }
 
+/// The play button's ring while the audio is on its way. It stays out of
+/// sight for the first `WAIT_SHOW` seconds: most songs start sooner than
+/// that, and a ring that flashes for a moment is noise (the Doherty
+/// threshold). Then it fades in and turns; with motion off it appears still.
+pub const WAIT_SHOW: f32 = 0.3;
+const WAIT_FADE: f32 = 0.2;
+
+/// How visible the ring is `t` seconds after the wait began.
+pub fn waiting_alpha(t: f32, motion: bool) -> f32 {
+    if t < WAIT_SHOW {
+        0.0
+    } else if motion {
+        ((t - WAIT_SHOW) / WAIT_FADE).min(1.0)
+    } else {
+        1.0
+    }
+}
+
+/// A ring `size` px across in `color`, for drawing over the play button.
+pub fn waiting<'a>(color: Color, motion: bool, size: f32) -> Element<'a, Message> {
+    canvas::Canvas::new(Waiting { color, motion }).width(size).height(size).into()
+}
+
+struct Waiting {
+    color: Color,
+    motion: bool,
+}
+
+impl canvas::Program<Message> for Waiting {
+    type State = Option<Instant>;
+
+    fn update(&self, start: &mut Option<Instant>, event: &Event, _: Rectangle, _: mouse::Cursor) -> Option<Action<Message>> {
+        let Event::Window(window::Event::RedrawRequested(now)) = event else { return None };
+        let start = *start.get_or_insert(*now);
+        let shown = start + Duration::from_secs_f32(WAIT_SHOW);
+        if self.motion {
+            Some(Action::request_redraw())
+        } else if *now < shown {
+            Some(Action::request_redraw_at(shown))
+        } else {
+            None
+        }
+    }
+
+    fn draw(&self, start: &Option<Instant>, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
+        let t = start.map_or(0.0, |s| s.elapsed().as_secs_f32());
+        let alpha = waiting_alpha(t, self.motion);
+        if alpha <= 0.0 {
+            return Vec::new();
+        }
+        let mut frame = Frame::new(renderer, bounds.size());
+        let centre = Point::new(bounds.width / 2.0, bounds.height / 2.0);
+        let r = bounds.width.min(bounds.height) / 2.0 - 2.5;
+        // It turns once every 0.9 s while the arc breathes between a sixth
+        // and a half of the circle.
+        let (from, sweep) = if self.motion {
+            let breath = 0.5 - 0.5 * (t * std::f32::consts::TAU / 1.4).cos();
+            (t / 0.9 * std::f32::consts::TAU, 1.1 + 2.0 * breath)
+        } else {
+            (-std::f32::consts::FRAC_PI_2, 4.2)
+        };
+        let faint = Path::circle(centre, r);
+        frame.stroke(&faint, Stroke::default().with_color(theme::with_alpha(self.color, 0.18 * alpha)).with_width(2.0));
+        let arc = Path::new(|p| p.arc(canvas::path::Arc { center: centre, radius: r, start_angle: Radians(from), end_angle: Radians(from + sweep) }));
+        frame.stroke(&arc, Stroke::default().with_color(theme::with_alpha(self.color, 0.9 * alpha)).with_width(2.0).with_line_cap(LineCap::Round));
+        vec![frame.into_geometry()]
+    }
+}
+
 /// A turning arc. It asks for the next frame only while it is on screen.
 struct Spinner;
 
@@ -79,5 +148,21 @@ impl canvas::Program<Message> for Spinner {
         let arc = Path::new(|p| p.arc(canvas::path::Arc { center: Point::new(bounds.width / 2.0, bounds.height / 2.0), radius: r, start_angle: Radians(a), end_angle: Radians(a + 4.2) }));
         frame.stroke(&arc, Stroke::default().with_color(theme::TEXT).with_width(2.2).with_line_cap(LineCap::Round));
         vec![frame.into_geometry()]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_waiting_ring_shows_only_when_the_wait_is_noticeable() {
+        assert_eq!(waiting_alpha(0.0, true), 0.0);
+        assert_eq!(waiting_alpha(WAIT_SHOW - 0.01, true), 0.0);
+        assert!(waiting_alpha(WAIT_SHOW + 0.1, true) > 0.4 && waiting_alpha(WAIT_SHOW + 0.1, true) < 0.6);
+        assert_eq!(waiting_alpha(WAIT_SHOW + WAIT_FADE + 0.01, true), 1.0);
+        // With motion off it appears at once, without fading.
+        assert_eq!(waiting_alpha(WAIT_SHOW - 0.01, false), 0.0);
+        assert_eq!(waiting_alpha(WAIT_SHOW, false), 1.0);
     }
 }
