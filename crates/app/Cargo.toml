@@ -42,6 +42,9 @@ gtk = "0.18"
 window-vibrancy = "0.6"
 windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Dwm"] }
 raw-window-handle = "0.6"
+# The taskbar's thumbnail play buttons (COM). The version souvlaki and
+# notify-rust already use, so it isn't built twice.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 raw-window-handle = "0.6"
