@@ -218,6 +218,8 @@ pub struct App {
     pub queue: Snapshot,
     pub waveform: Vec<f32>,
     pub waveform_track: String,
+    /// The waveform was measured from the whole file, not filled in by playback.
+    pub waveform_full: bool,
     /// Seek preview while dragging the seek bar (0..1).
     pub seeking: Option<f32>,
     pub volume_preview: Option<f32>,
@@ -408,6 +410,7 @@ impl App {
             queue: Snapshot::default(),
             waveform: Vec::new(),
             waveform_track: String::new(),
+            waveform_full: false,
             seeking: None,
             volume_preview: None,
             page,
@@ -668,6 +671,7 @@ impl App {
             if let Some(item) = self.player.item.clone() {
                 let track = item.track_id().to_string();
                 self.waveform = self.core.waveform(&track);
+                self.waveform_full = self.core.waveform_full(&track);
                 self.waveform_track = track.clone();
                 if let Some(url) = &item.image {
                     let small = spotidwid_core::web::thumb(url, 64);
@@ -988,7 +992,7 @@ impl App {
                 }
                 self.scene.level = self.scene.level * 0.7 + frame.level.min(1.0) * 0.3;
                 self.after_viz();
-                if frame.track == self.waveform_track && !frame.buckets.is_empty() {
+                if frame.track == self.waveform_track && !self.waveform_full && !frame.buckets.is_empty() {
                     let end = frame.bucket_start + frame.buckets.len();
                     if self.waveform.len() < end {
                         self.waveform.resize(end, 0.0);
@@ -1355,6 +1359,12 @@ impl App {
                     return self.queue_covers();
                 }
                 CoreEvent::PlayerError(e) => self.toast(e),
+                CoreEvent::Waveform { track, peaks } => {
+                    if track == self.waveform_track {
+                        self.waveform = peaks;
+                        self.waveform_full = true;
+                    }
+                }
                 CoreEvent::SoloistLog(line) => log::info!("soloist: {line}"),
             },
             Ext::Show => {

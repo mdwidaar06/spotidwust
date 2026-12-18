@@ -293,6 +293,11 @@ impl Core {
         self.analyzer.waveform(track_id)
     }
 
+    /// Whether the waveform covers the whole song, measured from its file.
+    pub fn waveform_full(&self, track_id: &str) -> bool {
+        self.analyzer.has_full(track_id)
+    }
+
     pub fn viz_frame(&self) -> Frame {
         self.analyzer.frame()
     }

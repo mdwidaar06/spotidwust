@@ -12,11 +12,14 @@ pub struct TapSink {
     analyzer: Arc<Analyzer>,
     eq: Arc<Equalizer>,
     eq_state: EqState,
+    gain: Box<dyn Fn() -> f64 + Send>,
 }
 
 impl TapSink {
-    pub fn new(inner: Box<dyn Sink>, analyzer: Arc<Analyzer>, eq: Arc<Equalizer>) -> Self {
-        Self { inner, analyzer, eq, eq_state: EqState::default() }
+    /// `gain` is the volume librespot has already applied to the samples,
+    /// so the waveform can measure the song rather than the volume knob.
+    pub fn new(inner: Box<dyn Sink>, analyzer: Arc<Analyzer>, eq: Arc<Equalizer>, gain: Box<dyn Fn() -> f64 + Send>) -> Self {
+        Self { inner, analyzer, eq, eq_state: EqState::default(), gain }
     }
 }
 
@@ -31,7 +34,7 @@ impl Sink for TapSink {
     fn write(&mut self, mut packet: AudioPacket, converter: &mut Converter) -> SinkResult<()> {
         if let AudioPacket::Samples(samples) = &mut packet {
             self.eq_state.process(&self.eq, samples);
-            self.analyzer.push(samples);
+            self.analyzer.push(samples, (self.gain)());
         }
         self.inner.write(packet, converter)
     }

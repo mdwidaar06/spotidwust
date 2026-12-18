@@ -135,7 +135,7 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
         .step(step)
         .height(if app.waveform.is_empty() || app.prefs.seek_style == crate::prefs::SeekStyle::Line { 12.0 } else { 18.0 })
         .color(album)
-        .wave(&app.waveform)
+        .wave(&app.waveform, duration as usize / 100)
         .wave_style(app.prefs.seek_style);
     // Right-click it to change its look, as in the bar.
     let seek = mouse_area(seek).on_right_press(Message::SetSeekStyle(app.prefs.seek_style.next()));

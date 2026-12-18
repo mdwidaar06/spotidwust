@@ -9,6 +9,7 @@ pub mod config;
 pub mod engine;
 pub mod eq;
 pub mod events;
+pub mod fullwave;
 pub mod lyrics;
 pub mod queue;
 pub mod secrets;

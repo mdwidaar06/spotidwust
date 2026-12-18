@@ -15,6 +15,7 @@ use librespot_playback::{
 };
 use parking_lot::Mutex;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -83,6 +84,8 @@ pub struct Engine {
     grant: Arc<Grant>,
     cache_dir: PathBuf,
     bitrate: u16,
+    /// Songs whose whole-file waveform is being measured.
+    measuring: Arc<Mutex<HashSet<String>>>,
 }
 
 fn bitrate(kbps: u16) -> Bitrate {
@@ -138,8 +141,11 @@ impl Engine {
         let volume_bits = Arc::new(AtomicU64::new(volume.to_bits()));
         let tap = analyzer.clone();
         let backend = audio_backend::find(None).ok_or_else(|| anyhow!("no audio output available"))?;
+        let gain = volume_bits.clone();
         let player = Player::new(config, session.clone(), Box::new(Volume(volume_bits.clone())), move || {
-            Box::new(TapSink::new(backend(None, AudioFormat::default()), tap.clone(), eq.clone()))
+            let volume = Volume(gain.clone());
+            let gain = Box::new(move || volume.attenuation_factor());
+            Box::new(TapSink::new(backend(None, AudioFormat::default()), tap.clone(), eq.clone(), gain))
         });
         let engine = Arc::new(Self {
             session: Mutex::new(session),
@@ -152,6 +158,7 @@ impl Engine {
             grant,
             cache_dir,
             bitrate: kbps,
+            measuring: Arc::default(),
         });
         engine.clone().spawn_events();
         Ok(engine)
@@ -172,6 +179,7 @@ impl Engine {
                 self.set_clock(true, false, position_ms);
                 self.analyzer.set_position(&uri_id(&track_id), position_ms);
                 self.emit_state();
+                self.measure_wave(&track_id);
             }
             PlayerEvent::Paused { position_ms, .. } => {
                 self.set_clock(false, false, position_ms);
@@ -212,6 +220,28 @@ impl Engine {
             }
             _ => {}
         }
+    }
+
+    /// Measures the whole song from librespot's cache once it's downloaded,
+    /// unless that's been done before.
+    fn measure_wave(&self, uri: &SpotifyUri) {
+        let track = uri_id(uri);
+        let Ok(text) = uri.to_uri() else { return };
+        if track.is_empty() || self.analyzer.has_full(&track) || !self.measuring.lock().insert(track.clone()) {
+            return;
+        }
+        let (session, analyzer, events, measuring, kbps) =
+            (self.session(), self.analyzer.clone(), self.events.clone(), self.measuring.clone(), self.bitrate);
+        tokio::spawn(async move {
+            match crate::fullwave::measure(session, &text, kbps).await {
+                Ok(peaks) => {
+                    analyzer.set_full(&track, peaks.clone());
+                    events(Event::Waveform { track: track.clone(), peaks });
+                }
+                Err(e) => log::debug!("couldn't measure the waveform of {track}: {e:#}"),
+            }
+            measuring.lock().remove(&track);
+        });
     }
 
     fn advance(&self, auto: bool) {

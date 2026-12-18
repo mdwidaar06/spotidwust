@@ -21,6 +21,9 @@ pub struct Slider<'a, Message> {
     color: Color,
     track: Color,
     wave: Option<&'a [f32]>,
+    /// How many 100 ms slots the song has, so a partly measured wave lines
+    /// up with the playhead instead of being stretched across the bar.
+    wave_len: usize,
     wave_style: crate::prefs::SeekStyle,
     /// Where the song is buffered/played up to on a waveform (for dimming).
     centered: bool,
@@ -44,6 +47,7 @@ pub fn slider<'a, Message>(value: f32, on_change: impl Fn(f32) -> Message + 'a) 
         color: Color::WHITE,
         track: Color::from_rgba(1.0, 1.0, 1.0, 0.18),
         wave: None,
+        wave_len: 0,
         wave_style: crate::prefs::SeekStyle::Wave,
         centered: false,
     }
@@ -75,10 +79,12 @@ impl<'a, Message> Slider<'a, Message> {
         self.color = color;
         self
     }
-    /// Draws peaks (0..1, one per 100 ms) instead of a plain track.
-    pub fn wave(mut self, peaks: &'a [f32]) -> Self {
-        if !peaks.is_empty() {
-            self.wave = Some(peaks);
+    /// Draws the song's loudness (0..1 per 100 ms) instead of a plain track.
+    /// `len` is the song's length in 100 ms slots; unmeasured parts stay flat.
+    pub fn wave(mut self, values: &'a [f32], len: usize) -> Self {
+        if values.iter().any(|v| *v > 0.0) {
+            self.wave = Some(values);
+            self.wave_len = len;
         }
         self
     }
@@ -207,18 +213,21 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
         let b = layout.bounds();
         let v = self.value;
 
-        if let Some(peaks) = self.wave {
-            // Waveform: one rounded bar (or dot) per few peaks, played part in colour.
+        if let Some(values) = self.wave {
+            // Waveform: one rounded bar (or dot) per slice of time, played part
+            // in colour, scaled to the song's loudest moment.
             use crate::prefs::SeekStyle;
             let style = self.wave_style;
             let (bar_w, gap) = if style == SeekStyle::Dots { (3.0, 2.5) } else { (2.0, 1.5) };
             let n = ((b.width + gap) / (bar_w + gap)).floor().max(1.0) as usize;
             let max_h = b.height;
+            let len = self.wave_len.max(values.len());
+            let loudest = values.iter().copied().fold(0.0f32, f32::max).max(1e-3);
             for i in 0..n {
-                let from = i * peaks.len() / n;
-                let to = ((i + 1) * peaks.len() / n).max(from + 1).min(peaks.len());
-                let peak = peaks[from..to].iter().copied().fold(0.0f32, f32::max);
-                let h = (peak.powf(0.8) * max_h).max(2.0);
+                let from = (i * len / n).min(values.len());
+                let to = ((i + 1) * len / n).max(from + 1).min(values.len());
+                let peak = values[from..to].iter().copied().fold(0.0f32, f32::max) / loudest;
+                let h = (peak * max_h).max(2.0);
                 let x = b.x + i as f32 * (bar_w + gap);
                 let played = (i as f32 + 0.5) / n as f32 <= v;
                 let color = if played { self.color } else { Color::from_rgba(1.0, 1.0, 1.0, if active { 0.34 } else { 0.24 }) };

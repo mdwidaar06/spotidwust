@@ -1,9 +1,11 @@
 //! Taps the decoded audio for the visualizers and the waveform.
 //!
 //! Spotify's Web API audio-analysis endpoint is closed to new apps, so the
-//! waveform is built from the samples librespot decodes: one peak per 100 ms,
-//! filled in as the song plays and saved, so a song you've heard before shows
-//! its full waveform from the start.
+//! waveform is built from the samples librespot decodes: its loudness (RMS)
+//! per 100 ms, filled in as the song plays and saved, so a song you've heard
+//! before shows its waveform from the start. Once librespot has the whole file
+//! cached, [`crate::fullwave`] measures all of it and [`Analyzer::set_full`]
+//! replaces the progressive values for good.
 use parking_lot::Mutex;
 use rustfft::{num_complex::Complex, Fft, FftPlanner};
 use serde::Serialize;
@@ -33,9 +35,12 @@ struct State {
     frames: usize,
     track: String,
     wave: Vec<f32>,
-    bucket_peak: f32,
+    /// Sum of squares in the 100 ms being measured.
+    bucket_sq: f32,
     emitted_upto: usize,
     level: f32,
+    /// The wave came from the whole file, so playback doesn't touch it.
+    full: bool,
 }
 
 pub struct Analyzer {
@@ -59,9 +64,10 @@ impl Analyzer {
                 frames: 0,
                 track: String::new(),
                 wave: Vec::new(),
-                bucket_peak: 0.0,
+                bucket_sq: 0.0,
                 emitted_upto: 0,
                 level: 0.0,
+                full: false,
             }),
             fft: FftPlanner::new().plan_fft_forward(FFT_SIZE),
             window,
@@ -72,10 +78,39 @@ impl Analyzer {
 
     fn cache_file(&self, track: &str) -> PathBuf {
         let safe: String = track.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-        self.cache_dir.join(format!("{safe}.json"))
+        // v2: loudness rather than peaks, so older peak files are left alone.
+        self.cache_dir.join(format!("{safe}.v2.json"))
     }
 
-    /// The saved waveform of a track, peaks 0..1 per 100 ms.
+    fn full_file(&self, track: &str) -> PathBuf {
+        let safe: String = track.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        self.cache_dir.join(format!("{safe}.full.v2.json"))
+    }
+
+    /// Whether the whole song has been measured.
+    pub fn has_full(&self, track: &str) -> bool {
+        !track.is_empty() && self.full_file(track).is_file()
+    }
+
+    /// The whole song's waveform, measured from the file: it replaces whatever
+    /// playback had filled in, and playback stops adding to them.
+    pub fn set_full(&self, track: &str, wave: Vec<f32>) {
+        if track.is_empty() || wave.is_empty() {
+            return;
+        }
+        let _ = std::fs::write(self.full_file(track), serde_json::to_vec(&wave).unwrap_or_default());
+        {
+            let mut state = self.state.lock();
+            if state.track == track {
+                state.wave = wave.clone();
+                state.full = true;
+                state.emitted_upto = 0;
+            }
+        }
+        self.loaded.lock().insert(track.to_string(), wave);
+    }
+
+    /// The saved waveform of a track: loudness 0..1 per 100 ms.
     pub fn waveform(&self, track: &str) -> Vec<f32> {
         {
             let state = self.state.lock();
@@ -86,14 +121,11 @@ impl Analyzer {
         if let Some(wave) = self.loaded.lock().get(track) {
             return wave.clone();
         }
-        std::fs::read_to_string(self.cache_file(track))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        self.waveform_on_disk(track)
     }
 
     fn save(&self, track: &str, wave: &[f32]) {
-        if track.is_empty() || wave.iter().all(|v| *v == 0.0) {
+        if track.is_empty() || wave.iter().all(|v| *v == 0.0) || self.has_full(track) {
             return;
         }
         let mut merged = self.waveform_on_disk(track);
@@ -108,10 +140,10 @@ impl Analyzer {
     }
 
     fn waveform_on_disk(&self, track: &str) -> Vec<f32> {
-        std::fs::read_to_string(self.cache_file(track))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        let read = |path: PathBuf| -> Option<Vec<f32>> {
+            serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+        };
+        read(self.full_file(track)).or_else(|| read(self.cache_file(track))).unwrap_or_default()
     }
 
     /// Called when a new track starts or a seek lands.
@@ -123,10 +155,11 @@ impl Analyzer {
                 previous = Some((state.track.clone(), std::mem::take(&mut state.wave)));
                 state.track = track.to_string();
                 state.wave = self.waveform_on_disk(track);
+                state.full = self.has_full(track);
                 state.emitted_upto = 0;
             }
             state.frames = position_ms as usize * SAMPLE_RATE / 1000;
-            state.bucket_peak = 0.0;
+            state.bucket_sq = 0.0;
         }
         if let Some((track, wave)) = previous {
             self.save(&track, &wave);
@@ -141,9 +174,13 @@ impl Analyzer {
         self.save(&track, &wave);
     }
 
-    /// Interleaved stereo samples from the decoder.
-    pub fn push(&self, samples: &[f64]) {
+    /// Interleaved stereo samples on their way to the speakers, after a
+    /// volume of `gain` (0..1). The waveform undoes it; at (almost) no volume
+    /// there's nothing to measure, so they're left alone.
+    pub fn push(&self, samples: &[f64], gain: f64) {
         let mut state = self.state.lock();
+        let measure = !state.full && gain >= 0.01;
+        let undo = if measure { (1.0 / gain) as f32 } else { 0.0 };
         let mut sum = 0.0f32;
         for &[left, right] in samples.as_chunks::<2>().0 {
             let mono = ((left + right) * 0.5) as f32;
@@ -151,16 +188,18 @@ impl Analyzer {
             let pos = state.ring_pos;
             state.ring[pos] = mono;
             state.ring_pos = (pos + 1) % FFT_SIZE;
-            state.bucket_peak = state.bucket_peak.max(mono.abs());
+            state.bucket_sq += mono * mono;
             state.frames += 1;
             if state.frames.is_multiple_of(BUCKET_FRAMES) {
-                let index = state.frames / BUCKET_FRAMES - 1;
-                if state.wave.len() <= index {
-                    state.wave.resize(index + 1, 0.0);
+                if measure {
+                    let index = state.frames / BUCKET_FRAMES - 1;
+                    if state.wave.len() <= index {
+                        state.wave.resize(index + 1, 0.0);
+                    }
+                    let rms = ((state.bucket_sq / BUCKET_FRAMES as f32).sqrt() * undo).min(1.0);
+                    state.wave[index] = state.wave[index].max(rms);
                 }
-                let peak = state.bucket_peak.min(1.0);
-                state.wave[index] = state.wave[index].max(peak);
-                state.bucket_peak = 0.0;
+                state.bucket_sq = 0.0;
             }
         }
         let count = (samples.len() / 2).max(1) as f32;
@@ -174,7 +213,7 @@ impl Analyzer {
         state.level = 0.0;
     }
 
-    /// A snapshot for the UI: spectrum bands, oscilloscope and new waveform peaks.
+    /// A snapshot for the UI: spectrum bands, oscilloscope and new waveform values.
     pub fn frame(&self) -> Frame {
         let (ordered, level, track, bucket_start, buckets) = {
             let mut state = self.state.lock();
@@ -212,5 +251,52 @@ impl Analyzer {
         let step = FFT_SIZE / SCOPE;
         let scope = ordered.iter().step_by(step).copied().collect();
         Frame { spectrum, scope, level, track, bucket_start, buckets }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn analyzer(name: &str) -> Arc<Analyzer> {
+        let dir = std::env::temp_dir().join(format!("spotidwid-analysis-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Analyzer::new(dir)
+    }
+
+    /// 100 ms of a constant level, already turned down by `gain`.
+    fn tenth(level: f64, gain: f64) -> Vec<f64> {
+        vec![level * gain; BUCKET_FRAMES * 2]
+    }
+
+    #[test]
+    fn the_waveform_ignores_the_volume_knob() {
+        let a = analyzer("volume");
+        a.set_position("song", 0);
+        a.push(&tenth(0.5, 1.0), 1.0);
+        a.push(&tenth(0.5, 0.25), 0.25);
+        // Muted: nothing to measure, so the slot stays empty.
+        a.push(&tenth(0.5, 0.0), 0.0);
+        let wave = a.waveform("song");
+        assert_eq!(wave.len(), 2);
+        assert!((wave[0] - 0.5).abs() < 1e-4 && (wave[1] - 0.5).abs() < 1e-4, "{wave:?}");
+    }
+
+    #[test]
+    fn a_measured_wave_replaces_the_progressive_one_for_good() {
+        let a = analyzer("full");
+        a.set_position("song", 0);
+        a.push(&tenth(0.2, 1.0), 1.0);
+        a.set_full("song", vec![0.7, 0.3, 0.6]);
+        assert!(a.has_full("song"));
+        a.push(&tenth(0.9, 1.0), 1.0);
+        assert_eq!(a.waveform("song"), vec![0.7, 0.3, 0.6]);
+        // The next frame sends the measured wave from the start.
+        let frame = a.frame();
+        assert_eq!((frame.bucket_start, frame.buckets), (0, vec![0.7, 0.3, 0.6]));
+        // Another song and back: it comes from disk, still measured.
+        a.set_position("other", 0);
+        a.set_position("song", 0);
+        assert_eq!(a.waveform("song"), vec![0.7, 0.3, 0.6]);
     }
 }

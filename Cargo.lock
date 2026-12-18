@@ -6147,6 +6147,7 @@ dependencies = [
  "dirs",
  "dotenvy",
  "keyring",
+ "librespot-audio",
  "librespot-core",
  "librespot-metadata",
  "librespot-playback",
@@ -6158,6 +6159,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "symphonia",
  "tokio",
  "urlencoding",
 ]

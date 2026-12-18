@@ -14,6 +14,8 @@ pub enum Event {
     Queue(Snapshot),
     /// Something couldn't be played.
     PlayerError(String),
+    /// A song's whole waveform, measured from its file: peaks 0..1 per 100 ms.
+    Waveform { track: String, peaks: Vec<f32> },
     /// A line from Spotify Soloist's output (secrets already redacted).
     SoloistLog(String),
 }
