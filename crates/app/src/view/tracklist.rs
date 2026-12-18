@@ -80,7 +80,12 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     .spacing(theme::S3)
     .align_y(Alignment::Center);
     if show_album {
-        content = content.push(text(item.album.as_ref().map(|a| a.name.as_str()).unwrap_or("")).size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None).width(Length::FillPortion(3)));
+        // The album opens its page, as in Spotify.
+        let album: Element<'a, Message> = match &item.album {
+            Some(a) => link_sized(a.name.as_str(), Sid::new(&a.id).map(Page::Album), theme::T_BODY),
+            None => Space::new().into(),
+        };
+        content = content.push(container(album).width(Length::FillPortion(3)).clip(true));
     }
     // Spotify's add button: a plus on the hovered row, a tick on saved songs.
     content = content.push(super::save_in::row_button(app, item, hovered || selected));
@@ -113,7 +118,12 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
 
 /// A name that opens its page (an artist or a podcast): dim, brighter on hover.
 pub fn link<'a>(name: &'a str, page: Option<Page>) -> Element<'a, Message> {
-    let label = text(name).size(theme::T_SMALL).wrapping(text::Wrapping::None);
+    link_sized(name, page, theme::T_SMALL)
+}
+
+/// [`link`] at another text size.
+pub fn link_sized<'a>(name: &'a str, page: Option<Page>, size: f32) -> Element<'a, Message> {
+    let label = text(name).size(size).wrapping(text::Wrapping::None);
     match page {
         Some(p) => button(label)
             .padding(0)
