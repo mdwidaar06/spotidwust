@@ -233,7 +233,11 @@ fn artist_links(app: &App) -> Element<'_, Message> {
                 }
             }
         },
-        None => parts.push(span(if app.auth.engine_ready { "Pick something to play" } else { "Playback isn't set up yet" })),
+        None => {
+            // With Soloist, Spotify's own player plays: there's nothing to set up here.
+            let ready = app.auth.engine_ready || app.engine.engine == crate::app::engine::Engine::Soloist;
+            parts.push(span(if ready { "Pick something to play" } else { "Playback isn't set up yet" }))
+        }
     }
     rich_text(parts)
         .size(theme::T_SMALL)
