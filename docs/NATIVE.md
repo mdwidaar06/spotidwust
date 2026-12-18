@@ -356,6 +356,11 @@ Glass and Clean:
 ![Glass, Settings](native/look-glass-settings.png)
 ![Clean, Settings](native/look-clean-settings.png)
 
+Settings → Playback engine (Spotify Soloist, running; demo mode pretends):
+
+![Playback engine, Glass](native/settings-soloist-glass.png)
+![Playback engine, Clean](native/settings-soloist-clean.png)
+
 Step 4:
 
 ![Liked Songs as a playlist](native/step4-liked.png)
