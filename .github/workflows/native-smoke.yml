@@ -2,8 +2,9 @@ name: Native smoke
 
 # Starts the native app in demo mode on real Windows and macOS desktops and
 # checks, from the system's side, what Linux/Xvfb can't show: the pop-out
-# player stays on top (and, on Windows, off the taskbar), and on Windows 11
-# the mini player's corners are square.
+# player stays on top (and, on Windows, off the taskbar), on Windows 11
+# the mini player's corners are square, and on Windows the taskbar preview
+# has the play buttons.
 #
 # SPOTIDWID_DEMO_OPEN=mini,widget (see crates/app/src/demo.rs) switches the
 # main window to the mini player and opens the pop-out player at start. A
@@ -350,6 +351,61 @@ jobs:
             if ($form) { $form.Close() }
           }
 
+          # --- Taskbar play buttons ---------------------------------------------------
+          # Hover Spotidwid's taskbar button so its preview opens, photograph it
+          # (taskbar-preview.png) and ask UI Automation what Explorer shows:
+          # the preview should have Previous, Play or Pause, and Next buttons.
+          # For information, like the app's own log line checked at the end.
+          try {
+            $AE = [System.Windows.Automation.AutomationElement]
+            $scope = [System.Windows.Automation.TreeScope]::Descendants
+            $any = [System.Windows.Automation.Condition]::TrueCondition
+            $tray = [SmokeWin]::FindWindow('Shell_TrayWnd', $null)
+            if ($tray -eq [IntPtr]::Zero) { throw 'there is no taskbar' }
+            $target = $null
+            foreach ($e in $AE::FromHandle($tray).FindAll($scope, $any)) {
+              $c = $e.Current
+              $isButton = ($c.ClassName -eq 'Taskbar.TaskListButtonAutomationPeer') -or ($c.ControlType -eq [System.Windows.Automation.ControlType]::Button)
+              if ($isButton -and $c.Name -like '*Spotidwid*' -and -not $c.BoundingRectangle.IsEmpty) { $target = $c.BoundingRectangle; break }
+            }
+            if (-not $target) { throw 'no Spotidwid button on the taskbar to hover' }
+            $cx = [int]($target.X + $target.Width / 2)
+            $cy = [int]($target.Y + $target.Height / 2)
+            [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($cx - 4), $cy
+            Start-Sleep -Milliseconds 400
+            [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point $cx, $cy
+            Start-Sleep -Seconds 3
+            # The preview opens above the button (the taskbar is at the bottom).
+            $px = [Math]::Max($vs.Left, $cx - 300)
+            $py = [Math]::Max($vs.Top, [int]$target.Y - 320)
+            $pw = [Math]::Min(600, $vs.Right - $px)
+            $ph = [Math]::Min(320 + [int]$target.Height, $vs.Bottom - $py)
+            $preview = [SmokeWin]::Capture($px, $py, $pw, $ph)
+            $preview.Save((Join-Path $out 'taskbar-preview.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+            $preview.Dispose()
+            # Whatever Explorer shows now, outside the taskbar itself.
+            $explorerPids = @(Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+            $names = @()
+            foreach ($w in $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $any)) {
+              $wc = $w.Current
+              if ($explorerPids -notcontains $wc.ProcessId -or $wc.NativeWindowHandle -eq $tray.ToInt32()) { continue }
+              foreach ($e in $w.FindAll($scope, $any)) {
+                if ($e.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $e.Current.Name) { $names += $e.Current.Name }
+              }
+            }
+            $seen = "buttons Explorer shows: $(($names | ForEach-Object { "'$_'" }) -join ', ')"
+            Write-Host "Taskbar preview: $seen"
+            $hasPlay = ($names -contains 'Play') -or ($names -contains 'Pause')
+            if (($names -contains 'Previous') -and $hasPlay -and ($names -contains 'Next')) {
+              Report 'Taskbar preview play buttons' 'PASS' $false $seen
+            } else {
+              Report 'Taskbar preview play buttons' 'FAIL' $false "not all of Previous, Play or Pause, Next; $seen (see taskbar-preview.png)"
+            }
+            [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($vs.Left + 10), ($vs.Top + 10)
+          } catch {
+            Report 'Taskbar preview play buttons' 'N/A' $false "couldn't hover the taskbar button: $($_.Exception.Message)"
+          }
+
           # Artifacts can't be downloaded from everywhere: the screenshot at half
           # size and the corner close-ups also go into the log as base64, folded
           # away in a group.
@@ -366,6 +422,7 @@ jobs:
             $half.Save($jpeg, [System.Drawing.Imaging.ImageFormat]::Jpeg)
             Write-Base64 $jpeg.ToArray() 'windows-screen-half.jpg'
             foreach ($f in Get-ChildItem $out -Filter 'corner-*.png') { Write-Base64 ([IO.File]::ReadAllBytes($f.FullName)) $f.Name }
+            if (Test-Path (Join-Path $out 'taskbar-preview.png')) { Write-Base64 ([IO.File]::ReadAllBytes((Join-Path $out 'taskbar-preview.png'))) 'taskbar-preview.png' }
             Write-Host '::endgroup::'
           }
 
@@ -373,6 +430,18 @@ jobs:
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           Write-Host '--- app log (stderr, last 40 lines) ---'
           Get-Content "$out\app-stderr.log" -Tail 40 -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+          # The app logs this once the play buttons are on its taskbar button
+          # (crates/app/src/platform/taskbar.rs).
+          $appLog = @(Get-Content "$out\app-stderr.log" -Encoding UTF8 -ErrorAction SilentlyContinue)
+          $added = @($appLog | Select-String -SimpleMatch 'thumbnail toolbar added')
+          $taskbarLines = @($appLog | Select-String -SimpleMatch 'taskbar')
+          if ($added.Count -gt 0) {
+            Report 'Taskbar play buttons set up' 'PASS' $false "the app logged: $($added[0].Line.Trim())"
+          } elseif ($taskbarLines.Count -gt 0) {
+            Report 'Taskbar play buttons set up' 'FAIL' $false "the app logged: $($taskbarLines[-1].Line.Trim())"
+          } else {
+            Report 'Taskbar play buttons set up' 'FAIL' $false "the app's log doesn't mention the taskbar"
+          }
           Write-Host '=== Summary (Windows) ==='
           $results | Format-Table -AutoSize -Wrap | Out-String -Width 400 | Write-Host
           $md = @("### Windows build $build", '', '| Check | Result | Hard | Detail |', '|---|---|---|---|')
