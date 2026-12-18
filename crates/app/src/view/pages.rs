@@ -1,7 +1,7 @@
 //! Pages: Home, Liked Songs, Settings, onboarding.
 use super::{icon, icon_filled, tracklist, BOLD, SEMIBOLD};
 use crate::app::{App, Message, Page};
-use crate::prefs::{Look, Performance, SeekStyle, VizStyle};
+use crate::prefs::{Look, Motion, Performance, SeekStyle, VizStyle};
 use crate::ui::icons::Icon;
 use crate::ui::theme;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, toggler, Space};
@@ -166,7 +166,11 @@ pub fn segmented<'a>(key: &str, options: Vec<(&'static str, Message)>, selected:
 
 pub fn settings(app: &App) -> Element<'_, Message> {
     let s = app.core.settings();
-    let motion_note = if app.reduced_motion_os { "Off: your system asks for reduced motion." } else { "Springs, gliding selectors and the flowing gradient." };
+    let motion_note = if app.reduced_motion_os && app.prefs.motion == Motion::System {
+        "Off for now: your system asks for reduced motion. Choose On to animate anyway."
+    } else {
+        "Springs, gliding selectors and the flowing gradient. System follows your computer's setting."
+    };
     let body = column![
         header("SETTINGS", "Settings".into(), format!("Spotidwid {} (native)", env!("CARGO_PKG_VERSION"))),
         section(
@@ -182,7 +186,11 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                     Performance::ALL.iter().map(|p| (p.label(), Message::SetPerformance(*p))).collect(),
                     Performance::ALL.iter().position(|p| *p == app.prefs.performance).unwrap_or(1)
                 )),
-                setting("Motion", motion_note, switch(app.prefs.motion, Message::SetMotion)),
+                setting("Motion", motion_note, segmented(
+                    "seg-motion",
+                    Motion::ALL.iter().map(|m| (m.label(), Message::SetMotion(*m))).collect(),
+                    Motion::ALL.iter().position(|m| *m == app.prefs.motion).unwrap_or(0)
+                )),
                 setting(
                     "Seek bar",
                     "The song's waveform in the player, or a plain line. Right-click the seek bar to switch.",

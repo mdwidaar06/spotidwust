@@ -71,6 +71,46 @@ impl Look {
     }
 }
 
+/// Interface animation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Motion {
+    /// On, unless the system asks for reduced motion (on Windows, Settings →
+    /// Accessibility → Visual effects → Animation effects).
+    #[default]
+    System,
+    /// On, whatever the system says.
+    On,
+    Off,
+}
+
+impl Motion {
+    pub const ALL: [Motion; 3] = [Motion::System, Motion::On, Motion::Off];
+    pub fn label(self) -> &'static str {
+        match self {
+            Motion::System => "System",
+            Motion::On => "On",
+            Motion::Off => "Off",
+        }
+    }
+}
+
+/// Older settings saved motion as a switch: on meant "unless the system
+/// asks for reduced motion".
+fn motion_compat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Motion, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Switch(bool),
+        Choice(Motion),
+    }
+    Ok(match Saved::deserialize(d)? {
+        Saved::Switch(true) => Motion::System,
+        Saved::Switch(false) => Motion::Off,
+        Saved::Choice(m) => m,
+    })
+}
+
 /// How the seek bar in the player looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -150,8 +190,9 @@ pub struct Geometry {
 pub struct Prefs {
     pub look: Look,
     pub performance: Performance,
-    /// Interface animation (also off when the OS asks for reduced motion).
-    pub motion: bool,
+    /// Interface animation: follow the system, or always on or off.
+    #[serde(deserialize_with = "motion_compat")]
+    pub motion: Motion,
     /// The liquid visualiser behind the player bar.
     pub visualiser: bool,
     /// The album gradient swells and brightens with the bass.
@@ -187,7 +228,7 @@ impl Default for Prefs {
         Self {
             look: Look::Glass,
             performance: Performance::Balanced,
-            motion: true,
+            motion: Motion::System,
             visualiser: true,
             pulse: true,
             album_colors: false,
@@ -266,6 +307,18 @@ mod tests {
         let closed = Prefs { panel: None, ..Prefs::default() };
         closed.store(&mut ui);
         assert_eq!(Prefs::from_ui(&ui).panel, None);
+    }
+
+    #[test]
+    fn the_old_motion_switch_still_loads() {
+        let load = |motion: serde_json::Value| Prefs::from_ui(&serde_json::json!({ "native": { "motion": motion } })).motion;
+        assert_eq!(load(serde_json::json!(true)), Motion::System);
+        assert_eq!(load(serde_json::json!(false)), Motion::Off);
+        assert_eq!(load(serde_json::json!("on")), Motion::On);
+        let mut ui = serde_json::Value::Null;
+        Prefs { motion: Motion::On, ..Prefs::default() }.store(&mut ui);
+        assert_eq!(ui["native"]["motion"], "on");
+        assert_eq!(Prefs::from_ui(&ui).motion, Motion::On);
     }
 
     #[test]

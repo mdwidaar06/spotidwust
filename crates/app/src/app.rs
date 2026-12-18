@@ -339,7 +339,7 @@ pub enum Message {
     PlayPress,
     // Settings
     SetPerformance(Performance),
-    SetMotion(bool),
+    SetMotion(crate::prefs::Motion),
     SetVisualiser(bool),
     SetPulse(bool),
     SetAlbumColors(bool),
@@ -497,7 +497,11 @@ impl App {
     }
 
     pub fn motion_on(&self) -> bool {
-        self.prefs.motion && !self.reduced_motion_os
+        match self.prefs.motion {
+            crate::prefs::Motion::System => !self.reduced_motion_os,
+            crate::prefs::Motion::On => true,
+            crate::prefs::Motion::Off => false,
+        }
     }
 
     /// Where the song is now, counting time since the last report.
@@ -1244,8 +1248,8 @@ impl App {
                 let old = self.player.clone();
                 return self.after_player_change(&old);
             }
-            Message::SetMotion(on) => {
-                self.prefs.motion = on;
+            Message::SetMotion(motion) => {
+                self.prefs.motion = motion;
                 let mut settle = Task::none();
                 if !self.motion_on() {
                     let targets: Vec<f32> = self.motion.springs().map(|s| s.target).collect();
