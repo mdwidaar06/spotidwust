@@ -328,6 +328,14 @@ impl Core {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    /// What the people you follow are listening to, newest first. Spotify's
+    /// own (unofficial) friend feed, read with the playback session, so it
+    /// needs playback set up here.
+    pub async fn friend_activity(&self) -> Result<Vec<crate::friends::Friend>> {
+        let engine = self.engine().await?;
+        crate::friends::fetch(&engine.session()).await
+    }
+
     /// Applies equalizer settings straight away and saves them.
     pub fn set_equalizer(&self, equalizer: EqSettings) -> Result<EqSettings> {
         let equalizer = equalizer.sanitized();
