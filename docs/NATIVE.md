@@ -302,6 +302,54 @@ Not tested yet:
 - On a real Wayland desktop: closing to the tray and showing again.
 - The tray's Show bringing back the mini player. The test screen has no tray to click.
 
+## Step 5 checkpoint (done)
+
+**The player bar**
+- **The waveform is the song's own.** When a song starts, the app decodes the copy librespot keeps in its
+  cache and measures its loudness every tenth of a second (`core/src/fullwave.rs`). It saves that as
+  `<track>.full.v2.json`, so the song's next play shows it straight away.
+  - Until then, the bar fills in as the song plays.
+  - The volume knob doesn't change the wave: the measured audio is scaled back by the volume it was played at.
+  - Bars map to time, so a part not measured yet stays flat. Heights are relative to the song's loudest
+    moment.
+  - Tested on a small Ogg file (`core/testdata/tone.ogg`) with a known loudness. Not yet with real cache files.
+- **Title and artists are links** to the album (or podcast) and to each artist; they underline on hover.
+- **Time left:** click the song's length to see `-1:30` instead, as in Spotify.
+- **Podcasts:** back 15 s and forward 15 s in place of shuffle and repeat.
+- **A ring on the play button** while the audio is on its way. It shows only when the wait passes 0.3 s,
+  so quick starts don't flash it.
+- **The visualiser can sit in front of the player** (Settings → Visualiser: Off, Behind, In front, Both). In
+  front, it's a liquid surface along the bottom of the bar that clicks pass through. It is kept low and
+  light where it crosses the time and the seek bar.
+
+**The title bar**
+- **Search starts as a small pill** and opens to full width when clicked, or with Ctrl K, Ctrl L or the
+  Search page. It folds again when you click elsewhere with nothing typed, or press Escape.
+- **Account button and friend activity:** see below.
+
+**Motion**
+- **Settings → Motion: System, On or Off.** System follows the computer's reduced-motion setting, and On
+  animates anyway. A saved On/Off switch from 0.3 still loads.
+- **Rubber band at the ends of lists** (`ui/bounce.rs`). A wheel or touchpad pull past the top or bottom
+  stretches the list by up to 72 px, and it settles back without wobbling.
+- **Switches** (`ui/switch.rs`): the knob travels on a spring, stretches while it moves, squashes at the end
+  and widens while held. The track fills with the accent colour as the knob crosses it.
+- **Segmented controls** (`ui/glide.rs`): the glass pill glides to the option chosen and stretches to its
+  width.
+- **Songs rise in after loading** (`ui/stagger.rs`). When a song list replaces its grey placeholder rows,
+  the rows rise into place one after another, in about half a second. Switching between lists that are
+  already loaded doesn't replay it.
+- Everything asks for frames only while it moves, and follows the Motion setting.
+- Left out: tilting a dragged song by its speed. iced can only move and scale drawings, not rotate them,
+  so text can't tilt.
+
+**Polish**
+- Clean menus and dialogs sit on a lighter surface with a crisp edge and a deeper shadow. Hover and
+  selection are white washes, so they show on menus as well as panels.
+- The sidebar's hover in Glass was a bright half-white pill (its alpha was set instead of scaled). It is a
+  quiet tint now.
+- Library and search lists line their thumbnails up with the page title.
+
 ## Taskbar play buttons (Windows)
 
 Hovering Spotidwid's taskbar button shows **Previous, Play / Pause and Next** under the window preview, as
@@ -311,10 +359,11 @@ pop-out player has no taskbar button. They're added whenever Windows reports the
 (`TaskbarButtonCreated`), so they come back after the tray or an Explorer restart. Clicks arrive as
 `WM_COMMAND` through a subclass of winit's window (`SetWindowSubclass`). The white icons are drawn in code
 at the system's small-icon size. If a step fails, the window just has no buttons.
-- **Tested:** the drawing, the button ids and when the Play / Pause button changes, on every system. The
-  Windows calls were only compiled for Windows (with clippy), not yet tried on a Windows desktop.
-  `native-smoke.yml` checks the app's log line and hovers the taskbar button to photograph the preview
-  (`taskbar-preview.png`), both for information.
+- **Tested:** the drawing, the button ids and when the Play / Pause button changes, on every system.
+- **On GitHub's Windows machine (18 Dec 2026):** Windows accepted the three buttons (the app logged
+  `thumbnail toolbar added (Previous, Play/Pause, Next)`). The hover preview itself didn't show up for UI
+  Automation there, which is common on a runner with no GPU, so the buttons in the preview still need a
+  look on a real PC. `native-smoke.yml` keeps checking both, for information.
 
 ## Playback engine (Settings)
 
