@@ -7,7 +7,7 @@ use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, pick_list, row, scrollable, text, text_input, toggler, Space};
-use iced::{gradient, Alignment, Background, Border, Color, Element, Length, Padding, Radians};
+use iced::{gradient, Alignment, Background, Border, Color, Element, Length, Padding, Point, Radians};
 
 pub(super) const PAGE: Padding = Padding { top: 20.0, right: 24.0, bottom: 12.0, left: 24.0 };
 pub(super) const CARD: f32 = 148.0;
@@ -634,13 +634,31 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
 
 // --- Drag ghost -----------------------------------------------------------------
 
+/// The drag pill in the main window: for a drag that started there, or one
+/// from the pop-out player while the pointer is over the main window.
 pub fn ghost(app: &App) -> Option<Element<'_, Message>> {
-    ghost_in(app, app.window_size)
+    let d = app.drag.as_ref()?;
+    let at = match (app.widget.dragging, d.across) {
+        (false, None) => d.at,
+        (true, Some(there)) => there,
+        _ => return None,
+    };
+    ghost_in(app, app.window_size, at)
 }
 
-/// The drag pill, kept inside a window of `window` size (the main window's,
-/// or the pop-out player's when the drag started there).
-pub fn ghost_in(app: &App, window: iced::Size) -> Option<Element<'_, Message>> {
+/// The drag pill in the pop-out player: the other way round.
+pub fn widget_ghost(app: &App) -> Option<Element<'_, Message>> {
+    let d = app.drag.as_ref()?;
+    let at = match (app.widget.dragging, d.across) {
+        (true, None) => d.at,
+        (false, Some(there)) => there,
+        _ => return None,
+    };
+    ghost_in(app, iced::Size::new(crate::app::widget::WIDTH, app.widget.drawer.window_height()), at)
+}
+
+/// The drag pill at `at`, kept inside a window of `window` size.
+fn ghost_in(app: &App, window: iced::Size, at: Point) -> Option<Element<'_, Message>> {
     let d = app.drag.as_ref()?;
     let hint = match &d.target {
         Some(Target::Playlist(id)) => app.library.playlists().iter().find(|p| p.id == *id).map(|p| format!("Add to {}", p.name)),
@@ -669,8 +687,8 @@ pub fn ghost_in(app: &App, window: iced::Size) -> Option<Element<'_, Message>> {
     }
     // Keep the pill inside the window: near the right or bottom edge it slides back under the cursor.
     let width = (theme::S3 * 2.0 + 14.0 + theme::S2 + line_width(&d.payload.label(), theme::T_BODY, SEMIBOLD) + hint_w).min(320.0);
-    let left = (d.at.x + 14.0).min(window.width - width - theme::S2).max(0.0);
-    let top = (d.at.y + 10.0).min(window.height - 40.0).max(0.0);
+    let left = (at.x + 14.0).min(window.width - width - theme::S2).max(0.0);
+    let top = (at.y + 10.0).min(window.height - 40.0).max(0.0);
     let pill = container(body).padding([6.0, theme::S3]).max_width(320).clip(true).style(theme::popup);
     Some(container(pill).padding(Padding { left, top, right: 0.0, bottom: 0.0 }).into())
 }

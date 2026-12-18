@@ -250,6 +250,14 @@ actions stay local apart from Add to queue.
     Ctrl R, Ctrl Shift M, and Esc to close the drawer.
   - **Remembered:** its position, pin, drawer and tab.
   - **Alongside the mini player:** both can be open at once, and the shortcuts don't clash.
+  - **Drag between the windows:**
+    - Drag a song, album or playlist from the main window onto the pop-out player to add it to the
+      queue. Onto a row of the open queue drawer, it goes in right there.
+    - Drag a row of the drawer's queue onto Liked Songs or a playlist in the main window's sidebar.
+    - The label under the pointer moves to the window the pointer is over. While the button is held,
+      only the window the drag started in sees the pointer, so the rows of the other window are found
+      from where both windows are on the screen.
+    - Not on Wayland, which doesn't tell apps where their windows are.
   - **Measured** in demo mode with software rendering:
     - Open, it adds about 18 MB, nearly all of it the second window's swapchain. Opening and closing it
       doesn't add more.
@@ -268,8 +276,6 @@ Not tested yet:
 
 - Try Liked Songs, Save in and the browse pages against a real account. The demo catalogue stands in
   so far.
-- Dragging songs between the main window and the pop-out player. Reordering already works inside its
-  drawer.
 
 GitHub Actions build and test every push on Windows, macOS and Linux (`native-ci.yml`), and a tag
 publishes the installers (`release.yml`).

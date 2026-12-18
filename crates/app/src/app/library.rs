@@ -554,8 +554,36 @@ pub enum Target {
 #[derive(Debug)]
 pub struct Drag {
     pub payload: Payload,
+    /// The pointer, in the window the drag started in.
     pub at: Point,
+    /// Where a drop would go now.
     pub target: Option<Target>,
+    /// The place under the pointer in the window the drag started in, as its
+    /// rows report it.
+    pub local: Option<Target>,
+    /// The pointer is over the other window (the main window or the pop-out
+    /// player): where, in that window's coordinates.
+    pub across: Option<Point>,
+    /// Where both windows are, once known: a drag can cross between them.
+    pub cross: Option<Crossing>,
+}
+
+impl Drag {
+    pub fn new(payload: Payload, at: Point) -> Self {
+        Self { payload, at, target: None, local: None, across: None, cross: None }
+    }
+}
+
+/// What a drag needs to reach the other window, asked for as it starts. The
+/// other window gets no pointer events while the button is held (the window
+/// the drag started in keeps them), so its rows are found by position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Crossing {
+    /// Where the main window and the pop-out player are on the screen.
+    pub main: Point,
+    pub widget: Point,
+    /// The playlists in the main window's sidebar, for a drag from the pop-out player.
+    pub sidebar: Option<crate::ui::probe::Area>,
 }
 
 // --- The row menu --------------------------------------------------------------
@@ -637,6 +665,8 @@ pub enum Lib {
     CancelEdit,
     // Drag and drop
     DragBegin(Payload, Point),
+    /// Where the windows are, for a drag that may cross between them.
+    Crossing(Option<Point>, Option<Point>, Option<crate::ui::probe::Area>),
     DragMove(Point),
     DragEnd,
     DropEnter(Target),
@@ -1519,12 +1549,19 @@ impl App {
             // --- Drag and drop -------------------------------------------------
             Lib::DragBegin(payload, at) => {
                 self.menu = None;
-                self.drag = Some(Drag { payload, at, target: None });
+                self.drag = Some(Drag::new(payload, at));
+                return self.ask_crossing();
+            }
+            Lib::Crossing(main, widget, sidebar) => {
+                if let (Some(d), Some(main), Some(widget)) = (&mut self.drag, main, widget) {
+                    d.cross = Some(Crossing { main, widget, sidebar });
+                }
             }
             Lib::DragMove(at) => {
                 if let Some(d) = &mut self.drag {
                     d.at = at;
                 }
+                self.drag_across();
             }
             Lib::DropEnter(target) => {
                 if self.drag.is_none() {
@@ -1538,13 +1575,19 @@ impl App {
                     Target::Queue(..) => self.queue_editable(),
                 };
                 if let (Some(d), true) = (&mut self.drag, ok) {
-                    d.target = Some(target);
+                    d.local = Some(target);
+                    if d.across.is_none() {
+                        d.target = d.local.clone();
+                    }
                 }
             }
             Lib::DropLeave(target) => {
                 if let Some(d) = &mut self.drag {
-                    if d.target.as_ref() == Some(&target) {
-                        d.target = None;
+                    if d.local.as_ref() == Some(&target) {
+                        d.local = None;
+                        if d.across.is_none() {
+                            d.target = None;
+                        }
                     }
                 }
             }

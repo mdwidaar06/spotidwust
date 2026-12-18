@@ -102,9 +102,8 @@ fn queue(app: &App) -> Element<'_, Message> {
     column![header("Queue", save), queue_body(app, Surface::Panel)].into()
 }
 
-/// The queue's songs (playing now, next in queue, next from the list), or
-/// why there are none: in the panel, or in the pop-out player's drawer.
-pub fn queue_body(app: &App, surface: Surface) -> Element<'_, Message> {
+/// The queue's pieces, top to bottom, as the panel and the drawer show them.
+fn queue_parts(app: &App) -> Vec<Part<'_>> {
     let q = &app.queue;
     let dragging = app.drag.is_some();
     let editable = app.queue_editable();
@@ -133,6 +132,31 @@ pub fn queue_body(app: &App, surface: Surface) -> Element<'_, Message> {
             parts.push(Part::End(List::Context, shown));
         }
     }
+    parts
+}
+
+/// Where songs dropped this far down the queue's content would go, as the
+/// rows' own hover would say: before the row under it. Used for a drag that
+/// comes from the other window, which no row here sees.
+pub fn queue_drop_at(app: &App, y: f32) -> Option<Target> {
+    let mut top = 0.0;
+    for part in queue_parts(app) {
+        let h = part.height();
+        if y >= top && y < top + h {
+            return match part {
+                Part::Row(list, index, _) | Part::Zone(list, index) | Part::End(list, index) => Some(Target::Queue(list, index)),
+                _ => None,
+            };
+        }
+        top += h;
+    }
+    None
+}
+
+/// The queue's songs (playing now, next in queue, next from the list), or
+/// why there are none: in the panel, or in the pop-out player's drawer.
+pub fn queue_body(app: &App, surface: Surface) -> Element<'_, Message> {
+    let parts = queue_parts(app);
     if parts.is_empty() {
         return message(Icon::ListMusic, "Your queue is empty. Play something, or right-click a song and choose “Add to queue”.");
     }

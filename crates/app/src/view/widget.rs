@@ -51,10 +51,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
         layout = layout.push(slide(sheet, d.hidden()));
     }
     let mut layers = iced::widget::stack![layout].width(Length::Fill).height(Length::Fill);
-    if app.widget.dragging {
-        if let Some(ghost) = super::library::ghost_in(app, iced::Size::new(w::WIDTH, w::EXPANDED)) {
-            layers = layers.push(ghost);
-        }
+    // A drag from this window, or one from the main window over it.
+    if let Some(ghost) = super::library::widget_ghost(app) {
+        layers = layers.push(ghost);
     }
     layers.into()
 }

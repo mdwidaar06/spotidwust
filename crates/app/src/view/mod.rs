@@ -14,6 +14,8 @@ mod save_in;
 mod tracklist;
 mod widget;
 
+pub use panel::queue_drop_at;
+
 use crate::app::library::{Lib, Target};
 use crate::app::{nav_index, App, Message, Page};
 use crate::gfx::glass;
@@ -166,8 +168,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if !app.toasts.is_empty() {
         layers = layers.push(toasts(app));
     }
-    // A drag that started in the pop-out player draws its pill there.
-    if let Some(ghost) = library::ghost(app).filter(|_| !app.widget.dragging) {
+    // The pill is drawn in whichever window the pointer is over.
+    if let Some(ghost) = library::ghost(app) {
         layers = layers.push(ghost);
     }
     if !app.maximized {

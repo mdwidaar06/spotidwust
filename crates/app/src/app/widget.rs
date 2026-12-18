@@ -10,16 +10,17 @@
 //! The window never resizes frame by frame: to open the drawer it grows
 //! first and the drawer then slides out on a spring; to close it the drawer
 //! slides back and the window shrinks after.
-use super::library::{Lib, Payload};
+use super::library::{Crossing, Lib, Payload, Target};
 use super::panel::{LyricsGeom, LINE_PAD_X};
 use super::{App, Message};
 use crate::platform::Ext;
 use crate::prefs::{DrawerTab, WidgetPrefs};
+use crate::ui::probe::{self, Area};
 use crate::ui::spring::Spring;
 use iced::keyboard::{key::Named, Key, Modifiers};
 use iced::mouse::ScrollDelta;
 use iced::widget::scrollable::Viewport;
-use iced::{window, Point, Size, Subscription, Task};
+use iced::{window, Point, Rectangle, Size, Subscription, Task};
 use spotidwid_core::queue::{Item, List, Repeat};
 use spotidwid_core::Transport;
 use std::time::Duration;
@@ -87,6 +88,22 @@ pub fn settings(prefs: &WidgetPrefs, height: f32) -> window::Settings {
         settings.platform_specific.skip_taskbar = true;
     }
     settings
+}
+
+/// Where the drawer's queue shows in the window, pushed up by `hidden` px
+/// while the drawer slides, and scrolled down by `offset`.
+pub fn drawer_queue(hidden: f32, offset: f32) -> Area {
+    let inset = MARGIN + DRAWER_PAD;
+    let top = MARGIN + CARD + GAP + DRAWER_PAD - hidden;
+    Area { bounds: Rectangle::new(Point::new(inset, top), Size::new(WIDTH - 2.0 * inset, DRAWER - 2.0 * DRAWER_PAD)), offset }
+}
+
+/// Whether a drag's pointer is over the other window: `there` is the pointer
+/// in that window's coordinates, `at` in its own. Where the two windows
+/// overlap, the one in front has it.
+pub fn over_other(at: Point, own: Size, there: Point, other: Size, other_in_front: bool) -> bool {
+    let inside = |p: Point, s: Size| p.x >= 0.0 && p.y >= 0.0 && p.x < s.width && p.y < s.height;
+    inside(there, other) && (other_in_front || !inside(at, own))
 }
 
 /// A wheel turn over the volume button: 5 % a notch, finer on a touchpad.
@@ -696,6 +713,79 @@ impl App {
         Task::none()
     }
 
+    /// A drag began. With the pop-out player open, ask where both windows are
+    /// (and, for a drag from the pop-out player, where the main window's
+    /// playlists are), so the drag can be dropped in the other window.
+    /// Wayland doesn't tell windows where they are: there it stays in its own.
+    pub(super) fn ask_crossing(&self) -> Task<Message> {
+        let (Some(main), Some(widget)) = (self.window, self.widget.id) else { return Task::none() };
+        let sidebar = self.widget.dragging && !self.mini.open;
+        window::position(main).then(move |m| {
+            window::position(widget).then(move |w| {
+                if sidebar {
+                    probe::scroll_area(super::panel::sidebar_id()).map(move |s| Message::Lib(Lib::Crossing(m, w, s)))
+                } else {
+                    Task::done(Message::Lib(Lib::Crossing(m, w, None)))
+                }
+            })
+        })
+    }
+
+    /// The pointer moved during a drag. Over the other window, the place
+    /// under it there is found by position (that window sees no pointer while
+    /// the button is held); back over its own window, its rows say.
+    pub(super) fn drag_across(&mut self) {
+        let from_widget = self.widget.dragging;
+        let widget_size = Size::new(WIDTH, self.widget.drawer.window_height());
+        let Some(d) = &self.drag else { return };
+        let Some(c) = d.cross else { return };
+        let (own, other, own_size, other_size) = if from_widget { (c.widget, c.main, widget_size, self.window_size) } else { (c.main, c.widget, self.window_size, widget_size) };
+        let there = Point::new(own.x + d.at.x - other.x, own.y + d.at.y - other.y);
+        let showing = if from_widget { self.visible } else { self.widget.shown() };
+        // The pinned pop-out player stays in front of the main window.
+        let over = showing && over_other(d.at, own_size, there, other_size, !from_widget && self.prefs.widget.pinned);
+        let target = match (over, from_widget) {
+            (false, _) => None,
+            (true, true) => self.main_target_at(there, c),
+            (true, false) => self.widget_target_at(there),
+        };
+        let Some(d) = &mut self.drag else { return };
+        d.across = over.then_some(there);
+        d.target = if over { target } else { d.local.clone() };
+    }
+
+    /// Dragged from the pop-out player over the main window: Liked Songs or
+    /// one of your playlists in the sidebar.
+    fn main_target_at(&self, at: Point, c: Crossing) -> Option<Target> {
+        if self.mini.open {
+            return None;
+        }
+        let y = c.sidebar?.content_y(at)?;
+        // Row 0 is Liked Songs, pinned above the playlists.
+        let row = (y / self.sidebar_row()).floor() as usize;
+        if row == 0 {
+            return Some(Target::Liked);
+        }
+        let list = self.library.playlists();
+        let p = list.get(row - 1)?;
+        self.editable_playlists().any(|e| e.id == p.id).then(|| Target::Playlist(p.id.clone()))
+    }
+
+    /// Dragged from the main window over the pop-out player: the row of the
+    /// drawer's queue under the pointer, or anywhere else, the end of the queue.
+    fn widget_target_at(&self, at: Point) -> Option<Target> {
+        if !self.queue_editable() {
+            return None;
+        }
+        if self.widget.queue_shown() {
+            let area = drawer_queue(self.widget.drawer.hidden(), self.widget.queue_offset);
+            if let Some(target) = area.content_y(at).and_then(|y| crate::view::queue_drop_at(self, y)) {
+                return Some(target);
+            }
+        }
+        Some(Target::Queue(List::Queue, self.queue.queue.len()))
+    }
+
     /// The pop-out player's own window events, while it is open.
     pub(super) fn widget_subscription(&self) -> Option<Subscription<Message>> {
         self.widget.id?;
@@ -808,6 +898,32 @@ mod tests {
         d.step(1.0 / 60.0);
         assert_eq!(d.snap(), Effect::Shrink);
         assert_eq!(d.phase, Phase::Closed);
+    }
+
+    #[test]
+    fn a_drag_is_over_the_other_window_only_where_it_shows() {
+        let main = Size::new(1280.0, 820.0);
+        let pop = Size::new(WIDTH, collapsed());
+        // Off the main window's right edge, onto the pop-out player beside it.
+        assert!(over_other(Point::new(1300.0, 50.0), main, Point::new(20.0, 50.0), pop, false));
+        // Still inside the main window, which is in front: not across.
+        assert!(!over_other(Point::new(1200.0, 50.0), main, Point::new(20.0, 50.0), pop, false));
+        // The pinned pop-out player is in front of the main window.
+        assert!(over_other(Point::new(1200.0, 50.0), main, Point::new(20.0, 50.0), pop, true));
+        // Past the pop-out player's bottom edge.
+        assert!(!over_other(Point::new(1300.0, 400.0), main, Point::new(20.0, collapsed() + 1.0), pop, true));
+    }
+
+    #[test]
+    fn the_drawer_queue_sits_under_the_card() {
+        let q = drawer_queue(0.0, 0.0);
+        assert_eq!(q.bounds.y, MARGIN + CARD + GAP + DRAWER_PAD);
+        assert!((q.bounds.y + q.bounds.height - (EXPANDED - MARGIN - DRAWER_PAD)).abs() < 0.01, "ends at the drawer's padding");
+        assert_eq!(q.content_y(Point::new(WIDTH / 2.0, q.bounds.y + 10.0)), Some(10.0));
+        // Scrolled, and pushed up while it slides.
+        let q = drawer_queue(30.0, 100.0);
+        assert_eq!(q.content_y(Point::new(WIDTH / 2.0, MARGIN + CARD + GAP + DRAWER_PAD - 30.0)), Some(100.0));
+        assert_eq!(q.content_y(Point::new(WIDTH / 2.0, MARGIN + CARD - 40.0)), None, "the card isn't the queue");
     }
 
     #[test]
