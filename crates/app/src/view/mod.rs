@@ -2,6 +2,7 @@
 //! player bar, toasts and the invisible resize edges of the frameless window.
 mod browse;
 mod controls;
+mod engine;
 mod eq;
 mod library;
 mod mini;
@@ -513,7 +514,9 @@ fn nav_glass<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Messag
 }
 
 fn main_panel(app: &App) -> Element<'_, Message> {
-    let content = if !app.auth.web || !app.auth.playback {
+    // Spotify Soloist needs no sign-in of its own for playback, only the built-in player does.
+    let playback_ready = app.auth.playback || app.engine.engine == crate::app::engine::Engine::Soloist;
+    let content = if !app.auth.web || !playback_ready {
         if app.page == Page::Settings { pages::settings(app) } else { pages::onboarding(app) }
     } else {
         match app.page {

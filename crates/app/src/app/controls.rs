@@ -607,7 +607,7 @@ impl App {
     }
 
     /// Starts or stops showing a device in place of the built-in player.
-    fn set_remote(&mut self, device: Option<Device>) -> Task<Message> {
+    pub(super) fn set_remote(&mut self, device: Option<Device>) -> Task<Message> {
         let d = &mut self.ctl.devices;
         let was = d.remote.is_some();
         d.remote = device;
