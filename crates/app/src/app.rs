@@ -853,6 +853,9 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
+        // The taskbar's Play / Pause button follows playback, however it changed
+        // (Windows; it does nothing unless the state did change).
+        platform::taskbar::set_playing(self.player.playing);
         // However a drag ends (dropped, cancelled, a window closed), the next
         // one starts in the main window unless the pop-out player says so.
         if self.drag.is_none() {
@@ -887,6 +890,8 @@ impl App {
             Message::PlatformReady { see_through, hwnd } => {
                 self.see_through = see_through;
                 self.sync_scene();
+                // Every main window gets the taskbar's play buttons (Windows).
+                platform::taskbar::attach(hwnd, self.player.playing);
                 // Once only: a main window opened again after closing to the
                 // tray keeps the tray, media keys and overlay it had.
                 if self.tray.is_some() {

@@ -25,7 +25,8 @@ crates/app            the iced interface (binary "spotidwid")
   view/               window, title bar, sidebar, pages, player bar, virtualised track list,
                       mini player, pop-out player, Save in
   platform/           single instance, tray (tray-icon), media overlay (souvlaki), media keys
-                      (global-hotkey), notifications (notify-rust), reduced motion, Mica (window-vibrancy)
+                      (global-hotkey), notifications (notify-rust), reduced motion, Mica (window-vibrancy),
+                      taskbar play buttons (Windows)
   demo.rs             SPOTIDWID_DEMO=1: made-up content, no sign-in, for screenshots and measuring
 ```
 
@@ -301,6 +302,20 @@ Not tested yet:
 - On a real Wayland desktop: closing to the tray and showing again.
 - The tray's Show bringing back the mini player. The test screen has no tray to click.
 
+## Taskbar play buttons (Windows)
+
+Hovering Spotidwid's taskbar button shows **Previous, Play / Pause and Next** under the window preview, as
+in Spotify and Windows Media Player (`platform/taskbar.rs`). They do what the tray's items do, and the
+middle one shows Pause while music plays. The mini player is the main window, so it has them too; the
+pop-out player has no taskbar button. They're added whenever Windows reports the window's taskbar button
+(`TaskbarButtonCreated`), so they come back after the tray or an Explorer restart. Clicks arrive as
+`WM_COMMAND` through a subclass of winit's window (`SetWindowSubclass`). The white icons are drawn in code
+at the system's small-icon size. If a step fails, the window just has no buttons.
+- **Tested:** the drawing, the button ids and when the Play / Pause button changes, on every system. The
+  Windows calls were only compiled for Windows (with clippy), not yet tried on a Windows desktop.
+  `native-smoke.yml` checks the app's log line and hovers the taskbar button to photograph the preview
+  (`taskbar-preview.png`), both for information.
+
 ## Next
 
 - Try Liked Songs, Save in and the browse pages against a real account. The demo catalogue stands in
@@ -324,7 +339,8 @@ set up), then uninstalls it again. `native-smoke.yml` starts the demo on real Wi
 desktops, in the mini player with the pop-out player open, and checks from the system's side that the
 pop-out player is on top (Windows: WS_EX_TOPMOST; macOS: a window layer above 0) and, on Windows, that the
 taskbar shows no button for it. It also looks at the mini player's corners on Windows 11 (for information
-only: a runner without a GPU doesn't round corners). Screenshots are in the run's `smoke-<os>` artifact.
+only: a runner without a GPU doesn't round corners), and that the taskbar play buttons were added (also for
+information). Screenshots are in the run's `smoke-<os>` artifact.
 
 ## Screenshots (demo mode, software renderer)
 
