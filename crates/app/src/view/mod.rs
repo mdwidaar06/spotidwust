@@ -239,9 +239,12 @@ fn title_bar(app: &App) -> Element<'_, Message> {
         container(search).width(width).height(32).clip(true).into()
     } else {
         let pill = button(
-            row![icon(Icon::Search, theme::ICON_ROW, theme::DIM), text("Search").size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None)]
-                .spacing(theme::S2)
-                .align_y(Alignment::Center),
+            container(
+                row![icon(Icon::Search, theme::ICON_ROW, theme::DIM), text("Search").size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None)]
+                    .spacing(theme::S2)
+                    .align_y(Alignment::Center),
+            )
+            .center_y(Length::Fill),
         )
         .width(width)
         .height(32)

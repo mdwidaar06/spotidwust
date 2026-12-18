@@ -50,9 +50,6 @@ impl From<Fr> for Message {
     }
 }
 
-/// The timer's beat: it carries nothing.
-async fn tick() {}
-
 /// The app's page for a Spotify URI, when it has that kind of page.
 pub fn page_of(link: &Link) -> Option<Page> {
     let (kind, id) = link.kind_and_id()?;
@@ -92,11 +89,22 @@ impl App {
         self.prefs.panel == Some(Panel::Friends) && !self.panel.full && !self.mini.open && self.visible && !self.in_tray
     }
 
-    /// Fetched when the panel opens, then every minute, only while it's on
-    /// screen and there's a playback session to ask with.
+    /// Refreshed every minute, only while the panel is on screen and there's a
+    /// playback session to ask with.
     pub(super) fn friends_subscription(&self) -> Option<Subscription<Message>> {
         let can = self.demo || self.auth.engine_ready;
-        (can && self.friends_on_screen()).then(|| time::repeat(tick, REFRESH).map(|_| Message::Friends(Fr::Tick)))
+        (can && self.friends_on_screen()).then(|| time::every(REFRESH).map(|_| Message::Friends(Fr::Tick)))
+    }
+
+    /// The first load, as soon as the panel is on screen (however it got
+    /// there); the subscription refreshes it after that. A failed first load
+    /// counts as fetched, so it isn't retried on every message.
+    pub(super) fn friends_first_load(&mut self) -> Task<Message> {
+        let can = self.demo || self.auth.engine_ready;
+        if can && self.friends_on_screen() && self.friends.fetched.is_none() && !self.friends.loading {
+            return self.fetch_friends();
+        }
+        Task::none()
     }
 
     pub(super) fn friends_update(&mut self, msg: Fr) -> Task<Message> {

@@ -876,6 +876,7 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
+        let task = Task::batch([task, self.friends_first_load()]);
         // The taskbar's Play / Pause button follows playback, however it changed
         // (Windows; it does nothing unless the state did change).
         platform::taskbar::set_playing(self.player.playing);
