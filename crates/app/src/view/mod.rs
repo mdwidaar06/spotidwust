@@ -64,6 +64,13 @@ thread_local! {
     /// The scene of the frame being built, for glass beads inside widgets
     /// that don't otherwise see the app state.
     static SCENE: std::cell::Cell<glass::Scene> = std::cell::Cell::new(glass::Scene::default());
+    /// The motion setting, for the same widgets.
+    static MOTION: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Whether the interface animates, for widgets that don't see the app state.
+pub fn motion() -> bool {
+    MOTION.with(|m| m.get())
 }
 
 pub fn scene() -> glass::Scene {
@@ -132,6 +139,7 @@ pub fn window(app: &App, id: window::Id) -> Element<'_, Message> {
 
 pub fn view(app: &App) -> Element<'_, Message> {
     SCENE.with(|s| s.set(app.scene));
+    MOTION.with(|m| m.set(app.motion_on()));
     theme::set_look(app.prefs.look);
     theme::set_accent((app.prefs.album_colors && app.player.item.is_some()).then_some(app.scene.album));
     if app.mini.open {

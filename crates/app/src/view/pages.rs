@@ -130,7 +130,7 @@ fn switch<'a>(app: &App, on: bool, f: fn(bool) -> Message) -> Element<'a, Messag
 pub fn segmented<'a>(key: &str, options: Vec<(&'static str, Message)>, selected: usize) -> Element<'a, Message> {
     let buttons = options.into_iter().enumerate().map(|(i, (label, message))| {
         let on = i == selected;
-        let b = button(text(label).size(theme::T_BODY).font(if on { SEMIBOLD } else { iced::Font::DEFAULT }))
+        button(text(label).size(theme::T_BODY).font(if on { SEMIBOLD } else { iced::Font::DEFAULT }))
             .padding([5.0, theme::S3])
             .style(move |_, status| button::Style {
                 background: (!on && matches!(status, button::Status::Hovered)).then_some(Background::Color(theme::hover())),
@@ -138,15 +138,13 @@ pub fn segmented<'a>(key: &str, options: Vec<(&'static str, Message)>, selected:
                 border: Border { radius: 7.0.into(), ..Border::default() },
                 ..button::Style::default()
             })
-            .on_press(message);
-        if on {
-            let mode = super::bead_mode(7.0, false);
-            crate::gfx::glass::glass(super::key_of(key), mode, super::scene(), b).shadow(0.0).into()
-        } else {
-            b.into()
-        }
+            .on_press(message)
+            .into()
     });
-    container(row(buttons).spacing(2)).padding(2).style(theme::rounded(9.0, theme::well())).into()
+    // One pill behind the chosen option, gliding to the next one chosen.
+    let pill = crate::gfx::glass::glass(super::key_of(key), super::bead_mode(7.0, false), super::scene(), Space::new().width(Length::Fill).height(Length::Fill)).shadow(0.0);
+    let options = crate::ui::glide::glide(pill, row(buttons).spacing(2), selected, super::motion());
+    container(options).padding(2).style(theme::rounded(9.0, theme::well())).into()
 }
 
 pub fn settings(app: &App) -> Element<'_, Message> {
