@@ -25,7 +25,11 @@ use crate::events::{Event, Events};
 #[serde(rename_all = "camelCase")]
 pub struct PlayerState {
     pub ready: bool,
+    /// Playing, or asked to play (the button shows pause).
     pub playing: bool,
+    /// Asked to play, but the audio hasn't started yet (loading or buffering).
+    /// The position stands still until it has.
+    pub buffering: bool,
     pub position_ms: u32,
     pub item: Option<Item>,
     pub volume: f64,
@@ -55,8 +59,17 @@ impl VolumeGetter for Volume {
 
 struct Clock {
     playing: bool,
+    buffering: bool,
     position_ms: u32,
     at: Instant,
+}
+
+impl Clock {
+    /// Where the song is now. Time counts only while audio really plays.
+    fn position(&self) -> u32 {
+        let extra = if self.playing && !self.buffering { self.at.elapsed().as_millis() as u32 } else { 0 };
+        self.position_ms.saturating_add(extra)
+    }
 }
 
 pub struct Engine {
@@ -133,7 +146,7 @@ impl Engine {
             player,
             volume: volume_bits,
             queue: Mutex::new(Queue::default()),
-            clock: Mutex::new(Clock { playing: false, position_ms: 0, at: Instant::now() }),
+            clock: Mutex::new(Clock { playing: false, buffering: false, position_ms: 0, at: Instant::now() }),
             events,
             analyzer,
             grant,
@@ -156,24 +169,30 @@ impl Engine {
     fn handle(&self, event: PlayerEvent) {
         match event {
             PlayerEvent::Playing { track_id, position_ms, .. } => {
-                self.set_clock(true, position_ms);
+                self.set_clock(true, false, position_ms);
                 self.analyzer.set_position(&uri_id(&track_id), position_ms);
                 self.emit_state();
             }
             PlayerEvent::Paused { position_ms, .. } => {
-                self.set_clock(false, position_ms);
+                self.set_clock(false, false, position_ms);
                 self.emit_state();
             }
             PlayerEvent::Seeked { track_id, position_ms, .. }
             | PlayerEvent::PositionCorrection { track_id, position_ms, .. } => {
-                let playing = self.clock.lock().playing;
-                self.set_clock(playing, position_ms);
+                let (playing, buffering) = self.flags();
+                self.set_clock(playing, buffering, position_ms);
                 self.analyzer.set_position(&uri_id(&track_id), position_ms);
                 self.emit_state();
             }
             PlayerEvent::PositionChanged { position_ms, .. } => {
-                let playing = self.clock.lock().playing;
-                self.set_clock(playing, position_ms);
+                let (playing, buffering) = self.flags();
+                self.set_clock(playing, buffering, position_ms);
+            }
+            PlayerEvent::Loading { position_ms, .. } => {
+                // A load or a buffer underrun: the position waits for the audio.
+                let (playing, _) = self.flags();
+                self.set_clock(playing, playing, position_ms);
+                self.emit_state();
             }
             PlayerEvent::TimeToPreloadNextTrack { .. } => {
                 if let Some(next) = self.queue.lock().peek_next().cloned() {
@@ -188,7 +207,7 @@ impl Engine {
                 self.advance(false);
             }
             PlayerEvent::Stopped { .. } => {
-                self.set_clock(false, 0);
+                self.set_clock(false, false, 0);
                 self.emit_state();
             }
             _ => {}
@@ -202,21 +221,25 @@ impl Engine {
             None => {
                 self.analyzer.flush();
                 self.player.stop();
-                self.set_clock(false, 0);
+                self.set_clock(false, false, 0);
             }
         }
         self.emit_queue();
         self.emit_state();
     }
 
-    fn set_clock(&self, playing: bool, position_ms: u32) {
-        *self.clock.lock() = Clock { playing, position_ms, at: Instant::now() };
+    fn set_clock(&self, playing: bool, buffering: bool, position_ms: u32) {
+        *self.clock.lock() = Clock { playing, buffering, position_ms, at: Instant::now() };
+    }
+
+    fn flags(&self) -> (bool, bool) {
+        let clock = self.clock.lock();
+        (clock.playing, clock.buffering)
     }
 
     fn position(&self) -> (bool, u32) {
         let clock = self.clock.lock();
-        let extra = if clock.playing { clock.at.elapsed().as_millis() as u32 } else { 0 };
-        (clock.playing, clock.position_ms.saturating_add(extra))
+        (clock.playing, clock.position())
     }
 
     pub fn is_playing(&self) -> bool {
@@ -224,11 +247,13 @@ impl Engine {
     }
 
     pub fn state(&self) -> PlayerState {
-        let (playing, position_ms) = self.position();
+        let (playing, buffering) = self.flags();
+        let (_, position_ms) = self.position();
         let queue = self.queue.lock();
         PlayerState {
             ready: true,
             playing,
+            buffering,
             position_ms,
             item: queue.current().cloned(),
             volume: f64::from_bits(self.volume.load(Ordering::Relaxed)),
@@ -270,7 +295,9 @@ impl Engine {
         match SpotifyUri::from_uri(&item.uri) {
             Ok(uri) => {
                 self.analyzer.set_position(item.track_id(), position_ms);
-                self.set_clock(play, position_ms);
+                // Playing as far as the button goes, but the clock waits for
+                // the player's Playing event: loading can take a while, or fail.
+                self.set_clock(play, play, position_ms);
                 self.player.load(uri, play, position_ms);
             }
             Err(_) => {
@@ -366,4 +393,25 @@ impl Engine {
 
 fn uri_id(uri: &SpotifyUri) -> String {
     uri.to_uri().ok().and_then(|u| u.rsplit(':').next().map(str::to_string)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Clock;
+    use std::time::{Duration, Instant};
+
+    fn clock(playing: bool, buffering: bool) -> Clock {
+        Clock { playing, buffering, position_ms: 1000, at: Instant::now() - Duration::from_millis(500) }
+    }
+
+    #[test]
+    fn the_position_waits_for_the_audio() {
+        // Asked to play, still loading: no time passes.
+        assert_eq!(clock(true, true).position(), 1000);
+        // Paused: no time passes.
+        assert_eq!(clock(false, false).position(), 1000);
+        // Playing: half a second has passed.
+        let p = clock(true, false).position();
+        assert!((1500..1600).contains(&p), "{p}");
+    }
 }

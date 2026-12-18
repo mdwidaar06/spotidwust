@@ -44,12 +44,26 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     let playing = app.player.item.as_ref().is_some_and(|i| i.uri == item.uri);
     let show_album = wide && !matches!(page, Page::Album(_));
     let accent = if playing { theme::accent() } else { theme::TEXT };
-    let number: Element<'a, Message> = if playing && app.player.playing {
+    let number: Element<'a, Message> = if hovered {
+        // One click plays the song (or pauses and resumes the one playing), as in Spotify.
+        let (glyph, press) = if playing {
+            (if app.player.playing { Icon::Pause } else { Icon::Play }, Message::PlayPress)
+        } else {
+            (Icon::Play, Message::PlayRow(page, index))
+        };
+        button(super::icon_filled(glyph, theme::ICON_ROW - 2.0, if playing { theme::accent() } else { theme::TEXT }))
+            .padding(4)
+            .style(|_, st| button::Style {
+                background: matches!(st, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(theme::hover())),
+                border: Border { radius: 12.0.into(), ..Border::default() },
+                ..button::Style::default()
+            })
+            .on_press(press)
+            .into()
+    } else if playing && app.player.playing {
         icon(Icon::AudioLines, theme::ICON_ROW, theme::accent())
-    } else if hovered {
-        super::icon_filled(Icon::Play, theme::ICON_ROW - 2.0, theme::TEXT)
     } else {
-        text(index + 1).size(theme::T_BODY).color(theme::FAINT).into()
+        text(index + 1).size(theme::T_BODY).color(if playing { theme::accent() } else { theme::FAINT }).into()
     };
     let thumb: Element<'a, Message> = match item.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64)).and_then(|u| app.covers.get(&u).cloned()) {
         Some(h) => image(h).width(THUMB).height(THUMB).border_radius(4).into(),

@@ -486,13 +486,19 @@ impl App {
         (app, Task::batch([open, auth, bus]))
     }
 
+    /// Music is coming out: playing, and the audio has started.
+    pub fn audible(&self) -> bool {
+        self.player.playing && !self.player.buffering
+    }
+
     pub fn motion_on(&self) -> bool {
         self.prefs.motion && !self.reduced_motion_os
     }
 
     /// Where the song is now, counting time since the last report.
     pub fn position_ms(&self) -> u32 {
-        let extra = if self.player.playing { self.anchor.elapsed().as_millis() as u32 } else { 0 };
+        // The clock runs only once the audio has really started.
+        let extra = if self.player.playing && !self.player.buffering { self.anchor.elapsed().as_millis() as u32 } else { 0 };
         let pos = self.player.position_ms.saturating_add(extra);
         match &self.player.item {
             Some(item) if item.duration_ms > 0 => pos.min(item.duration_ms),
@@ -1123,6 +1129,9 @@ impl App {
                     Transport::Toggle if self.player.item.is_some() => {
                         let pos = self.position_ms();
                         self.player.playing = !self.player.playing;
+                        // The button flips now; the bar waits until the player says the
+                        // audio has started (demo mode has no player to wait for).
+                        self.player.buffering = self.player.playing && !self.demo;
                         self.player.position_ms = pos;
                         self.anchor = Instant::now();
                         if self.motion_on() {
@@ -1531,18 +1540,18 @@ impl App {
         }
         let perf = self.prefs.performance;
         // Another device's audio never reaches the visualisers.
-        let viz_on = !mini && (self.prefs.visualiser || self.pulse_on()) && perf.viz_fps() > 0 && self.player.playing && self.ctl.devices.remote.is_none();
+        let viz_on = !mini && (self.prefs.visualiser || self.pulse_on()) && perf.viz_fps() > 0 && self.audible() && self.ctl.devices.remote.is_none();
         // The visualisers on screen also keep frames coming, and after a pause until their bars have fallen.
         // All of them are in the main window: with only the pop-out player showing, just the clock runs.
         let viz_fps = if viz_on && self.visible { perf.viz_fps() } else { 0 }.max(self.viz_rate());
         if let Some(ms) = 1000u64.checked_div(viz_fps) {
             subs.push(time::every(Duration::from_millis(ms)).map(|_| Message::Viz));
-        } else if self.player.playing {
+        } else if self.audible() {
             // The seek bar and the clock.
             subs.push(time::every(Duration::from_millis(250)).map(|_| Message::Clock));
         }
         // The hue drifts only while music plays: paused or idle, nothing redraws.
-        if !mini && self.motion_on() && self.player.playing {
+        if !mini && self.motion_on() && self.audible() {
             if let Some(ms) = perf.drift_ms().filter(|_| self.visible) {
                 subs.push(time::every(Duration::from_millis(ms)).map(|_| Message::Drift));
             }

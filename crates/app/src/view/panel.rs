@@ -268,9 +268,23 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
         Space::new().width(26).into()
     };
     let fade = if lifted { 0.35 } else { 1.0 };
+    // Hovered, the cover becomes a play button: one click jumps there.
+    let cover: Element<'a, Message> = if editable && hovered {
+        let play = button(container(super::icon_filled(Icon::Play, 14.0, Color::WHITE)).center(40))
+            .padding(0)
+            .style(|_, st| button::Style {
+                background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, if matches!(st, button::Status::Hovered | button::Status::Pressed) { 0.55 } else { 0.42 }))),
+                border: Border { radius: 4.0.into(), ..Border::default() },
+                ..button::Style::default()
+            })
+            .on_press(m(Pnl::Jump(list, index)));
+        stack![thumb(app, item, 40.0), tip_for(play, "Play")].into()
+    } else {
+        thumb(app, item, 40.0)
+    };
     let r = row![
         grip,
-        thumb(app, item, 40.0),
+        cover,
         column![
             text(item.name.as_str()).size(theme::T_LABEL).color(theme::with_alpha(theme::TEXT, fade)).wrapping(text::Wrapping::None),
             text(artists(item)).size(theme::T_SMALL).color(theme::with_alpha(theme::DIM, theme::DIM.a * fade)).wrapping(text::Wrapping::None)
