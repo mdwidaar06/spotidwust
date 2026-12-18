@@ -291,6 +291,11 @@ Not tested yet:
 
 - Try Liked Songs, Save in and the browse pages against a real account. The demo catalogue stands in
   so far.
+  - Until then, `web.rs` has tests that run the Save in calls against a stand-in server (`against_a_server`):
+    saving and unsaving songs, asking which are saved, adding at a place (in chunks of 100),
+    removing, creating a playlist, reading a playlist and counting Liked Songs.
+  - Each call is tested on Spotify's February 2026 routes, and on the fall back to the old ones (used
+    once, then remembered) that older apps still need.
 
 GitHub Actions build and test every push on Windows, macOS and Linux (`native-ci.yml`), and a tag
 publishes the installers (`release.yml`).

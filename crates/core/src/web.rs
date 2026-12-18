@@ -114,18 +114,20 @@ pub struct WebApi {
     http: reqwest::Client,
     grant: Arc<Grant>,
     routes: Mutex<HashMap<String, Route>>,
+    /// Spotify's API, or a stand-in server in tests.
+    base: String,
 }
 
 type Query<'a> = &'a [(&'a str, String)];
 
 impl WebApi {
     pub fn new(http: reqwest::Client, grant: Arc<Grant>) -> Self {
-        Self { http, grant, routes: Mutex::new(HashMap::new()) }
+        Self { http, grant, routes: Mutex::new(HashMap::new()), base: BASE.into() }
     }
 
     /// One request, with a token refresh on 401 and waiting out 429s.
     pub async fn call(&self, method: Method, path: &str, query: Query<'_>, body: Option<&Body>) -> ApiResult<Value> {
-        let url = if path.starts_with("http") { path.to_string() } else { format!("{BASE}{path}") };
+        let url = if path.starts_with("http") { path.to_string() } else { format!("{}{path}", self.base) };
         for attempt in 0..3 {
             if attempt > 0 {
                 self.grant.invalidate();
@@ -709,5 +711,172 @@ mod tests {
         let top = credited_top(tracks, "me");
         assert_eq!(top.len(), 1);
         assert_eq!(top[0]["popularity"], 50);
+    }
+}
+
+/// The calls behind Liked Songs and Save in, against a stand-in for Spotify's
+/// server: what each request looks like on the new (February 2026) routes,
+/// and the fall back to the old ones for apps that don't have them.
+#[cfg(test)]
+mod against_a_server {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[derive(Debug, Clone)]
+    struct Request {
+        method: String,
+        /// Path and query, percent-decoded, without the `/v1` prefix.
+        target: String,
+        body: Value,
+    }
+
+    type Answer = fn(&Request) -> (u16, String);
+
+    /// Serves until the test ends. Each answer closes its connection.
+    async fn serve(answer: Answer) -> (WebApi, Arc<Mutex<Vec<Request>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let log: Arc<Mutex<Vec<Request>>> = Arc::default();
+        let seen = log.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut data = Vec::new();
+                let mut buf = [0u8; 4096];
+                let head_end = loop {
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        break None;
+                    }
+                    data.extend_from_slice(&buf[..n]);
+                    if let Some(i) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break Some(i + 4);
+                    }
+                };
+                let Some(head_end) = head_end else { continue };
+                let head = String::from_utf8_lossy(&data[..head_end]).to_string();
+                let length = head
+                    .lines()
+                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                    .unwrap_or(0);
+                while data.len() < head_end + length {
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    data.extend_from_slice(&buf[..n]);
+                }
+                let mut first = head.lines().next().unwrap_or("").split(' ');
+                let method = first.next().unwrap_or("").to_string();
+                let target = decode(first.next().unwrap_or("").trim_start_matches("/v1"));
+                let body = serde_json::from_slice(&data[head_end..]).unwrap_or(Value::Null);
+                let request = Request { method, target, body };
+                let (status, text) = answer(&request);
+                seen.lock().push(request);
+                let reply = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+                let _ = socket.write_all(reply.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let grant = Arc::new(Grant::with_token("t", http.clone()));
+        let mut api = WebApi::new(http, grant);
+        api.base = base;
+        (api, log)
+    }
+
+    /// Enough percent-decoding for Spotify URIs and lists.
+    fn decode(s: &str) -> String {
+        s.replace("%3A", ":").replace("%2C", ",").replace("%2F", "/")
+    }
+
+    fn calls(log: &Arc<Mutex<Vec<Request>>>) -> Vec<String> {
+        log.lock().iter().map(|r| format!("{} {}", r.method, r.target)).collect()
+    }
+
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn saving_songs_uses_the_one_library_endpoint() {
+        let (api, log) = serve(|_| (200, String::new())).await;
+        api.library_set(Kind::Track, &ids(&["a", "b"]), true).await.unwrap();
+        api.library_set(Kind::Track, &ids(&["a"]), false).await.unwrap();
+        assert_eq!(calls(&log), ["PUT /me/library?uris=spotify:track:a,spotify:track:b", "DELETE /me/library?uris=spotify:track:a"]);
+    }
+
+    #[tokio::test]
+    async fn an_older_app_saves_to_me_tracks_and_remembers_that() {
+        let (api, log) = serve(|r| if r.target.starts_with("/me/library") { (404, r#"{"error":{"message":"Not found"}}"#.into()) } else { (200, String::new()) }).await;
+        api.library_set(Kind::Track, &ids(&["a", "b"]), true).await.unwrap();
+        api.library_set(Kind::Track, &ids(&["c"]), true).await.unwrap();
+        assert_eq!(calls(&log), ["PUT /me/library?uris=spotify:track:a,spotify:track:b", "PUT /me/tracks?ids=a,b", "PUT /me/tracks?ids=c"], "the new route is tried once");
+    }
+
+    #[tokio::test]
+    async fn a_real_error_is_not_mistaken_for_a_missing_route() {
+        let (api, log) = serve(|_| (500, r#"{"error":{"message":"Server error"}}"#.into())).await;
+        let e = api.library_set(Kind::Track, &ids(&["a"]), true).await.unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (500, "Server error"));
+        assert_eq!(calls(&log).len(), 1, "no fall back on a server error");
+    }
+
+    #[tokio::test]
+    async fn asking_whether_songs_are_saved() {
+        let (api, log) = serve(|_| (200, "[true,false]".into())).await;
+        assert_eq!(api.library_has(Kind::Track, &ids(&["a", "b"])).await.unwrap(), [true, false]);
+        assert_eq!(calls(&log), ["GET /me/library/contains?uris=spotify:track:a,spotify:track:b"]);
+    }
+
+    #[tokio::test]
+    async fn adding_to_a_playlist_at_a_place_in_chunks_of_a_hundred() {
+        let (api, log) = serve(|_| (201, r#"{"snapshot_id":"s2"}"#.into())).await;
+        let uris: Vec<String> = (0..150).map(|i| format!("spotify:track:{i}")).collect();
+        api.add_to_playlist("P", &uris, Some(3)).await.unwrap();
+        let log = log.lock();
+        assert_eq!(log.iter().map(|r| format!("{} {}", r.method, r.target)).collect::<Vec<_>>(), ["POST /playlists/P/items", "POST /playlists/P/items"]);
+        assert_eq!(log[0].body["uris"].as_array().unwrap().len(), 100);
+        assert_eq!((log[0].body["position"].as_u64(), log[1].body["position"].as_u64()), (Some(3), Some(103)));
+        assert_eq!(log[1].body["uris"][0], "spotify:track:100");
+    }
+
+    #[tokio::test]
+    async fn removing_from_a_playlist_on_either_route() {
+        let (api, log) = serve(|r| if r.target.ends_with("/items") { (404, String::new()) } else { (200, r#"{"snapshot_id":"s3"}"#.into()) }).await;
+        api.remove_from_playlist("P", &ids(&["spotify:track:a"]), Some("s2")).await.unwrap();
+        let log = log.lock();
+        assert_eq!(log.iter().map(|r| format!("{} {}", r.method, r.target)).collect::<Vec<_>>(), ["DELETE /playlists/P/items", "DELETE /playlists/P/tracks"]);
+        assert_eq!(log[0].body, json!({ "items": [{ "uri": "spotify:track:a" }], "snapshot_id": "s2" }));
+        assert_eq!(log[1].body, json!({ "tracks": [{ "uri": "spotify:track:a" }], "snapshot_id": "s2" }));
+    }
+
+    #[tokio::test]
+    async fn a_new_playlist_from_save_in() {
+        let (api, log) = serve(|r| match r.target.as_str() {
+            "/me/playlists" => (403, String::new()),
+            _ => (201, r#"{"id":"N","name":"Paper Satellites","snapshot_id":"s1"}"#.into()),
+        })
+        .await;
+        let made = api.create_playlist("me1", "Paper Satellites", "", false).await.unwrap();
+        assert_eq!((made["id"].as_str(), made["snapshot_id"].as_str()), (Some("N"), Some("s1")));
+        let log = log.lock();
+        assert_eq!(log.iter().map(|r| format!("{} {}", r.method, r.target)).collect::<Vec<_>>(), ["POST /me/playlists", "POST /users/me1/playlists"]);
+        assert_eq!(log[1].body, json!({ "name": "Paper Satellites", "description": "", "public": false }));
+    }
+
+    #[tokio::test]
+    async fn reading_a_playlist_falls_back_to_tracks() {
+        let (api, log) = serve(|r| if r.target.contains("/items") { (404, String::new()) } else { (200, r#"{"items":[{"track":{"uri":"spotify:track:a"}}],"next":null}"#.into()) }).await;
+        let items = api.playlist_items("P", 100).await.unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(calls(&log), ["GET /playlists/P/items?limit=50&additional_types=track,episode", "GET /playlists/P/tracks?limit=50&additional_types=track,episode"]);
+    }
+
+    #[tokio::test]
+    async fn counting_liked_songs_without_fetching_them() {
+        let (api, log) = serve(|_| (200, r#"{"total":321,"items":[]}"#.into())).await;
+        assert_eq!(api.liked_total().await.unwrap(), 321);
+        assert_eq!(calls(&log), ["GET /me/tracks?limit=1"]);
     }
 }

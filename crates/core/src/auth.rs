@@ -117,6 +117,15 @@ impl Grant {
         }
     }
 
+    /// A grant that already holds an access token, for tests against a
+    /// stand-in server.
+    #[cfg(test)]
+    pub(crate) fn with_token(token: &str, http: reqwest::Client) -> Self {
+        let grant = Self::new(Kind::Web, "test", http);
+        *grant.access.lock() = Some(Access { token: token.into(), expires: Instant::now() + std::time::Duration::from_secs(3600) });
+        grant
+    }
+
     pub fn set_client_id(&self, id: &str) {
         let mut current = self.client_id.lock();
         if *current != id {
