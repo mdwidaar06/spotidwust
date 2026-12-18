@@ -42,24 +42,23 @@ fn main() -> iced::Result {
         }
     };
 
-    // Window geometry comes from the saved preferences, before the app boots.
-    let prefs = prefs::Prefs::from_ui(&core.settings().ui);
-    let window = app::window_settings(&prefs);
     let start = RefCell::new(Some((core, bus)));
 
-    iced::application(
+    // A daemon rather than a one-window application: besides the main window
+    // (opened in `App::boot`, where the saved geometry puts it) there is the
+    // pop-out player's.
+    iced::daemon(
         move || {
             let (core, bus) = start.borrow_mut().take().expect("the app boots once");
             App::boot(core, bus)
         },
         App::update,
-        view::view,
+        view::window,
     )
-    .title("Spotidwid")
-    .theme(|_: &App| ui::theme::theme())
+    .title(App::title)
+    .theme(|_: &App, _| ui::theme::theme())
     .style(|_, _| iced::theme::Style { background_color: iced::Color::TRANSPARENT, text_color: ui::theme::TEXT })
     .subscription(App::subscription)
-    .window(window)
     .antialiasing(true)
     .run()
 }

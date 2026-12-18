@@ -222,6 +222,19 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                     switch(app.prefs.sidebar_collapsed, Message::SetSidebarCollapsed)
                 ),
                 setting(
+                    "Pop-out player",
+                    if cfg!(target_os = "macos") {
+                        "A small window with the controls and the waveform; the queue and lyrics pull down from it. ⌘ Shift P opens or closes it."
+                    } else {
+                        "A small window with the controls and the waveform; the queue and lyrics pull down from it. Ctrl Shift P opens or closes it."
+                    },
+                    button(text(if app.widget.id.is_some() { "Close" } else { "Open" }).size(theme::T_BODY))
+                        .padding([6.0, theme::S3])
+                        .style(theme::ghost)
+                        .on_press(Message::Widget(crate::app::Wgt::Toggle))
+                        .into()
+                ),
+                setting(
                     "Keyboard shortcuts",
                     "Press ? anywhere to see them all.",
                     button(text("Show").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Shortcuts(true)).into()

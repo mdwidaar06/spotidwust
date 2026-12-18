@@ -2,8 +2,8 @@
 //! full-screen Now Playing view.
 use super::{icon, icon_button, time, tip_for, BOLD, SEMIBOLD};
 use crate::app::library::{Lib, Payload, Target};
-use crate::app::panel::{self as p, LyricsGeom, Pnl, Tab};
-use crate::app::{App, Message, Page, Sid};
+use crate::app::panel::{self as p, LyricsGeom, Pnl, Surface, Tab};
+use crate::app::{App, Message, Page, Sid, Wgt};
 use crate::prefs::Panel;
 use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
@@ -14,6 +14,16 @@ use spotidwid_core::queue::{Item, List};
 
 fn m(p: Pnl) -> Message {
     Message::Panel(p)
+}
+
+/// The pointer entering (or leaving) a queue row, in the panel or the drawer.
+fn hover(surface: Surface, list: List, index: usize, enter: bool) -> Message {
+    match (surface, enter) {
+        (Surface::Panel, true) => m(Pnl::Hover(list, index)),
+        (Surface::Panel, false) => m(Pnl::Leave(list, index)),
+        (Surface::Drawer, true) => Message::Widget(Wgt::Hover(list, index)),
+        (Surface::Drawer, false) => Message::Widget(Wgt::Leave(list, index)),
+    }
 }
 
 /// The panel on the right, when one is open.
@@ -87,6 +97,15 @@ impl Part<'_> {
 
 fn queue(app: &App) -> Element<'_, Message> {
     let q = &app.queue;
+    let save: Option<Element<'_, Message>> = (q.current.is_some() || !q.upcoming.is_empty() || !q.queue.is_empty())
+        .then(|| tip_for(crate::ui::progress::progress_button(Icon::Plus, "Save as playlist", app.panel.save, m(Pnl::SaveAsPlaylist)), "Save the whole queue as a new playlist"));
+    column![header("Queue", save), queue_body(app, Surface::Panel)].into()
+}
+
+/// The queue's songs (playing now, next in queue, next from the list), or
+/// why there are none: in the panel, or in the pop-out player's drawer.
+pub fn queue_body(app: &App, surface: Surface) -> Element<'_, Message> {
+    let q = &app.queue;
     let dragging = app.drag.is_some();
     let editable = app.queue_editable();
     let mut parts: Vec<Part<'_>> = Vec::new();
@@ -114,16 +133,17 @@ fn queue(app: &App) -> Element<'_, Message> {
             parts.push(Part::End(List::Context, shown));
         }
     }
-    let save: Option<Element<'_, Message>> = (q.current.is_some() || !q.upcoming.is_empty() || !q.queue.is_empty())
-        .then(|| tip_for(crate::ui::progress::progress_button(Icon::Plus, "Save as playlist", app.panel.save, m(Pnl::SaveAsPlaylist)), "Save the whole queue as a new playlist"));
-    let head = header("Queue", save);
     if parts.is_empty() {
-        return column![head, message(Icon::ListMusic, "Your queue is empty. Play something, or right-click a song and choose “Add to queue”.")].into();
+        return message(Icon::ListMusic, "Your queue is empty. Play something, or right-click a song and choose “Add to queue”.");
     }
 
     // Only the parts on screen (and a screen's worth around them) are built.
-    let top = app.panel.queue_offset - 400.0;
-    let bottom = app.panel.queue_offset + app.panel.queue_height.max(400.0) + 400.0;
+    let (offset, height) = match surface {
+        Surface::Panel => (app.panel.queue_offset, app.panel.queue_height),
+        Surface::Drawer => (app.widget.queue_offset, app.widget.queue_height),
+    };
+    let top = offset - 400.0;
+    let bottom = offset + height.max(400.0) + 400.0;
     let mut y = 0.0;
     let mut above = 0.0;
     let mut below = 0.0;
@@ -135,7 +155,7 @@ fn queue(app: &App) -> Element<'_, Message> {
         } else if y > bottom {
             below += h;
         } else {
-            items.push(queue_part(app, part));
+            items.push(queue_part(app, part, surface));
         }
         y += h;
     }
@@ -144,11 +164,18 @@ fn queue(app: &App) -> Element<'_, Message> {
         col = col.push(e);
     }
     col = col.push(Space::new().height(below + theme::S3));
-    let list = scrollable(col).id(p::queue_id()).on_scroll(|v| m(Pnl::QueueScrolled(v))).style(theme::scroll).height(Length::Fill);
-    column![head, list].into()
+    scrollable(col)
+        .id(surface.queue_id())
+        .on_scroll(move |v| match surface {
+            Surface::Panel => m(Pnl::QueueScrolled(v)),
+            Surface::Drawer => Message::Widget(Wgt::QueueScrolled(v)),
+        })
+        .style(theme::scroll)
+        .height(Length::Fill)
+        .into()
 }
 
-fn queue_part<'a>(app: &'a App, part: &Part<'a>) -> Element<'a, Message> {
+fn queue_part<'a>(app: &'a App, part: &Part<'a>, surface: Surface) -> Element<'a, Message> {
     match part {
         Part::Heading(t, clear) => {
             let mut r = row![text(t.clone()).size(theme::T_LABEL).font(BOLD).wrapping(text::Wrapping::None).width(Length::Fill)].align_y(Alignment::Center);
@@ -175,7 +202,7 @@ fn queue_part<'a>(app: &'a App, part: &Part<'a>) -> Element<'a, Message> {
             .align_y(Alignment::Center);
             container(r).padding(Padding { left: theme::S1 + 14.0 + theme::S2 + 2.0, right: theme::S1, top: 0.0, bottom: 0.0 }).height(p::QUEUE_ROW).center_y(p::QUEUE_ROW).into()
         }
-        Part::Row(list, index, item) => queue_row(app, *list, *index, item),
+        Part::Row(list, index, item) => queue_row(app, *list, *index, item, surface),
         Part::Zone(list, index) => {
             let over = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Queue(*list, *index)));
             let zone = container(text("Drop here to play next").size(theme::T_BODY).color(if over { theme::TEXT } else { theme::DIM }))
@@ -187,20 +214,24 @@ fn queue_part<'a>(app: &'a App, part: &Part<'a>) -> Element<'a, Message> {
                     ..Default::default()
                 });
             let (l, i) = (*list, *index);
-            mouse_area(container(zone).padding([4.0, theme::S2]).height(p::QUEUE_ROW)).on_enter(m(Pnl::Hover(l, i))).on_exit(m(Pnl::Leave(l, i))).into()
+            mouse_area(container(zone).padding([4.0, theme::S2]).height(p::QUEUE_ROW)).on_enter(hover(surface, l, i, true)).on_exit(hover(surface, l, i, false)).into()
         }
         Part::End(list, index) => {
             let over = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Queue(*list, *index)));
             let body: Element<'a, Message> = if over { column![accent_line()].into() } else { Space::new().height(2).into() };
             let (l, i) = (*list, *index);
-            mouse_area(container(body).padding([0.0, theme::S2]).height(16).width(Length::Fill)).on_enter(m(Pnl::Hover(l, i))).on_exit(m(Pnl::Leave(l, i))).into()
+            mouse_area(container(body).padding([0.0, theme::S2]).height(16).width(Length::Fill)).on_enter(hover(surface, l, i, true)).on_exit(hover(surface, l, i, false)).into()
         }
         Part::More(n) => container(text(format!("and {n} more")).size(theme::T_SMALL).color(theme::FAINT)).padding([theme::S2, theme::S3]).height(36).into(),
     }
 }
 
-fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item) -> Element<'a, Message> {
-    let hovered = app.panel.hovered == Some((list, index)) && app.drag.is_none();
+fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface: Surface) -> Element<'a, Message> {
+    let hovered_row = match surface {
+        Surface::Panel => app.panel.hovered,
+        Surface::Drawer => app.widget.hovered,
+    };
+    let hovered = hovered_row == Some((list, index)) && app.drag.is_none();
     let lifted = matches!(&app.drag, Some(d) if matches!(&d.payload, Payload::Queue { list: l, index: i, .. } if *l == list && *i == index));
     let editable = app.queue_editable();
     let grip: Element<'a, Message> = if editable { container(icon(Icon::GripVertical, 14.0, if hovered { theme::DIM } else { theme::with_alpha(theme::DIM, 0.3) })).width(14).into() } else { Space::new().width(0).into() };
@@ -237,7 +268,7 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item) -> Elem
     // While dragging, a line shows where the song will land.
     let over = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Queue(list, index)));
     let body: Element<'a, Message> = if over { stack![body, column![accent_line()]].into() } else { body.into() };
-    let mut area = mouse_area(body).on_enter(m(Pnl::Hover(list, index))).on_exit(m(Pnl::Leave(list, index)));
+    let mut area = mouse_area(body).on_enter(hover(surface, list, index, true)).on_exit(hover(surface, list, index, false));
     if editable {
         area = area.on_double_click(m(Pnl::Jump(list, index)));
     }
@@ -246,7 +277,12 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item) -> Elem
         return g.into();
     }
     let payload = Payload::Queue { list, index, uri: item.uri.clone(), label: item.name.clone() };
-    g.on_drag(move |pt| Message::Lib(Lib::DragBegin(payload.clone(), pt))).into()
+    g.on_drag(move |pt| match surface {
+        Surface::Panel => Message::Lib(Lib::DragBegin(payload.clone(), pt)),
+        // The drag follows the pointer in the window it started in.
+        Surface::Drawer => Message::Widget(Wgt::DragBegin(payload.clone(), pt)),
+    })
+    .into()
 }
 
 // --- Lyrics ------------------------------------------------------------------------
@@ -259,11 +295,12 @@ fn lyrics_panel(app: &App) -> Element<'_, Message> {
     } else {
         container(text(format!("Lyrics from {source}")).size(theme::T_CAPTION).color(theme::FAINT)).padding(Padding { left: theme::S3, ..Padding::ZERO }).height(p::LYRICS_FOOT).center_y(p::LYRICS_FOOT).into()
     };
-    column![header("Lyrics", None), container(lyrics_body(app, geom)).height(Length::Fill), foot].into()
+    column![header("Lyrics", None), container(lyrics_body(app, geom, Surface::Panel)).height(Length::Fill), foot].into()
 }
 
-/// The lyrics, or why there are none.
-fn lyrics_body(app: &App, geom: LyricsGeom) -> Element<'_, Message> {
+/// The lyrics, or why there are none: in the panel or the full view, or in
+/// the pop-out player's drawer.
+pub fn lyrics_body(app: &App, geom: LyricsGeom, surface: Surface) -> Element<'_, Message> {
     let l = &app.panel.lyrics;
     let Some(item) = &app.player.item else { return message(Icon::MicVocal, "Play a song to see its lyrics.") };
     if l.off {
@@ -302,7 +339,7 @@ fn lyrics_body(app: &App, geom: LyricsGeom) -> Element<'_, Message> {
         col = col.push(b);
     }
     col = col.push(Space::new().height(pad));
-    scrollable(col).id(p::lyrics_id()).on_scroll(|v| m(Pnl::LyricsScrolled(v))).style(theme::scroll).height(Length::Fill).into()
+    scrollable(col).id(surface.lyrics_id()).on_scroll(move |v| m(Pnl::LyricsScrolled(surface, v))).style(theme::scroll).height(Length::Fill).into()
 }
 
 // --- Now Playing panel ----------------------------------------------------------------
@@ -399,7 +436,7 @@ pub fn full(app: &App) -> Element<'_, Message> {
         Tab::ALL.iter().position(|t| *t == app.panel.tab).unwrap_or(0),
     );
     let content = match app.panel.tab {
-        Tab::Lyrics => lyrics_body(app, geom),
+        Tab::Lyrics => lyrics_body(app, geom, Surface::Panel),
         Tab::Spectrum => super::viz::spectrum(&app.panel.viz.levels, &app.panel.viz.peaks, 72, app.prefs.viz_style, theme::accent()),
         Tab::Scope => super::viz::scope(&app.panel.viz.scope, theme::accent(), true),
     };

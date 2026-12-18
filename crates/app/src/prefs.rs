@@ -172,6 +172,8 @@ pub struct Prefs {
     pub panel: Option<Panel>,
     /// Your Library shrinks to icons and covers (Ctrl B).
     pub sidebar_collapsed: bool,
+    /// The pop-out player (Ctrl Shift P).
+    pub widget: WidgetPrefs,
 }
 
 impl Default for Prefs {
@@ -192,6 +194,7 @@ impl Default for Prefs {
             recent_searches: Vec::new(),
             panel: Some(Panel::Queue),
             sidebar_collapsed: false,
+            widget: WidgetPrefs::default(),
         }
     }
 }
@@ -206,6 +209,34 @@ impl Prefs {
             *ui = serde_json::Value::Object(Default::default());
         }
         ui["native"] = serde_json::to_value(self).unwrap_or_default();
+    }
+}
+
+/// What the pop-out player's drawer shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DrawerTab {
+    #[default]
+    Queue,
+    Lyrics,
+}
+
+/// The pop-out player: a small window of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WidgetPrefs {
+    /// Where it was last, in logical px (none: the top right of the screen).
+    pub position: Option<(f32, f32)>,
+    /// Stays above other windows.
+    pub pinned: bool,
+    /// The drawer with the queue or the lyrics is pulled down.
+    pub drawer: bool,
+    pub tab: DrawerTab,
+}
+
+impl Default for WidgetPrefs {
+    fn default() -> Self {
+        Self { position: None, pinned: true, drawer: false, tab: DrawerTab::Queue }
     }
 }
 
@@ -226,5 +257,19 @@ mod tests {
         let closed = Prefs { panel: None, ..Prefs::default() };
         closed.store(&mut ui);
         assert_eq!(Prefs::from_ui(&ui).panel, None);
+    }
+
+    #[test]
+    fn pop_out_player_is_remembered() {
+        let mut ui = serde_json::Value::Null;
+        let widget = WidgetPrefs { position: Some((1200.0, 64.0)), pinned: false, drawer: true, tab: DrawerTab::Lyrics };
+        Prefs { widget, ..Prefs::default() }.store(&mut ui);
+        assert_eq!(ui["native"]["widget"]["tab"], "lyrics");
+        assert_eq!(Prefs::from_ui(&ui).widget, widget);
+        // Settings saved before the pop-out player existed get its defaults.
+        let mut old = ui.clone();
+        old["native"].as_object_mut().unwrap().remove("widget");
+        assert_eq!(Prefs::from_ui(&old).widget, WidgetPrefs::default());
+        assert!(WidgetPrefs::default().pinned);
     }
 }

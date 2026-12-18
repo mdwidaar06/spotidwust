@@ -28,6 +28,8 @@ pub enum Ext {
     SeekTo(u64),
     Volume(f64),
     MiniPlayer,
+    /// Open or close the pop-out player.
+    PopOut,
 }
 
 static BUS: OnceLock<UnboundedSender<Ext>> = OnceLock::new();

@@ -42,6 +42,9 @@ pub struct Scene {
     pub clean: bool,
     /// Animation allowed (beads fade in with a spring rather than appearing).
     pub motion: bool,
+    /// The size the gradient is laid out for, in logical px (none: the
+    /// window's). A window that grows and shrinks keeps its colours in place.
+    pub canvas: Option<[f32; 2]>,
 }
 
 impl Default for Scene {
@@ -60,6 +63,7 @@ impl Default for Scene {
             bass: 0.0,
             clean: false,
             motion: true,
+            canvas: None,
         }
     }
 }
@@ -109,8 +113,8 @@ pub struct GlassPrimitive {
 
 impl GlassPrimitive {
     fn uniforms(&self, viewport: &Viewport) -> Uniforms {
-        let size = viewport.logical_size();
         let s = &self.scene;
+        let size = s.canvas.map_or_else(|| viewport.logical_size(), |[width, height]| Size::new(width, height));
         let mut spectrum = [[0.0; 4]; 16];
         for (i, v) in s.spectrum.iter().enumerate() {
             spectrum[i / 4][i % 4] = *v;
@@ -142,8 +146,14 @@ impl GlassPrimitive {
 struct Slot {
     buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    used: bool,
+    /// Frames drawn since this element was last in one.
+    idle: u8,
 }
+
+/// How many frames a glass element's buffer outlives its last draw. Every
+/// window draws through this one pipeline, so while the pop-out player is
+/// open the main window's slabs sit out its frames, and the other way round.
+const KEEP_FRAMES: u8 = 8;
 
 pub struct Pipeline {
     pipeline: wgpu::RenderPipeline,
@@ -204,8 +214,11 @@ impl shader::Pipeline for Pipeline {
     }
 
     fn trim(&mut self) {
-        // Drop the buffers of glass elements that weren't drawn this frame.
-        self.slots.retain(|_, slot| std::mem::take(&mut slot.used));
+        // Drop the buffers of glass elements that haven't been drawn lately.
+        self.slots.retain(|_, slot| {
+            slot.idle = slot.idle.saturating_add(1);
+            slot.idle <= KEEP_FRAMES
+        });
     }
 }
 
@@ -234,9 +247,9 @@ impl Primitive for GlassPrimitive {
                 layout,
                 entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
             });
-            Slot { buffer, bind_group, used: true }
+            Slot { buffer, bind_group, idle: 0 }
         });
-        slot.used = true;
+        slot.idle = 0;
         queue.write_buffer(&slot.buffer, 0, bytemuck::bytes_of(&uniforms));
     }
 

@@ -1,4 +1,5 @@
-//! The tray icon: show, play/pause, next, previous, mini player, quit.
+//! The tray icon: show, play/pause, next, previous, mini player, pop-out
+//! player, quit.
 //!
 //! Windows and macOS want the tray created on the event-loop thread once
 //! the loop runs; Linux (libappindicator) wants a GTK main loop, so there it
@@ -22,6 +23,7 @@ fn build() -> Option<TrayIcon> {
         ("next", "Next"),
         ("previous", "Previous"),
         ("mini", "Mini player"),
+        ("popout", "Pop-out player"),
         ("-", ""),
         ("quit", "Quit Spotidwid"),
     ];
@@ -42,6 +44,7 @@ fn build() -> Option<TrayIcon> {
             "next" => Ext::Next,
             "previous" => Ext::Previous,
             "mini" => Ext::MiniPlayer,
+            "popout" => Ext::PopOut,
             "quit" => Ext::Quit,
             _ => return,
         })

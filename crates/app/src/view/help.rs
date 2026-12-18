@@ -27,7 +27,15 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
     ),
     (
         "Views",
-        &[("Ctrl Shift Q", "Queue"), ("Ctrl Shift L", "Lyrics"), ("Ctrl Shift F", "Full-screen view"), ("Ctrl B", "Collapse Your Library"), ("?", "This list"), ("Esc", "Close")],
+        &[
+            ("Ctrl Shift Q", "Queue"),
+            ("Ctrl Shift L", "Lyrics"),
+            ("Ctrl Shift F", "Full-screen view"),
+            ("Ctrl Shift P", "Pop-out player"),
+            ("Ctrl B", "Collapse Your Library"),
+            ("?", "This list"),
+            ("Esc", "Close"),
+        ],
     ),
     (
         "Mouse",

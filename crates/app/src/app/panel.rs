@@ -91,6 +91,33 @@ pub fn sidebar_id() -> iced::widget::Id {
     iced::widget::Id::from("sidebar-playlists")
 }
 
+/// Where the queue or the lyrics are on screen: the right panel (the lyrics
+/// also in the full-screen view), or the pop-out player's drawer. Each
+/// scrolls on its own, under its own ids.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Surface {
+    Panel,
+    Drawer,
+}
+
+impl Surface {
+    pub const ALL: [Surface; 2] = [Surface::Panel, Surface::Drawer];
+
+    pub fn lyrics_id(self) -> iced::widget::Id {
+        match self {
+            Surface::Panel => lyrics_id(),
+            Surface::Drawer => iced::widget::Id::from("drawer-lyrics"),
+        }
+    }
+
+    pub fn queue_id(self) -> iced::widget::Id {
+        match self {
+            Surface::Panel => queue_id(),
+            Surface::Drawer => iced::widget::Id::from("drawer-queue"),
+        }
+    }
+}
+
 /// Where the lyrics are drawn: text size, the width a line wraps at, and the
 /// height of the scrolling area.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -225,6 +252,7 @@ impl Default for PanelState {
     }
 }
 
+#[derive(Default)]
 pub struct LyricsView {
     /// The song these lyrics are for.
     pub uri: String,
@@ -234,6 +262,31 @@ pub struct LyricsView {
     pub lyrics: Lyrics,
     /// The line being sung.
     pub active: Option<usize>,
+    /// How the panel (or the full view) and the pop-out player's drawer scroll.
+    pub panel: Follow,
+    pub drawer: Follow,
+}
+
+impl LyricsView {
+    pub fn follow(&self, s: Surface) -> &Follow {
+        match s {
+            Surface::Panel => &self.panel,
+            Surface::Drawer => &self.drawer,
+        }
+    }
+
+    fn follow_mut(&mut self, s: Surface) -> &mut Follow {
+        match s {
+            Surface::Panel => &mut self.panel,
+            Surface::Drawer => &mut self.drawer,
+        }
+    }
+}
+
+/// How one view of the lyrics scrolls: line heights at its text size and
+/// width, and the glide that keeps the line being sung in the middle.
+#[derive(Default)]
+pub struct Follow {
     /// Each line's height for the size and width in `measured`.
     pub heights: Vec<f32>,
     pub measured: (f32, f32),
@@ -246,21 +299,75 @@ pub struct LyricsView {
     pub paused_until: Option<Instant>,
 }
 
-impl Default for LyricsView {
-    fn default() -> Self {
-        Self {
-            uri: String::new(),
-            loading: false,
-            off: false,
-            lyrics: Lyrics::default(),
-            active: None,
-            heights: Vec::new(),
-            measured: (0.0, 0.0),
-            pos: 0.0,
-            glide: None,
-            sent: 0.0,
-            paused_until: None,
+impl Follow {
+    /// Line heights at this size and width, measured the way the view lays
+    /// them out, so the active line lands in the middle.
+    fn measure(&mut self, lyrics: &Lyrics, geom: LyricsGeom) {
+        if self.measured == (geom.size, geom.text_width) && self.heights.len() == lyrics.lines.len() {
+            return;
         }
+        self.measured = (geom.size, geom.text_width);
+        self.heights = lyrics.lines.iter().map(|line| measure(&line.text, geom.size, geom.text_width) + LINE_PAD_Y * 2.0).collect();
+    }
+
+    /// Sets where to scroll to: the line `active` in the middle.
+    fn scroll(&mut self, active: Option<usize>, snap: bool, motion: bool) {
+        if self.paused_until.is_some_and(|t| Instant::now() < t) {
+            return;
+        }
+        self.paused_until = None;
+        let target = match active {
+            Some(i) if i < self.heights.len() => self.heights[..i].iter().sum::<f32>() + self.heights[i] / 2.0,
+            _ => 0.0,
+        };
+        if snap || !motion {
+            self.glide = None;
+            self.pos = target;
+        } else if (target - self.pos).abs() > 0.5 {
+            // By the clock, not by frames: the same half second on a slow machine.
+            self.glide = Some((self.pos, target, Instant::now()));
+        }
+        // Sent on the next frame, once the lyrics are on screen.
+        self.sent = f32::NAN;
+    }
+
+    /// Gliding, or waiting to be sent.
+    pub fn moving(&self) -> bool {
+        self.glide.is_some() || self.pos != self.sent
+    }
+
+    /// One animation frame: where the scrollable goes now.
+    fn frame(&mut self) -> f32 {
+        if let Some((from, to, start)) = self.glide {
+            let t = (start.elapsed().as_secs_f32() / GLIDE).min(1.0);
+            // Ease out: quick to start, soft landing.
+            let k = 1.0 - (1.0 - t).powi(3);
+            self.pos = from + (to - from) * k;
+            if t >= 1.0 {
+                self.glide = None;
+            }
+        }
+        self.sent = self.pos;
+        self.pos.max(0.0)
+    }
+
+    /// The scrollable moved. It reports every change, ours included: only a
+    /// position we didn't send is the reader scrolling by hand.
+    fn scrolled(&mut self, y: f32, max: f32) {
+        if self.sent.is_nan() || (y - self.sent.clamp(0.0, max)).abs() <= 1.5 {
+            return;
+        }
+        // Let the reader look around for a moment.
+        self.paused_until = Some(Instant::now() + Duration::from_secs(4));
+        self.glide = None;
+        self.pos = y;
+        self.sent = y;
+    }
+
+    /// New lyrics, or the same in a new place: measure again and follow at once.
+    fn reset(&mut self) {
+        self.heights.clear();
+        self.paused_until = None;
     }
 }
 
@@ -286,7 +393,7 @@ pub enum Pnl {
     Insert(Vec<Item>, List, usize),
     // Lyrics
     Lyrics(String, Lyrics),
-    LyricsScrolled(Viewport),
+    LyricsScrolled(Surface, Viewport),
     SeekLine(u32),
     // Visualisers
     Tab(Tab),
@@ -312,6 +419,21 @@ impl App {
     /// The queue can be edited: playback runs on this computer.
     pub fn queue_editable(&self) -> bool {
         self.demo || self.auth.engine_ready
+    }
+
+    /// The lyrics are on screen there.
+    pub fn lyrics_shown(&self, s: Surface) -> bool {
+        match s {
+            Surface::Panel => self.lyrics_visible(),
+            Surface::Drawer => self.widget.lyrics_shown(),
+        }
+    }
+
+    pub fn lyrics_geom_on(&self, s: Surface) -> LyricsGeom {
+        match s {
+            Surface::Panel => self.lyrics_geom(),
+            Surface::Drawer => super::widget::lyrics_geom(),
+        }
     }
 
     pub fn lyrics_geom(&self) -> LyricsGeom {
@@ -362,6 +484,7 @@ impl App {
             }
             Pnl::Remove(list, index) => {
                 self.panel.hovered = None;
+                self.widget.hovered = None;
                 if let Some(q) = &mut self.panel.demo_queue {
                     q.remove(list, index);
                     self.queue = q.snapshot();
@@ -422,32 +545,26 @@ impl App {
                     let l = &mut self.panel.lyrics;
                     l.loading = false;
                     l.lyrics = lyrics;
-                    l.heights.clear();
+                    l.panel.reset();
+                    l.drawer.reset();
                     l.active = l.lyrics.active(position);
-                    return self.scroll_lyrics(true);
+                    self.recentre_lyrics(true);
                 }
             }
-            Pnl::LyricsScrolled(v) => {
-                // The scrollable reports every change, ours included: only a
-                // position we didn't send is the reader scrolling by hand.
+            Pnl::LyricsScrolled(s, v) => {
                 let y = v.absolute_offset().y;
                 let max = (v.content_bounds().height - v.bounds().height).max(0.0);
-                let l = &mut self.panel.lyrics;
-                if l.sent.is_nan() || (y - l.sent.clamp(0.0, max)).abs() <= 1.5 {
-                    return Task::none();
-                }
-                // Let the reader look around for a moment.
-                l.paused_until = Some(Instant::now() + Duration::from_secs(4));
-                l.glide = None;
-                l.pos = y;
-                l.sent = y;
+                self.panel.lyrics.follow_mut(s).scrolled(y, max);
             }
             Pnl::SeekLine(ms) => {
                 self.player.position_ms = ms;
                 self.anchor = Instant::now();
-                self.panel.lyrics.paused_until = None;
-                self.panel.lyrics.active = self.panel.lyrics.lyrics.active(ms);
-                return Task::batch([self.transport(Transport::Seek(ms)), self.scroll_lyrics(false)]);
+                let l = &mut self.panel.lyrics;
+                l.panel.paused_until = None;
+                l.drawer.paused_until = None;
+                l.active = l.lyrics.active(ms);
+                self.recentre_lyrics(false);
+                return self.transport(Transport::Seek(ms));
             }
             Pnl::Tab(tab) => {
                 self.panel.tab = tab;
@@ -514,7 +631,7 @@ impl App {
         let settings = self.core.settings();
         self.panel.quality = if settings.engine == "soloist" { "Soloist · plays on this computer".into() } else { format!("Ogg Vorbis · {} kbps · plays on this computer", settings.bitrate) };
         self.panel.lyrics.off = settings.lyrics_source == "off";
-        Task::batch([self.want_lyrics(), self.want_art(), self.queue_covers()])
+        Task::batch([self.want_lyrics(), self.want_art(), self.queue_covers(), self.widget_art()])
     }
 
     fn want_art(&mut self) -> Task<Message> {
@@ -528,25 +645,38 @@ impl App {
         self.cover(&big_art(&url), 640)
     }
 
-    /// Thumbnails for the queue rows on screen.
+    /// Thumbnails for the queue rows on screen, in the panel and the pop-out player's drawer.
     pub(super) fn queue_covers(&mut self) -> Task<Message> {
-        if self.prefs.panel != Some(Panel::Queue) && self.prefs.panel != Some(Panel::NowPlaying) {
-            return Task::none();
+        let mut views = Vec::new();
+        if self.prefs.panel == Some(Panel::Queue) || self.prefs.panel == Some(Panel::NowPlaying) {
+            views.push((self.panel.queue_offset, self.panel.queue_height));
         }
-        let first = (self.panel.queue_offset / QUEUE_ROW).floor().max(0.0) as usize;
-        let count = (self.panel.queue_height.max(600.0) / QUEUE_ROW).ceil() as usize + 6;
+        if self.widget.queue_shown() {
+            views.push((self.widget.queue_offset, self.widget.queue_height));
+        }
         let q = &self.queue;
-        let urls: Vec<String> = q
-            .current
-            .iter()
-            .chain(q.queue.iter().chain(q.upcoming.iter()).skip(first.saturating_sub(3)).take(count))
-            .filter_map(|i| i.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64)))
-            .collect();
+        let mut urls: Vec<String> = Vec::new();
+        for (offset, height) in views {
+            let first = (offset / QUEUE_ROW).floor().max(0.0) as usize;
+            let count = (height.max(600.0) / QUEUE_ROW).ceil() as usize + 6;
+            urls.extend(
+                q.current
+                    .iter()
+                    .chain(q.queue.iter().chain(q.upcoming.iter()).skip(first.saturating_sub(3)).take(count))
+                    .filter_map(|i| i.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64))),
+            );
+        }
         Task::batch(urls.iter().map(|u| self.cover(u, 64)).collect::<Vec<_>>())
     }
 
     fn want_lyrics(&mut self) -> Task<Message> {
-        if !self.lyrics_visible() {
+        self.want_lyrics_on(&Surface::ALL)
+    }
+
+    /// The song's lyrics for those of `surfaces` that show them.
+    pub(super) fn want_lyrics_on(&mut self, surfaces: &[Surface]) -> Task<Message> {
+        let shown: Vec<Surface> = surfaces.iter().copied().filter(|s| self.lyrics_shown(*s)).collect();
+        if shown.is_empty() {
             return Task::none();
         }
         let Some(item) = self.player.item.clone() else {
@@ -554,10 +684,15 @@ impl App {
             return Task::none();
         };
         if self.panel.lyrics.uri == item.uri {
-            // Same song, new place (panel or full screen): measure again and centre.
-            self.panel.lyrics.heights.clear();
-            self.panel.lyrics.paused_until = None;
-            return self.scroll_lyrics(true);
+            // Same song, new place (panel, full screen or drawer): measure again and centre.
+            let position = self.position_ms();
+            let l = &mut self.panel.lyrics;
+            l.active = l.lyrics.active(position);
+            for s in shown {
+                self.panel.lyrics.follow_mut(s).reset();
+                self.scroll_lyrics(s, true);
+            }
+            return Task::none();
         }
         self.panel.lyrics = LyricsView { uri: item.uri.clone(), loading: !self.panel.lyrics.off, off: self.panel.lyrics.off, ..LyricsView::default() };
         if self.panel.lyrics.off {
@@ -574,88 +709,71 @@ impl App {
     /// On every clock or visualiser tick while playing: light up the line
     /// being sung and glide it to the middle.
     pub(super) fn follow_lyrics(&mut self) -> Task<Message> {
-        if !self.lyrics_visible() || !self.panel.lyrics.lyrics.synced() {
+        let shown = Surface::ALL.map(|s| self.lyrics_shown(s));
+        if !shown.contains(&true) || !self.panel.lyrics.lyrics.synced() {
             return Task::none();
         }
         let active = self.panel.lyrics.lyrics.active(self.position_ms());
-        let resume = self.panel.lyrics.paused_until.is_some_and(|t| Instant::now() >= t);
-        if active == self.panel.lyrics.active && !resume {
-            return Task::none();
-        }
+        let changed = active != self.panel.lyrics.active;
         self.panel.lyrics.active = active;
-        self.scroll_lyrics(false)
+        let now = Instant::now();
+        for (s, shown) in Surface::ALL.into_iter().zip(shown) {
+            let resume = self.panel.lyrics.follow(s).paused_until.is_some_and(|t| now >= t);
+            if shown && (changed || resume) {
+                self.scroll_lyrics(s, false);
+            }
+        }
+        Task::none()
     }
 
     /// The window changed size: lines wrap differently, so centre again.
     pub(super) fn lyrics_relayout(&mut self) -> Task<Message> {
         let geom = self.lyrics_geom();
         let l = &self.panel.lyrics;
-        if !self.lyrics_visible() || l.lyrics.lines.is_empty() || l.measured == (geom.size, geom.text_width) {
+        if !self.lyrics_visible() || l.lyrics.lines.is_empty() || l.panel.measured == (geom.size, geom.text_width) {
             return Task::none();
         }
-        self.scroll_lyrics(true)
-    }
-
-    /// Sets where the lyrics scroll to: the active line in the middle.
-    fn scroll_lyrics(&mut self, snap: bool) -> Task<Message> {
-        let geom = self.lyrics_geom();
-        self.measure_lyrics(geom);
-        let motion = self.motion_on();
-        let l = &mut self.panel.lyrics;
-        if l.paused_until.is_some_and(|t| Instant::now() < t) {
-            return Task::none();
-        }
-        l.paused_until = None;
-        let target = match l.active {
-            Some(i) if i < l.heights.len() => l.heights[..i].iter().sum::<f32>() + l.heights[i] / 2.0,
-            _ => 0.0,
-        };
-        if snap || !motion {
-            l.glide = None;
-            l.pos = target;
-        } else if (target - l.pos).abs() > 0.5 {
-            // By the clock, not by frames: the same half second on a slow machine.
-            l.glide = Some((l.pos, target, Instant::now()));
-        }
-        // Sent on the next frame, once the lyrics are on screen.
-        l.sent = f32::NAN;
+        self.scroll_lyrics(Surface::Panel, true);
         Task::none()
     }
 
-    /// Line heights at the current size and width, measured the way the
-    /// view will lay them out, so the active line lands in the middle.
-    fn measure_lyrics(&mut self, geom: LyricsGeom) {
+    /// Sets where the lyrics scroll to on `s`: the active line in the middle.
+    fn scroll_lyrics(&mut self, s: Surface, snap: bool) {
+        let geom = self.lyrics_geom_on(s);
+        let motion = self.motion_on();
         let l = &mut self.panel.lyrics;
-        if l.measured == (geom.size, geom.text_width) && l.heights.len() == l.lyrics.lines.len() {
-            return;
-        }
-        l.measured = (geom.size, geom.text_width);
-        l.heights = l.lyrics.lines.iter().map(|line| measure(&line.text, geom.size, geom.text_width) + LINE_PAD_Y * 2.0).collect();
+        let follow = match s {
+            Surface::Panel => &mut l.panel,
+            Surface::Drawer => &mut l.drawer,
+        };
+        follow.measure(&l.lyrics, geom);
+        follow.scroll(l.active, snap, motion);
     }
 
-    /// The lyrics are gliding or waiting to be sent: keep frames coming.
-    pub fn lyrics_moving(&self) -> bool {
-        let l = &self.panel.lyrics;
-        self.lyrics_visible() && (l.glide.is_some() || l.pos != l.sent)
-    }
-
-    /// One animation frame: move the lyrics along.
-    pub(super) fn panel_frame(&mut self) -> Task<Message> {
-        if !self.lyrics_moving() {
-            return Task::none();
-        }
-        let l = &mut self.panel.lyrics;
-        if let Some((from, to, start)) = l.glide {
-            let t = (start.elapsed().as_secs_f32() / GLIDE).min(1.0);
-            // Ease out: quick to start, soft landing.
-            let k = 1.0 - (1.0 - t).powi(3);
-            l.pos = from + (to - from) * k;
-            if t >= 1.0 {
-                l.glide = None;
+    /// Every view of the lyrics on screen: the line being sung to the middle.
+    fn recentre_lyrics(&mut self, snap: bool) {
+        for s in Surface::ALL {
+            if self.lyrics_shown(s) {
+                self.scroll_lyrics(s, snap);
             }
         }
-        l.sent = l.pos;
-        op::scroll_to(lyrics_id(), AbsoluteOffset { x: 0.0, y: l.pos.max(0.0) })
+    }
+
+    /// The lyrics are gliding or waiting to be sent somewhere: keep frames coming.
+    pub fn lyrics_moving(&self) -> bool {
+        Surface::ALL.into_iter().any(|s| self.lyrics_shown(s) && self.panel.lyrics.follow(s).moving())
+    }
+
+    /// One animation frame: move the lyrics along, in the panel and the drawer.
+    pub(super) fn panel_frame(&mut self) -> Task<Message> {
+        let mut tasks = Vec::new();
+        for s in Surface::ALL {
+            if self.lyrics_shown(s) && self.panel.lyrics.follow(s).moving() {
+                let y = self.panel.lyrics.follow_mut(s).frame();
+                tasks.push(op::scroll_to(s.lyrics_id(), AbsoluteOffset { x: 0.0, y }));
+            }
+        }
+        Task::batch(tasks)
     }
 
     // --- The queue ---------------------------------------------------------------

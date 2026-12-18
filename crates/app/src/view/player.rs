@@ -2,7 +2,7 @@
 //! bar in the Clean look). Album colour tints only this bar and the
 //! visualiser behind it; in Clean only the play button and the seek fill.
 use super::{icon, icon_button, icon_filled, time, tip_for, PLAYER_HEIGHT};
-use crate::app::{App, Message, Pnl};
+use crate::app::{App, Message, Pnl, Wgt};
 use crate::prefs::Panel;
 use crate::gfx::glass::{self, Mode};
 use crate::ui::icons::Icon;
@@ -145,7 +145,9 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         .push(super::controls::sleep_button(app))
         .push(super::controls::devices_button(app))
         .push(mute)
-        .push(vol);
+        .push(vol)
+        // As in Spotify, after the volume: the compact player in a window of its own.
+        .push(icon_button(Icon::PictureInPicture2, "Pop-out player (Ctrl Shift P)", Message::Widget(Wgt::Toggle), app.widget.id.is_some()));
     if wide {
         let full = app.panel.full;
         right = right.push(icon_button(

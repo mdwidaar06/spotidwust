@@ -3,6 +3,8 @@ pub mod grow;
 pub mod hold;
 pub mod icons;
 pub mod progress;
+pub mod pull;
+pub mod slide;
 pub mod slider;
 pub mod spring;
 pub mod theme;

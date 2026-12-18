@@ -635,6 +635,12 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
 // --- Drag ghost -----------------------------------------------------------------
 
 pub fn ghost(app: &App) -> Option<Element<'_, Message>> {
+    ghost_in(app, app.window_size)
+}
+
+/// The drag pill, kept inside a window of `window` size (the main window's,
+/// or the pop-out player's when the drag started there).
+pub fn ghost_in(app: &App, window: iced::Size) -> Option<Element<'_, Message>> {
     let d = app.drag.as_ref()?;
     let hint = match &d.target {
         Some(Target::Playlist(id)) => app.library.playlists().iter().find(|p| p.id == *id).map(|p| format!("Add to {}", p.name)),
@@ -663,8 +669,8 @@ pub fn ghost(app: &App) -> Option<Element<'_, Message>> {
     }
     // Keep the pill inside the window: near the right or bottom edge it slides back under the cursor.
     let width = (theme::S3 * 2.0 + 14.0 + theme::S2 + line_width(&d.payload.label(), theme::T_BODY, SEMIBOLD) + hint_w).min(320.0);
-    let left = (d.at.x + 14.0).min(app.window_size.width - width - theme::S2).max(0.0);
-    let top = (d.at.y + 10.0).min(app.window_size.height - 40.0).max(0.0);
+    let left = (d.at.x + 14.0).min(window.width - width - theme::S2).max(0.0);
+    let top = (d.at.y + 10.0).min(window.height - 40.0).max(0.0);
     let pill = container(body).padding([6.0, theme::S3]).max_width(320).clip(true).style(theme::popup);
     Some(container(pill).padding(Padding { left, top, right: 0.0, bottom: 0.0 }).into())
 }

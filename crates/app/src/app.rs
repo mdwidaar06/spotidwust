@@ -5,7 +5,8 @@
 //! only while they have something to show: the clock while a song plays, the
 //! visualiser while it is on screen and the window is visible, the hue drift
 //! at a low rate when motion is on, and animation frames only while a spring
-//! is moving. Everything stops while the window is minimised or hidden.
+//! is moving. Everything stops while the window is minimised or hidden (and
+//! the pop-out player is closed: it keeps the clock and its springs going).
 use crate::covers::{self, Covers};
 use crate::gfx::glass::Scene;
 use crate::platform::{self, media, Ext};
@@ -29,6 +30,7 @@ pub mod browse;
 pub mod library;
 pub mod panel;
 pub mod saving;
+pub mod widget;
 
 pub use controls::Ctl;
 pub use browse::Browse;
@@ -36,6 +38,7 @@ pub use library::Lib;
 use library::{Collection, Drag, Edit, Library, Menu, Search};
 pub use panel::Pnl;
 use panel::PanelState;
+pub use widget::Wgt;
 
 pub const ROW_HEIGHT: f32 = 48.0;
 /// How far the play button leans toward the pointer, at most (px).
@@ -259,6 +262,8 @@ pub struct App {
     _keys: Option<platform::hotkeys::Keys>,
     now_playing: media::NowPlaying,
     pub demo: bool,
+    /// The pop-out player: its window, while open, and its drawer.
+    pub widget: widget::Widget,
 }
 
 #[derive(Debug, Clone)]
@@ -273,6 +278,8 @@ pub enum Message {
     ToggleMaximize,
     Close,
     ResizeFrom(window::Direction),
+    /// The pop-out player (its window and everything in it).
+    Widget(Wgt),
     // Animation and timers
     Frame(Instant),
     Clock,
@@ -369,10 +376,15 @@ impl App {
         let rose = [0.98, 0.176, 0.282];
         scene.album = rose;
         let window_size = prefs.window.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0));
+        // The main window, where the saved geometry puts it. The app runs as a
+        // daemon (for the pop-out player's window), so it opens it itself.
+        let (main, open) = window::open(window_settings(&prefs));
+        let open = open.map(Message::WindowOpened);
+        let widget = widget::Widget::new(&prefs.widget);
         let app = App {
             client_id_input: settings.client_id.clone(),
             core: core.clone(),
-            window: None,
+            window: Some(main),
             reduced_motion_os,
             auth: AuthStatus::default(),
             busy: None,
@@ -432,6 +444,7 @@ impl App {
             _keys: None,
             now_playing: media::NowPlaying::default(),
             demo: crate::demo::enabled(),
+            widget,
         };
         let auth = Task::perform({
             let core = core.clone();
@@ -449,9 +462,9 @@ impl App {
             app.sync_scene();
             let page = app.load_page(app.page);
             let panel = app.panel_follow_song();
-            return (app, Task::batch([bus, page, panel]));
+            return (app, Task::batch([open, bus, page, panel]));
         }
-        (app, Task::batch([auth, bus]))
+        (app, Task::batch([open, auth, bus]))
     }
 
     pub fn motion_on(&self) -> bool {
@@ -630,7 +643,8 @@ impl App {
                 if let Some(tray) = &self.tray {
                     tray.set_tooltip(&format!("{} · {}", item.name, artist));
                 }
-                if self.core.settings().notifications && !(self.visible && self.focused) {
+                // Not while the window or the pop-out player shows the song anyway.
+                if self.core.settings().notifications && !(self.visible && self.focused) && !self.widget.shown() {
                     platform::notify::song(&item.name, &artist);
                 }
             }
@@ -757,6 +771,7 @@ impl App {
     fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Ext(ext) => return self.external(ext),
+            Message::Widget(w) => return self.widget_update(w),
             Message::WindowOpened(id) => {
                 self.window = Some(id);
                 let effect = self.core.settings().window_effect;
@@ -856,8 +871,9 @@ impl App {
                 for s in self.motion.springs() {
                     s.step(dt);
                 }
+                let widget = self.widget_frame(dt);
                 self.sync_scene();
-                let panel = self.panel_frame();
+                let panel = Task::batch([self.panel_frame(), widget]);
                 if self.sidebar_narrow() != narrow {
                     // Halfway through the glide the sidebar swaps names for covers.
                     return Task::batch([panel, self.sidebar_relayout(narrow)]);
@@ -1148,14 +1164,17 @@ impl App {
             }
             Message::SetMotion(on) => {
                 self.prefs.motion = on;
+                let mut settle = Task::none();
                 if !self.motion_on() {
                     let targets: Vec<f32> = self.motion.springs().map(|s| s.target).collect();
                     for (s, t) in self.motion.springs().zip(targets) {
                         s.snap(t);
                     }
                     self.sync_scene();
+                    settle = self.widget_settle();
                 }
                 self.save_prefs();
+                return settle;
             }
             Message::SetVisualiser(on) => {
                 self.prefs.visualiser = on;
@@ -1284,6 +1303,7 @@ impl App {
             Ext::SeekTo(ms) => return self.transport(Transport::Seek(ms as u32)),
             Ext::Volume(v) => return self.update(Message::VolumeCommit(v as f32)),
             Ext::MiniPlayer => self.toast("The Winamp mini player arrives in a later step of the port."),
+            Ext::PopOut => return self.update(Message::Widget(Wgt::Toggle)),
         }
         Task::none()
     }
@@ -1369,6 +1389,7 @@ impl App {
                 "l" | "L" if mods.shift() => return self.update(Message::Panel(Pnl::Toggle(crate::prefs::Panel::Lyrics))),
                 "q" | "Q" if mods.shift() => return self.update(Message::Panel(Pnl::Toggle(crate::prefs::Panel::Queue))),
                 "f" | "F" if mods.shift() => return self.update(Message::Panel(Pnl::Full(!self.panel.full))),
+                "p" | "P" if mods.shift() => return self.update(Message::Widget(Wgt::Toggle)),
                 "k" | "l" => return Task::batch([self.update(Message::Go(Page::Search)), op::focus(Search::input_id())]),
                 "," => return self.update(Message::Go(Page::Settings)),
                 "b" | "B" if !mods.shift() => self.toggle_sidebar(),
@@ -1383,43 +1404,57 @@ impl App {
 
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
-            window::events().map(|(_, e)| Message::WindowEvent(e)),
-            window::open_events().map(Message::WindowOpened),
-            event::listen_with(|event, status, _| match (event, status) {
+            // The main window's events. The pop-out player's go to its own handler.
+            window::events().with(self.window).filter_map(|(main, (id, e))| (Some(id) == main).then_some(Message::WindowEvent(e))),
+            event::listen_with(|event, status, window| match (event, status) {
                 (Event::Keyboard(keyboard::Event::KeyPressed { key, modified_key, modifiers, .. }), event::Status::Ignored) => {
                     // "?" is Shift / on some layouts and another key on others: go by what it types.
                     let key = if modified_key.as_ref() == Key::Character("?") { modified_key } else { key };
-                    Some(Message::Key(key, modifiers))
+                    Some((window, Message::Key(key, modifiers)))
                 }
-                (Event::Mouse(mouse::Event::ButtonPressed(b @ (mouse::Button::Back | mouse::Button::Forward))), _) => Some(Message::Mouse(b)),
+                (Event::Mouse(mouse::Event::ButtonPressed(b @ (mouse::Button::Back | mouse::Button::Forward))), _) => Some((window, Message::Mouse(b))),
                 _ => None,
+            })
+            // Keys pressed in the pop-out player drive it, never the main window.
+            .with(self.widget.id)
+            .filter_map(|(widget, (window, message))| match message {
+                Message::Key(key, mods) if Some(window) == widget => Some(Message::Widget(Wgt::Key(key, mods))),
+                Message::Mouse(_) if Some(window) == widget => None,
+                message => Some(message),
             }),
         ];
         if self.drag.is_some() {
-            // Follow the pointer only while something is being dragged.
-            subs.push(event::listen_with(|event, _, _| match event {
-                Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::Lib(Lib::DragMove(position))),
-                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::Lib(Lib::DragEnd)),
-                _ => None,
-            }));
+            // Follow the pointer only while something is being dragged, in the window it started in.
+            let from = if self.widget.dragging { self.widget.id } else { self.window };
+            subs.push(
+                event::listen_with(|event, _, window| match event {
+                    Event::Mouse(mouse::Event::CursorMoved { position }) => Some((window, Message::Lib(Lib::DragMove(position)))),
+                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some((window, Message::Lib(Lib::DragEnd))),
+                    _ => None,
+                })
+                .with(from)
+                .filter_map(|(from, (window, message))| (Some(window) == from).then_some(message)),
+            );
         }
+        subs.extend(self.widget_subscription());
         if self.ctl.devices.remote.is_some() && !self.demo {
             // Ask the device in use what it plays; less often while hidden.
-            let every = if self.visible { controls::REMOTE_POLL } else { controls::REMOTE_POLL * 5 };
+            let every = if self.on_screen() { controls::REMOTE_POLL } else { controls::REMOTE_POLL * 5 };
             subs.push(time::every(every).map(|_| Message::Ctl(Ctl::Poll)));
         }
-        if !self.visible {
-            // Minimised or hidden: no animation, no visualiser, no clock.
+        if !self.on_screen() {
+            // Minimised or hidden, and no pop-out player: no animation, no visualiser, no clock.
             return Subscription::batch(subs);
         }
-        if self.motion.moving() || self.lyrics_moving() {
+        if self.motion.moving() || self.lyrics_moving() || self.widget.moving() {
             subs.push(window::frames().map(Message::Frame));
         }
         let perf = self.prefs.performance;
         // Another device's audio never reaches the visualisers.
         let viz_on = (self.prefs.visualiser || self.pulse_on()) && perf.viz_fps() > 0 && self.player.playing && self.ctl.devices.remote.is_none();
         // The visualisers on screen also keep frames coming, and after a pause until their bars have fallen.
-        let viz_fps = if viz_on { perf.viz_fps() } else { 0 }.max(self.viz_rate());
+        // All of them are in the main window: with only the pop-out player showing, just the clock runs.
+        let viz_fps = if viz_on && self.visible { perf.viz_fps() } else { 0 }.max(self.viz_rate());
         if let Some(ms) = 1000u64.checked_div(viz_fps) {
             subs.push(time::every(Duration::from_millis(ms)).map(|_| Message::Viz));
         } else if self.player.playing {
@@ -1428,7 +1463,7 @@ impl App {
         }
         // The hue drifts only while music plays: paused or idle, nothing redraws.
         if self.motion_on() && self.player.playing {
-            if let Some(ms) = perf.drift_ms() {
+            if let Some(ms) = perf.drift_ms().filter(|_| self.visible) {
                 subs.push(time::every(Duration::from_millis(ms)).map(|_| Message::Drift));
             }
         }

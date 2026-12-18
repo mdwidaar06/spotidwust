@@ -11,6 +11,7 @@ mod viz;
 mod player;
 mod save_in;
 mod tracklist;
+mod widget;
 
 use crate::app::library::{Lib, Target};
 use crate::app::{nav_index, App, Message, Page};
@@ -111,6 +112,14 @@ pub fn time(ms: u32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// Each window's view: the main window, or the pop-out player.
+pub fn window(app: &App, id: window::Id) -> Element<'_, Message> {
+    if app.widget.id == Some(id) {
+        return widget::view(app);
+    }
+    view(app)
+}
+
 pub fn view(app: &App) -> Element<'_, Message> {
     SCENE.with(|s| s.set(app.scene));
     theme::set_look(app.prefs.look);
@@ -149,7 +158,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if !app.toasts.is_empty() {
         layers = layers.push(toasts(app));
     }
-    if let Some(ghost) = library::ghost(app) {
+    // A drag that started in the pop-out player draws its pill there.
+    if let Some(ghost) = library::ghost(app).filter(|_| !app.widget.dragging) {
         layers = layers.push(ghost);
     }
     if !app.maximized {
