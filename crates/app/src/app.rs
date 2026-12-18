@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 pub mod controls;
 pub mod browse;
+pub mod engine;
 pub mod library;
 pub mod mini;
 pub mod panel;
@@ -35,6 +36,7 @@ pub mod widget;
 
 pub use controls::Ctl;
 pub use browse::Browse;
+pub use engine::Eng;
 pub use library::Lib;
 use library::{Collection, Drag, Edit, Library, Menu, Search};
 pub use panel::Pnl;
@@ -277,6 +279,8 @@ pub struct App {
     pub demo: bool,
     /// The pop-out player: its window, while open, and its drawer.
     pub widget: widget::Widget,
+    /// Settings → Playback engine: the built-in player or Spotify Soloist.
+    pub engine: engine::EngineState,
 }
 
 #[derive(Debug, Clone)]
@@ -370,6 +374,8 @@ pub enum Message {
     Panel(Pnl),
     /// The Winamp-style mini player.
     Mini(Mini),
+    /// Settings → Playback engine.
+    Engine(Eng),
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -463,6 +469,7 @@ impl App {
             now_playing: media::NowPlaying::default(),
             demo: crate::demo::enabled(),
             widget,
+            engine: engine::EngineState::new(&settings, crate::demo::enabled()),
         };
         let auth = Task::perform({
             let core = core.clone();
@@ -470,6 +477,7 @@ impl App {
         }, Message::Auth);
         let bus = Task::run(bus, Message::Ext);
         let mut app = app;
+        app.engine_refresh();
         if app.demo {
             crate::demo::fill(&mut app);
             app.set_palette(crate::demo::album_palette());
@@ -1061,7 +1069,9 @@ impl App {
             }
             Message::Auth(status) => {
                 let first = !self.auth.web && status.web;
-                let engine = status.playback && !status.engine_ready;
+                // With Spotify Soloist as the engine, it starts instead of the built-in player.
+                let soloist = self.engine.engine == engine::Engine::Soloist;
+                let engine = status.playback && !status.engine_ready && !soloist;
                 self.auth = status;
                 let mut tasks = vec![];
                 if first {
@@ -1075,6 +1085,9 @@ impl App {
                 }
                 if engine {
                     tasks.push(self.start_engine());
+                }
+                if soloist && self.auth.web {
+                    tasks.push(self.engine_autostart());
                 }
                 return Task::batch(tasks);
             }
@@ -1324,6 +1337,7 @@ impl App {
             Message::AddItems(page, items, position) => return self.add_items_message(page, items, position),
             Message::Panel(p) => return self.panel_update(p),
             Message::Mini(m) => return self.mini_update(m),
+            Message::Engine(e) => return self.engine_update(e),
             Message::Shortcuts(open) => self.shortcuts = open,
             Message::DismissToast => {
                 if !self.toasts.is_empty() {
@@ -1522,6 +1536,7 @@ impl App {
             );
         }
         subs.extend(self.widget_subscription());
+        subs.extend(self.engine_subscription());
         if self.ctl.devices.remote.is_some() && !self.demo {
             // Ask the device in use what it plays; less often while hidden.
             let every = if self.on_screen() { controls::REMOTE_POLL } else { controls::REMOTE_POLL * 5 };

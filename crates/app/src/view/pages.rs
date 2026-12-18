@@ -113,7 +113,7 @@ fn section<'a>(title: &'a str, rows: Vec<Element<'a, Message>>) -> Element<'a, M
         .into()
 }
 
-fn setting<'a>(label: &'a str, note: &'a str, control: Element<'a, Message>) -> Element<'a, Message> {
+pub(super) fn setting<'a>(label: &'a str, note: impl text::IntoFragment<'a>, control: Element<'a, Message>) -> Element<'a, Message> {
     row![column![text(label).size(theme::T_LABEL), text(note).size(theme::T_SMALL).color(theme::DIM)].spacing(2).width(Length::Fill), control]
         .spacing(theme::S4)
         .padding([theme::S2 + 2.0, theme::S3])
@@ -206,6 +206,7 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                 setting("Pulse with the bass", "The album gradient swells and glows with the music (Glass look, motion on).", switch(app.prefs.pulse, Message::SetPulse)),
             ]
         ),
+        section("Playback engine", super::engine::rows(app)),
         section("Audio & EQ", super::eq::rows(app)),
         section(
             "Window",

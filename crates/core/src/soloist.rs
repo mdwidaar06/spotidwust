@@ -25,7 +25,9 @@ const EXE: &str = "soloist.exe";
 #[cfg(not(windows))]
 const EXE: &str = "soloist";
 
-#[derive(Serialize, Clone, Default)]
+/// What Settings shows about Soloist. Its log lines have the API key
+/// redacted, so it is safe to print.
+#[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub running: bool,
@@ -65,6 +67,14 @@ pub fn find_binary(configured: &str) -> Option<PathBuf> {
             .find(|p| p.is_file())
     })
 }
+
+/// Why Soloist can't start: it isn't where Settings, Spotidwid's folder or PATH say.
+pub fn not_found_message() -> String {
+    format!("Spotify Soloist wasn't found. Download it from Spotify for Developers, then choose {EXE} in Settings → Playback engine.")
+}
+
+/// Why Soloist can't start: there's no API key in the keyring or `.env`.
+pub const NO_KEY_MESSAGE: &str = "Add your Soloist API key in Settings → Playback engine.";
 
 /// Device names go on Soloist's command line, so keep them plain.
 pub fn clean_device_name(name: &str) -> String {
@@ -113,11 +123,8 @@ impl Soloist {
         if self.is_running() {
             return Ok(());
         }
-        let binary = find_binary(configured_path).ok_or_else(|| {
-            anyhow!("Spotify Soloist wasn't found. Download it from Spotify for Developers and put soloist.exe next to Spotidwid, or set soloist_path in settings.json.")
-        })?;
-        let key = secrets::get(Secret::SoloistApiKey)
-            .ok_or_else(|| anyhow!("Add your Soloist API key to a .env file as SOLOIST_API_KEY (see SETUP-WINDOWS.md)."))?;
+        let binary = find_binary(configured_path).ok_or_else(|| anyhow!(not_found_message()))?;
+        let key = secrets::get(Secret::SoloistApiKey).ok_or_else(|| anyhow!(NO_KEY_MESSAGE))?;
         let name = clean_device_name(device_name);
         let mut command = Command::new(&binary);
         command
@@ -219,5 +226,14 @@ mod tests {
     #[test]
     fn missing_configured_binary_is_none() {
         assert!(find_binary("/definitely/not/here/soloist.exe").is_none());
+    }
+
+    #[test]
+    fn errors_point_at_settings() {
+        for message in [not_found_message(), NO_KEY_MESSAGE.to_string()] {
+            assert!(message.contains("Settings → Playback engine"), "{message}");
+            assert!(!message.contains("settings.json"), "{message}");
+        }
+        assert!(not_found_message().contains(EXE));
     }
 }
