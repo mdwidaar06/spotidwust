@@ -43,6 +43,9 @@ pub const CLEAN_RAISED: Color = Color::from_rgb(0x22 as f32 / 255.0, 0x22 as f32
 /// Selection pills and hover beads in Clean: one step above raised.
 pub const CLEAN_BEAD: Color = Color::from_rgb(0x2e as f32 / 255.0, 0x2e as f32 / 255.0, 0x33 as f32 / 255.0);
 pub const CLEAN_DIVIDER: Color = Color::from_rgb(0x2a as f32 / 255.0, 0x2a as f32 / 255.0, 0x2f as f32 / 255.0);
+/// Menus and dialogs in Clean: a step lighter than anything under them, so
+/// they lift off the page even where the shadow has little dark to show on.
+pub const CLEAN_POPUP: Color = Color::from_rgb(0x28 as f32 / 255.0, 0x28 as f32 / 255.0, 0x2d as f32 / 255.0);
 
 pub const RADIUS: f32 = 16.0;
 pub const RADIUS_SM: f32 = 10.0;
@@ -134,11 +137,13 @@ pub fn border() -> Color {
 }
 
 pub fn hover() -> Color {
-    if clean() { CLEAN_RAISED } else { Color::from_rgba(1.0, 1.0, 1.0, 0.06) }
+    // Washes rather than greys, so a hover shows on a menu as on a panel.
+    if clean() { Color::from_rgba(1.0, 1.0, 1.0, 0.045) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.06) }
 }
 
 pub fn active() -> Color {
-    if clean() { Color::from_rgb(0.165, 0.165, 0.18) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.11) }
+    // In Clean, a quiet white wash: it shows on panels and on menus alike.
+    if clean() { Color::from_rgba(1.0, 1.0, 1.0, 0.075) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.11) }
 }
 
 /// A quiet fill for wells (segmented controls, placeholders).
@@ -152,6 +157,11 @@ pub fn rgb(c: [f32; 3]) -> Color {
 
 pub fn with_alpha(c: Color, a: f32) -> Color {
     Color { a, ..c }
+}
+
+/// `c` with its own alpha scaled by `k` (`with_alpha` replaces it).
+pub fn fade(c: Color, k: f32) -> Color {
+    Color { a: c.a * k, ..c }
 }
 
 /// Readable text on top of a colour.
@@ -344,7 +354,7 @@ pub fn pick(_: &Theme, status: iced::widget::pick_list::Status) -> iced::widget:
 
 pub fn pick_menu(_: &Theme) -> iced::overlay::menu::Style {
     iced::overlay::menu::Style {
-        background: Background::Color(if clean() { CLEAN_RAISED } else { Color::from_rgba(0.13, 0.13, 0.15, 0.98) }),
+        background: Background::Color(if clean() { CLEAN_POPUP } else { Color::from_rgba(0.13, 0.13, 0.15, 0.98) }),
         border: Border { radius: RADIUS_SM.into(), width: 1.0, color: border() },
         text_color: TEXT,
         selected_text_color: TEXT,
@@ -355,11 +365,12 @@ pub fn pick_menu(_: &Theme) -> iced::overlay::menu::Style {
 
 /// The floating menu and dialog surface.
 pub fn popup(_: &Theme) -> container::Style {
+    let clean = clean();
     container::Style {
-        background: Some(Background::Color(if clean() { CLEAN_RAISED } else { Color::from_rgba(0.12, 0.12, 0.14, 0.97) })),
-        border: Border { color: if clean() { CLEAN_DIVIDER } else { Color::from_rgba(1.0, 1.0, 1.0, 0.08) }, width: 1.0, radius: RADIUS_SM.into() },
+        background: Some(Background::Color(if clean { CLEAN_POPUP } else { Color::from_rgba(0.12, 0.12, 0.14, 0.97) })),
+        border: Border { color: Color::from_rgba(1.0, 1.0, 1.0, if clean { 0.09 } else { 0.08 }), width: 1.0, radius: RADIUS_SM.into() },
         text_color: Some(TEXT),
-        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 10.0), blur_radius: 30.0 },
+        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, if clean { 0.55 } else { 0.45 }), offset: Vector::new(0.0, 12.0), blur_radius: 34.0 },
         ..container::Style::default()
     }
 }

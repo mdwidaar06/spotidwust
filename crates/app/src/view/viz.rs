@@ -63,7 +63,7 @@ impl canvas::Program<Message> for Front<'_> {
             let taper = (u * span / r).min((1.0 - u) * span / r).clamp(0.0, 1.0);
             let taper = taper * taper * (3.0 - 2.0 * taper);
             let level = 0.06 + surface_at(self.spectrum, u) * 0.94;
-            Point::new(r + u * span, h - level * h * 0.62 * s * taper)
+            Point::new(r + u * span, h - level * h * 0.5 * s * taper)
         };
         let body = Path::new(|p| {
             p.move_to(Point::new(r, h));
@@ -73,9 +73,10 @@ impl canvas::Program<Message> for Front<'_> {
             p.line_to(Point::new(w - r, h));
             p.close();
         });
-        let fill = gradient::Linear::new(Point::new(0.0, h * 0.4), Point::new(0.0, h))
-            .add_stop(0.0, alpha(self.color, 0.05 * s))
-            .add_stop(1.0, alpha(self.color, 0.36 * s));
+        // Light where it crosses the time and the seek bar, so they stay legible.
+        let fill = gradient::Linear::new(Point::new(0.0, h * 0.5), Point::new(0.0, h))
+            .add_stop(0.0, alpha(self.color, 0.04 * s))
+            .add_stop(1.0, alpha(self.color, 0.3 * s));
         frame.fill(&body, fill);
         let line = Path::new(|p| {
             p.move_to(top(0));
@@ -83,7 +84,7 @@ impl canvas::Program<Message> for Front<'_> {
                 p.line_to(top(k));
             }
         });
-        frame.stroke(&line, Stroke::default().with_width(1.5).with_color(alpha(self.color, 0.7 * s)).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round));
+        frame.stroke(&line, Stroke::default().with_width(1.5).with_color(alpha(self.color, 0.55 * s)).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round));
         vec![frame.into_geometry()]
     }
 }

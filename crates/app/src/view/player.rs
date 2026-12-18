@@ -118,15 +118,17 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     let seek = mouse_area(seek).on_right_press(Message::SetSeekStyle(app.prefs.seek_style.next()));
     // Click the length to see the time left instead, as in Spotify.
     let left_time = app.prefs.remaining_time && duration > 0;
+    // A touch brighter than other secondary text: it sits on the album colour.
+    let time_color = theme::with_alpha(theme::TEXT, 0.74);
     let end = if left_time { format!("-{}", time(duration.saturating_sub(pos))) } else { time(duration) };
     let end = tip_for(
-        mouse_area(text(end).size(theme::T_CAPTION).color(theme::DIM).width(40))
+        mouse_area(text(end).size(theme::T_CAPTION).color(time_color).width(40))
             .on_press(Message::ToggleRemaining)
             .interaction(iced::mouse::Interaction::Pointer),
         if left_time { "Show the song's length" } else { "Show the time left" },
     );
     let seek_row = row![
-        text(time(pos)).size(theme::T_CAPTION).color(theme::DIM).width(40).align_x(iced::alignment::Horizontal::Right),
+        text(time(pos)).size(theme::T_CAPTION).color(time_color).width(40).align_x(iced::alignment::Horizontal::Right),
         seek,
         end
     ]

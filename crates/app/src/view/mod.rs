@@ -339,7 +339,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
             .height(NAV_ITEM)
             .padding(if narrow { Padding::ZERO } else { Padding::from([0.0, theme::S3]) })
             .style(move |_, status| iced::widget::button::Style {
-                background: matches!(status, iced::widget::button::Status::Hovered).then_some(iced::Background::Color(theme::with_alpha(theme::hover(), 0.5))),
+                background: matches!(status, iced::widget::button::Status::Hovered).then_some(iced::Background::Color(theme::fade(theme::hover(), 0.75))),
                 border: iced::Border { radius: theme::RADIUS_SM.into(), ..Default::default() },
                 text_color: color,
                 ..Default::default()
