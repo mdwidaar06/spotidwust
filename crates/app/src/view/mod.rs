@@ -118,6 +118,10 @@ pub fn window(app: &App, id: window::Id) -> Element<'_, Message> {
     if app.widget.id == Some(id) {
         return widget::view(app);
     }
+    if app.in_tray {
+        // Hidden, but still redrawn whenever the pop-out player changes.
+        return Space::new().into();
+    }
     view(app)
 }
 

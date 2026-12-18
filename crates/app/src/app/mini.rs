@@ -352,6 +352,7 @@ impl App {
                 let show = match self.window {
                     Some(id) => {
                         self.visible = true;
+                        self.in_tray = false;
                         Task::batch([window::set_mode(id, window::Mode::Windowed), window::minimize(id, false), window::gain_focus(id)])
                     }
                     None => Task::none(),

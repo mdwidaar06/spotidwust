@@ -46,3 +46,12 @@ pub fn send(event: Ext) {
         let _ = tx.unbounded_send(event);
     }
 }
+
+/// The windowing system really hides a window that asks to be hidden.
+/// Wayland has no such request (winit ignores it), so there a window
+/// "closed to the tray" stays on screen and has to keep drawing.
+pub fn hides_windows() -> bool {
+    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    // winit picks Wayland whenever either of these is set.
+    !(cfg!(all(unix, not(target_os = "macos"))) && (set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET")))
+}

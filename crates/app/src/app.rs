@@ -253,6 +253,11 @@ pub struct App {
     /// When the gradient last moved on.
     pub flow_last: Instant,
     pub visible: bool,
+    /// Closed to the tray: the main window is hidden, so nothing animates for
+    /// it, and it draws nothing. (X11 still draws a hidden window whenever
+    /// anything changes, and with the pop-out player open, its clock changes
+    /// things four times a second.)
+    pub in_tray: bool,
     pub focused: bool,
     pub maximized: bool,
     pub geometry: Option<Geometry>,
@@ -438,6 +443,7 @@ impl App {
                 side: Spring::with(if library::sidebar_folds(&prefs, window_size.width, false) { 1.0 } else { 0.0 }, 320.0, 34.0),
             },
             visible: true,
+            in_tray: false,
             focused: true,
             maximized: prefs.window.map(|g| g.maximized).unwrap_or(false),
             geometry: prefs.window,
@@ -817,7 +823,7 @@ impl App {
                 }
                 window::Event::Resized(size) => {
                     // A zero size is how Windows reports minimising.
-                    self.visible = size.width > 1.0 && size.height > 1.0;
+                    self.visible = !self.in_tray && size.width > 1.0 && size.height > 1.0;
                     if self.visible && !self.maximized && !self.mini.open {
                         let g = self.geometry.get_or_insert(Geometry { x: 80.0, y: 60.0, width: size.width, height: size.height, maximized: false });
                         g.width = size.width;
@@ -830,6 +836,7 @@ impl App {
                 window::Event::Focused => {
                     self.focused = true;
                     self.visible = true;
+                    self.in_tray = false;
                     self.motion.clock.reset();
                 }
                 window::Event::Unfocused => {
@@ -843,8 +850,10 @@ impl App {
                 _ => {}
             },
             Message::Minimized(m) => {
+                // Hidden in the tray isn't minimised, but it isn't on screen either:
+                // closing to the tray takes the focus away and asks this.
                 if let Some(m) = m {
-                    self.visible = !m;
+                    self.visible = !m && !self.in_tray;
                 }
             }
             Message::Drag => {
@@ -874,6 +883,7 @@ impl App {
                 if self.core.settings().close_to_tray {
                     if let Some(id) = self.window {
                         self.visible = false;
+                        self.in_tray = crate::platform::hides_windows();
                         return window::set_mode(id, window::Mode::Hidden);
                     }
                 }
@@ -1299,6 +1309,7 @@ impl App {
             Ext::Show => {
                 if let Some(id) = self.window {
                     self.visible = true;
+                    self.in_tray = false;
                     return Task::batch([window::set_mode(id, window::Mode::Windowed), window::minimize(id, false), window::gain_focus(id)]);
                 }
             }
