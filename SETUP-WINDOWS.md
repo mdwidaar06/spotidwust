@@ -1,7 +1,7 @@
 # Setting up Spotidwid on Windows
 
-This takes about 15 minutes the first time (most of it is waiting for downloads
-and the first build). You need:
+This is for the native Spotidwid (version 0.3 and later): one small program, no
+webview, no Node.js. It takes about five minutes. You need:
 
 - Windows 10 or 11, 64-bit
 - **Spotify Premium** (Spotify only lets Premium accounts play through
@@ -28,33 +28,85 @@ and the first build). You need:
    numbers). You'll paste it into Spotidwid in step 3.
 
 You don't need the Client Secret. Spotidwid signs in with PKCE, which is made
-for desktop apps and works without one. If you want to use it anyway, see
-"Optional secrets" below.
+for desktop apps and works without one.
 
-**Other people:** an app in Spotify's personal (development) tier only works for
-you and up to 5 people you add under **User Management** in the dashboard (their
-name and the email of their Spotify account). Each of them needs Premium.
+**Other people:** an app in Spotify's development tier only works for you and
+up to 5 people you add under **User Management** in the dashboard (their name
+and the email of their Spotify account). Each of them needs Premium.
 
 ## 2. Install Spotidwid
 
-### Option A: download the installer (no tools needed)
+### The installer (recommended)
 
-1. Open <https://github.com/mdwidaar06/Spotidwid/actions> (you must be signed in
-   to GitHub).
-2. Click the newest **Windows build** run with a green tick.
-3. At the bottom, under **Artifacts**, download **Spotidwid-Windows-installer**.
-4. Unzip it and run `Spotidwid_..._x64-setup.exe` (or the `.msi`).
-5. Windows SmartScreen may say "Windows protected your PC" because the
-   installer isn't code-signed. Click **More info → Run anyway**.
+1. Download **[Spotidwid-Setup-x64.exe](https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Setup-x64.exe)**.
+   This link always gives the newest version. Older versions and release notes
+   are on the [Releases page](https://github.com/mdwidaar06/spotidwust/releases).
+2. Run it. The installer walks you through:
+   - **Welcome**
+   - **License Agreement**: Spotidwid is free and open source under the MIT
+     licence. Press **I Agree**.
+   - **Install location**: `%LOCALAPPDATA%\Spotidwid` by default. It installs
+     for your Windows account only, so it doesn't ask for administrator rights.
+   - **Start menu folder**
+   - **Finish**: tick **Create desktop shortcut** if you want one, and
+     **Run Spotidwid** to start it now.
+3. Spotidwid is now in the Start menu. To remove it later: **Settings → Apps →
+   Installed apps → Spotidwid → Uninstall**. The uninstaller asks whether to
+   delete your settings and cache too.
 
-### Option B: build it yourself
+**Updating:** download and run the newest installer. It finds the installed
+copy and replaces it; your settings stay. It also finds the old Tauri version
+of Spotidwid (0.2) and offers to remove it first. Your settings folder is the
+same one, so your Client ID carries over. If Spotidwid asks you to sign in
+again, do so once.
+
+**Quiet install** (for scripts): `Spotidwid-Setup-x64.exe /S` installs without
+any pages. Add `/NS` to skip the shortcuts and `/R` to start Spotidwid
+afterwards.
+
+### Is it the real file? (signature and checksum)
+
+- **Signature:** when the installer is code-signed, Windows' prompt names the
+  publisher, and right-click → **Properties → Digital Signatures** shows the
+  certificate. Builds made before signing is set up show *Unknown publisher*.
+  See [Windows warnings](#windows-warnings) below.
+- **Checksum:** every download has a `.sha256` file next to it on the Releases
+  page. In PowerShell:
+
+  ```powershell
+  Get-FileHash .\Spotidwid-Setup-x64.exe -Algorithm SHA256
+  ```
+
+  The hash must match the one in `Spotidwid-Setup-x64.exe.sha256`.
+
+### Portable (no install)
+
+Download
+**[Spotidwid-Portable-x64.exe](https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Portable-x64.exe)**,
+put it in any folder and run it. It keeps its settings in the same place as
+the installed version (below), so you can switch between the two.
+
+### Windows warnings
+
+Windows SmartScreen checks who made a program and how many people have run it.
+
+- **Signed build, still a warning:** SmartScreen can show *Windows protected
+  your PC* for a newly signed program until enough people have installed it.
+  The prompt then names the publisher. Choose **More info → Run anyway**. The
+  warning goes away by itself as the program builds a reputation.
+- **Unsigned build:** the same prompt says *Unknown publisher*. Check the
+  checksum above, then **More info → Run anyway**.
+- **"This app might harm your device" or the file is deleted:** your antivirus
+  flagged it. Check the checksum, then report it to the antivirus maker as a
+  false positive. Please also open an issue so we know.
+
+### Build it yourself
 
 Open **PowerShell** and install the tools with winget (each line can take a few
 minutes; accept any prompts):
 
 ```powershell
 winget install --id Git.Git -e
-winget install --id OpenJS.NodeJS.LTS -e
 winget install --id Rustlang.Rustup -e
 winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
@@ -63,93 +115,90 @@ Close PowerShell and open a new one so it picks up the new tools, then:
 
 ```powershell
 rustup default stable-msvc
-git clone https://github.com/mdwidaar06/Spotidwid.git
-cd Spotidwid
-npm ci
-npm run tauri dev      # runs Spotidwid with live reload
+git clone -b native-iced https://github.com/mdwidaar06/spotidwust.git
+cd spotidwust
+cargo run --release -p spotidwid
 ```
 
-To make an installer instead:
+The first build takes 5 to 10 minutes (it compiles librespot and the interface);
+later builds take seconds. The program is `target\release\spotidwid.exe`.
+
+To make the same installer the Releases page has:
 
 ```powershell
-npm run tauri build    # installer in src-tauri\target\release\bundle\nsis\
+cargo install cargo-packager --locked --version 0.11.8
+cargo packager -c packaging/packager.json -f nsis   # the installer goes to dist\
 ```
-
-The first build compiles librespot and the Rust core and takes 5-10 minutes;
-later builds take seconds. Or run `scripts\setup-windows.ps1`, which does all of
-the above and stops with a clear message if something is missing.
-
-WebView2 (what draws the interface) is already part of Windows 10 and 11. If it
-is missing, the installer downloads it.
 
 ## 3. First start
 
-1. Paste your **Client ID** on the welcome screen and press **Sign in with
-   Spotify**. Your browser opens Spotify's consent page; press **Agree**, then
-   go back to Spotidwid.
-2. To play music on this computer, open **Settings → Spotify account** and press
-   **Set up playback**. This is a second sign-in, for the audio player itself
-   (Spotify only streams full quality to its own client identity, so this one
-   uses the same client as Spotify's desktop app).
-3. Done. Your library, playlists and Home appear, and music plays here at up to
-   320 kbps.
+The welcome screen has three steps:
 
-Until playback is set up, Spotidwid can still control Spotify on your phone or
-another device (the devices button in the player bar).
+1. **Your Spotify app:** paste your **Client ID** and press **Save**.
+2. **Sign in:** press **Sign in to Spotify**. Your browser opens Spotify's
+   consent page; press **Agree**, then go back to Spotidwid.
+3. **Playback:** press **Set up playback here**. This is a second sign-in, for
+   the audio player itself (Spotify only streams full quality to its own client
+   identity, so this one uses the same client as Spotify's desktop app).
+
+That's it. Your library, playlists and Home appear, and music plays here at up
+to 320 kbps. Until playback is set up, Spotidwid can still control Spotify on
+your phone or another device (the devices button in the player bar).
 
 ## Optional secrets
 
-Spotidwid never stores secrets in the repository or in `settings.json`. You can
-give them to it in either of two ways:
+Spotidwid never stores secrets in the repository or in `settings.json`. Sign-ins
+are kept in Windows Credential Manager. For the two optional secrets, use a
+`.env` file: copy [`.env.example`](.env.example) to `.env` and fill in what you
+need. Spotidwid looks for `.env` next to `spotidwid.exe`, then in
+`%APPDATA%\com.dwidar.spotidwid\`, then in the current folder (the repo folder
+when you run from source). `.env` is in `.gitignore`, so it won't be committed.
 
-- **In Settings** (recommended). They're saved in Windows Credential Manager
-  under "Spotidwid" and are never shown again.
-- **In a `.env` file.** Copy `.env.example` to `.env` and fill in what you
-  need. Spotidwid looks for `.env` next to `Spotidwid.exe`, then in
-  `%APPDATA%\com.dwidar.spotidwid\`, then in the current folder (the repo folder
-  when you run from source). `.env` is in `.gitignore`, so it won't be
-  committed.
+| Value | `.env` name |
+| --- | --- |
+| Client ID (instead of the welcome screen) | `SPOTIDWID_CLIENT_ID` |
+| Client Secret (optional, not needed) | `SPOTIDWID_CLIENT_SECRET` |
+| Soloist API key | `SOLOIST_API_KEY` |
 
-| Value | `.env` name | Settings |
-| --- | --- | --- |
-| Client ID | `SPOTIDWID_CLIENT_ID` | Spotify account |
-| Client Secret (optional) | `SPOTIDWID_CLIENT_SECRET` | Spotify account → Client Secret |
-| Soloist API key | `SOLOIST_API_KEY` | Playback engine |
-
-A value saved in Settings wins over the same value in `.env`.
+Values you saved in the old Tauri version's Settings are still read from
+Credential Manager.
 
 ## Spotify Soloist (optional playback engine)
 
 [Spotify Soloist](https://developer.spotify.com/documentation/soloist) is
 Spotify's own Spotify Connect player for desktop computers. Spotidwid can use it
-instead of its built-in player:
+instead of its built-in player. The native version doesn't have a Settings page
+for it yet, so for now it's set up by hand:
 
 1. In the Spotify developer dashboard, download Soloist for **Windows x86_64**
-   and create a **Soloist API key** (the account needs Premium). Keep the key
-   private.
-2. Put `soloist.exe` next to `Spotidwid.exe`, or anywhere and choose it in
-   **Settings → Playback engine → soloist.exe**.
-3. In **Settings → Playback engine** choose **Spotify Soloist**, paste the API
-   key and press **Save**, then **Start Soloist**.
+   and create a **Soloist API key** (the account needs Premium). Put the key in
+   `.env` as `SOLOIST_API_KEY=...` (see above). Keep it private.
+2. Put `soloist.exe` next to `spotidwid.exe` (or anywhere on your PATH).
+3. Quit Spotidwid, open `%APPDATA%\com.dwidar.spotidwid\settings.json` in
+   Notepad and change `"engine": "librespot"` to `"engine": "soloist"`. Save
+   and start Spotidwid.
 4. The first time only: open Spotify on your phone, tap the devices button and
-   choose the device called **Spotidwid** (or the name you picked) to pair
-   Soloist with your account. After that Spotidwid starts Soloist and switches
-   to it on its own.
+   choose the device called **Spotidwid** to pair Soloist with your account.
 
 With Soloist, Spotidwid controls playback through Spotify Connect, so the live
-waveform, spectrum and queue reordering (which need the built-in player) aren't
-available. Switch back to **Built-in player** any time.
+waveform, spectrum, equalizer and queue reordering (which need the built-in
+player) aren't available. Change `"engine"` back to `"librespot"` to switch
+back.
 
 ## Everyday tips
 
-- **Tray:** turn on *Settings → Behaviour → Close button keeps Spotidwid
-  playing in the tray*. Left-click the tray icon to bring the window back;
-  right-click for play/pause, next, previous, mini player and quit.
+- **Tray:** turn on *Settings → Window → Close to the tray*. Left-click the tray
+  icon to bring the window back; right-click for play/pause, next, previous, the
+  mini player, the pop-out player and quit.
 - **Media keys and the Windows media overlay** work out of the box, including
   headset buttons and the lock screen.
+- **Pop-out player** (Ctrl Shift P): a small always-on-top window with the
+  controls and waveform. The queue and lyrics pull down from it, and you can
+  drag songs between it and the main window.
+- **Winamp mini player** (Ctrl M), with classic `.wsz` skins.
 - **Paste a Spotify link** (open.spotify.com/...) into the search box to open it.
 - **Sleep timer:** the moon button in the player bar.
-- **Shortcuts:** listed in Settings, and in the README.
+- **Shortcuts:** press **?** anywhere to see them all.
 
 ## Troubleshooting
 
@@ -158,17 +207,18 @@ available. Switch back to **Built-in player** any time.
 | Browser says *INVALID_CLIENT: Invalid redirect URI* | The Redirect URI in your developer app must be exactly `http://127.0.0.1:8989/login`. Save the app settings after adding it. |
 | *User not registered in the Developer Dashboard* or 403 errors | Add the account under **User Management** in your developer app, or sign in with the account that owns the app. |
 | *port 8989 is in use* | Another program uses that port. Close it, or restart Windows, then sign in again. |
-| Library loads but nothing plays | Press **Set up playback** in Settings, and check the account has Premium. |
-| No sound | Check the Windows output device and volume mixer; Spotidwid plays to the default output device. Then *Settings → Audio → Apply audio changes*. |
+| Library loads but nothing plays | Press **Set up playback here**, and check the account has Premium. |
+| No sound | Check the Windows output device and volume mixer; Spotidwid plays to the default output device. |
 | A section such as *New releases* or *Popular* is empty | Spotify closed some Web API features to new developer apps in 2026. Spotidwid hides or works around them (Popular songs come from search instead). |
-| Soloist doesn't appear as a device | Check the log under *Settings → Playback engine*. Pair it once from the Spotify app on your phone (step 4 above). |
-| SmartScreen blocks the installer | **More info → Run anyway** (the installer isn't code-signed). |
+| Soloist doesn't appear as a device | Pair it once from the Spotify app on your phone (step 4 above). |
+| *Windows protected your PC* | See [Windows warnings](#windows-warnings). |
+| The installer says *Spotidwid is running! Click OK to kill it* | Press **OK** and it closes Spotidwid for you, or press **Cancel**, quit Spotidwid from its tray icon (**Quit Spotidwid**) and run the installer again. |
 
 ## Starting over
 
-- Sign out: *Settings → Spotify account → Sign out of everything*.
-- Remove saved secrets: the **Remove** buttons in Settings, or delete the
-  "Spotidwid" entries in Windows **Credential Manager → Windows Credentials**.
+- Sign out: *Settings → Account → Sign out* (hold the button).
+- Remove saved sign-ins and secrets: in Windows **Credential Manager → Windows
+  Credentials**, delete the entries with *Spotidwid* in their name.
 - Settings file: `%APPDATA%\com.dwidar.spotidwid\settings.json`
-- Audio cache and waveforms: `%LOCALAPPDATA%\com.dwidar.spotidwid\` (or
-  *Settings → Storage → Clear*).
+- Audio cache and waveforms: `%LOCALAPPDATA%\com.dwidar.spotidwid\`
+- The uninstaller can delete both folders for you.

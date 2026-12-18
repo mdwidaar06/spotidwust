@@ -29,16 +29,16 @@ Native Rust ([iced](https://iced.rs) and librespot), with no webview, so it star
 
 These links always give the newest version. Release notes, older versions and SHA-256 checksums are on the [Releases page](https://github.com/mdwidaar06/spotidwust/releases).
 
-**First launch, until the installers are code-signed:**
+**First launch:**
 
-- **Windows** may show *Windows protected your PC*. Choose **More info → Run anyway**.
+- **Windows** may show *Windows protected your PC*. Choose **More info → Run anyway**. Until the installers are code-signed it says *Unknown publisher*; check the `.sha256` checksum if you want to be sure the file is ours. Signed or not, SmartScreen can warn about a new version until enough people have run it. [SETUP-WINDOWS.md](SETUP-WINDOWS.md#windows-warnings) explains more.
 - **macOS** may say it can't check the app for malicious software. Open **System Settings → Privacy & Security** and press **Open Anyway** (on macOS 14 and earlier, right-click the app and choose **Open**).
 - **Linux:** make the AppImage executable first (`chmod +x Spotidwid-Linux-x86_64.AppImage`), or install the .deb with `sudo apt install ./Spotidwid-Linux-amd64.deb`.
 
 ## What it does
 
 - **Plays music on this computer** at up to 320 kbps through librespot, with gapless playback and optional volume normalisation.
-- **Or plays through Spotify Soloist**, Spotify's own Spotify Connect player for desktops, if you prefer (Settings → Playback engine).
+- **Or plays through Spotify Soloist**, Spotify's own Spotify Connect player for desktops, if you prefer ([how](SETUP-WINDOWS.md#spotify-soloist-optional-playback-engine)).
 - **Controls your other devices** (phone, speakers, the Spotify app) and moves playback between them.
 - **A real, editable queue.** Drag songs to reorder them, drag between *Next in queue* and *Next from* the current playlist, remove songs, clear the queue, jump to any song. Shuffle, repeat one and repeat all.
 - **Your whole library:** Home, Liked Songs, playlists, albums, followed artists, podcasts and Your Episodes, with filter and sort.
@@ -88,7 +88,7 @@ Paste the Client ID into Spotidwid's welcome screen (or later under **Settings �
 
 ### Secrets stay on your computer
 
-Spotidwid doesn't need your app's Client Secret (it signs in with PKCE). If you want to use one anyway, or you use the Soloist engine and need its API key, enter them in **Settings** (saved in Windows Credential Manager, never shown again) or in a `.env` file next to `Spotidwid.exe`, in `%APPDATA%\com.dwidar.spotidwid\`, or in the repo folder when running from source:
+Spotidwid doesn't need your app's Client Secret (it signs in with PKCE). If you want to use one anyway, or you use the Soloist engine and need its API key, put them in a `.env` file next to `spotidwid.exe`, in `%APPDATA%\com.dwidar.spotidwid\`, or in the repo folder when running from source (values saved in the old Tauri version's Settings, in Windows Credential Manager, still work):
 
 ```
 SPOTIDWID_CLIENT_SECRET=...
@@ -112,23 +112,15 @@ Use the links under [Download](#download). Each tagged version is built for Wind
 
 ### Build it yourself
 
-You need:
+You need [Git](https://git-scm.com), [Rust](https://rustup.rs) (stable; on Windows the MSVC toolchain and Visual Studio Build Tools with *Desktop development with C++*). No Node.js and no webview. On Linux, also the libraries listed in [docs/NATIVE.md](docs/NATIVE.md).
 
-- [Rust](https://rustup.rs) (stable, with the MSVC toolchain; the installer offers Visual Studio Build Tools if missing — pick *Desktop development with C++*)
-- [Node.js 22](https://nodejs.org)
-- WebView2 (already on Windows 10 and 11)
-
-Then in a terminal (or run `scripts\setup-windows.ps1`, which installs everything with winget and builds):
-
-```powershell
-git clone https://github.com/mdwidaar06/Spotidwid.git
-cd Spotidwid
-npm install
-npm run tauri dev      # run it with live reload
-npm run tauri build    # make an installer in src-tauri\target\release\bundle
+```sh
+git clone -b native-iced https://github.com/mdwidaar06/spotidwust.git
+cd spotidwust
+cargo run --release -p spotidwid     # build and start it
 ```
 
-The first build compiles librespot and takes a few minutes; later builds are quick.
+The first build compiles librespot and takes a few minutes; later builds are quick. To make the installers yourself, see [docs/RELEASING.md](docs/RELEASING.md#building-installers-locally). [SETUP-WINDOWS.md](SETUP-WINDOWS.md) has the Windows steps with winget.
 
 ## Keyboard shortcuts
 

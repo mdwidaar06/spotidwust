@@ -310,9 +310,17 @@ Not tested yet:
     removing, creating a playlist, reading a playlist and counting Liked Songs.
   - Each call is tested on Spotify's February 2026 routes, and on the fall back to the old ones (used
     once, then remembered) that older apps still need.
+- Code signing for the installers needs a certificate in the owner's name (options and costs in
+  [RELEASING.md](RELEASING.md#code-signing)). The pipeline itself is proven: a run with a throwaway
+  certificate (18 Dec 2026) signed the installer, the portable exe, the installed app and the
+  uninstaller, and Windows reported all four as Valid with a DigiCert timestamp.
+- A Settings page for the playback engine (Spotify Soloist) and the optional secrets. For now they're
+  set in `settings.json` and `.env` ([SETUP-WINDOWS.md](../SETUP-WINDOWS.md#spotify-soloist-optional-playback-engine)).
 
 GitHub Actions build and test every push on Windows, macOS and Linux (`native-ci.yml`), and a tag
-publishes the installers (`release.yml`). `native-smoke.yml` starts the demo on real Windows and macOS
+publishes the installers (`release.yml`). Every Windows installer build installs the setup silently,
+checks the files, the Start menu shortcut and the exe's details (and the signatures, once signing is
+set up), then uninstalls it again. `native-smoke.yml` starts the demo on real Windows and macOS
 desktops, in the mini player with the pop-out player open, and checks from the system's side that the
 pop-out player is on top (Windows: WS_EX_TOPMOST; macOS: a window layer above 0) and, on Windows, that the
 taskbar shows no button for it. It also looks at the mini player's corners on Windows 11 (for information

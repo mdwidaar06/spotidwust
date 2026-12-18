@@ -114,10 +114,10 @@ impl Soloist {
             return Ok(());
         }
         let binary = find_binary(configured_path).ok_or_else(|| {
-            anyhow!("Spotify Soloist wasn't found. Download it from Spotify for Developers, then choose soloist.exe in Settings → Playback engine.")
+            anyhow!("Spotify Soloist wasn't found. Download it from Spotify for Developers and put soloist.exe next to Spotidwid, or set soloist_path in settings.json.")
         })?;
         let key = secrets::get(Secret::SoloistApiKey)
-            .ok_or_else(|| anyhow!("Add your Soloist API key in Settings → Playback engine (or SOLOIST_API_KEY in a .env file)."))?;
+            .ok_or_else(|| anyhow!("Add your Soloist API key to a .env file as SOLOIST_API_KEY (see SETUP-WINDOWS.md)."))?;
         let name = clean_device_name(device_name);
         let mut command = Command::new(&binary);
         command
