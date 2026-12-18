@@ -284,9 +284,20 @@ What Wayland itself doesn't allow:
   (often Alt+Space).
 - An app isn't told where its windows are, so drags stay inside the window they started in.
 
+Checked on GitHub's Windows and Mac machines (`native-smoke.yml`, on every push that changes the app):
+- **Windows Server 2025** (build 26100, the same base as Windows 11 24H2):
+  - The pop-out player stays on top (`WS_EX_TOPMOST`).
+  - It has no taskbar button of its own. This is read from the taskbar through UI Automation, with a
+    control window that does show up, so the check can't pass by accident.
+  - The mini player stays on top too.
+- **macOS 26:** the pop-out player and the mini player float above other windows (window layer 3).
+- Both runs keep screenshots: the skinned mini player and the pop-out player draw in full, with the
+  pop-out's rounded, see-through corners.
+
 Not tested yet:
-- On real Windows 11 and macOS, with a window manager: always-on-top, hiding from the taskbar, and the
-  mini player's square corners. The test screen has no window manager.
+- The mini player's square corners on a Windows 11 PC that rounds corners. GitHub's runner has no GPU
+  and rounds no window's corners, so the check there can't tell.
+- Alt Tab on Windows. The pop-out player probably still shows there.
 - On a real Wayland desktop: closing to the tray and showing again.
 - The tray's Show bringing back the mini player. The test screen has no tray to click.
 
