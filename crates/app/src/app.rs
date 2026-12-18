@@ -769,6 +769,11 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
+        // However a drag ends (dropped, cancelled, a window closed), the next
+        // one starts in the main window unless the pop-out player says so.
+        if self.drag.is_none() {
+            self.widget.dragging = false;
+        }
         // Whatever changed the window, the panel or the setting, the sidebar follows.
         match self.sync_sidebar() {
             Some(relayout) => Task::batch([task, relayout]),

@@ -20,7 +20,7 @@ use iced::keyboard::{key::Named, Key, Modifiers};
 use iced::mouse::ScrollDelta;
 use iced::widget::scrollable::Viewport;
 use iced::{window, Point, Size, Subscription, Task};
-use spotidwid_core::queue::{List, Repeat};
+use spotidwid_core::queue::{Item, List, Repeat};
 use spotidwid_core::Transport;
 use std::time::Duration;
 
@@ -48,6 +48,8 @@ pub const LYRICS_SIZE: f32 = 18.0;
 const SCREEN_MARGIN: f32 = 48.0;
 /// If the system never reports the new size, the drawer comes out anyway.
 const GROW_TIMEOUT: Duration = Duration::from_millis(250);
+/// About how long the main window takes to come back from the mini player.
+const MINI_EXIT: Duration = Duration::from_millis(400);
 
 /// The window's height with the drawer in.
 pub fn collapsed() -> f32 {
@@ -331,6 +333,8 @@ pub enum Wgt {
     Play,
     /// The add button: saves the song; once saved, opens Save in (in the main window).
     Save,
+    /// Save in for this song, once the main window is back from the mini player.
+    SaveIn(Box<Item>),
     /// A tab under the card.
     Tab(DrawerTab),
     /// The handle between the tabs, clicked.
@@ -381,7 +385,7 @@ impl App {
             Wgt::Key(key, mods) => return self.widget_key(key, mods),
             Wgt::Close => return self.close_widget(),
             Wgt::Shut(at) => return self.shut_widget(at),
-            Wgt::ShowMain => return self.external(Ext::Show),
+            Wgt::ShowMain => return self.show_main(),
             Wgt::Pin => {
                 self.prefs.widget.pinned = !self.prefs.widget.pinned;
                 self.save_prefs();
@@ -404,6 +408,7 @@ impl App {
                 return self.update(Message::Transport(Transport::Toggle));
             }
             Wgt::Save => return self.widget_save(),
+            Wgt::SaveIn(item) => return self.save_in_main(*item),
             Wgt::Tab(tab) => {
                 let effect = self.widget.drawer.press_tab(tab, motion);
                 return self.after_drawer(effect);
@@ -450,7 +455,12 @@ impl App {
             }
             Wgt::DragBegin(payload, at) => {
                 self.widget.dragging = true;
-                return self.update(Message::Lib(Lib::DragBegin(payload, at)));
+                let begin = self.update(Message::Lib(Lib::DragBegin(payload, at)));
+                // The row under the pointer takes the drop from the start: its
+                // hover can come in just before the drag does.
+                let Some((list, index)) = self.widget.hovered else { return begin };
+                let enter = self.update(Message::Lib(Lib::DropEnter(super::library::Target::Queue(list, index))));
+                return Task::batch([begin, enter]);
             }
         }
         Task::none()
@@ -608,9 +618,30 @@ impl App {
         if item.uri.starts_with("spotify:track:") && !self.liked_now() {
             return self.set_liked(vec![item], true, false);
         }
+        if self.mini.open {
+            // Save in needs the big window: out of the mini player first, and
+            // the picker once the window has its size back.
+            let back = self.show_main();
+            let later = Task::perform(tokio::time::sleep(MINI_EXIT), move |_| Message::Widget(Wgt::SaveIn(Box::new(item.clone()))));
+            return Task::batch([back, later]);
+        }
+        self.save_in_main(item)
+    }
+
+    /// Save in, in the main window above its player bar's add button.
+    fn save_in_main(&mut self, item: Item) -> Task<Message> {
         let at = self.player_add_button();
         let show = self.external(Ext::Show);
         Task::batch([show, self.open_save_in(vec![item], at)])
+    }
+
+    /// The whole app: the main window to the front, and out of the mini player.
+    fn show_main(&mut self) -> Task<Message> {
+        let show = self.external(Ext::Show);
+        if self.mini.open {
+            return Task::batch([show, self.mini_update(super::Mini::Toggle)]);
+        }
+        show
     }
 
     /// Roughly where the main window's player bar has its add button: the

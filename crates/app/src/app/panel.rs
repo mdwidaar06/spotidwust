@@ -297,6 +297,8 @@ pub struct Follow {
     pub sent: f32,
     /// Following pauses for a moment after a scroll by hand.
     pub paused_until: Option<Instant>,
+    /// The line it last went to (None: not yet, or new lyrics since).
+    pub line: Option<Option<usize>>,
 }
 
 impl Follow {
@@ -316,6 +318,7 @@ impl Follow {
             return;
         }
         self.paused_until = None;
+        self.line = Some(active);
         let target = match active {
             Some(i) if i < self.heights.len() => self.heights[..i].iter().sum::<f32>() + self.heights[i] / 2.0,
             _ => 0.0,
@@ -368,6 +371,7 @@ impl Follow {
     fn reset(&mut self) {
         self.heights.clear();
         self.paused_until = None;
+        self.line = None;
     }
 }
 
@@ -425,6 +429,15 @@ impl App {
     pub fn lyrics_shown(&self, s: Surface) -> bool {
         match s {
             Surface::Panel => self.lyrics_visible(),
+            Surface::Drawer => self.widget.lyrics_shown(),
+        }
+    }
+
+    /// The lyrics are on the screen there right now: not in a hidden or
+    /// minimised window, nor under the mini player.
+    pub fn lyrics_on_screen(&self, s: Surface) -> bool {
+        match s {
+            Surface::Panel => self.visible && !self.mini.open && self.lyrics_visible(),
             Surface::Drawer => self.widget.lyrics_shown(),
         }
     }
@@ -711,18 +724,21 @@ impl App {
     /// On every clock or visualiser tick while playing: light up the line
     /// being sung and glide it to the middle.
     pub(super) fn follow_lyrics(&mut self) -> Task<Message> {
-        let shown = Surface::ALL.map(|s| self.lyrics_shown(s));
+        let shown = Surface::ALL.map(|s| self.lyrics_on_screen(s));
         if !shown.contains(&true) || !self.panel.lyrics.lyrics.synced() {
             return Task::none();
         }
         let active = self.panel.lyrics.lyrics.active(self.position_ms());
-        let changed = active != self.panel.lyrics.active;
         self.panel.lyrics.active = active;
         let now = Instant::now();
+        // Each view by itself: one back on screen catches up with the song.
         for (s, shown) in Surface::ALL.into_iter().zip(shown) {
-            let resume = self.panel.lyrics.follow(s).paused_until.is_some_and(|t| now >= t);
-            if shown && (changed || resume) {
-                self.scroll_lyrics(s, false);
+            let f = self.panel.lyrics.follow(s);
+            let resume = f.paused_until.is_some_and(|t| now >= t);
+            if shown && (f.line != Some(active) || resume) {
+                // New lyrics since it last showed: straight there.
+                let snap = f.line.is_none();
+                self.scroll_lyrics(s, snap);
             }
         }
         Task::none()
@@ -763,14 +779,14 @@ impl App {
 
     /// The lyrics are gliding or waiting to be sent somewhere: keep frames coming.
     pub fn lyrics_moving(&self) -> bool {
-        Surface::ALL.into_iter().any(|s| self.lyrics_shown(s) && self.panel.lyrics.follow(s).moving())
+        Surface::ALL.into_iter().any(|s| self.lyrics_on_screen(s) && self.panel.lyrics.follow(s).moving())
     }
 
     /// One animation frame: move the lyrics along, in the panel and the drawer.
     pub(super) fn panel_frame(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
         for s in Surface::ALL {
-            if self.lyrics_shown(s) && self.panel.lyrics.follow(s).moving() {
+            if self.lyrics_on_screen(s) && self.panel.lyrics.follow(s).moving() {
                 let y = self.panel.lyrics.follow_mut(s).frame();
                 tasks.push(op::scroll_to(s.lyrics_id(), AbsoluteOffset { x: 0.0, y }));
             }
@@ -974,6 +990,22 @@ fn measure(text: &str, size: f32, width: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_view_of_the_lyrics_catches_up_when_it_shows_again() {
+        let mut f = Follow { heights: vec![40.0; 10], ..Follow::default() };
+        assert_eq!(f.line, None, "never scrolled");
+        f.scroll(Some(3), true, true);
+        assert_eq!((f.line, f.pos), (Some(Some(3)), 140.0));
+        // Scrolled by hand: the line it went to stays, so it moves on once the pause ends.
+        f.paused_until = Some(Instant::now() + Duration::from_secs(4));
+        f.scroll(Some(4), false, true);
+        assert_eq!(f.line, Some(Some(3)));
+        // New lyrics: it goes straight to the line, wherever it was.
+        f.reset();
+        assert_eq!(f.line, None);
+        assert!(f.paused_until.is_none());
+    }
 
     #[test]
     fn panel_is_narrower_in_small_windows() {
