@@ -345,6 +345,8 @@ pub enum Message {
     SetAlbumColors(bool),
     SetLook(crate::prefs::Look),
     SetSeekStyle(crate::prefs::SeekStyle),
+    /// Song length or time left, under the seek bar.
+    ToggleRemaining,
     /// Your Library collapsed to icons and covers, or open.
     SetSidebarCollapsed(bool),
     /// The sidebar's button or Ctrl B: fold it, or open it (for now, if the
@@ -1280,6 +1282,10 @@ impl App {
             }
             Message::SetSeekStyle(style) => {
                 self.prefs.seek_style = style;
+                self.save_prefs();
+            }
+            Message::ToggleRemaining => {
+                self.prefs.remaining_time = !self.prefs.remaining_time;
                 self.save_prefs();
             }
             Message::SetSidebarCollapsed(collapsed) => {

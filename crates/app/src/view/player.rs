@@ -2,13 +2,13 @@
 //! bar in the Clean look). Album colour tints only this bar and the
 //! visualiser behind it; in Clean only the play button and the seek fill.
 use super::{icon, icon_button, icon_filled, time, tip_for, PLAYER_HEIGHT};
-use crate::app::{App, Message, Pnl, Wgt};
+use crate::app::{App, Message, Page, Pnl, Sid, Wgt};
 use crate::prefs::Panel;
 use crate::gfx::glass::{self, Mode};
 use crate::ui::icons::Icon;
 use crate::ui::slider::slider;
 use crate::ui::theme;
-use iced::widget::{button, column, container, image, mouse_area, row, text};
+use iced::widget::{button, column, container, image, mouse_area, rich_text, row, span, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow, Vector};
 use spotidwid_core::queue::Repeat;
 use spotidwid_core::Transport;
@@ -30,20 +30,10 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         mouse_area(cover).on_press(Message::Panel(Pnl::Toggle(Panel::NowPlaying))).interaction(iced::mouse::Interaction::Pointer),
         "Now playing view",
     );
-    let title = item.map(|i| i.name.as_str()).unwrap_or("Nothing playing");
-    let subtitle = item
-        .map(|i| match &i.show {
-            Some(show) => show.name.clone(),
-            None => i.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "),
-        })
-        .unwrap_or_else(|| if app.auth.engine_ready { "Pick something to play".into() } else { "Playback isn't set up yet".into() });
     let heart = save_button(app);
     let left = row![
         cover,
-        column![
-            text(title).size(theme::T_LABEL).font(super::SEMIBOLD).wrapping(text::Wrapping::None),
-            text(subtitle).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)
-        ]
+        column![title_link(app), artist_links(app)]
         .push(super::controls::playing_on(app))
         .spacing(2)
         .width(Length::Fill)
@@ -98,7 +88,13 @@ pub fn bar(app: &App) -> Element<'_, Message> {
             .interaction(iced::mouse::Interaction::Pointer),
         if app.player.playing { "Pause (Space)" } else { "Play (Space)" },
     );
-    let controls = row![shuffle, prev, play, next, repeat].spacing(theme::S1).align_y(Alignment::Center);
+    // Podcasts swap shuffle and repeat for skipping back and ahead, as in Spotify.
+    let (outer_left, outer_right) = if item.is_some_and(|i| i.show.is_some()) {
+        (skip_button(Icon::RotateCcw, "Back 15 seconds", -15_000), skip_button(Icon::RotateCw, "Forward 15 seconds", 15_000))
+    } else {
+        (shuffle, repeat)
+    };
+    let controls = row![outer_left, prev, play, next, outer_right].spacing(theme::S1).align_y(Alignment::Center);
 
     let duration = item.map(|i| i.duration_ms).unwrap_or(0);
     let pos = app.seeking.map(|v| (v * duration as f32) as u32).unwrap_or_else(|| app.position_ms());
@@ -114,10 +110,19 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         .wave_style(app.prefs.seek_style);
     // Right-click the seek bar to change its look.
     let seek = mouse_area(seek).on_right_press(Message::SetSeekStyle(app.prefs.seek_style.next()));
+    // Click the length to see the time left instead, as in Spotify.
+    let left_time = app.prefs.remaining_time && duration > 0;
+    let end = if left_time { format!("-{}", time(duration.saturating_sub(pos))) } else { time(duration) };
+    let end = tip_for(
+        mouse_area(text(end).size(theme::T_CAPTION).color(theme::DIM).width(40))
+            .on_press(Message::ToggleRemaining)
+            .interaction(iced::mouse::Interaction::Pointer),
+        if left_time { "Show the song's length" } else { "Show the time left" },
+    );
     let seek_row = row![
-        text(time(pos)).size(theme::T_CAPTION).color(theme::DIM).width(36).align_x(iced::alignment::Horizontal::Right),
+        text(time(pos)).size(theme::T_CAPTION).color(theme::DIM).width(40).align_x(iced::alignment::Horizontal::Right),
         seek,
-        text(time(duration)).size(theme::T_CAPTION).color(theme::DIM).width(36)
+        end
     ]
     .spacing(theme::S2)
     .align_y(Alignment::Center);
@@ -181,6 +186,76 @@ pub fn bar(app: &App) -> Element<'_, Message> {
 pub fn save_button(app: &App) -> Element<'_, Message> {
     let color = if theme::clean() { theme::accent() } else { theme::rgb(app.scene.album) };
     super::save_in::current_button(app, theme::ICON_PLAYER, color)
+}
+
+/// The song's name; click it for its album (or an episode's show), as in Spotify.
+fn title_link(app: &App) -> Element<'_, Message> {
+    let item = app.player.item.as_ref();
+    let name = item.map(|i| i.name.as_str()).unwrap_or("Nothing playing");
+    let page = item.and_then(|i| match &i.show {
+        Some(show) => Sid::new(&show.id).map(Page::Show),
+        None => i.album.as_ref().and_then(|a| Sid::new(&a.id)).map(Page::Album),
+    });
+    let mut part = span(name);
+    if let Some(page) = page {
+        part = part.link(page);
+    }
+    rich_text([part])
+        .size(theme::T_LABEL)
+        .font(super::SEMIBOLD)
+        .wrapping(text::Wrapping::None)
+        .on_link_click(Message::Go)
+        .into()
+}
+
+/// Each artist goes to their page; an episode's show goes to the show.
+fn artist_links(app: &App) -> Element<'_, Message> {
+    let mut parts = Vec::new();
+    match app.player.item.as_ref() {
+        Some(item) => match &item.show {
+            Some(show) => {
+                let part = span(show.name.as_str());
+                parts.push(match Sid::new(&show.id) {
+                    Some(id) => part.link(Page::Show(id)),
+                    None => part,
+                });
+            }
+            None => {
+                for (n, artist) in item.artists.iter().enumerate() {
+                    if n > 0 {
+                        parts.push(span(", "));
+                    }
+                    let part = span(artist.name.as_str());
+                    parts.push(match Sid::new(&artist.id) {
+                        Some(id) => part.link(Page::Artist(id)),
+                        None => part,
+                    });
+                }
+            }
+        },
+        None => parts.push(span(if app.auth.engine_ready { "Pick something to play" } else { "Playback isn't set up yet" })),
+    }
+    rich_text(parts)
+        .size(theme::T_SMALL)
+        .color(theme::DIM)
+        .wrapping(text::Wrapping::None)
+        .on_link_click(Message::Go)
+        .into()
+}
+
+/// Skip back or ahead in an episode: the arrow with "15" inside it.
+fn skip_button(glyph: Icon, tip: &'static str, ms: i64) -> Element<'static, Message> {
+    let face = iced::widget::stack![
+        container(icon(glyph, theme::ICON_PLAYER + 4.0, theme::DIM)).center(Length::Fill),
+        container(text("15").size(8).font(super::SEMIBOLD).color(theme::DIM)).center(Length::Fill),
+    ];
+    let b = button(face)
+        .width(32)
+        .height(32)
+        .padding(0)
+        .style(|_, _| button::Style::default())
+        .on_press(Message::Ext(crate::platform::Ext::SeekBy(ms)));
+    tip_for(super::bead(tip, 16.0, false, b), tip)
 }
 
 fn transport_button<'a>(i: Icon, tip: &'a str, message: Message) -> Element<'a, Message> {

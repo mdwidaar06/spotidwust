@@ -159,6 +159,8 @@ pub struct Prefs {
     /// Accent and panels follow the colours of the album that's playing.
     pub album_colors: bool,
     pub seek_style: SeekStyle,
+    /// The player shows the time left instead of the song's length.
+    pub remaining_time: bool,
     /// The spectrum in the Now Playing panel and the full view.
     pub viz_style: VizStyle,
     pub window: Option<Geometry>,
@@ -190,6 +192,7 @@ impl Default for Prefs {
             pulse: true,
             album_colors: false,
             seek_style: SeekStyle::Wave,
+            remaining_time: false,
             viz_style: VizStyle::Glow,
             window: None,
             mini_scale: 2,
