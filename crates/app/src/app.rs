@@ -258,6 +258,9 @@ pub struct App {
     /// anything changes, and with the pop-out player open, its clock changes
     /// things four times a second.)
     pub in_tray: bool,
+    /// The main window was closed to the tray where windows can't hide
+    /// (Wayland) while the mini player was open: it comes back as the mini player.
+    reopen_mini: bool,
     pub focused: bool,
     pub maximized: bool,
     pub geometry: Option<Geometry>,
@@ -444,6 +447,7 @@ impl App {
             },
             visible: true,
             in_tray: false,
+            reopen_mini: false,
             focused: true,
             maximized: prefs.window.map(|g| g.maximized).unwrap_or(false),
             geometry: prefs.window,
@@ -622,6 +626,25 @@ impl App {
         }
     }
 
+    /// The main window was closed to the tray (where windows can't hide):
+    /// open a new one where the old one was. It comes back as the big
+    /// window; the mini player, if that was open, follows once it's up.
+    fn reopen_main(&mut self) -> Task<Message> {
+        if self.window.is_some() {
+            return Task::none();
+        }
+        if self.mini.open {
+            self.reopen_mini = true;
+        }
+        // The mini player starts over in the new window (its skin is kept).
+        self.mini.open = false;
+        let (id, open) = window::open(window_settings(&self.prefs));
+        self.window = Some(id);
+        self.visible = true;
+        self.in_tray = false;
+        open.map(Message::WindowOpened)
+    }
+
     fn save_prefs(&mut self) {
         self.prefs.window = self.geometry.map(|g| Geometry { maximized: self.maximized, ..g });
         let prefs = self.prefs.clone();
@@ -794,16 +817,26 @@ impl App {
             Message::WindowOpened(id) => {
                 self.window = Some(id);
                 let effect = self.core.settings().window_effect;
-                return window::run(id, move |w| {
+                let platform = window::run(id, move |w| {
                     let see_through = platform::vibrancy::apply(w, &effect);
                     let hwnd = hwnd_of(w);
                     (see_through, hwnd)
                 })
                 .map(|(see_through, hwnd)| Message::PlatformReady { see_through, hwnd });
+                // Opened again after closing to the tray: back where it was.
+                if self.tray.is_some() {
+                    return Task::batch([platform, self.restore_scroll(), if std::mem::take(&mut self.reopen_mini) { self.mini_update(Mini::Open) } else { Task::none() }]);
+                }
+                return platform;
             }
             Message::PlatformReady { see_through, hwnd } => {
                 self.see_through = see_through;
                 self.sync_scene();
+                // Once only: a main window opened again after closing to the
+                // tray keeps the tray, media keys and overlay it had.
+                if self.tray.is_some() {
+                    return Task::none();
+                }
                 // The tray and the media overlay need the event loop running
                 // (and the HWND on Windows), so they start here.
                 self.tray = Some(platform::tray::start());
@@ -883,8 +916,16 @@ impl App {
                 if self.core.settings().close_to_tray {
                     if let Some(id) = self.window {
                         self.visible = false;
-                        self.in_tray = crate::platform::hides_windows();
-                        return window::set_mode(id, window::Mode::Hidden);
+                        self.in_tray = true;
+                        if crate::platform::hides_windows() {
+                            return window::set_mode(id, window::Mode::Hidden);
+                        }
+                        // Wayland can't hide a window: close it, keep running
+                        // in the tray, and open a new one when it's shown.
+                        self.window = None;
+                        self.drag = None;
+                        self.menu = None;
+                        return window::close(id);
                     }
                 }
                 self.core.shutdown();
@@ -1312,6 +1353,7 @@ impl App {
                     self.in_tray = false;
                     return Task::batch([window::set_mode(id, window::Mode::Windowed), window::minimize(id, false), window::gain_focus(id)]);
                 }
+                return self.reopen_main();
             }
             Ext::Quit => {
                 self.save_prefs();

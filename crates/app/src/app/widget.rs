@@ -655,6 +655,9 @@ impl App {
     /// The whole app: the main window to the front, and out of the mini player.
     fn show_main(&mut self) -> Task<Message> {
         let show = self.external(Ext::Show);
+        // A main window opened afresh (closed to the tray where windows can't
+        // hide) comes back as the big window too, not the mini player.
+        self.reopen_mini = false;
         if self.mini.open {
             return Task::batch([show, self.mini_update(super::Mini::Toggle)]);
         }

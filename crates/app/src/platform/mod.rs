@@ -52,6 +52,10 @@ pub fn send(event: Ext) {
 /// "closed to the tray" stays on screen and has to keep drawing.
 pub fn hides_windows() -> bool {
     let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    // Debug builds can take the Wayland path on X11, to test it.
+    if cfg!(debug_assertions) && set("SPOTIDWID_TEST_NO_HIDE") {
+        return false;
+    }
     // winit picks Wayland whenever either of these is set.
     !(cfg!(all(unix, not(target_os = "macos"))) && (set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET")))
 }

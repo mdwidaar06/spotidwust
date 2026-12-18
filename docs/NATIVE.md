@@ -266,11 +266,26 @@ actions stay local apart from Add to queue.
 - **Closing to the tray now stops drawing.** A window hidden in the tray used to be counted as visible
   again once it lost focus, so the visualiser and the gradient kept running behind it. Now it stays
   hidden and draws an empty frame until it's shown again.
+- **Closing to the tray on Wayland.** Wayland has no way for an app to hide its window, so the window
+  used to stay on screen. Now closing to the tray closes the main window, and the app keeps running in
+  the tray.
+  - Show (from the tray, or Open Spotidwid in the pop-out player) opens a new window. It comes back on
+    the same page, scrolled to the same rows, with the sidebar and queue where they were.
+  - If the window was closed from the mini player, the tray's Show brings back the mini player.
+  - Debug builds take this path on X11 too when `SPOTIDWID_TEST_NO_HIDE=1` is set, which is how it was
+    tested.
+
+What Wayland itself doesn't allow:
+- An app can't place its windows or keep them on top. The desktop decides where the pop-out player opens
+  and whether it stays above other windows. Most desktops offer Always on top in the window menu
+  (often Alt+Space).
+- An app isn't told where its windows are, so drags stay inside the window they started in.
 
 Not tested yet:
 - On real Windows 11 and macOS, with a window manager: always-on-top, hiding from the taskbar, and the
   mini player's square corners. The test screen has no window manager.
-- On Wayland the pop-out player can't be positioned, so its position isn't restored.
+- On a real Wayland desktop: closing to the tray and showing again.
+- The tray's Show bringing back the mini player. The test screen has no tray to click.
 
 ## Next
 

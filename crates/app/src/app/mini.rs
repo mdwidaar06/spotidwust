@@ -355,7 +355,13 @@ impl App {
                         self.in_tray = false;
                         Task::batch([window::set_mode(id, window::Mode::Windowed), window::minimize(id, false), window::gain_focus(id)])
                     }
-                    None => Task::none(),
+                    // Closed to the tray where windows can't hide: a new
+                    // window, which turns into the mini player once it's up.
+                    None => {
+                        let open = self.reopen_main();
+                        self.reopen_mini = true;
+                        return open;
+                    }
                 };
                 show.chain(self.mini_enter())
             }

@@ -628,9 +628,10 @@ impl App {
         }
     }
 
-    /// Leaving the full-screen view builds the window's lists again, scrolled
-    /// to the top: put them back where they were.
-    fn restore_scroll(&self) -> Task<Message> {
+    /// Leaving the full-screen view, or a new main window after closing to
+    /// the tray, builds the window's lists again, scrolled to the top: put
+    /// them back where they were (their rows are virtualised by those offsets).
+    pub(super) fn restore_scroll(&self) -> Task<Message> {
         let page = self.page;
         let y = match page {
             super::Page::Search => self.search.rows.offset,
