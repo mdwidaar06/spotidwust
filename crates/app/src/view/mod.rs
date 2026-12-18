@@ -1,8 +1,10 @@
 //! The window: backdrop, title bar, sidebar, the current page, the floating
 //! player bar, toasts and the invisible resize edges of the frameless window.
+mod account;
 mod browse;
 mod controls;
 mod eq;
+mod friends;
 mod library;
 mod mini;
 mod pages;
@@ -162,6 +164,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if let Some(popover) = controls::popover(app) {
         layers = layers.push(popover);
     }
+    if let Some(menu) = account::menu(app) {
+        layers = layers.push(menu);
+    }
     if let Some(sheet) = help::shortcuts(app) {
         layers = layers.push(sheet);
     }
@@ -234,6 +239,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
             drag(),
             middle,
             drag(),
+            account::top_bar(app),
             controls
         ]
         .spacing(theme::S3)
@@ -338,17 +344,8 @@ fn sidebar(app: &App) -> Element<'_, Message> {
             .into()
     };
 
-    let user = app.user_name.as_deref().unwrap_or(if app.auth.web { "Signed in" } else { "Not signed in" });
-    let user: Element<'_, Message> = if narrow {
-        tip_side(container(icon(Icon::User, 18.0, theme::DIM)).center_x(Length::Fill), user)
-    } else {
-        row![icon(Icon::User, theme::ICON_ROW, theme::DIM), text(user).size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None)]
-            .spacing(theme::S3)
-            .padding([0.0, theme::S3])
-            .align_y(Alignment::Center)
-            .into()
-    };
-    container(column![head, nav, sidebar_playlists(app, narrow), user, settings_selected].spacing(theme::S2))
+    // Who is signed in shows at the top right of the title bar (`account.rs`).
+    container(column![head, nav, sidebar_playlists(app, narrow), settings_selected].spacing(theme::S2))
         .padding(theme::S2)
         .width(width)
         .height(Length::Fill)

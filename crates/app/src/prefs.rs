@@ -133,6 +133,8 @@ pub enum Panel {
     Lyrics,
     /// The song playing: big cover, what plays next.
     NowPlaying,
+    /// What the people you follow are listening to.
+    Friends,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -259,6 +261,10 @@ mod tests {
         assert_eq!(Prefs::from_ui(&ui), prefs);
         assert_eq!(Prefs::from_ui(&serde_json::Value::Null), Prefs::default());
         assert_eq!(ui["native"]["panel"], "nowplaying");
+        let friends = Prefs { panel: Some(Panel::Friends), ..Prefs::default() };
+        friends.store(&mut ui);
+        assert_eq!(ui["native"]["panel"], "friends");
+        assert_eq!(Prefs::from_ui(&ui).panel, Some(Panel::Friends));
         // Closing the panel is remembered too.
         let closed = Prefs { panel: None, ..Prefs::default() };
         closed.store(&mut ui);

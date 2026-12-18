@@ -19,7 +19,7 @@ const SLEEP_WIDTH: f32 = 220.0;
 /// with the same gap as between the bar and the panels above it.
 const ABOVE_BAR: f32 = PLAYER_HEIGHT + GAP * 2.0;
 /// Floating glass, darker than the player bar so rows of text read well.
-const POPOVER_GLASS: Mode = Mode::Glass { radius: theme::RADIUS, tint: [0.06, 0.06, 0.075], tint_amount: 0.55, refraction: 14.0, blur: 18.0 };
+pub(super) const POPOVER_GLASS: Mode = Mode::Glass { radius: theme::RADIUS, tint: [0.06, 0.06, 0.075], tint_amount: 0.55, refraction: 14.0, blur: 18.0 };
 
 /// The moon: sets the sleep timer, and lights up while it runs.
 pub fn sleep_button(app: &App) -> Element<'_, Message> {
@@ -98,7 +98,7 @@ pub fn popover(app: &App) -> Option<Element<'_, Message>> {
 
 /// A row in a popover. In Clean the popover is itself a raised surface, so
 /// hover and selection step up one more.
-fn menu_row(selected: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+pub(super) fn menu_row(selected: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     let row = theme::row_button(selected);
     move |t, status| {
         let mut style = row(t, status);
@@ -114,7 +114,7 @@ fn heading<'a>(title: &'a str) -> Element<'a, Message> {
     text(title).size(theme::T_LABEL).font(SEMIBOLD).into()
 }
 
-fn divider<'a>() -> Element<'a, Message> {
+pub(super) fn divider<'a>() -> Element<'a, Message> {
     let line = container(Space::new().width(Length::Fill).height(1)).style(|_| container::Style { background: Some(Background::Color(theme::border())), ..container::Style::default() });
     container(line).padding([0.0, theme::S2]).into()
 }

@@ -25,16 +25,20 @@ use spotidwid_core::{Core, Event as CoreEvent, Transport};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub mod account;
 pub mod controls;
 pub mod browse;
+pub mod friends;
 pub mod library;
 pub mod mini;
 pub mod panel;
 pub mod saving;
 pub mod widget;
 
+pub use account::Acc;
 pub use controls::Ctl;
 pub use browse::Browse;
+pub use friends::Fr;
 pub use library::Lib;
 use library::{Collection, Drag, Edit, Library, Menu, Search};
 pub use panel::Pnl;
@@ -245,6 +249,10 @@ pub struct App {
     pub window_size: Size,
     pub me_id: Option<String>,
     pub user_name: Option<String>,
+    /// The account button and its menu: picture, plan, profile link.
+    pub account: account::Account,
+    /// The friend activity panel.
+    pub friends: friends::Friends,
     pub covers: Covers,
     /// Artist, podcast, Your Episodes and top music pages.
     pub browse: browse::State,
@@ -370,6 +378,10 @@ pub enum Message {
     Panel(Pnl),
     /// The Winamp-style mini player.
     Mini(Mini),
+    /// The account button and its menu.
+    Account(Acc),
+    /// The friend activity panel.
+    Friends(Fr),
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -428,6 +440,8 @@ impl App {
             window_size,
             me_id: None,
             user_name: None,
+            account: account::Account::default(),
+            friends: friends::Friends::default(),
             covers: Covers::default(),
             browse: browse::State::default(),
             scene,
@@ -1097,6 +1111,7 @@ impl App {
                 if let Ok(me) = r {
                     self.user_name = me["display_name"].as_str().map(str::to_string);
                     self.me_id = me["id"].as_str().map(str::to_string);
+                    return self.account_from_me(&me);
                 }
             }
             Message::Recent(r) => {
@@ -1303,6 +1318,9 @@ impl App {
                 self.collections.clear();
                 self.browse = browse::State::default();
                 self.me_id = None;
+                self.user_name = None;
+                self.account = account::Account::default();
+                self.friends_forget();
                 return Task::perform(
                     async move {
                         let _ = core.sign_out().await;
@@ -1324,6 +1342,8 @@ impl App {
             Message::AddItems(page, items, position) => return self.add_items_message(page, items, position),
             Message::Panel(p) => return self.panel_update(p),
             Message::Mini(m) => return self.mini_update(m),
+            Message::Account(a) => return self.account_update(a),
+            Message::Friends(f) => return self.friends_update(f),
             Message::Shortcuts(open) => self.shortcuts = open,
             Message::DismissToast => {
                 if !self.toasts.is_empty() {
@@ -1448,6 +1468,7 @@ impl App {
                 if self.drag.take().is_some()
                     || self.saving.picker.take().is_some()
                     || self.menu.take().is_some()
+                    || self.account.menu.take().is_some()
                     || self.edit.take().is_some()
                     || std::mem::take(&mut self.shortcuts)
                     || self.close_popover()
@@ -1559,6 +1580,8 @@ impl App {
         if !self.toasts.is_empty() {
             subs.push(time::every(Duration::from_secs(6)).map(|_| Message::DismissToast));
         }
+        // Friend activity refreshes only while its panel is on screen.
+        subs.extend(self.friends_subscription());
         Subscription::batch(subs)
     }
 
