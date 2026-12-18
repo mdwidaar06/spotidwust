@@ -8,7 +8,8 @@
 //! 3×, times the system's scale (125 %, 150 %...) rounded to a whole number.
 //! It stays on top and can't be resized, and leaving puts the window back as
 //! it was. A `.wsz` skin draws it from its sprite sheets; without one it
-//! wears Spotidwid's own built-in look.
+//! wears Spotidwid's own built-in look. On Windows 11 its corners are
+//! square, so the system's rounding doesn't cut into the skin.
 //!
 //! Redraws: the marquee ticks only while the title scrolls, music plays and
 //! the window is visible. The visualiser runs only while it's showing and
@@ -25,6 +26,9 @@ use spotidwid_core::Transport;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+mod corners;
 
 /// The classic main window, its window-shade strip and the playlist, in skin pixels.
 pub const W: f32 = 275.0;
@@ -267,14 +271,24 @@ impl App {
         self.mini_display_rows().saturating_sub(SKIN_ROWS)
     }
 
-    /// The skin has its own font (text.bmp), which fits 31 characters in the
-    /// marquee instead of 36.
+    /// Whether the skin has its own letters (text.bmp).
+    fn mini_skin_letters(&self) -> bool {
+        self.mini.skin.as_ref().is_some_and(|s| s.sprite("text").is_some())
+    }
+
+    /// Letters the marquee shows: a skin's 5 px letters fit 31 in its 154 px
+    /// (the last one cut off), the built-in face 36.
     pub fn mini_columns(&self) -> usize {
-        if self.mini.skin.as_ref().is_some_and(|s| s.sprite("text").is_some()) {
+        if self.mini_skin_letters() {
             31
         } else {
             36
         }
+    }
+
+    /// Whether the title has to scroll.
+    pub fn mini_scrolls(&self, title: &str) -> bool {
+        title_scrolls(title.chars().count(), self.mini_skin_letters())
     }
 
     /// The marquee's text: "Artist - Song (3:45)", or "Spotidwid".
@@ -487,7 +501,8 @@ impl App {
             .chain(window::set_min_size(id, None))
             .chain(window::set_resizable(id, false))
             .chain(window::resize(id, size))
-            .chain(window::set_level(id, window::Level::AlwaysOnTop));
+            .chain(window::set_level(id, window::Level::AlwaysOnTop))
+            .chain(square_corners(id, true));
         // The size above assumed the scale of the last visit; this one fixes it if that changed.
         let os = window::scale_factor(id).map(|os| Message::Mini(Mini::Rescaled(os)));
         let skin = match self.prefs.mini_skin.clone() {
@@ -521,7 +536,8 @@ impl App {
             .chain(window::set_resizable(id, true))
             .chain(window::set_max_size(id, None))
             .chain(window::resize(id, size))
-            .chain(window::set_min_size(id, Some(MIN_SIZE)));
+            .chain(window::set_min_size(id, Some(MIN_SIZE)))
+            .chain(square_corners(id, false));
         if let Some(g) = geometry {
             task = task.chain(window::move_to(id, Point::new(g.x, g.y)));
         }
@@ -742,7 +758,7 @@ impl App {
         if !m.open || m.shaded || !self.player.playing || !self.visible {
             return None;
         }
-        if self.mini_title().chars().count() <= self.mini_columns() {
+        if !self.mini_scrolls(&self.mini_title()) {
             return None;
         }
         Some(time::every(Duration::from_millis(200)).map(|_| Message::Mini(Mini::Tick)))
@@ -754,6 +770,24 @@ impl App {
     }
 }
 
+/// Whether a title of `letters` letters has to scroll: as in Winamp, one that
+/// reaches a skin's cut-off 31st letter does. The built-in face fits 36.
+fn title_scrolls(letters: usize, skin_letters: bool) -> bool {
+    letters > if skin_letters { 30 } else { 36 }
+}
+
+/// Windows 11 rounds a window's corners, which would cut a skin's off: square
+/// while it's the mini player, the system's look again after.
+#[cfg(windows)]
+fn square_corners(id: window::Id, square: bool) -> Task<Message> {
+    window::run(id, move |w| corners::set(w, square)).discard()
+}
+
+#[cfg(not(windows))]
+fn square_corners(_: window::Id, _: bool) -> Task<Message> {
+    Task::none()
+}
+
 pub fn playlist_id() -> iced::widget::Id {
     iced::widget::Id::from("mini-playlist")
 }
@@ -761,6 +795,15 @@ pub fn playlist_id() -> iced::widget::Id {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_scroll_as_in_winamp() {
+        // 154 px of 5 px letters: the 31st is cut off, so 31 letters scroll.
+        assert!(!title_scrolls(30, true));
+        assert!(title_scrolls(31, true));
+        assert!(!title_scrolls(36, false));
+        assert!(title_scrolls(37, false));
+    }
 
     #[test]
     fn zoom_lands_on_whole_screen_pixels() {

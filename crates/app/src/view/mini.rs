@@ -213,8 +213,9 @@ fn time_digits(app: &App, at_ms: f32) -> [u32; 4] {
 fn marquee(app: &App) -> String {
     let title = app.mini_title();
     let cols = app.mini_columns();
-    if title.chars().count() <= cols {
-        return title;
+    if !app.mini_scrolls(&title) {
+        // Winamp fills the rest with spaces: text.bmp's background, not main.bmp's.
+        return format!("{title:<cols$}");
     }
     let looped: Vec<char> = title.chars().chain(MARQUEE_GAP.chars()).collect();
     let offset = if app.mini.marquee.0 == super::key_of(&title) { app.mini.marquee.1 } else { 0 };
@@ -347,8 +348,10 @@ struct State {
     drag: Option<Slide>,
     hover: Option<Control>,
     last_click: Option<Click>,
-    /// The last 1× skin frame and the built-in visualiser, with their handles.
+    /// The last 1× skin frame and the visualiser, with their handles, and
+    /// what the frame was composed for.
     frame: RefCell<Option<(Pixmap, image::Handle)>>,
+    frame_key: Cell<u64>,
     vis: RefCell<Option<(Pixmap, image::Handle)>>,
     /// The built-in look's still parts, and what they were drawn for.
     statics: Cache,
@@ -382,6 +385,17 @@ fn live_key(m: &Model, s: f32, skin: bool) -> u64 {
     (m.state, m.repeat as u8, m.pressed, m.hover, m.item.map(|i| i.name.as_str()), &m.marquee, &m.kbps, m.khz).hash(&mut h);
     (snap(m.volume * volume_travel(skin), s).to_bits(), snap(m.position * 219.0, s).to_bits(), [m.lcd.r, m.lcd.g, m.lcd.b, m.lcd.a].map(f32::to_bits)).hash(&mut h);
     (m.double, m.on_top).hash(&mut h);
+    h.finish()
+}
+
+/// Everything a skin's picture shows but the visualiser, exactly: it's
+/// composed again only when this changed, a few times a second while music
+/// plays, so the visualiser's frames only redo its own little picture.
+fn sheet_key(skin: &Skin, m: &Model) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    live_key(m, 1.0, true).hash(&mut h);
+    (m.volume.to_bits(), m.position.to_bits(), m.volume_drag, m.position_drag, std::ptr::from_ref(skin)).hash(&mut h);
     h.finish()
 }
 
@@ -518,9 +532,17 @@ impl canvas::Program<Message> for Main<'_> {
         let size = bounds.size();
         match self.app.mini.skin.as_deref() {
             Some(skin) => {
-                let handle = handle_for(&state.frame, compose(skin, &m));
+                let key = sheet_key(skin, &m);
+                let kept = state.frame.borrow().as_ref().filter(|_| state.frame_key.get() == key).map(|(_, h)| h.clone());
+                let handle = kept.unwrap_or_else(|| {
+                    state.frame_key.set(key);
+                    handle_for(&state.frame, compose(skin, &m))
+                });
                 let mut frame = Frame::new(renderer, size);
                 frame.draw_image(Rectangle::with_size(size), canvas::Image::new(handle).filter_method(image::FilterMethod::Nearest).snap(true));
+                let (vis, (x, y)) = skin_vis(skin, &m);
+                let at = Rectangle::new(Point::new(x * s, y * s), Size::new(vis.w as f32 * s, vis.h as f32 * s));
+                frame.draw_image(at, canvas::Image::new(handle_for(&state.vis, vis)).filter_method(image::FilterMethod::Nearest).snap(true));
                 let has_font = skin.sprite("text").is_some();
                 let extras = cached(&state.live, &state.live_key, live_key(&m, s, true), renderer, size, |f| skin_extras(&mut Painter { f, s }, &m, has_font));
                 vec![frame.into_geometry(), extras]
@@ -624,10 +646,8 @@ fn compose(skin: &Skin, m: &Model) -> Pixmap {
     c.put("titlebar", (18, pr(Control::Close, 9), 9, 9), (264, 3));
 
     if m.shaded {
-        // The visualiser, the time, the tiny transport (part of the strip)
-        // and the position bar, whose thumb changes along the way.
-        let palette = skin.viscolor.map(|c| [c[0], c[1], c[2], 255]);
-        draw_vis_small(&mut c.pm, 79, 5, &palette, m);
+        // The time, the tiny transport (part of the strip) and the position
+        // bar, whose thumb changes along the way. The visualiser goes on top.
         mini_time(&mut c, m.show_time.then_some((m.remaining, m.digits)), (127, 4));
         c.put("titlebar", (0, 36, 17, 7), (226, 4));
         if m.thumb {
@@ -719,10 +739,22 @@ fn compose(skin: &Skin, m: &Model) -> Pixmap {
     let on = |b: bool| if b { 30 } else { 0 };
     c.put("shufrep", (28, on(m.shuffle) + pr(Control::Shuffle, 15), 47, 15), (164, 89));
     c.put("shufrep", (0, on(m.repeat != Repeat::Off) + pr(Control::Repeat, 15), 28, 15), (210, 89));
-
-    let palette = skin.viscolor.map(|c| [c[0], c[1], c[2], 255]);
-    draw_vis(&mut c.pm, 24, 43, &palette, m);
     c.done()
+}
+
+/// A skin's visualiser in its colours, and where it goes on the 1× picture:
+/// 76×16 in the main window, 38×5 in window shade.
+fn skin_vis(skin: &Skin, m: &Model) -> (Pixmap, (f32, f32)) {
+    let palette = skin.viscolor.map(|c| [c[0], c[1], c[2], 255]);
+    if m.shaded {
+        let mut pm = Pixmap::new(38, 5);
+        draw_vis_small(&mut pm, 0, 0, &palette, m);
+        (pm, (79.0, 5.0))
+    } else {
+        let mut pm = Pixmap::new(76, 16);
+        draw_vis(&mut pm, 0, 0, &palette, m);
+        (pm, (24.0, 43.0))
+    }
 }
 
 /// What a skin can't draw: the marquee without text.bmp, and the "1" of

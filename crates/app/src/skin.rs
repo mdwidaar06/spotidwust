@@ -113,9 +113,12 @@ pub fn load(path: &Path) -> Result<Skin, String> {
 pub fn parse_wsz(bytes: &[u8], name: Option<&str>) -> Result<Skin, String> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("Not a valid skin file (could not unzip): {e}"))?;
 
-    // Basename (lowercase, with extension) → bytes. The first match wins and
-    // Mac metadata is ignored.
+    // Basename (lowercase, with extension) → bytes, and how deep in folders it
+    // was. Mac metadata is ignored. Of two files with one name the shallower
+    // wins, and on a tie the later one, as when Winamp unpacks a skin onto a
+    // disk that ignores case: some carry both main.bmp and main.BMP.
     let mut by_name: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut depths: Vec<usize> = Vec::new();
     let mut total = 0u64;
     for i in 0..zip.len().min(MAX_ENTRIES) {
         let Ok(file) = zip.by_index(i) else { continue };
@@ -128,19 +131,34 @@ pub fn parse_wsz(bytes: &[u8], name: Option<&str>) -> Result<Skin, String> {
             continue;
         }
         let base = path.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
-        if base.is_empty() || base.starts_with("._") || by_name.iter().any(|(b, _)| *b == base) {
+        if base.is_empty() || base.starts_with("._") {
             continue;
         }
+        let depth = path.matches(['/', '\\']).count();
+        let earlier = by_name.iter().position(|(b, _)| *b == base);
+        if earlier.is_some_and(|i| depths[i] < depth) {
+            continue;
+        }
+        let freed = earlier.map_or(0, |i| by_name[i].1.len() as u64);
         let size = file.size();
-        if size > MAX_ENTRY || total + size > MAX_TOTAL {
+        if size > MAX_ENTRY || total - freed + size > MAX_TOTAL {
             continue;
         }
         let mut data = Vec::with_capacity(size as usize);
         if file.take(MAX_ENTRY).read_to_end(&mut data).is_err() {
             continue;
         }
-        total += data.len() as u64;
-        by_name.push((base, data));
+        total = total - freed + data.len() as u64;
+        match earlier {
+            Some(i) => {
+                by_name[i].1 = data;
+                depths[i] = depth;
+            }
+            None => {
+                by_name.push((base, data));
+                depths.push(depth);
+            }
+        }
     }
     let find = |base: &str| by_name.iter().find(|(b, _)| b == base).map(|(_, d)| d.as_slice());
 
@@ -491,8 +509,11 @@ mod tests {
             out.into_inner()
         };
         let vis = viscolor();
+        let old = bmp(275, 116, [99, 99, 99]);
         let zip = zip_of(&[
+            ("Skin/main.bmp", &old),
             ("Skin/MAIN.BMP", &main),
+            ("Skin/Backup/main.bmp", &old),
             ("Skin/CButtons.bmp", &small),
             ("Skin/text.png", &png),
             ("Skin/EQMAIN.BMP", &small),
@@ -506,6 +527,8 @@ mod tests {
         keys.sort();
         // Sheets the player doesn't draw (the equalizer here) aren't decoded.
         assert_eq!(keys, ["cbuttons", "main", "text"]);
+        // Of the two main.bmp files side by side the later one wins, as in
+        // Winamp; the one deeper down doesn't count.
         let main = skin.sprite("main").expect("main");
         assert_eq!((main.w, main.h), (275, 116));
         assert_eq!(&main.px[..4], &[10, 20, 30, 255]);
