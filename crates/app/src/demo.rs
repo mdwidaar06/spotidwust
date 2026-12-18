@@ -2,15 +2,36 @@
 //! generated covers and a playing song with a synthetic waveform and
 //! spectrum, without signing in or playing audio. For screenshots, layout
 //! work and measuring the interface's own memory and CPU use.
-use crate::app::{App, Page};
+use crate::app::{App, Message, Mini, Page, Wgt};
 use crate::covers::Loaded;
 use iced::widget::image;
+use iced::Task;
 use spotidwid_core::color::{pick_color, Rgb};
 use spotidwid_core::lyrics::{Line, Lyrics};
 use spotidwid_core::queue::{Item, Named, Queue};
 
 pub fn enabled() -> bool {
     std::env::var("SPOTIDWID_DEMO").is_ok_and(|v| v == "1")
+}
+
+/// Once the main window is up, opens what `SPOTIDWID_DEMO_OPEN` lists (demo
+/// mode only), for the window smoke test (`.github/workflows/native-smoke.yml`):
+/// `mini` switches to the mini player, `widget` opens the pop-out player
+/// (pinned unless settings.json says otherwise). For example `mini,widget`.
+pub fn open_at_start(opened: Message) -> Task<Message> {
+    let wanted = std::env::var("SPOTIDWID_DEMO_OPEN").unwrap_or_default();
+    open_messages(&wanted).into_iter().fold(Task::done(opened), |task, message| task.chain(Task::done(message)))
+}
+
+fn open_messages(wanted: &str) -> Vec<Message> {
+    wanted
+        .split(',')
+        .filter_map(|what| match what.trim() {
+            "mini" => Some(Message::Mini(Mini::Toggle)),
+            "widget" => Some(Message::Widget(Wgt::Toggle)),
+            _ => None,
+        })
+        .collect()
 }
 
 const SONGS: &[(&str, &str, &str)] = &[
@@ -695,4 +716,16 @@ pub fn top(range: &str) -> (serde_json::Value, serde_json::Value) {
     artists.sort_by_key(|&j| mix(seed, SONGS[j].1));
     let artists: Vec<serde_json::Value> = artists.into_iter().map(|j| artist(&format!("artist{j}")).0).collect();
     (serde_json::json!({ "items": pool.iter().take(50).map(track_json).collect::<Vec<_>>() }), serde_json::json!({ "items": artists }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_what_the_list_names() {
+        let messages = open_messages(" mini, widget ,later");
+        assert!(matches!(messages.as_slice(), [Message::Mini(Mini::Toggle), Message::Widget(Wgt::Toggle)]));
+        assert!(open_messages("").is_empty());
+    }
 }

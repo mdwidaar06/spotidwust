@@ -480,6 +480,7 @@ impl App {
             app.sync_scene();
             let page = app.load_page(app.page);
             let panel = app.panel_follow_song();
+            let open = open.then(crate::demo::open_at_start);
             return (app, Task::batch([open, bus, page, panel]));
         }
         (app, Task::batch([open, auth, bus]))

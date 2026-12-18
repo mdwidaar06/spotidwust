@@ -39,8 +39,11 @@ waveform cache carry over. Native interface preferences live in `settings.json` 
 cargo run -p spotidwid                 # debug
 cargo build --release -p spotidwid     # target/release/spotidwid
 SPOTIDWID_DEMO=1 cargo run -p spotidwid
+SPOTIDWID_DEMO=1 SPOTIDWID_DEMO_OPEN=mini,widget cargo run -p spotidwid   # starts in the mini player, pop-out open
 cargo clippy --workspace --all-targets && cargo test --workspace
 ```
+`SPOTIDWID_DEMO_OPEN` (demo mode only) lists what to open once the main window is up: `mini` the mini
+player, `widget` the pop-out player. The window smoke test uses it.
 Linux needs: `libasound2-dev libdbus-1-dev libgtk-3-dev libxdo-dev pkg-config libxkbcommon-dev libwayland-dev`
 (runtime: `libxkbcommon-x11-0`, `libayatana-appindicator3-1` for the tray).
 `vergen` stays pinned at 9.0.6 in `Cargo.lock`.
@@ -298,7 +301,11 @@ Not tested yet:
     once, then remembered) that older apps still need.
 
 GitHub Actions build and test every push on Windows, macOS and Linux (`native-ci.yml`), and a tag
-publishes the installers (`release.yml`).
+publishes the installers (`release.yml`). `native-smoke.yml` starts the demo on real Windows and macOS
+desktops, in the mini player with the pop-out player open, and checks from the system's side that the
+pop-out player is on top (Windows: WS_EX_TOPMOST; macOS: a window layer above 0) and, on Windows, that the
+taskbar shows no button for it. It also looks at the mini player's corners on Windows 11 (for information
+only: a runner without a GPU doesn't round corners). Screenshots are in the run's `smoke-<os>` artifact.
 
 ## Screenshots (demo mode, software renderer)
 

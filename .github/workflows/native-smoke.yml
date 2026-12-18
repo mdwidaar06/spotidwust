@@ -1,0 +1,447 @@
+name: Native smoke
+
+# Starts the native app in demo mode on real Windows and macOS desktops and
+# checks, from the system's side, what Linux/Xvfb can't show: the pop-out
+# player stays on top (and, on Windows, off the taskbar), and on Windows 11
+# the mini player's corners are square.
+#
+# SPOTIDWID_DEMO_OPEN=mini,widget (see crates/app/src/demo.rs) switches the
+# main window to the mini player and opens the pop-out player at start. A
+# fresh SPOTIDWID_HOME with a seeded settings.json puts both windows apart.
+# Screenshots and the app's log are uploaded as the "smoke-<os>" artifact.
+on:
+  push:
+    branches: [native-iced]
+    paths: ['crates/**', 'Cargo.lock', '.github/workflows/native-smoke.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: native-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p spotidwid --locked
+
+      - name: Run and check (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          New-Item -ItemType Directory -Force smoke | Out-Null
+          $out = (Resolve-Path smoke).Path
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Collections.Generic;
+          using System.Runtime.InteropServices;
+          using System.Text;
+
+          public static class SmokeWin {
+              public delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+              [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
+              [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder s, int n);
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder s, int n);
+              [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+              [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
+              [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+              [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+              [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+              [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT r, int size);
+
+              [StructLayout(LayoutKind.Sequential)]
+              public struct RECT { public int Left, Top, Right, Bottom; }
+
+              public static List<IntPtr> WindowsOf(uint pid) {
+                  List<IntPtr> found = new List<IntPtr>();
+                  EnumWindows(delegate(IntPtr h, IntPtr l) {
+                      uint p;
+                      GetWindowThreadProcessId(h, out p);
+                      if (p == pid) found.Add(h);
+                      return true;
+                  }, IntPtr.Zero);
+                  return found;
+              }
+              public static string Text(IntPtr h) { StringBuilder s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
+              public static string Class(IntPtr h) { StringBuilder s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+              public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
+              // What is drawn, without the invisible resize borders (DWMWA_EXTENDED_FRAME_BOUNDS).
+              public static RECT Frame(IntPtr h) {
+                  RECT r;
+                  if (DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(RECT))) != 0) GetWindowRect(h, out r);
+                  return r;
+              }
+              public static long ExStyle(IntPtr h) { return GetWindowLongPtr(h, -20).ToInt64(); }
+              public static long Style(IntPtr h) { return GetWindowLongPtr(h, -16).ToInt64(); }
+              public static long Owner(IntPtr h) { return GetWindow(h, 4).ToInt64(); }
+          }
+          '@
+          [void][SmokeWin]::SetProcessDPIAware()
+
+          $results = New-Object System.Collections.ArrayList
+          function Report($check, $result, $hard, $detail) {
+            [void]$results.Add([pscustomobject]@{ Check = $check; Result = $result; Hard = $hard; Detail = $detail })
+            Write-Host ("[{0}] {1}: {2}" -f $result, $check, $detail)
+          }
+
+          # --- The system ------------------------------------------------------------
+          $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          $build = [int]$cv.CurrentBuild
+          Write-Host ("OS: {0} {1}, build {2}.{3} ({4})" -f $cv.ProductName, $cv.DisplayVersion, $cv.CurrentBuild, $cv.UBR, [Environment]::OSVersion.VersionString)
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop; Start-Sleep -Seconds 3 }
+          catch { Write-Host "Set-DisplayResolution didn't work: $($_.Exception.Message)" }
+          $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          Write-Host "Screen: $($vs.Left),$($vs.Top) $($vs.Width)x$($vs.Height); interactive: $([Environment]::UserInteractive)"
+          $explorer = @(Get-Process explorer -ErrorAction SilentlyContinue).Count
+          Write-Host "explorer.exe processes: $explorer; taskbar window: $([SmokeWin]::FindWindow('Shell_TrayWnd', $null))"
+
+          # --- Start the app ---------------------------------------------------------
+          $profileDir = Join-Path $env:RUNNER_TEMP 'spotidwid-home'
+          New-Item -ItemType Directory -Force (Join-Path $profileDir 'config') | Out-Null
+          # The big window at 40,40 (the mini player keeps that corner), the pop-out player to its right.
+          $seed = '{"ui":{"native":{"window":{"x":40,"y":40,"width":1000,"height":680},"widget":{"position":[640,40]}}}}'
+          [IO.File]::WriteAllText((Join-Path $profileDir 'config\settings.json'), $seed)
+          $env:SPOTIDWID_HOME = $profileDir
+          $env:SPOTIDWID_DEMO = '1'
+          $env:SPOTIDWID_DEMO_OPEN = 'mini,widget'
+          $exe = (Resolve-Path 'target\debug\spotidwid.exe').Path
+          $p = Start-Process -FilePath $exe -PassThru -NoNewWindow -RedirectStandardOutput "$out\app-stdout.log" -RedirectStandardError "$out\app-stderr.log"
+          Write-Host "Started spotidwid.exe, pid $($p.Id)"
+
+          function Get-AppWindows {
+            $list = @()
+            foreach ($h in [SmokeWin]::WindowsOf([uint32]$p.Id)) {
+              $list += [pscustomobject]@{
+                Hwnd = $h; Title = [SmokeWin]::Text($h); Class = [SmokeWin]::Class($h); Visible = [SmokeWin]::IsWindowVisible($h)
+                ExStyle = [SmokeWin]::ExStyle($h); Style = [SmokeWin]::Style($h); Owner = [SmokeWin]::Owner($h)
+                Rect = [SmokeWin]::Rect($h); Frame = [SmokeWin]::Frame($h)
+              }
+            }
+            return $list
+          }
+          function Find-Main($wins) { $wins | Where-Object { $_.Visible -and $_.Title -eq 'Spotidwid' } | Select-Object -First 1 }
+          function Find-PopOut($wins) { $wins | Where-Object { $_.Visible -and $_.Title -like 'Pop-out player*' } | Select-Object -First 1 }
+
+          $deadline = (Get-Date).AddSeconds(150)
+          do {
+            Start-Sleep -Seconds 2
+            if ($p.HasExited) { break }
+            $wins = Get-AppWindows
+            $main = Find-Main $wins
+            $pop = Find-PopOut $wins
+          } until (($main -and $pop) -or (Get-Date) -gt $deadline)
+          # The mini player resizes and the taskbar catches up.
+          Start-Sleep -Seconds 8
+
+          $exFlags = [ordered]@{ TOPMOST = 0x8; ACCEPTFILES = 0x10; TOOLWINDOW = 0x80; WINDOWEDGE = 0x100; APPWINDOW = 0x40000; LAYERED = 0x80000; NOREDIRECTIONBITMAP = 0x200000; NOACTIVATE = 0x8000000 }
+          function Ex-Names($ex) { ($exFlags.Keys | Where-Object { ($ex -band $exFlags[$_]) -ne 0 }) -join '|' }
+          function Rect-Text($r) { "{0},{1} {2}x{3}" -f $r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top) }
+
+          if ($p.HasExited) {
+            Report 'App running' 'FAIL' $true "spotidwid.exe exited with code $($p.ExitCode)"
+            $wins = @()
+          } else {
+            $wins = Get-AppWindows
+          }
+          Write-Host "Top-level windows of pid $($p.Id):"
+          foreach ($w in $wins) {
+            Write-Host ("  0x{0:X}  class '{1}'  title '{2}'  visible {3}  rect {4}  frame {5}  exstyle 0x{6:X8} [{7}]  style 0x{8:X8}  owner 0x{9:X}" -f `
+              $w.Hwnd.ToInt64(), $w.Class, $w.Title, $w.Visible, (Rect-Text $w.Rect), (Rect-Text $w.Frame), $w.ExStyle, (Ex-Names $w.ExStyle), $w.Style, $w.Owner)
+          }
+          $main = Find-Main $wins
+          $pop = Find-PopOut $wins
+
+          # --- Pop-out player: always on top ---------------------------------------
+          if (-not $pop) {
+            Report 'Pop-out player on top' 'FAIL' $true 'no visible window titled "Pop-out player..."'
+          } elseif (($pop.ExStyle -band 0x8) -ne 0) {
+            Report 'Pop-out player on top' 'PASS' $true ("exstyle 0x{0:X8} has WS_EX_TOPMOST" -f $pop.ExStyle)
+          } else {
+            Report 'Pop-out player on top' 'FAIL' $true ("exstyle 0x{0:X8} lacks WS_EX_TOPMOST" -f $pop.ExStyle)
+          }
+
+          # --- Pop-out player: off the taskbar -------------------------------------
+          # winit's skip_taskbar doesn't change the window's styles: it calls
+          # ITaskbarList::DeleteTab. So ask the taskbar itself (UI Automation)
+          # which buttons it shows. The main window must be there (otherwise the
+          # method sees nothing and proves nothing) and the pop-out player not,
+          # neither as a button of its own nor as a second window of Spotidwid's.
+          $styles = if ($pop) { "pop-out exstyle [{0}], owner 0x{1:X}" -f (Ex-Names $pop.ExStyle), $pop.Owner } else { 'pop-out not found' }
+          try {
+            $tray = [SmokeWin]::FindWindow('Shell_TrayWnd', $null)
+            if ($tray -eq [IntPtr]::Zero) { throw 'there is no taskbar (Shell_TrayWnd) on this desktop' }
+            $AE = [System.Windows.Automation.AutomationElement]
+            $scope = [System.Windows.Automation.TreeScope]::Descendants
+            $any = [System.Windows.Automation.Condition]::TrueCondition
+            $buttons = @()
+            Write-Host 'Taskbar (UI Automation):'
+            foreach ($e in $AE::FromHandle($tray).FindAll($scope, $any)) {
+              $c = $e.Current
+              Write-Host ("  {0,-14} {1,-44} '{2}'" -f $c.ControlType.ProgrammaticName.Replace('ControlType.', ''), $c.ClassName, $c.Name)
+              # Windows 11's taskbar.
+              if ($c.ClassName -eq 'Taskbar.TaskListButtonAutomationPeer') { $buttons += $c.Name }
+            }
+            # Windows 10's taskbar: the running apps' buttons are in MSTaskListWClass.
+            $rebar = [SmokeWin]::FindWindowEx($tray, [IntPtr]::Zero, 'ReBarWindow32', $null)
+            $sw = if ($rebar -ne [IntPtr]::Zero) { [SmokeWin]::FindWindowEx($rebar, [IntPtr]::Zero, 'MSTaskSwWClass', $null) } else { [IntPtr]::Zero }
+            $tasks = if ($sw -ne [IntPtr]::Zero) { [SmokeWin]::FindWindowEx($sw, [IntPtr]::Zero, 'MSTaskListWClass', $null) } else { [IntPtr]::Zero }
+            if ($tasks -ne [IntPtr]::Zero) {
+              foreach ($e in $AE::FromHandle($tasks).FindAll($scope, $any)) {
+                $c = $e.Current
+                if ($c.ControlType -eq [System.Windows.Automation.ControlType]::Button -or $c.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem) { $buttons += $c.Name }
+              }
+            }
+            Write-Host "Task buttons: $(($buttons | ForEach-Object { "'$_'" }) -join ', ')"
+            $ours = @($buttons | Where-Object { $_ -like '*Spotidwid*' })
+            $count = 0
+            foreach ($b in $ours) { if ($b -match '(\d+) running window') { $count += [int]$Matches[1] } else { $count += 1 } }
+            $popButton = @($buttons | Where-Object { $_ -like '*Pop-out player*' })
+            if ($ours.Count -eq 0) {
+              Report 'Pop-out player off the taskbar' 'FAIL' $true "inconclusive: the taskbar shows no Spotidwid button at all, not even the main window's ($styles)"
+            } elseif ($popButton.Count -gt 0 -or $count -gt 1) {
+              Report 'Pop-out player off the taskbar' 'FAIL' $true "the taskbar shows it: $(($ours | ForEach-Object { "'$_'" }) -join ', ') ($styles)"
+            } else {
+              Report 'Pop-out player off the taskbar' 'PASS' $true "only the main window has a button: $(($ours | ForEach-Object { "'$_'" }) -join ', ') ($styles)"
+            }
+          } catch {
+            Report 'Pop-out player off the taskbar' 'FAIL' $true "couldn't read the taskbar: $($_.Exception.Message) ($styles)"
+          }
+
+          # --- Mini player ----------------------------------------------------------
+          if ($main) {
+            $mf = $main.Frame
+            Report 'Mini player open' $(if (($mf.Right - $mf.Left) % 275 -eq 0) { 'PASS' } else { 'FAIL' }) $false ("main window frame {0} (275 x n wide in mini mode)" -f (Rect-Text $mf))
+            Report 'Mini player on top' $(if (($main.ExStyle -band 0x8) -ne 0) { 'PASS' } else { 'FAIL' }) $false ("exstyle 0x{0:X8} [{1}]" -f $main.ExStyle, (Ex-Names $main.ExStyle))
+          } else {
+            Report 'Mini player open' 'FAIL' $false 'no visible window titled "Spotidwid"'
+          }
+
+          # --- Screenshot and the corners ------------------------------------------
+          # DWMWA_WINDOW_CORNER_PREFERENCE can't be read back, so look at the
+          # pixels. 1 px in from a corner (diagonally) lies outside Windows 11's
+          # 8 px rounding: square, it matches the edge 12 px along; rounded, it
+          # shows what is behind the window, like the pixel 3 px outside. A plain
+          # WinForms window (lime) next to them shows whether this machine rounds
+          # corners at all (Windows 11 doesn't without GPU acceleration).
+          function Px($x, $y) {
+            $x0 = $x - $vs.Left; $y0 = $y - $vs.Top
+            if ($x0 -lt 0 -or $y0 -lt 0 -or $x0 -ge $shot.Width -or $y0 -ge $shot.Height) { return $null }
+            return $shot.GetPixel($x0, $y0)
+          }
+          function Dist($a, $b) { if (-not $a -or -not $b) { return 999 }; [Math]::Max([Math]::Abs($a.R - $b.R), [Math]::Max([Math]::Abs($a.G - $b.G), [Math]::Abs($a.B - $b.B))) }
+          function Hex($c) { if ($c) { '#{0:X2}{1:X2}{2:X2}' -f $c.R, $c.G, $c.B } else { 'off-screen' } }
+          function Save-Crop($x, $y, $file) {
+            $n = 24; $k = 8
+            $crop = New-Object System.Drawing.Bitmap ($n * $k), ($n * $k)
+            $g = [System.Drawing.Graphics]::FromImage($crop)
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::NearestNeighbor
+            $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::Half
+            $src = New-Object System.Drawing.Rectangle (($x - $n / 2) - $vs.Left), (($y - $n / 2) - $vs.Top), $n, $n
+            $dst = New-Object System.Drawing.Rectangle 0, 0, ($n * $k), ($n * $k)
+            $g.DrawImage($shot, $dst, $src, [System.Drawing.GraphicsUnit]::Pixel)
+            $crop.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $crop.Dispose()
+          }
+          function Corner-Shapes($f, $label) {
+            $shapes = @()
+            foreach ($c in @(
+                @{ N = 'top-left'; X = $f.Left; Y = $f.Top; DX = 1; DY = 1 },
+                @{ N = 'top-right'; X = $f.Right - 1; Y = $f.Top; DX = -1; DY = 1 },
+                @{ N = 'bottom-left'; X = $f.Left; Y = $f.Bottom - 1; DX = 1; DY = -1 },
+                @{ N = 'bottom-right'; X = $f.Right - 1; Y = $f.Bottom - 1; DX = -1; DY = -1 })) {
+              $in1 = Px ($c.X + $c.DX) ($c.Y + $c.DY)
+              $edge = Px ($c.X + 12 * $c.DX) ($c.Y + $c.DY)
+              $outside = Px ($c.X - 3 * $c.DX) ($c.Y - 3 * $c.DY)
+              $shape = if ((Dist $in1 $edge) -le (Dist $in1 $outside)) { 'square' } else { 'rounded' }
+              Write-Host ("  {0} {1}: corner {2}, 1 px in {3}, edge {4}, outside {5} -> {6}" -f $label, $c.N, (Hex (Px $c.X $c.Y)), (Hex $in1), (Hex $edge), (Hex $outside), $shape)
+              Save-Crop $c.X $c.Y (Join-Path $out ("corner-{0}-{1}.png" -f $label, $c.N))
+              $shapes += $shape
+            }
+            return $shapes
+          }
+
+          $form = $null
+          try {
+            if ($build -ge 22000) {
+              $form = New-Object System.Windows.Forms.Form
+              $form.Text = 'Corner control'
+              $form.BackColor = [System.Drawing.Color]::FromArgb(0, 255, 0)
+              $form.StartPosition = 'Manual'
+              $form.Location = New-Object System.Drawing.Point 640, 320
+              $form.Size = New-Object System.Drawing.Size 260, 180
+              $form.ShowInTaskbar = $false
+              $form.TopMost = $true
+              $form.Show()
+              for ($i = 0; $i -lt 30; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+            }
+            $shot = New-Object System.Drawing.Bitmap $vs.Width, $vs.Height
+            $g = [System.Drawing.Graphics]::FromImage($shot)
+            $g.CopyFromScreen($vs.Left, $vs.Top, 0, 0, $shot.Size, ([System.Drawing.CopyPixelOperation]::SourceCopy -bor [System.Drawing.CopyPixelOperation]::CaptureBlt))
+            $g.Dispose()
+            $shot.Save((Join-Path $out 'windows-screen.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+            Write-Host "Screenshot saved: windows-screen.png"
+            if ($build -lt 22000) {
+              Report 'Mini player square corners' 'N/A' $false "build $build is older than Windows 11 (22000), which doesn't round corners"
+            } elseif (-not $main) {
+              Report 'Mini player square corners' 'N/A' $false 'no mini player window to look at'
+            } else {
+              $control = @(Corner-Shapes ([SmokeWin]::Frame($form.Handle)) 'control')
+              $mini = @(Corner-Shapes $main.Frame 'mini')
+              $miniText = "mini player corners: $($mini -join ', ')"
+              if (-not ($control -contains 'rounded')) {
+                Report 'Mini player square corners' 'N/A' $false "build $build, but this machine doesn't round a plain window's corners either (no GPU?); $miniText"
+              } elseif ($mini -contains 'rounded') {
+                Report 'Mini player square corners' 'FAIL' $false "a plain window is rounded and so is the mini player; $miniText"
+              } else {
+                Report 'Mini player square corners' 'PASS' $false "a plain window is rounded, the mini player isn't; $miniText"
+              }
+            }
+          } catch {
+            Report 'Mini player square corners' 'N/A' $false "no screenshot: $($_.Exception.Message)"
+          } finally {
+            if ($form) { $form.Close() }
+          }
+
+          # --- Done ------------------------------------------------------------------
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Write-Host '--- app log (stderr, last 40 lines) ---'
+          Get-Content "$out\app-stderr.log" -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+          Write-Host '=== Summary (Windows) ==='
+          $results | Format-Table -AutoSize -Wrap | Out-String -Width 400 | Write-Host
+          $md = @("### Windows build $build", '', '| Check | Result | Hard | Detail |', '|---|---|---|---|')
+          foreach ($r in $results) { $md += "| $($r.Check) | $($r.Result) | $($r.Hard) | $($r.Detail -replace '\|', '/') |" }
+          $md -join "`n" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          $failed = @($results | Where-Object { $_.Hard -and $_.Result -ne 'PASS' })
+          if ($failed.Count -gt 0) { Write-Host "Hard checks failed: $($failed.Count)"; exit 1 }
+          exit 0
+
+      - name: Run and check (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p smoke
+          sw_vers | tee smoke/os.txt
+          system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Display Type|Retina' || true
+
+          # Lists a process's windows from the window server: name, layer, bounds.
+          # Window names need Screen Recording permission; without it the
+          # pop-out player is told apart by its size (380 points wide).
+          cat > "$RUNNER_TEMP/windows.swift" <<'EOF'
+          import CoreGraphics
+          import Foundation
+
+          let args = CommandLine.arguments
+          guard args.count >= 2, let pid = Int(args[1]) else { print("usage: windows <pid> [--quiet]"); exit(2) }
+          let quiet = args.contains("--quiet")
+          let all = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]]) ?? []
+          var popout: (layer: Int, rect: CGRect, by: String)? = nil
+          var mainWindow: (layer: Int, rect: CGRect, by: String)? = nil
+          var namesReadable = false
+          func text(_ r: CGRect) -> String { "\(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))x\(Int(r.height))" }
+          for w in all {
+              guard (w[kCGWindowOwnerPID as String] as? Int) == pid else { continue }
+              let name = w[kCGWindowName as String] as? String
+              let layer = w[kCGWindowLayer as String] as? Int ?? 0
+              let onscreen = w[kCGWindowIsOnscreen as String] as? Bool ?? false
+              let number = w[kCGWindowNumber as String] as? Int ?? 0
+              var rect = CGRect.zero
+              if let b = w[kCGWindowBounds as String] { rect = CGRect(dictionaryRepresentation: b as! CFDictionary) ?? .zero }
+              if let n = name, !n.isEmpty { namesReadable = true }
+              if !quiet {
+                  print("window \(number): name=\(name.map { "\"\($0)\"" } ?? "(not readable)") layer=\(layer) bounds=\(text(rect)) onscreen=\(onscreen)")
+              }
+              guard onscreen else { continue }
+              let unnamed = name == nil || name == ""
+              if let n = name, n.hasPrefix("Pop-out player") {
+                  popout = (layer, rect, "title")
+              } else if popout == nil, unnamed, abs(rect.width - 380) < 1 {
+                  popout = (layer, rect, "size")
+              } else if name == "Spotidwid" {
+                  mainWindow = (layer, rect, "title")
+              } else if mainWindow == nil, unnamed, rect.height >= 116, rect.width >= 275, abs(rect.width / 275 - (rect.width / 275).rounded()) < 0.01 {
+                  mainWindow = (layer, rect, "size")
+              }
+          }
+          if !quiet {
+              print("names_readable=\(namesReadable ? "yes" : "no")")
+              if let p = popout { print("popout_found=yes popout_by=\(p.by) popout_layer=\(p.layer) popout_bounds=\(text(p.rect))") } else { print("popout_found=no") }
+              if let m = mainWindow { print("main_found=yes main_by=\(m.by) main_layer=\(m.layer) main_bounds=\(text(m.rect))") } else { print("main_found=no") }
+          }
+          exit(popout != nil && mainWindow != nil ? 0 : 3)
+          EOF
+          swiftc -O -o "$RUNNER_TEMP/windows" "$RUNNER_TEMP/windows.swift"
+
+          profile="$RUNNER_TEMP/spotidwid-home"
+          mkdir -p "$profile/config"
+          # The big window at 40,80 (the mini player keeps that corner), the pop-out player to its right.
+          echo '{"ui":{"native":{"window":{"x":40,"y":80,"width":1000,"height":680},"widget":{"position":[700,80]}}}}' > "$profile/config/settings.json"
+          SPOTIDWID_HOME="$profile" SPOTIDWID_DEMO=1 SPOTIDWID_DEMO_OPEN=mini,widget ./target/debug/spotidwid > smoke/app.log 2>&1 &
+          pid=$!
+          echo "Started spotidwid, pid $pid"
+          for _ in $(seq 1 75); do
+            sleep 2
+            kill -0 "$pid" 2>/dev/null || break
+            "$RUNNER_TEMP/windows" "$pid" --quiet && break
+          done
+          sleep 5
+          if kill -0 "$pid" 2>/dev/null; then running=yes; else running=no; fi
+          "$RUNNER_TEMP/windows" "$pid" | tee smoke/windows.txt || true
+
+          layer=$(sed -n 's/.*popout_layer=\(-*[0-9]*\).*/\1/p' smoke/windows.txt | head -n 1)
+          by=$(sed -n 's/.*popout_by=\([a-z]*\).*/\1/p' smoke/windows.txt | head -n 1)
+          main_layer=$(sed -n 's/.*main_layer=\(-*[0-9]*\).*/\1/p' smoke/windows.txt | head -n 1)
+          main_bounds=$(sed -n 's/.*main_bounds=\(.*\)$/\1/p' smoke/windows.txt | head -n 1)
+          if [ "$running" = no ]; then
+            pop="FAIL"; pop_detail="the app exited"
+          elif [ -z "$layer" ]; then
+            pop="FAIL"; pop_detail="no pop-out player window found"
+          elif [ "$layer" -gt 0 ]; then
+            pop="PASS"; pop_detail="kCGWindowLayer $layer (found by $by)"
+          else
+            pop="FAIL"; pop_detail="kCGWindowLayer $layer, a normal window (found by $by)"
+          fi
+          if [ -n "$main_layer" ] && [ "$main_layer" -gt 0 ]; then mini="PASS"; else mini="FAIL"; fi
+          mini_detail="kCGWindowLayer ${main_layer:-none}, bounds ${main_bounds:-none}"
+
+          if screencapture -x smoke/macos-screen.png 2> smoke/screencapture.err && [ -s smoke/macos-screen.png ]; then
+            shot="PASS"; shot_detail="saved macos-screen.png"
+          else
+            shot="FAIL"; shot_detail="screencapture failed: $(tr '\n' ' ' < smoke/screencapture.err)"
+          fi
+          kill "$pid" 2>/dev/null || true
+
+          echo '--- app log (last 40 lines) ---'
+          tail -n 40 smoke/app.log
+          echo '=== Summary (macOS) ==='
+          printf '[%s] %s: %s\n' "$pop" 'Pop-out player on top (hard)' "$pop_detail" "$mini" 'Mini player on top' "$mini_detail" "$shot" 'Screenshot' "$shot_detail"
+          {
+            echo "### macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+            echo
+            echo '| Check | Result | Hard | Detail |'
+            echo '|---|---|---|---|'
+            echo "| Pop-out player on top | $pop | True | $pop_detail |"
+            echo "| Mini player on top | $mini | False | $mini_detail |"
+            echo "| Screenshot | $shot | False | $shot_detail |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$pop" = PASS ]
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.os }}
+          path: smoke/
+          if-no-files-found: warn
