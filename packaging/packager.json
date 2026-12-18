@@ -10,7 +10,7 @@
   "authors": [
     "Spotidwid contributors"
   ],
-  "copyright": "MIT License",
+  "copyright": "Copyright © 2026 Mohamed Dwidar",
   "category": "Music",
   "licenseFile": "../LICENSE",
   "outDir": "../dist",
@@ -30,7 +30,13 @@
   ],
   "nsis": {
     "installMode": "currentUser",
-    "installerIcon": "../crates/app/assets/icon.ico"
+    "installerIcon": "../crates/app/assets/icon.ico",
+    "headerImage": "../packaging/windows/installer-header.bmp",
+    "sidebarImage": "../packaging/windows/installer-sidebar.bmp",
+    "appdataPaths": [
+      "$APPDATA\\$IDENTIFIER",
+      "$LOCALAPPDATA\\$IDENTIFIER"
+    ]
   },
   "macos": {
     "minimumSystemVersion": "11.0"

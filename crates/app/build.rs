@@ -8,8 +8,10 @@ fn main() {
             .set("ProductName", "Spotidwid")
             .set("FileDescription", "Spotidwid")
             .set("CompanyName", "Spotidwid")
-            .set("LegalCopyright", "MIT License")
-            .set("OriginalFilename", "spotidwid.exe");
+            .set("LegalCopyright", "Copyright © 2026 Mohamed Dwidar. MIT License.")
+            .set("InternalName", "spotidwid")
+            .set("OriginalFilename", "spotidwid.exe")
+            .set("Comments", "A fast, beautiful desktop Spotify player");
         if let Err(e) = res.compile() {
             println!("cargo:warning=couldn't embed the Windows icon: {e}");
         }

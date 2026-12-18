@@ -9,7 +9,9 @@ name: Release
 #   https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-amd64.deb
 # Pushing a packaging change to native-iced, or running it by hand (Actions →
 # Release → Run workflow), builds the installers as downloadable artifacts
-# without publishing anything. See docs/RELEASING.md.
+# without publishing anything. Running it by hand with "Test signing" ticked
+# signs the Windows build with a throwaway certificate to prove signing works
+# end to end; those files are never published. See docs/RELEASING.md.
 on:
   push:
     tags: ['v*']
@@ -17,6 +19,11 @@ on:
     branches: [native-iced]
     paths: ['packaging/**', '.github/workflows/release.yml']
   workflow_dispatch:
+    inputs:
+      test_signing:
+        description: Sign the Windows build with a throwaway certificate (only when no real one is set up; never published)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -92,6 +99,25 @@ jobs:
           curl -fsSL -o linuxdeploy-plugin-appimage.AppImage https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage
           chmod 755 ./*
 
+      - name: Throwaway certificate (signing test only)
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.test_signing && env.WINDOWS_CERTIFICATE == '' && env.AZURE_CLIENT_ID == ''
+        shell: pwsh
+        run: |
+          # A self-signed certificate that only this runner trusts. It proves the app,
+          # the uninstaller and the installer all get signed; the files it signs are
+          # uploaded as "-test-signed" artifacts and never published.
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Spotidwid signing test' `
+            -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(2)
+          $password = [Guid]::NewGuid().ToString()
+          Write-Host "::add-mask::$password"
+          $pfx = Join-Path $env:RUNNER_TEMP 'throwaway.pfx'
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
+          $cer = Join-Path $env:RUNNER_TEMP 'throwaway.cer'
+          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          "WINDOWS_CERTIFICATE_FILE=$pfx" >> $env:GITHUB_ENV
+          "THROWAWAY_PASSWORD=$password" >> $env:GITHUB_ENV
+
       - name: Packaging config for this build
         shell: bash
         run: |
@@ -102,7 +128,7 @@ jobs:
             exit 1
           fi
           SIGN_WIN=""
-          if [[ "$RUNNER_OS" == "Windows" && ( -n "$WINDOWS_CERTIFICATE" || -n "$AZURE_CLIENT_ID" ) ]]; then
+          if [[ "$RUNNER_OS" == "Windows" && ( -n "$WINDOWS_CERTIFICATE" || -n "${WINDOWS_CERTIFICATE_FILE:-}" || -n "$AZURE_CLIENT_ID" ) ]]; then
             # Absolute path: makensis runs this from a temporary folder to sign the uninstaller.
             SIGN_WIN="pwsh -NoProfile -File $(cygpath -m "$GITHUB_WORKSPACE/packaging/sign-windows.ps1") %1"
           fi
@@ -124,6 +150,7 @@ jobs:
         shell: bash
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ env.THROWAWAY_PASSWORD || secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             bash packaging/package-macos.sh packaging/ci.json
@@ -152,9 +179,45 @@ jobs:
           done
           ls -la
 
+      - name: Check the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $signed = [bool]($env:WINDOWS_CERTIFICATE -or $env:WINDOWS_CERTIFICATE_FILE -or $env:AZURE_CLIENT_ID)
+          $setup = (Resolve-Path out/Spotidwid-Setup-x64.exe).Path
+          $portable = (Resolve-Path out/Spotidwid-Portable-x64.exe).Path
+          # Install for this user without the pages, as `Spotidwid-Setup-x64.exe /S` does.
+          $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The installer exited with $($p.ExitCode)" }
+          $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Spotidwid'
+          $dir = $entry.InstallLocation.Trim('"')
+          "Installed to $dir as $($entry.DisplayName) $($entry.DisplayVersion), publisher $($entry.Publisher)"
+          $exe = Join-Path $dir 'spotidwid.exe'
+          $un = Join-Path $dir 'uninstall.exe'
+          foreach ($f in $exe, $un) { if (-not (Test-Path $f)) { throw "The install has no $f" } }
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'Spotidwid.lnk' | Select-Object -First 1
+          if (-not $lnk) { throw 'The install made no Start menu shortcut' }
+          "Start menu shortcut: $($lnk.FullName)"
+          $v = (Get-Item $exe).VersionInfo
+          "spotidwid.exe details: $($v.ProductName) $($v.ProductVersion) | $($v.CompanyName) | $($v.LegalCopyright)"
+          $bad = @()
+          foreach ($f in $setup, $portable, $exe, $un) {
+            $s = Get-AuthenticodeSignature $f
+            "{0}: {1} {2}" -f (Split-Path $f -Leaf), $s.Status, $s.SignerCertificate.Subject
+            if ($s.TimeStamperCertificate) { "    timestamp: $($s.TimeStamperCertificate.Subject)" }
+            if ($signed -and $s.Status -ne 'Valid') { $bad += (Split-Path $f -Leaf) }
+          }
+          # And uninstall again (`_?=` runs the uninstaller in place, so -Wait waits for it).
+          Start-Process $un -ArgumentList '/S', "_?=$dir" -Wait
+          if (Test-Path $exe) { throw 'The uninstaller left spotidwid.exe behind' }
+          'Uninstalled cleanly.'
+          if ($bad) { throw "Not validly signed: $($bad -join ', ')" }
+          if (-not $signed) { 'No certificate is set up, so these files are unsigned and Windows shows "Unknown publisher".' }
+
       - uses: actions/upload-artifact@v4
         with:
-          name: Spotidwid-${{ matrix.name }}
+          name: Spotidwid-${{ matrix.name }}${{ env.THROWAWAY_PASSWORD && '-test-signed' || '' }}
           path: out/*
           if-no-files-found: error
 
