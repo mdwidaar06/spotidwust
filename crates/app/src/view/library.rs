@@ -171,7 +171,8 @@ fn entry_list<'a>(app: &'a App, entries: Vec<&'a Entry>, rows: crate::app::libra
         col.push(entry_row(app, e, active));
     }
     col.push(Space::new().height((entries.len() - w.end) as f32 * ENTRY_HEIGHT).into());
-    let list = scrollable(column(col).padding([0.0, theme::S2]))
+    // Thumbnails line up with the page title; the hover fill reaches 8 px past.
+    let list = scrollable(column(col).padding([0.0, theme::S4]))
         .id(page.scroll_id())
         .on_scroll(move |v| m(on_scroll(v)))
         .style(theme::scroll)
