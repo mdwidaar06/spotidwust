@@ -1,8 +1,11 @@
 name: Release
 
-# Push a tag like v0.3.0 to build signed (when certificates are set up)
-# installers for Windows, macOS and Linux and publish them as a GitHub
-# Release. Asset names never change, so these links always give the newest:
+# Raise the version in Cargo.toml ([workspace.package]) and push to native-iced:
+# this builds signed (when certificates are set up) installers for Windows,
+# macOS and Linux, creates the tag v<version> and publishes them as a GitHub
+# Release, with that version's CHANGELOG.md section as the notes. (Pushing a
+# tag like v0.4.0 by hand does the same.) Asset names never change, so these
+# links always give the newest:
 #   https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Setup-x64.exe
 #   https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-macOS.dmg
 #   https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-x86_64.AppImage
@@ -15,9 +18,9 @@ name: Release
 on:
   push:
     tags: ['v*']
-    # Packaging changes build the installers as artifacts, without publishing.
+    # A new version publishes; packaging changes build artifacts without publishing.
     branches: [native-iced]
-    paths: ['packaging/**', '.github/workflows/release.yml']
+    paths: ['Cargo.toml', 'CHANGELOG.md', 'packaging/**', '.github/workflows/release.yml']
   workflow_dispatch:
     inputs:
       test_signing:
@@ -28,9 +31,53 @@ on:
 permissions:
   contents: write
 
+# One release run per branch or tag at a time, never cancelled half-way.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      publish: ${{ steps.plan.outputs.publish }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          VERSION="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml | head -1)"
+          TAG="v$VERSION"
+          PUBLISH=false
+          BUILD=true
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            PUBLISH=true
+            TAG="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+              # This version is out already: build installers only if packaging changed.
+              if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]] && ! git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -qE '^(packaging/|\.github/workflows/release\.yml$)'; then
+                BUILD=false
+              fi
+            else
+              PUBLISH=true
+            fi
+          fi
+          echo "Version $VERSION, tag $TAG, publish $PUBLISH, build $BUILD"
+          { echo "version=$VERSION"; echo "tag=$TAG"; echo "publish=$PUBLISH"; echo "build=$BUILD"; } >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -222,27 +269,45 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish the release
-    needs: build
-    if: github.ref_type == 'tag'
+    name: Publish ${{ needs.plan.outputs.tag }}
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: out
           merge-multiple: true
+      - name: Release notes
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          base="https://github.com/$REPO/releases/download/$TAG"
+          {
+            echo "## Download"
+            echo
+            echo "| System | Installer |"
+            echo "|---|---|"
+            echo "| **Windows 10/11** | [Spotidwid-Setup-x64.exe]($base/Spotidwid-Setup-x64.exe) (or the [portable .exe]($base/Spotidwid-Portable-x64.exe), no install) |"
+            echo "| **macOS 11+** (Apple Silicon and Intel) | [Spotidwid-macOS.dmg]($base/Spotidwid-macOS.dmg) |"
+            echo "| **Linux** | [AppImage]($base/Spotidwid-Linux-x86_64.AppImage) · [.deb]($base/Spotidwid-Linux-amd64.deb) |"
+            echo
+            echo "Each file has a \`.sha256\` checksum next to it. Setup help: [SETUP-WINDOWS.md](https://github.com/$REPO/blob/$TAG/SETUP-WINDOWS.md)."
+            echo
+            # This version's section of CHANGELOG.md, if it has one.
+            awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { on = 1; next } /^## / && on { exit } on' CHANGELOG.md
+          } > release.md
+          cat release.md
       - uses: softprops/action-gh-release@v2
         with:
-          name: Spotidwid ${{ github.ref_name }}
+          # Creates the tag on this commit when it doesn't exist yet.
+          tag_name: ${{ needs.plan.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Spotidwid ${{ needs.plan.outputs.tag }}
+          body_path: release.md
           generate_release_notes: true
           files: out/*
-          body: |
-            ## Download
-
-            | System | Installer |
-            |---|---|
-            | **Windows 10/11** | [Spotidwid-Setup-x64.exe](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/Spotidwid-Setup-x64.exe) (or the portable .exe, no install) |
-            | **macOS 11+** (Apple Silicon and Intel) | [Spotidwid-macOS.dmg](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/Spotidwid-macOS.dmg) |
-            | **Linux** | [AppImage](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/Spotidwid-Linux-x86_64.AppImage) · [.deb](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/Spotidwid-Linux-amd64.deb) |
-
-            Each file has a `.sha256` checksum next to it.

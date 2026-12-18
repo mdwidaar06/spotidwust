@@ -16,23 +16,24 @@ Each file has a `.sha256` checksum next to it. `releases/latest` skips drafts an
 
 ## Publishing a version
 
-1. Set the new version in [`Cargo.toml`](../Cargo.toml) under `[workspace.package]` (for example
-   `version = "0.4.0"`). Commit and push.
-2. Tag that commit and push the tag:
+1. Raise the version in [`Cargo.toml`](../Cargo.toml) under `[workspace.package]`: the last
+   number for fixes (`0.3.1`), the middle one for new features (`0.4.0`).
+2. Add a section for it at the top of [`CHANGELOG.md`](../CHANGELOG.md), headed
+   `## [0.4.0] - <date>`. It becomes the release notes.
+3. Commit and push to `native-iced`.
 
-   ```sh
-   git tag v0.4.0
-   git push origin v0.4.0
-   ```
+The **Release** workflow sees a version that has no tag yet. It builds every installer, signs them
+if signing is set up (below), creates the tag `v0.4.0` on that commit and publishes the release:
+the download table, that version's changelog section, then a list of the changes. A push that
+doesn't raise the version publishes nothing.
 
-3. The **Release** workflow builds every installer, signs them if signing is set up (below), and
-   publishes the release with notes generated from the commits. A tag that doesn't match the
-   version in `Cargo.toml` stops the build. It's there so the installer and the app's Settings page
-   never show different versions.
+Pushing a tag like `v0.4.0` by hand does the same. A tag that doesn't match the version in
+`Cargo.toml` stops the build, so the installer and the app's Settings page never show different
+versions.
 
-Pushing a change to `packaging/` or to the workflow on `native-iced` builds the installers
-without publishing anything. Get them under **Actions → Release → the run → Artifacts**. You can
-also start that build by hand with **Run workflow**.
+Pushing a change to `packaging/` or to the workflow on `native-iced` (without a new version)
+builds the installers without publishing anything. Get them under **Actions → Release → the run →
+Artifacts**. You can also start that build by hand with **Run workflow**.
 
 ## Code signing
 
