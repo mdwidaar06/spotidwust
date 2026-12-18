@@ -213,13 +213,36 @@ fn title_bar(app: &App) -> Element<'_, Message> {
             style
         });
     let glass_icon = container(icon(Icon::Search, theme::ICON_ROW, theme::DIM)).padding(Padding { left: 12.0, ..Padding::ZERO }).center_y(Length::Fill);
-    let mut search = stack![field, glass_icon];
-    if !app.search.query.is_empty() {
-        let clear = button(container(icon(Icon::X, 14.0, theme::DIM)).center(Length::Fill)).width(28).height(28).padding(0).style(|_, _| button::Style::default()).on_press(Message::Lib(Lib::Query(String::new())));
-        search = search.push(container(clear).align_right(Length::Fill).center_y(Length::Fill).padding(Padding { right: 4.0, ..Padding::ZERO }));
-    }
-    let search = container(search).width(Length::Fill).max_width(420).height(32);
-    let middle = container(row![home, search].spacing(theme::S2).align_y(Alignment::Center)).width(Length::FillPortion(3)).max_width(470);
+    // A small pill until it's clicked (or Ctrl K), then it springs open from
+    // the middle; clicking away from an empty field folds it again.
+    let open = app.search_open || !app.search.query.is_empty();
+    let full = search_width(app.window_size.width);
+    let width = (SEARCH_PILL + (full - SEARCH_PILL) * app.motion.search.value).clamp(SEARCH_PILL - 10.0, full + 14.0);
+    let search: Element<'_, Message> = if open {
+        let mut search = stack![field, glass_icon];
+        if !app.search.query.is_empty() {
+            let clear = button(container(icon(Icon::X, 14.0, theme::DIM)).center(Length::Fill)).width(28).height(28).padding(0).style(|_, _| button::Style::default()).on_press(Message::SearchClear);
+            search = search.push(container(clear).align_right(Length::Fill).center_y(Length::Fill).padding(Padding { right: 4.0, ..Padding::ZERO }));
+        }
+        container(search).width(width).height(32).clip(true).into()
+    } else {
+        let pill = button(
+            row![icon(Icon::Search, theme::ICON_ROW, theme::DIM), text("Search").size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None)]
+                .spacing(theme::S2)
+                .align_y(Alignment::Center),
+        )
+        .width(width)
+        .height(32)
+        .padding(Padding { left: 12.0, right: theme::S3, top: 0.0, bottom: 0.0 })
+        .style(|_, st| button::Style {
+            background: Some(iced::Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::active() } else { theme::well() })),
+            border: iced::Border { radius: 16.0.into(), ..iced::Border::default() },
+            ..button::Style::default()
+        })
+        .on_press(Message::SearchPill(true));
+        tip_for(container(pill).clip(true), "Search (Ctrl K)")
+    };
+    let middle = container(row![home, search].spacing(theme::S2).align_y(Alignment::Center)).center_x(Length::FillPortion(3)).max_width(470);
     let controls = row![
         window_button(Icon::Minus, Message::Minimize, false),
         window_button(if app.maximized { Icon::Copy } else { Icon::Square }, Message::ToggleMaximize, false),
@@ -242,6 +265,15 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     .padding(Padding { top: 0.0, right: 0.0, bottom: 0.0, left: theme::S4 })
     .height(TITLE_BAR)
     .into()
+}
+
+/// The folded search pill's width.
+const SEARCH_PILL: f32 = 112.0;
+
+/// How wide the open search field gets: up to 420, less in a narrow window
+/// (the title bar gives the middle about three fifths of what's left).
+fn search_width(window: f32) -> f32 {
+    ((window - 384.0) * 0.6 - 40.0).clamp(SEARCH_PILL + 60.0, 420.0)
 }
 
 fn window_button(i: Icon, message: Message, close: bool) -> Element<'static, Message> {

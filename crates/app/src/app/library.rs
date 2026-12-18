@@ -1132,7 +1132,7 @@ impl App {
                 self.search.query = q.clone();
                 self.remember_search(&q);
                 self.search.seq += 1;
-                return Task::batch([self.run_search(), op::focus(Search::input_id())]);
+                return Task::batch([self.run_search(), self.open_search()]);
             }
             Lib::ForgetRecent(q) => {
                 match q {

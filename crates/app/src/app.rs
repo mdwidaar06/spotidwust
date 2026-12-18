@@ -189,17 +189,19 @@ pub struct Motion {
     pub viz: Spring,
     /// Sidebar width: 0 open, 1 collapsed to icons and covers.
     pub side: Spring,
+    /// The search field: 0 a small pill, 1 open full width.
+    pub search: Spring,
 }
 
 impl Motion {
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz, &mut self.side]
+        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz, &mut self.side, &mut self.search]
             .into_iter()
             .chain(self.album.iter_mut())
             .chain(self.palette.iter_mut())
     }
     pub fn moving(&self) -> bool {
-        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz, &self.side];
+        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz, &self.side, &self.search];
         s.iter().any(|s| !s.settled()) || self.album.iter().chain(&self.palette).any(|s| !s.settled())
     }
 }
@@ -209,6 +211,10 @@ pub struct App {
     pub window: Option<window::Id>,
     pub prefs: Prefs,
     pub reduced_motion_os: bool,
+    /// The search field is open (it starts as a small pill).
+    pub search_open: bool,
+    /// When the clear button was last pressed: that click shouldn't fold the field.
+    search_cleared: Option<Instant>,
     pub auth: AuthStatus,
     pub client_id_input: String,
     pub busy: Option<&'static str>,
@@ -347,6 +353,13 @@ pub enum Message {
     SetSeekStyle(crate::prefs::SeekStyle),
     /// Song length or time left, under the seek bar.
     ToggleRemaining,
+    /// Open (and focus) or fold the search pill.
+    SearchPill(bool),
+    /// A click or Escape while search is open: is the field still focused?
+    SearchCheck,
+    SearchFocused(bool),
+    /// The clear button: empties the field and keeps typing in it.
+    SearchClear,
     /// Your Library collapsed to icons and covers, or open.
     SetSidebarCollapsed(bool),
     /// The sidebar's button or Ctrl B: fold it, or open it (for now, if the
@@ -405,6 +418,8 @@ impl App {
             core: core.clone(),
             window: Some(main),
             reduced_motion_os,
+            search_open: false,
+            search_cleared: None,
             auth: AuthStatus::default(),
             busy: None,
             player: PlayerState { volume: settings.volume, ..PlayerState::default() },
@@ -449,6 +464,8 @@ impl App {
                 viz: Spring::new(0.0),
                 // Close to critically damped: a width that overshoots looks loose.
                 side: Spring::with(if library::sidebar_folds(&prefs, window_size.width, false) { 1.0 } else { 0.0 }, 320.0, 34.0),
+                // A little overshoot as it opens, then it settles.
+                search: Spring::with(0.0, 340.0, 26.0),
             },
             visible: true,
             in_tray: false,
@@ -622,6 +639,7 @@ impl App {
         }
         self.page = page;
         self.prefs.last_page = Some(page.key());
+        let search = if page == Page::Search { self.open_search() } else { Task::none() };
         if self.motion_on() {
             self.motion.nav.set(nav_index(page));
         } else {
@@ -630,7 +648,27 @@ impl App {
         self.menu = None;
         let offset = self.prefs.scroll.get(&page.key()).copied().unwrap_or(0.0);
         let restore = op::scroll_to(page.scroll_id(), AbsoluteOffset { x: 0.0, y: offset });
-        Task::batch([self.load_page(page), restore, self.visible_covers(page)])
+        Task::batch([self.load_page(page), restore, self.visible_covers(page), search])
+    }
+
+    /// Opens the search pill to its full width and puts the cursor in it.
+    fn open_search(&mut self) -> Task<Message> {
+        self.search_open = true;
+        if self.motion_on() {
+            self.motion.search.set(1.0);
+        } else {
+            self.motion.search.snap(1.0);
+        }
+        op::focus(Search::input_id())
+    }
+
+    fn fold_search(&mut self) {
+        self.search_open = false;
+        if self.motion_on() {
+            self.motion.search.set(0.0);
+        } else {
+            self.motion.search.snap(0.0);
+        }
     }
 
     fn toast(&mut self, text: impl Into<String>) {
@@ -1288,6 +1326,21 @@ impl App {
                 self.prefs.seek_style = style;
                 self.save_prefs();
             }
+            Message::SearchPill(true) => return self.open_search(),
+            Message::SearchPill(false) => self.fold_search(),
+            Message::SearchCheck => return op::is_focused(Search::input_id()).map(Message::SearchFocused),
+            Message::SearchFocused(focused) => {
+                // Clicked away from an empty field: back to the pill.
+                let clearing = self.search_cleared.is_some_and(|t| t.elapsed() < Duration::from_millis(500));
+                if !focused && self.query_is_empty() && !clearing {
+                    self.fold_search();
+                }
+            }
+            Message::SearchClear => {
+                self.search_cleared = Some(Instant::now());
+                let clear = self.update(Message::Lib(library::Lib::Query(String::new())));
+                return Task::batch([clear, self.open_search()]);
+            }
             Message::ToggleRemaining => {
                 self.prefs.remaining_time = !self.prefs.remaining_time;
                 self.save_prefs();
@@ -1495,7 +1548,7 @@ impl App {
                 "q" | "Q" if mods.shift() => return self.update(Message::Panel(Pnl::Toggle(crate::prefs::Panel::Queue))),
                 "f" | "F" if mods.shift() => return self.update(Message::Panel(Pnl::Full(!self.panel.full))),
                 "p" | "P" if mods.shift() => return self.update(Message::Widget(Wgt::Toggle)),
-                "k" | "l" => return Task::batch([self.update(Message::Go(Page::Search)), op::focus(Search::input_id())]),
+                "k" | "l" => return Task::batch([self.update(Message::Go(Page::Search)), self.open_search()]),
                 "," => return self.update(Message::Go(Page::Settings)),
                 "b" | "B" if !mods.shift() => self.toggle_sidebar(),
                 "/" => self.shortcuts = !self.shortcuts,
@@ -1539,6 +1592,18 @@ impl App {
                 })
                 .with(from)
                 .filter_map(|(from, (window, message))| (Some(window) == from).then_some(message)),
+            );
+        }
+        if self.search_open {
+            // Folds the pill when you click away from an empty field or press Escape.
+            subs.push(
+                event::listen_with(|event, _, window| match event {
+                    Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                    | Event::Keyboard(keyboard::Event::KeyPressed { key: Key::Named(Named::Escape), .. }) => Some((window, Message::SearchCheck)),
+                    _ => None,
+                })
+                .with(self.window)
+                .filter_map(|(main, (window, message))| (Some(window) == main).then_some(message)),
             );
         }
         subs.extend(self.widget_subscription());
