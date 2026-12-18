@@ -150,6 +150,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let player = column![space::vertical(), container(player::bar(app)).padding(GAP)];
 
     let mut layers = stack![layout, player].width(Length::Fill).height(Length::Fill);
+    // The visualiser in front of the bar, over it exactly; it never takes the pointer.
+    let strength = app.motion.viz.value;
+    if app.prefs.visualiser.front() && strength > 0.01 && app.ctl.devices.elsewhere().is_none() {
+        let surface = viz::front(&app.scene.spectrum, theme::rgb(app.scene.album), strength, theme::RADIUS + 2.0);
+        layers = layers.push(column![space::vertical(), container(container(surface).height(PLAYER_HEIGHT)).padding(GAP)]);
+    }
     if let Some(menu) = library::menu(app) {
         layers = layers.push(menu);
     }

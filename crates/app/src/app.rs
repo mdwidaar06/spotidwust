@@ -346,7 +346,7 @@ pub enum Message {
     // Settings
     SetPerformance(Performance),
     SetMotion(crate::prefs::Motion),
-    SetVisualiser(bool),
+    SetVisualiser(crate::prefs::Visualiser),
     SetPulse(bool),
     SetAlbumColors(bool),
     SetLook(crate::prefs::Look),
@@ -743,7 +743,7 @@ impl App {
             tasks.push(self.panel_follow_song());
         }
         tasks.push(self.controls_after_player(old));
-        let target = if self.player.playing && self.prefs.visualiser && self.prefs.performance.viz_fps() > 0 { 1.0 } else { 0.0 };
+        let target = if self.player.playing && self.prefs.visualiser.on() && self.prefs.performance.viz_fps() > 0 { 1.0 } else { 0.0 };
         if self.motion_on() {
             self.motion.viz.set(target);
         } else {
@@ -830,7 +830,8 @@ impl App {
             self.scene.hue = 0.85;
             self.scene.base[..3].copy_from_slice(&[0.045, 0.045, 0.058]);
         }
-        self.scene.viz = self.motion.viz.value.clamp(0.0, 1.0);
+        // The spring fades both places in and out; the shader draws only the one behind.
+        self.scene.viz = if self.prefs.visualiser.behind() { self.motion.viz.value.clamp(0.0, 1.0) } else { 0.0 };
         self.scene.taps = self.prefs.performance.taps();
         self.scene.base[3] = if self.see_through { 0.72 } else { 1.0 };
     }
@@ -1305,9 +1306,10 @@ impl App {
                 self.save_prefs();
                 return settle;
             }
-            Message::SetVisualiser(on) => {
-                self.prefs.visualiser = on;
+            Message::SetVisualiser(place) => {
+                self.prefs.visualiser = place;
                 self.save_prefs();
+                self.sync_scene();
                 let old = self.player.clone();
                 return self.after_player_change(&old);
             }
@@ -1630,7 +1632,7 @@ impl App {
         }
         let perf = self.prefs.performance;
         // Another device's audio never reaches the visualisers.
-        let viz_on = !mini && (self.prefs.visualiser || self.pulse_on()) && perf.viz_fps() > 0 && self.audible() && self.ctl.devices.remote.is_none();
+        let viz_on = !mini && (self.prefs.visualiser.on() || self.pulse_on()) && perf.viz_fps() > 0 && self.audible() && self.ctl.devices.remote.is_none();
         // The visualisers on screen also keep frames coming, and after a pause until their bars have fallen.
         // All of them are in the main window: with only the pop-out player showing, just the clock runs.
         let viz_fps = if viz_on && self.visible { perf.viz_fps() } else { 0 }.max(self.viz_rate());

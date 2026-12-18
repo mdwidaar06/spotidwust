@@ -12,6 +12,82 @@ pub fn spectrum<'a>(levels: &'a [f32], peaks: &'a [f32], bars: usize, style: Viz
     canvas::Canvas::new(Spectrum { levels, peaks, bars: bars.max(1), style, color }).width(Length::Fill).height(Length::Fill).into()
 }
 
+/// The liquid surface drawn over the player bar: the spectrum mirrored so the
+/// bass sits in the middle, see-through, fading upwards, with a bright line
+/// along its top. `strength` fades it in and out with playback. It never
+/// takes the pointer, so everything under it stays clickable.
+pub fn front<'a>(spectrum: &'a [f32], color: Color, strength: f32, radius: f32) -> Element<'a, Message> {
+    canvas::Canvas::new(Front { spectrum, color, strength, radius }).width(Length::Fill).height(Length::Fill).into()
+}
+
+struct Front<'a> {
+    spectrum: &'a [f32],
+    color: Color,
+    strength: f32,
+    radius: f32,
+}
+
+/// The spectrum at `x` (0..1), mirrored around the middle and smoothed, the
+/// same shape as the visualiser behind the bar.
+pub fn surface_at(spectrum: &[f32], x: f32) -> f32 {
+    let n = spectrum.len();
+    if n < 4 {
+        return 0.0;
+    }
+    let band = |i: isize| spectrum[i.clamp(0, n as isize - 1) as usize];
+    let m = (x * 2.0 - 1.0).abs();
+    let f = m.powf(1.35) * (n as f32 * 0.81) + 2.0;
+    let (i, t) = (f.floor() as isize, f.fract());
+    let (a, b, c, d) = (band(i - 1), band(i), band(i + 1), band(i + 2));
+    // Catmull-Rom, for a soft rounded surface.
+    let v = 0.5 * ((2.0 * b) + (-a + c) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (-a + 3.0 * b - 3.0 * c + d) * t * t * t);
+    v.clamp(0.0, 1.0)
+}
+
+impl canvas::Program<Message> for Front<'_> {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let s = self.strength.clamp(0.0, 1.0);
+        if s < 0.01 {
+            return vec![frame.into_geometry()];
+        }
+        let (w, h) = (bounds.width, bounds.height);
+        // Inside the bar's rounded bottom corners: it tapers to nothing there.
+        let r = self.radius;
+        let span = (w - 2.0 * r).max(1.0);
+        let steps = 96;
+        let top = |k: usize| -> Point {
+            let u = k as f32 / steps as f32;
+            let taper = (u * span / r).min((1.0 - u) * span / r).clamp(0.0, 1.0);
+            let taper = taper * taper * (3.0 - 2.0 * taper);
+            let level = 0.06 + surface_at(self.spectrum, u) * 0.94;
+            Point::new(r + u * span, h - level * h * 0.62 * s * taper)
+        };
+        let body = Path::new(|p| {
+            p.move_to(Point::new(r, h));
+            for k in 0..=steps {
+                p.line_to(top(k));
+            }
+            p.line_to(Point::new(w - r, h));
+            p.close();
+        });
+        let fill = gradient::Linear::new(Point::new(0.0, h * 0.4), Point::new(0.0, h))
+            .add_stop(0.0, alpha(self.color, 0.05 * s))
+            .add_stop(1.0, alpha(self.color, 0.36 * s));
+        frame.fill(&body, fill);
+        let line = Path::new(|p| {
+            p.move_to(top(0));
+            for k in 1..=steps {
+                p.line_to(top(k));
+            }
+        });
+        frame.stroke(&line, Stroke::default().with_width(1.5).with_color(alpha(self.color, 0.7 * s)).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round));
+        vec![frame.into_geometry()]
+    }
+}
+
 /// The latest scope samples as a smooth line through the middle.
 pub fn scope<'a>(points: &'a [f32], color: Color, glow: bool) -> Element<'a, Message> {
     canvas::Canvas::new(Scope { points, color, glow }).width(Length::Fill).height(Length::Fill).into()
@@ -187,5 +263,22 @@ mod tests {
         assert!(big.windows(2).all(|w| w[1] >= w[0]));
         assert!(big.iter().all(|v| (0.0..=1.0).contains(v)));
         assert!(resample(&[], 8).iter().all(|v| *v == 0.0));
+    }
+}
+
+#[cfg(test)]
+mod front_tests {
+    use super::surface_at;
+
+    #[test]
+    fn the_surface_is_mirrored_with_the_bass_in_the_middle() {
+        let mut spectrum = [0.0f32; 64];
+        spectrum[..8].fill(1.0);
+        assert!(surface_at(&spectrum, 0.5) > 0.9);
+        assert!(surface_at(&spectrum, 0.02) < 0.05);
+        for x in [0.1, 0.3, 0.45] {
+            assert!((surface_at(&spectrum, x) - surface_at(&spectrum, 1.0 - x)).abs() < 1e-5);
+        }
+        assert_eq!(surface_at(&[], 0.5), 0.0);
     }
 }

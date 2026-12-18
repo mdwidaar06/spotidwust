@@ -95,6 +95,55 @@ impl Motion {
     }
 }
 
+/// Where the liquid visualiser goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Visualiser {
+    Off,
+    /// Rising behind the player bar, seen through its glass.
+    #[default]
+    Behind,
+    /// A see-through surface drawn over the player bar.
+    Front,
+    Both,
+}
+
+impl Visualiser {
+    pub const ALL: [Visualiser; 4] = [Visualiser::Off, Visualiser::Behind, Visualiser::Front, Visualiser::Both];
+    pub fn label(self) -> &'static str {
+        match self {
+            Visualiser::Off => "Off",
+            Visualiser::Behind => "Behind",
+            Visualiser::Front => "In front",
+            Visualiser::Both => "Both",
+        }
+    }
+    pub fn on(self) -> bool {
+        self != Visualiser::Off
+    }
+    pub fn behind(self) -> bool {
+        matches!(self, Visualiser::Behind | Visualiser::Both)
+    }
+    pub fn front(self) -> bool {
+        matches!(self, Visualiser::Front | Visualiser::Both)
+    }
+}
+
+/// Older settings saved the visualiser as a switch: on meant behind the bar.
+fn visualiser_compat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Visualiser, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Switch(bool),
+        Choice(Visualiser),
+    }
+    Ok(match Saved::deserialize(d)? {
+        Saved::Switch(true) => Visualiser::Behind,
+        Saved::Switch(false) => Visualiser::Off,
+        Saved::Choice(v) => v,
+    })
+}
+
 /// Older settings saved motion as a switch: on meant "unless the system
 /// asks for reduced motion".
 fn motion_compat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Motion, D::Error> {
@@ -193,8 +242,9 @@ pub struct Prefs {
     /// Interface animation: follow the system, or always on or off.
     #[serde(deserialize_with = "motion_compat")]
     pub motion: Motion,
-    /// The liquid visualiser behind the player bar.
-    pub visualiser: bool,
+    /// The liquid visualiser: behind the player bar, in front of it, both or off.
+    #[serde(deserialize_with = "visualiser_compat")]
+    pub visualiser: Visualiser,
     /// The album gradient swells and brightens with the bass.
     pub pulse: bool,
     /// Accent and panels follow the colours of the album that's playing.
@@ -229,7 +279,7 @@ impl Default for Prefs {
             look: Look::Glass,
             performance: Performance::Balanced,
             motion: Motion::System,
-            visualiser: true,
+            visualiser: Visualiser::Behind,
             pulse: true,
             album_colors: false,
             seek_style: SeekStyle::Wave,
@@ -319,6 +369,15 @@ mod tests {
         Prefs { motion: Motion::On, ..Prefs::default() }.store(&mut ui);
         assert_eq!(ui["native"]["motion"], "on");
         assert_eq!(Prefs::from_ui(&ui).motion, Motion::On);
+    }
+
+    #[test]
+    fn the_old_visualiser_switch_still_loads() {
+        let load = |v: serde_json::Value| Prefs::from_ui(&serde_json::json!({ "native": { "visualiser": v } })).visualiser;
+        assert_eq!(load(serde_json::json!(true)), Visualiser::Behind);
+        assert_eq!(load(serde_json::json!(false)), Visualiser::Off);
+        assert_eq!(load(serde_json::json!("front")), Visualiser::Front);
+        assert!(Visualiser::Both.front() && Visualiser::Both.behind() && !Visualiser::Front.behind());
     }
 
     #[test]

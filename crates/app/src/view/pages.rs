@@ -1,7 +1,7 @@
 //! Pages: Home, Liked Songs, Settings, onboarding.
 use super::{icon, icon_filled, tracklist, BOLD, SEMIBOLD};
 use crate::app::{App, Message, Page};
-use crate::prefs::{Look, Motion, Performance, SeekStyle, VizStyle};
+use crate::prefs::{Look, Motion, Performance, SeekStyle, Visualiser, VizStyle};
 use crate::ui::icons::Icon;
 use crate::ui::theme;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, toggler, Space};
@@ -200,7 +200,15 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                         SeekStyle::ALL.iter().position(|s| *s == app.prefs.seek_style).unwrap_or(0)
                     )
                 ),
-                setting("Visualiser behind the player", "Drawn only while music plays and the window is visible.", switch(app.prefs.visualiser, Message::SetVisualiser)),
+                setting(
+                    "Visualiser",
+                    "A liquid surface that moves with the music: behind the player bar, over it, or both. Drawn only while music plays.",
+                    segmented(
+                        "seg-visualiser",
+                        Visualiser::ALL.iter().map(|v| (v.label(), Message::SetVisualiser(*v))).collect(),
+                        Visualiser::ALL.iter().position(|v| *v == app.prefs.visualiser).unwrap_or(1)
+                    )
+                ),
                 setting(
                     "Spectrum style",
                     "The spectrum in the Now Playing panel and the full-screen view.",
