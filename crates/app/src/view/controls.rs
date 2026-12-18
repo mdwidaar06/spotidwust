@@ -52,7 +52,7 @@ fn bar_button<'a>(app: &App, kind: PopoverKind, i: Icon, key: &str, tip: String,
     tip_owned(Element::new(Anchor { content: super::bead(key, 16.0, held, b), kind, held }), tip)
 }
 
-fn tip_owned<'a>(content: impl Into<Element<'a, Message>>, tip: String) -> Element<'a, Message> {
+pub(super) fn tip_owned<'a>(content: impl Into<Element<'a, Message>>, tip: String) -> Element<'a, Message> {
     tooltip(content, container(text(tip).size(theme::T_SMALL)).padding([4, 8]).style(theme::tooltip), tooltip::Position::Top)
         .gap(6)
         .delay(Duration::from_millis(450))

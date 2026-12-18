@@ -311,13 +311,16 @@ impl Widget {
 pub enum Wgt {
     /// Open the pop-out player, or close it when it is open (Ctrl Shift P).
     Toggle,
-    /// The size of the screen it is on, asked for when the drawer opens.
-    Room(Option<Size>),
+    /// Where the window is and the size of the screen it is on, asked for
+    /// when the drawer opens.
+    Room(Option<Point>, Option<Size>),
     /// An event of its window.
     Window(window::Event),
     /// A key pressed while it has the focus.
     Key(Key, Modifiers),
     Close,
+    /// Where the window was as it closes (to open there next time).
+    Shut(Option<Point>),
     /// Bring the main window forward.
     ShowMain,
     /// Keep it above other windows, or stop.
@@ -366,7 +369,10 @@ impl App {
             Wgt::Toggle => {
                 return if self.widget.id.is_some() { self.close_widget() } else { self.open_widget() };
             }
-            Wgt::Room(screen) => {
+            Wgt::Room(at, screen) => {
+                if let (Some(at), None) = (at, self.widget.lifted) {
+                    self.widget.position = Some(at);
+                }
                 if self.widget.drawer.phase == Phase::Growing {
                     return self.grow(screen);
                 }
@@ -374,6 +380,7 @@ impl App {
             Wgt::Window(event) => return self.widget_window(event),
             Wgt::Key(key, mods) => return self.widget_key(key, mods),
             Wgt::Close => return self.close_widget(),
+            Wgt::Shut(at) => return self.shut_widget(at),
             Wgt::ShowMain => return self.external(Ext::Show),
             Wgt::Pin => {
                 self.prefs.widget.pinned = !self.prefs.widget.pinned;
@@ -458,8 +465,19 @@ impl App {
         Task::batch([open.discard(), self.drawer_follow(), self.widget_art()])
     }
 
+    /// Closes the pop-out player, once its place is known: not every window
+    /// manager reports moves.
     fn close_widget(&mut self) -> Task<Message> {
         let Some(id) = self.widget.id else { return Task::none() };
+        window::position(id).map(|at| Message::Widget(Wgt::Shut(at)))
+    }
+
+    fn shut_widget(&mut self, at: Option<Point>) -> Task<Message> {
+        let Some(id) = self.widget.id else { return Task::none() };
+        // Lifted for the drawer: next time it opens where it was before.
+        if let Some(at) = self.widget.lifted.or(at) {
+            self.prefs.widget.position = Some((at.x, at.y));
+        }
         self.prefs.widget.drawer = self.widget.drawer.is_open();
         self.prefs.widget.tab = self.widget.drawer.tab;
         if self.widget.dragging {
@@ -527,8 +545,8 @@ impl App {
         let Some(id) = self.widget.id else { return Task::none() };
         match effect {
             Effect::None => Task::none(),
-            // First the screen it is on now, to see whether there is room below.
-            Effect::Grow => window::monitor_size(id).map(|screen| Message::Widget(Wgt::Room(screen))),
+            // First where it is and the screen it is on, to see whether there is room below.
+            Effect::Grow => window::position(id).then(move |at| window::monitor_size(id).map(move |screen| Message::Widget(Wgt::Room(at, screen)))),
             Effect::Shrink => {
                 let mut tasks = vec![window::resize(id, Size::new(WIDTH, collapsed()))];
                 if let Some(at) = self.widget.lifted.take() {

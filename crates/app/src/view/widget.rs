@@ -213,11 +213,7 @@ fn volume(app: &App) -> Element<'_, Message> {
     let glyph = column![icon(i, 16.0, theme::DIM), line].spacing(3).align_x(Alignment::Center);
     let b = button(container(glyph).center(Length::Fill)).width(32).height(32).padding(0).style(|_, _| button::Style::default()).on_press(Message::ToggleMute);
     let area = mouse_area(bead("widget-volume", 16.0, false, b)).on_middle_press(Message::ToggleMute).on_scroll(|delta| m(Wgt::Volume(delta)));
-    let label = if v < 0.001 { "Muted · scroll to turn it up".to_string() } else { format!("Volume {}% · scroll to change, click to mute", (v * 100.0).round()) };
-    tooltip(area, container(text(label).size(theme::T_SMALL)).padding([4, 8]).style(theme::tooltip), tooltip::Position::Top)
-        .gap(6)
-        .delay(std::time::Duration::from_millis(450))
-        .into()
+    super::controls::tip_owned(area, super::player::volume_tip(v))
 }
 
 /// Under the card: the drawer's two tabs and the handle between them.

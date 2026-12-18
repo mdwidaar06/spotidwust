@@ -126,17 +126,18 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     // --- Right: panels and volume ---------------------------------------------
     let volume = app.volume();
     let vol_icon = if volume < 0.001 { Icon::VolumeX } else if volume < 0.5 { Icon::Volume1 } else { Icon::Volume2 };
-    let mute = tip_for(
-        mouse_area(super::bead("mute", 16.0, false, button(container(icon(vol_icon, theme::ICON_PLAYER, theme::DIM)).center(Length::Fill)).width(32).height(32).padding(0).style(|_, _| button::Style::default()).on_press(Message::ToggleMute)))
-            .on_middle_press(Message::ToggleMute),
-        "Mute (Ctrl Shift M, or middle-click)",
-    );
-    let wide = app.window_size.width >= 1100.0;
-    let vol = slider(volume, Message::VolumePreview).on_release(Message::VolumeCommit).step(0.05).width(if wide { 96 } else { 72 }).color(Color::WHITE);
+    let fit = Fit::of(app.window_size.width);
+    let mute = mouse_area(super::bead("mute", 16.0, false, button(container(icon(vol_icon, theme::ICON_PLAYER, theme::DIM)).center(Length::Fill)).width(32).height(32).padding(0).style(|_, _| button::Style::default()).on_press(Message::ToggleMute)))
+        .on_middle_press(Message::ToggleMute);
+    let mute = match fit.slider {
+        Some(_) => tip_for(mute, "Mute (Ctrl Shift M, or middle-click)"),
+        // No room for the slider: the wheel over the icon sets the volume.
+        None => super::controls::tip_owned(mute.on_scroll(|d| Message::Widget(Wgt::Volume(d))), volume_tip(volume)),
+    };
     let open = |p: Panel| app.prefs.panel == Some(p) && !app.panel.full;
     let toggle = |p: Panel| Message::Panel(Pnl::Toggle(p));
     let mut right = row![];
-    if wide {
+    if fit.extras {
         right = right.push(icon_button(Icon::SquarePlay, "Now playing view", toggle(Panel::NowPlaying), open(Panel::NowPlaying)));
     }
     right = right
@@ -144,11 +145,13 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         .push(icon_button(Icon::ListMusic, "Queue (Ctrl Shift Q)", toggle(Panel::Queue), open(Panel::Queue)))
         .push(super::controls::sleep_button(app))
         .push(super::controls::devices_button(app))
-        .push(mute)
-        .push(vol)
-        // As in Spotify, after the volume: the compact player in a window of its own.
-        .push(icon_button(Icon::PictureInPicture2, "Pop-out player (Ctrl Shift P)", Message::Widget(Wgt::Toggle), app.widget.id.is_some()));
-    if wide {
+        .push(mute);
+    if let Some(width) = fit.slider {
+        right = right.push(slider(volume, Message::VolumePreview).on_release(Message::VolumeCommit).step(0.05).width(width).color(Color::WHITE));
+    }
+    // As in Spotify, after the volume: the compact player in a window of its own.
+    right = right.push(icon_button(Icon::PictureInPicture2, "Pop-out player (Ctrl Shift P)", Message::Widget(Wgt::Toggle), app.widget.id.is_some()));
+    if fit.extras {
         let full = app.panel.full;
         right = right.push(icon_button(
             if full { Icon::Minimize2 } else { Icon::Maximize2 },
@@ -185,4 +188,64 @@ fn transport_button<'a>(i: Icon, tip: &'a str, message: Message) -> Element<'a, 
         super::bead(tip, 16.0, false, button(container(icon_filled(i, theme::ICON_PLAYER, theme::TEXT)).center(Length::Fill)).width(32).height(32).padding(0).style(|_, _| button::Style::default()).on_press(message)),
         tip,
     )
+}
+
+/// The tooltip of a volume icon the wheel turns.
+pub(super) fn volume_tip(volume: f32) -> String {
+    if volume < 0.001 {
+        "Muted · scroll to turn it up".into()
+    } else {
+        format!("Volume {}% · scroll to change, click to mute", (volume * 100.0).round())
+    }
+}
+
+/// What the right part of the player bar holds in its room, three tenths of
+/// the bar: the Now playing view and full-screen buttons only when wide, and
+/// a volume slider as wide as fits (none: the wheel over the volume icon).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Fit {
+    extras: bool,
+    slider: Option<f32>,
+}
+
+impl Fit {
+    fn of(window_width: f32) -> Self {
+        use super::GAP;
+        let room = (window_width - 2.0 * GAP - 2.0 * theme::S3 - 2.0 * theme::S4) * 0.3;
+        // `n` buttons 32 wide and a slider `w` wide, a small step apart.
+        let need = |n: f32, w: f32| n * 32.0 + w + n * theme::S1;
+        if room >= need(8.0, 64.0) {
+            Fit { extras: true, slider: Some((room - need(8.0, 0.0)).min(96.0)) }
+        } else if room >= need(6.0, 48.0) {
+            Fit { extras: false, slider: Some((room - need(6.0, 0.0)).min(72.0)) }
+        } else {
+            Fit { extras: false, slider: None }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_right_of_the_bar_fits_its_room() {
+        // The default window: everything, with a slightly narrower slider.
+        let f = Fit::of(1280.0);
+        assert!(f.extras && f.slider.is_some_and(|w| (64.0..96.0).contains(&w)), "{f:?}");
+        assert_eq!(Fit::of(1600.0), Fit { extras: true, slider: Some(96.0) });
+        assert_eq!(Fit::of(1100.0), Fit { extras: false, slider: Some(72.0) });
+        // The narrowest window: the wheel over the volume icon instead of a slider.
+        assert_eq!(Fit::of(760.0), Fit { extras: false, slider: None });
+        for width in (760..2400).step_by(5) {
+            let width = width as f32;
+            let f = Fit::of(width);
+            let room = (width - 72.0) * 0.3;
+            let buttons = if f.extras { 8.0 } else { 6.0 };
+            let items = buttons + if f.slider.is_some() { 1.0 } else { 0.0 };
+            let need = buttons * 32.0 + f.slider.unwrap_or(0.0) + (items - 1.0) * theme::S1;
+            // At most a few pixels into the bar's padding.
+            assert!(need <= room + theme::S2, "{width}: needs {need}, has {room}");
+        }
+    }
 }
