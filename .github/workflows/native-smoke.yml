@@ -62,6 +62,9 @@ jobs:
               [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
               [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
               [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT r, int size);
+              [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
+              [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+              [DllImport("gdi32.dll", SetLastError = true)] static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
 
               [StructLayout(LayoutKind.Sequential)]
               public struct RECT { public int Left, Top, Right, Bottom; }
@@ -88,8 +91,21 @@ jobs:
               public static long ExStyle(IntPtr h) { return GetWindowLongPtr(h, -20).ToInt64(); }
               public static long Style(IntPtr h) { return GetWindowLongPtr(h, -16).ToInt64(); }
               public static long Owner(IntPtr h) { return GetWindow(h, 4).ToInt64(); }
+              // The screen as composed, layered windows included (SRCCOPY | CAPTUREBLT).
+              public static System.Drawing.Bitmap Capture(int x, int y, int w, int h) {
+                  System.Drawing.Bitmap shot = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                  using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(shot)) {
+                      IntPtr dst = g.GetHdc();
+                      IntPtr screen = GetDC(IntPtr.Zero);
+                      bool ok = BitBlt(dst, 0, 0, w, h, screen, x, y, 0x00CC0020 | 0x40000000);
+                      ReleaseDC(IntPtr.Zero, screen);
+                      g.ReleaseHdc(dst);
+                      if (!ok) throw new Exception("BitBlt failed, error " + Marshal.GetLastWin32Error());
+                  }
+                  return shot;
+              }
           }
-          '@
+          '@ -ReferencedAssemblies System.Drawing
           [void][SmokeWin]::SetProcessDPIAware()
 
           $results = New-Object System.Collections.ArrayList
@@ -102,7 +118,7 @@ jobs:
           $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
           $build = [int]$cv.CurrentBuild
           Write-Host ("OS: {0} {1}, build {2}.{3} ({4})" -f $cv.ProductName, $cv.DisplayVersion, $cv.CurrentBuild, $cv.UBR, [Environment]::OSVersion.VersionString)
-          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop; Start-Sleep -Seconds 3 }
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop | Out-Null; Start-Sleep -Seconds 3 }
           catch { Write-Host "Set-DisplayResolution didn't work: $($_.Exception.Message)" }
           $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
           Write-Host "Screen: $($vs.Left),$($vs.Top) $($vs.Width)x$($vs.Height); interactive: $([Environment]::UserInteractive)"
@@ -275,6 +291,7 @@ jobs:
           }
 
           $form = $null
+          $shot = $null
           try {
             if ($build -ge 22000) {
               $form = New-Object System.Windows.Forms.Form
@@ -288,10 +305,7 @@ jobs:
               $form.Show()
               for ($i = 0; $i -lt 30; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
             }
-            $shot = New-Object System.Drawing.Bitmap $vs.Width, $vs.Height
-            $g = [System.Drawing.Graphics]::FromImage($shot)
-            $g.CopyFromScreen($vs.Left, $vs.Top, 0, 0, $shot.Size, ([System.Drawing.CopyPixelOperation]::SourceCopy -bor [System.Drawing.CopyPixelOperation]::CaptureBlt))
-            $g.Dispose()
+            $shot = [SmokeWin]::Capture($vs.Left, $vs.Top, $vs.Width, $vs.Height)
             $shot.Save((Join-Path $out 'windows-screen.png'), [System.Drawing.Imaging.ImageFormat]::Png)
             Write-Host "Screenshot saved: windows-screen.png"
             if ($build -lt 22000) {
@@ -311,15 +325,34 @@ jobs:
               }
             }
           } catch {
-            Report 'Mini player square corners' 'N/A' $false "no screenshot: $($_.Exception.Message)"
+            Report 'Mini player square corners' 'N/A' $false "screenshot or pixel check failed: $($_.Exception.Message)"
           } finally {
             if ($form) { $form.Close() }
+          }
+
+          # Artifacts can't be downloaded from everywhere: the screenshot at half
+          # size and the corner close-ups also go into the log as base64, folded
+          # away in a group.
+          function Write-Base64($bytes, $name) {
+            $b64 = [Convert]::ToBase64String($bytes)
+            Write-Host "base64 $name"
+            for ($i = 0; $i -lt $b64.Length; $i += 4000) { Write-Host $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i)) }
+            Write-Host "end $name"
+          }
+          if ($shot) {
+            Write-Host '::group::Screenshots as base64 (the artifact has them as PNG)'
+            $half = New-Object System.Drawing.Bitmap $shot, ([int]($shot.Width / 2)), ([int]($shot.Height / 2))
+            $jpeg = New-Object System.IO.MemoryStream
+            $half.Save($jpeg, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            Write-Base64 $jpeg.ToArray() 'windows-screen-half.jpg'
+            foreach ($f in Get-ChildItem $out -Filter 'corner-*.png') { Write-Base64 ([IO.File]::ReadAllBytes($f.FullName)) $f.Name }
+            Write-Host '::endgroup::'
           }
 
           # --- Done ------------------------------------------------------------------
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           Write-Host '--- app log (stderr, last 40 lines) ---'
-          Get-Content "$out\app-stderr.log" -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+          Get-Content "$out\app-stderr.log" -Tail 40 -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
           Write-Host '=== Summary (Windows) ==='
           $results | Format-Table -AutoSize -Wrap | Out-String -Width 400 | Write-Host
           $md = @("### Windows build $build", '', '| Check | Result | Hard | Detail |', '|---|---|---|---|')
@@ -423,6 +456,15 @@ jobs:
             shot="FAIL"; shot_detail="screencapture failed: $(tr '\n' ' ' < smoke/screencapture.err)"
           fi
           kill "$pid" 2>/dev/null || true
+          if [ "$shot" = PASS ]; then
+            # Artifacts can't be downloaded from everywhere: a smaller copy goes into the log as base64.
+            sips -s format jpeg -Z 1280 smoke/macos-screen.png --out "$RUNNER_TEMP/preview.jpg" > /dev/null
+            echo '::group::Screenshot as base64 (the artifact has it as PNG)'
+            echo 'base64 macos-screen-small.jpg'
+            base64 -i "$RUNNER_TEMP/preview.jpg" | fold -w 4000
+            echo 'end macos-screen-small.jpg'
+            echo '::endgroup::'
+          fi
 
           echo '--- app log (last 40 lines) ---'
           tail -n 40 smoke/app.log
