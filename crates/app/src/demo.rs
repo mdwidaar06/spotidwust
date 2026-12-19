@@ -611,7 +611,7 @@ fn releases(j: usize) -> Vec<(serde_json::Value, Vec<Item>)> {
             t.album = Some(Named { id: id.clone(), name: title.clone() });
             t.image = Some(format!("demo://cover/{}", (j + 3) % 6));
         }
-        out.push((release_json(&id, &title, "compilation", "2025-08-29", (j + 3) % 6, tracks.len(), me.clone()), tracks));
+        out.push((release_json(&id, &title, "compilation", "2025-08-29", (j + 3) % 6, tracks.len(), me), tracks));
     }
     out
 }

@@ -543,10 +543,7 @@ impl App {
             widget,
             engine: engine::EngineState::new(&settings, crate::demo::enabled()),
         };
-        let auth = Task::perform({
-            let core = core.clone();
-            async move { core.auth_status().await }
-        }, Message::Auth);
+        let auth = Task::perform(async move { core.auth_status().await }, Message::Auth);
         let bus = Task::run(bus, Message::Ext);
         let mut app = app;
         app.engine_refresh();
@@ -639,7 +636,7 @@ impl App {
         }
         let http = self.core.http.clone();
         let url = url.to_string();
-        Task::perform(covers::fetch(http, url.clone(), px), move |l| Message::Cover(url.clone(), l))
+        Task::perform(covers::fetch(http, url.clone(), px), move |l| Message::Cover(url, l))
     }
 
     /// Covers for the rows on screen.
@@ -807,14 +804,14 @@ impl App {
                     let small = spotidwid_core::web::thumb(url, 64);
                     let http = self.core.http.clone();
                     let key = small.clone();
-                    tasks.push(Task::perform(covers::fetch(http, small, 64), move |l| Message::AlbumColor(key.clone(), l)));
+                    tasks.push(Task::perform(covers::fetch(http, small, 64), move |l| Message::AlbumColor(key, l)));
                 }
                 if self.auth.web && item.uri.starts_with("spotify:track:") && !self.saving.known.contains_key(&item.uri) {
                     let core = self.core.clone();
                     let id = track.clone();
                     tasks.push(Task::perform(
                         async move { core.web.library_has(spotidwid_core::web::Kind::Track, &[id]).await.map(|v| v.first().copied().unwrap_or(false)) },
-                        move |r| Message::LikedCurrent(track.clone(), r.unwrap_or(false)),
+                        move |r| Message::LikedCurrent(track, r.unwrap_or(false)),
                     ));
                 }
                 let artist = item.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");

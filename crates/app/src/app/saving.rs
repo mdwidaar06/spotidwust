@@ -233,7 +233,7 @@ impl App {
         let ids: Vec<String> = uris.iter().map(|u| web::id_of(u).to_string()).collect();
         Task::perform(async move { core.web.library_set(Kind::Track, &ids, save).await.map(|_| msg).map_err(err) }, move |r| match r {
             Ok(msg) => Message::Lib(Lib::Applied(None, Ok(msg))),
-            Err(e) => Message::Save(Save::LikedFailed(uris.clone(), e)),
+            Err(e) => Message::Save(Save::LikedFailed(uris, e)),
         })
     }
 
@@ -264,7 +264,7 @@ impl App {
         self.saving.asking = true;
         let core = self.core.clone();
         let ids: Vec<String> = uris.iter().map(|u| web::id_of(u).to_string()).collect();
-        Task::perform(async move { core.web.library_has(Kind::Track, &ids).await.map_err(err) }, move |r| Message::Save(Save::Known(uris.clone(), r)))
+        Task::perform(async move { core.web.library_has(Kind::Track, &ids).await.map_err(err) }, move |r| Message::Save(Save::Known(uris, r)))
     }
 
     /// Opens the Save in picker for these songs, at `at`.

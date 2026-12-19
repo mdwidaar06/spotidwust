@@ -145,7 +145,7 @@ impl Engine {
         let player = Player::new(config, session.clone(), Box::new(Volume(volume_bits.clone())), move || {
             let volume = Volume(gain.clone());
             let gain = Box::new(move || volume.attenuation_factor());
-            Box::new(TapSink::new(backend(None, AudioFormat::default()), tap.clone(), eq.clone(), gain))
+            Box::new(TapSink::new(backend(None, AudioFormat::default()), tap.clone(), eq, gain))
         });
         let engine = Arc::new(Self {
             session: Mutex::new(session),

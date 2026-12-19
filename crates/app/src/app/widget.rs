@@ -639,7 +639,7 @@ impl App {
             // Save in needs the big window: out of the mini player first, and
             // the picker once the window has its size back.
             let back = self.show_main();
-            let later = Task::perform(tokio::time::sleep(MINI_EXIT), move |_| Message::Widget(Wgt::SaveIn(Box::new(item.clone()))));
+            let later = Task::perform(tokio::time::sleep(MINI_EXIT), move |_| Message::Widget(Wgt::SaveIn(Box::new(item))));
             return Task::batch([back, later]);
         }
         self.save_in_main(item)
