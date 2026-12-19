@@ -95,6 +95,62 @@ impl Motion {
     }
 }
 
+/// Where the gradient and accent colours come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ColorSource {
+    /// The cover of the song playing.
+    #[default]
+    Album,
+    /// A colour you choose.
+    Custom,
+}
+
+impl ColorSource {
+    pub const ALL: [ColorSource; 2] = [ColorSource::Album, ColorSource::Custom];
+    pub fn label(self) -> &'static str {
+        match self {
+            ColorSource::Album => "Album",
+            ColorSource::Custom => "Custom",
+        }
+    }
+}
+
+/// How many colours the background gradient uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum GradientColors {
+    #[default]
+    Auto,
+    One,
+    Two,
+    Three,
+}
+
+impl GradientColors {
+    pub const ALL: [GradientColors; 4] = [GradientColors::Auto, GradientColors::One, GradientColors::Two, GradientColors::Three];
+    pub fn label(self) -> &'static str {
+        match self {
+            GradientColors::Auto => "Auto",
+            GradientColors::One => "1",
+            GradientColors::Two => "2",
+            GradientColors::Three => "3",
+        }
+    }
+    pub fn blend(self) -> spotidwid_core::color::Blend {
+        use spotidwid_core::color::Blend;
+        match self {
+            GradientColors::Auto => Blend::Auto,
+            GradientColors::One => Blend::One,
+            GradientColors::Two => Blend::Two,
+            GradientColors::Three => Blend::Three,
+        }
+    }
+}
+
+/// Presets for the custom colour: the house rose first.
+pub const SWATCHES: [&str; 10] = ["#fa2d48", "#ff6b4a", "#f5a524", "#84cc16", "#1ed760", "#14b8a6", "#38bdf8", "#6366f1", "#a855f7", "#ec4899"];
+
 /// Where the liquid visualiser goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -251,6 +307,20 @@ pub struct Prefs {
     pub pulse: bool,
     /// Accent and panels follow the colours of the album that's playing.
     pub album_colors: bool,
+    /// The gradient (and accent) from the album's cover or a colour you choose.
+    pub color_source: ColorSource,
+    /// The colour you chose, as #rrggbb.
+    pub custom_color: String,
+    /// How many colours the gradient uses.
+    pub gradient_colors: GradientColors,
+    /// How strongly the gradient colours the window (0..1; Glass).
+    pub color_strength: f32,
+    /// How frosted floating glass is (0..1; 0.5 is the standard blur).
+    pub blur: f32,
+    /// How solid the panels are over the gradient (0.15..0.95; Glass).
+    pub panel_opacity: f32,
+    /// How fast the gradient flows (0..2; 1 is the standard speed).
+    pub flow_speed: f32,
     pub seek_style: SeekStyle,
     /// The player shows the time left instead of the song's length.
     pub remaining_time: bool,
@@ -284,6 +354,13 @@ impl Default for Prefs {
             visualiser: Visualiser::Behind,
             pulse: true,
             album_colors: false,
+            color_source: ColorSource::Album,
+            custom_color: SWATCHES[0].to_string(),
+            gradient_colors: GradientColors::Auto,
+            color_strength: 0.85,
+            blur: 0.5,
+            panel_opacity: 0.5,
+            flow_speed: 1.0,
             seek_style: SeekStyle::Wave,
             remaining_time: false,
             viz_style: VizStyle::Glow,
@@ -304,6 +381,11 @@ impl Default for Prefs {
 impl Prefs {
     pub fn from_ui(ui: &serde_json::Value) -> Self {
         serde_json::from_value(ui["native"].clone()).unwrap_or_default()
+    }
+
+    /// The custom colour (the house rose if what's saved doesn't parse).
+    pub fn custom(&self) -> spotidwid_core::color::Rgb {
+        spotidwid_core::color::Rgb::parse(&self.custom_color).unwrap_or(spotidwid_core::color::Rgb::ROSE)
     }
 
     pub fn store(&self, ui: &mut serde_json::Value) {
@@ -384,6 +466,17 @@ mod tests {
         assert_eq!(load(serde_json::json!(false)), Visualiser::Off);
         assert_eq!(load(serde_json::json!("front")), Visualiser::Front);
         assert!(Visualiser::Both.front() && Visualiser::Both.behind() && !Visualiser::Front.behind());
+    }
+
+    #[test]
+    fn settings_from_before_colour_options_get_the_old_look() {
+        let p = Prefs::from_ui(&serde_json::json!({ "native": { "look": "glass", "pulse": false } }));
+        assert_eq!(p.color_source, ColorSource::Album);
+        assert_eq!(p.gradient_colors, GradientColors::Auto);
+        assert_eq!((p.color_strength, p.blur, p.panel_opacity, p.flow_speed), (0.85, 0.5, 0.5, 1.0));
+        assert_eq!(p.custom(), spotidwid_core::color::Rgb::ROSE);
+        let p = Prefs { custom_color: "not a colour".into(), ..Prefs::default() };
+        assert_eq!(p.custom(), spotidwid_core::color::Rgb::ROSE);
     }
 
     #[test]

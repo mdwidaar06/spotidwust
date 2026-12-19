@@ -120,7 +120,7 @@ pub fn fill(app: &mut App) {
     for i in 0..6 {
         let (handle, color) = cover(i, 64);
         app.covers.want(&format!("demo://cover/{i}"));
-        app.covers.put(format!("demo://cover/{i}"), Some(Loaded { handle, color, palette: None }));
+        app.covers.put(format!("demo://cover/{i}"), Some(Loaded { handle, color, colors: Vec::new() }));
         // The Now Playing view's big cover.
         app.covers.put_handle(format!("demo://cover/{i}/big"), cover(i, 320).0);
     }

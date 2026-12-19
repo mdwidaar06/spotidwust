@@ -34,6 +34,8 @@ pub struct Scene {
     pub spectrum: [f32; 64],
     /// Blur taps per sample (Performance setting): 0 makes the glass plain frosted tint.
     pub taps: u32,
+    /// The blur setting: 1 is the standard frost, 0 clear glass, 2 twice as soft.
+    pub blur_scale: f32,
     /// The two other colours of the album gradient.
     pub palette: [[f32; 3]; 2],
     /// Smoothed bass (0..1) for the pulse; 0 when the pulse is off.
@@ -59,6 +61,7 @@ impl Default for Scene {
             level: 0.0,
             spectrum: [0.0; 64],
             taps: 12,
+            blur_scale: 1.0,
             palette: [[0.55, 0.2, 0.75], [0.95, 0.45, 0.3]],
             bass: 0.0,
             clean: false,
@@ -124,9 +127,11 @@ impl GlassPrimitive {
             Mode::Glass { radius, tint, tint_amount, refraction, blur } => (radius, 1.0, tint, tint_amount, refraction, blur),
             Mode::Bead { radius, tint, tint_amount } => (radius, 2.0, tint, tint_amount, 0.0, 10.0),
         };
-        // No blur taps (Low performance): one sample, plain tint.
-        let taps = s.taps.max(1) as f32;
-        let blur = if s.taps == 0 { 0.0 } else { blur };
+        // No blur taps (Low performance): one sample, plain tint. A softer
+        // blur reaches further, so it takes more taps to stay smooth.
+        let scale = s.blur_scale.clamp(0.0, 2.0);
+        let taps = if s.taps == 0 { 1.0 } else { (s.taps as f32 * scale.max(1.0)).round().min(32.0) };
+        let blur = if s.taps == 0 { 0.0 } else { blur * scale };
         Uniforms {
             viewport: [size.width, size.height, viewport.scale_factor(), s.time],
             rect: [self.rect.x, self.rect.y, self.rect.width, self.rect.height],

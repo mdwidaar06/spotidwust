@@ -52,6 +52,9 @@ pub use widget::Wgt;
 pub const ROW_HEIGHT: f32 = 48.0;
 /// How far the play button leans toward the pointer, at most (px).
 const MAGNET_X: f32 = 2.0;
+/// The gradient before any song has played: the house rose with violet and
+/// coral (the same colours the springs start at).
+const HOUSE_COLORS: [Rgb; 3] = [Rgb(0xfa, 0x2d, 0x48), Rgb(140, 51, 191), Rgb(242, 115, 77)];
 const MAGNET_Y: f32 = 1.0;
 
 /// A Spotify id (22 base62 characters), stored inline so `Page` stays `Copy`.
@@ -219,6 +222,11 @@ pub struct App {
     pub reduced_motion_os: bool,
     /// The search field is open (it starts as a small pill).
     pub search_open: bool,
+    /// The distinct colours of the playing song's cover, strongest first
+    /// (none yet: the house colours).
+    pub cover_colors: Vec<Rgb>,
+    /// What's typed in the custom colour field, until it's left.
+    pub color_draft: Option<String>,
     /// When the clear button was last pressed: that click shouldn't fold the field.
     search_cleared: Option<Instant>,
     pub auth: AuthStatus,
@@ -361,6 +369,19 @@ pub enum Message {
     SetVisualiser(crate::prefs::Visualiser),
     SetPulse(bool),
     SetAlbumColors(bool),
+    /// Colours from the album or your own.
+    SetColorSource(crate::prefs::ColorSource),
+    /// A swatch was picked: #rrggbb.
+    SetCustomColor(String),
+    /// Typing in the colour field (applied as soon as it's a whole colour).
+    ColorDraft(String),
+    SetGradientColors(crate::prefs::GradientColors),
+    /// Sliders: applied live while dragging, saved by `SaveLook` on release.
+    SetColorStrength(f32),
+    SetBlur(f32),
+    SetPanelOpacity(f32),
+    SetFlowSpeed(f32),
+    SaveLook,
     SetLook(crate::prefs::Look),
     SetSeekStyle(crate::prefs::SeekStyle),
     /// Song length or time left, under the seek bar.
@@ -438,6 +459,8 @@ impl App {
             reduced_motion_os,
             search_open: false,
             search_cleared: None,
+            cover_colors: Vec::new(),
+            color_draft: None,
             auth: AuthStatus::default(),
             busy: None,
             player: PlayerState { volume: settings.volume, ..PlayerState::default() },
@@ -514,9 +537,15 @@ impl App {
         let bus = Task::run(bus, Message::Ext);
         let mut app = app;
         app.engine_refresh();
+        // A custom colour shows from the first frame.
+        app.apply_colors();
+        for s in app.motion.album.iter_mut().chain(app.motion.palette.iter_mut()) {
+            s.snap(s.target);
+        }
+        app.sync_scene();
         if app.demo {
             crate::demo::fill(&mut app);
-            app.set_palette(crate::demo::album_palette());
+            app.set_cover_colors(crate::demo::album_palette().to_vec());
             for s in app.motion.album.iter_mut().chain(app.motion.palette.iter_mut()) {
                 s.snap(s.target);
             }
@@ -794,6 +823,23 @@ impl App {
         }
     }
 
+    /// The playing song's cover colours arrived (distinct, strongest first).
+    pub(crate) fn set_cover_colors(&mut self, found: Vec<Rgb>) {
+        self.cover_colors = found;
+        self.apply_colors();
+    }
+
+    /// Points the gradient at the colours Settings asks for: the cover's or
+    /// your own, blended into as many colours as chosen.
+    pub(crate) fn apply_colors(&mut self) {
+        let found = match self.prefs.color_source {
+            crate::prefs::ColorSource::Custom => vec![self.prefs.custom()],
+            crate::prefs::ColorSource::Album if self.cover_colors.is_empty() => HOUSE_COLORS.to_vec(),
+            crate::prefs::ColorSource::Album => self.cover_colors.clone(),
+        };
+        self.set_palette(spotidwid_core::color::blend(&found, self.prefs.gradient_colors.blend()));
+    }
+
     fn set_palette(&mut self, p: [Rgb; 3]) {
         let f = |c: Rgb| [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0];
         let target = f(p[0]).into_iter().chain(f(p[1])).chain(f(p[2]));
@@ -815,7 +861,7 @@ impl App {
         self.flow_last = now;
         // Low has no drift, even while a visualiser you opened brings frames.
         if self.motion_on() && self.prefs.performance.drift_ms().is_some() {
-            self.scene.time += dt * (0.6 + 1.4 * self.scene.level.clamp(0.0, 1.0));
+            self.scene.time += dt * (0.6 + 1.4 * self.scene.level.clamp(0.0, 1.0)) * self.prefs.flow_speed;
         }
     }
 
@@ -830,6 +876,18 @@ impl App {
             self.scene.bass = 0.0;
         }
         self.flow();
+    }
+
+    /// What the accent follows: your colour, or the album's when "Use album
+    /// colours" is on and a song is playing; otherwise the house rose.
+    pub fn accent_source(&self) -> Option<[f32; 3]> {
+        match self.prefs.color_source {
+            crate::prefs::ColorSource::Custom => {
+                let c = self.prefs.custom();
+                Some([c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0])
+            }
+            crate::prefs::ColorSource::Album => (self.prefs.album_colors && self.player.item.is_some()).then_some(self.scene.album),
+        }
     }
 
     pub fn pulse_on(&self) -> bool {
@@ -849,9 +907,11 @@ impl App {
             let c = crate::ui::theme::CLEAN_BG;
             self.scene.base[..3].copy_from_slice(&[c.r, c.g, c.b]);
         } else {
-            self.scene.hue = 0.85;
+            self.scene.hue = self.prefs.color_strength.clamp(0.0, 1.0);
             self.scene.base[..3].copy_from_slice(&[0.045, 0.045, 0.058]);
         }
+        self.scene.blur_scale = (self.prefs.blur * 2.0).clamp(0.0, 2.0);
+        crate::ui::theme::set_panel_alpha(self.prefs.panel_opacity);
         // The spring fades both places in and out; the shader draws only the one behind.
         self.scene.viz = if self.prefs.visualiser.behind() { self.motion.viz.value.clamp(0.0, 1.0) } else { 0.0 };
         self.scene.taps = self.prefs.performance.taps();
@@ -1194,11 +1254,14 @@ impl App {
             Message::Cover(url, loaded) => self.covers.put(url, loaded),
             Message::AlbumColor(url, loaded) => {
                 if let Some(l) = &loaded {
+                    // The picked accent leads (it's the readable one); the rest add depth.
                     let first = l.color.unwrap_or(Rgb::ROSE);
-                    let mut p = l.palette.unwrap_or([first; 3]);
-                    // The picked accent stays the readable one; the palette adds depth.
-                    p[0] = first;
-                    self.set_palette(p);
+                    let mut found = l.colors.clone();
+                    match found.first_mut() {
+                        Some(c) => *c = first,
+                        None => found.push(first),
+                    }
+                    self.set_cover_colors(found);
                 }
                 self.covers.put(url, loaded);
             }
@@ -1353,6 +1416,51 @@ impl App {
                 self.prefs.album_colors = on;
                 self.save_prefs();
             }
+            Message::SetColorSource(source) => {
+                self.prefs.color_source = source;
+                self.apply_colors();
+                self.save_prefs();
+            }
+            Message::SetCustomColor(hex) => {
+                if let Some(c) = Rgb::parse(&hex) {
+                    self.prefs.custom_color = c.hex();
+                    self.prefs.color_source = crate::prefs::ColorSource::Custom;
+                    self.color_draft = None;
+                    self.apply_colors();
+                    self.save_prefs();
+                }
+            }
+            Message::ColorDraft(text) => {
+                // A whole colour applies at once; anything else waits.
+                if let Some(c) = Rgb::parse(&text) {
+                    self.prefs.custom_color = c.hex();
+                    self.prefs.color_source = crate::prefs::ColorSource::Custom;
+                    self.apply_colors();
+                    self.save_prefs();
+                }
+                self.color_draft = Some(text.chars().take(7).collect());
+            }
+            Message::SetGradientColors(n) => {
+                self.prefs.gradient_colors = n;
+                self.apply_colors();
+                self.save_prefs();
+            }
+            Message::SetColorStrength(v) => {
+                self.prefs.color_strength = v.clamp(0.0, 1.0);
+                self.sync_scene();
+            }
+            Message::SetBlur(v) => {
+                self.prefs.blur = v.clamp(0.0, 1.0);
+                self.sync_scene();
+            }
+            Message::SetPanelOpacity(v) => {
+                self.prefs.panel_opacity = v.clamp(0.15, 0.95);
+                self.sync_scene();
+            }
+            Message::SetFlowSpeed(v) => {
+                self.prefs.flow_speed = v.clamp(0.0, 2.0);
+            }
+            Message::SaveLook => self.save_prefs(),
             Message::SetLook(look) => {
                 self.prefs.look = look;
                 self.sync_scene();
@@ -1681,7 +1789,8 @@ impl App {
         }
         // The hue drifts only while music plays: paused or idle, nothing redraws.
         if !mini && self.motion_on() && self.audible() {
-            if let Some(ms) = perf.drift_ms().filter(|_| self.visible) {
+            // A flow speed of zero holds the gradient still: no frames for it.
+            if let Some(ms) = perf.drift_ms().filter(|_| self.visible && self.prefs.flow_speed > 0.01) {
                 subs.push(time::every(Duration::from_millis(ms)).map(|_| Message::Drift));
             }
         }

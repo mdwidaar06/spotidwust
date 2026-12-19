@@ -38,7 +38,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let scene = Scene { viz: 0.0, canvas: Some([w::WIDTH, w::EXPANDED]), ..app.scene };
     SCENE.with(|s| s.set(scene));
     theme::set_look(app.prefs.look);
-    theme::set_accent((app.prefs.album_colors && app.player.item.is_some()).then_some(app.scene.album));
+    theme::set_accent(app.accent_source());
 
     let card = container(card(app, scene))
         .padding(Padding { top: w::MARGIN, right: w::MARGIN, bottom: 0.0, left: w::MARGIN })

@@ -140,8 +140,9 @@ pub fn window(app: &App, id: window::Id) -> Element<'_, Message> {
 pub fn view(app: &App) -> Element<'_, Message> {
     SCENE.with(|s| s.set(app.scene));
     MOTION.with(|m| m.set(app.motion_on()));
+    theme::set_panel_alpha(app.prefs.panel_opacity);
     theme::set_look(app.prefs.look);
-    theme::set_accent((app.prefs.album_colors && app.player.item.is_some()).then_some(app.scene.album));
+    theme::set_accent(app.accent_source());
     if app.mini.open {
         return mini::view(app);
     }

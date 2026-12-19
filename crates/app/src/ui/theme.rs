@@ -54,6 +54,12 @@ thread_local! {
     static LOOK: Cell<Look> = const { Cell::new(Look::Glass) };
     static ACCENT: Cell<Color> = const { Cell::new(ROSE) };
     static TINT: Cell<Option<Color>> = const { Cell::new(None) };
+    static PANEL_ALPHA: Cell<f32> = const { Cell::new(0.5) };
+}
+
+/// How solid Glass panels are over the gradient (the Panel opacity setting).
+pub fn set_panel_alpha(a: f32) {
+    PANEL_ALPHA.with(|p| p.set(a.clamp(0.15, 0.95)));
 }
 
 /// Set once per frame by the view. Rose, or a vivid album colour when the
@@ -124,11 +130,11 @@ pub fn clean() -> bool {
 }
 
 pub fn surface() -> Color {
-    tinted(if clean() { CLEAN_PANEL } else { Color::from_rgba(0.11, 0.11, 0.125, 0.5) }, 0.06)
+    tinted(if clean() { CLEAN_PANEL } else { Color::from_rgba(0.11, 0.11, 0.125, PANEL_ALPHA.with(|p| p.get())) }, 0.06)
 }
 
 pub fn surface_strong() -> Color {
-    tinted(if clean() { CLEAN_PANEL } else { Color::from_rgba(0.14, 0.14, 0.165, 0.9) }, 0.06)
+    tinted(if clean() { CLEAN_PANEL } else { Color::from_rgba(0.14, 0.14, 0.165, PANEL_ALPHA.with(|p| p.get()).max(0.9)) }, 0.06)
 }
 
 /// Hairline borders: about 5 % white in Glass, a 1 px divider in Clean.

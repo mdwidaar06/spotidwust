@@ -99,10 +99,24 @@ pub fn pick_color(rgba: &[u8]) -> Option<Rgb> {
     Some(hsl_to_rgb(h, s.clamp(0.45, 0.85), l.clamp(0.45, 0.62)))
 }
 
-/// Up to three distinct colours from cover art, strongest first, for the
-/// moving gradient behind the window. Missing colours are derived from the
-/// first by turning its hue a little, so the gradient always has depth.
-pub fn pick_palette(rgba: &[u8]) -> Option<[Rgb; 3]> {
+/// How many colours the gradient behind the window uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Blend {
+    /// What the cover has, filled in with near neighbours of its main colour.
+    #[default]
+    Auto,
+    /// Shades of one colour.
+    One,
+    /// Two colours.
+    Two,
+    /// Three distinct colours.
+    Three,
+}
+
+/// Up to three distinct colours from cover art, strongest first: only the
+/// ones the cover really has (hues at least 40° apart). A cover with no
+/// colour gives its grey; an empty or transparent one, nothing.
+pub fn pick_colors(rgba: &[u8]) -> Vec<Rgb> {
     let mut buckets = [Acc::default(); 18];
     let mut grey = Acc::default();
     for &[r, g, b, a] in rgba.as_chunks::<4>().0 {
@@ -141,23 +155,57 @@ pub fn pick_palette(rgba: &[u8]) -> Option<[Rgb; 3]> {
     }
     let shape = |a: Acc| {
         let (h, s, l) = rgb_to_hsl(a.r / a.w, a.g / a.w, a.b / a.w);
-        (h, s.clamp(0.4, 0.9), l.clamp(0.38, 0.62))
+        hsl_to_rgb(h, s.clamp(0.4, 0.9), l.clamp(0.38, 0.62))
     };
-    let mut out: Vec<(f32, f32, f32)> = chosen.iter().map(|&i| shape(buckets[i])).collect();
-    if out.is_empty() {
-        if grey.w == 0.0 {
-            return None;
+    let out: Vec<Rgb> = chosen.iter().map(|&i| shape(buckets[i])).collect();
+    if !out.is_empty() || grey.w == 0.0 {
+        return out;
+    }
+    let (h, _, l) = rgb_to_hsl(grey.r / grey.w, grey.g / grey.w, grey.b / grey.w);
+    vec![hsl_to_rgb(h, 0.12, l.clamp(0.3, 0.6))]
+}
+
+/// Up to three distinct colours from cover art, strongest first, for the
+/// moving gradient behind the window. Missing colours are derived from the
+/// first by turning its hue a little, so the gradient always has depth.
+pub fn pick_palette(rgba: &[u8]) -> Option<[Rgb; 3]> {
+    let found = pick_colors(rgba);
+    (!found.is_empty()).then(|| blend(&found, Blend::Auto))
+}
+
+/// The gradient's three colours from `found` (distinct colours, strongest
+/// first; the first leads) as `how` asks:
+/// - Auto: the colours found, the rest near neighbours of the first.
+/// - One: the first in three shades.
+/// - Two: the first two (a turned hue if there is only one), the first again
+///   in a deeper shade.
+/// - Three: three distinct hues, turned further apart when the cover has fewer.
+pub fn blend(found: &[Rgb], how: Blend) -> [Rgb; 3] {
+    let hsl = |c: Rgb| rgb_to_hsl(c.0 as f32, c.1 as f32, c.2 as f32);
+    let first = found.first().copied().unwrap_or(Rgb::ROSE);
+    let (h, s, l) = hsl(first);
+    let c = |(h, s, l): (f32, f32, f32)| hsl_to_rgb(h.rem_euclid(1.0), s.clamp(0.0, 1.0), l.clamp(0.0, 1.0));
+    let turned = |turn: f32, dl: f32| c((h + turn, s, (l + dl).clamp(0.3, 0.65)));
+    let deeper = c((h, s, (l - 0.14).max(0.2)));
+    match how {
+        Blend::Auto => [
+            first,
+            found.get(1).copied().unwrap_or_else(|| turned(0.07, -0.1)),
+            found.get(2).copied().unwrap_or_else(|| turned(-0.09, 0.06)),
+        ],
+        Blend::One => [first, deeper, c((h, s * 0.85, (l + 0.1).min(0.72)))],
+        Blend::Two => [first, found.get(1).copied().unwrap_or_else(|| turned(0.15, -0.04)), deeper],
+        Blend::Three => {
+            let second = found.get(1).copied().unwrap_or_else(|| turned(0.12, -0.06));
+            // A third hue on the far side of the first from the second.
+            let third = found.get(2).copied().unwrap_or_else(|| {
+                let (h2, _, _) = hsl(second);
+                let side = if (h2 - h).rem_euclid(1.0) < 0.5 { -1.0 } else { 1.0 };
+                turned(side * 0.13, 0.05)
+            });
+            [first, second, third]
         }
-        let (h, _, l) = rgb_to_hsl(grey.r / grey.w, grey.g / grey.w, grey.b / grey.w);
-        out.push((h, 0.12, l.clamp(0.3, 0.6)));
     }
-    let (h0, s0, l0) = out[0];
-    while out.len() < 3 {
-        let turn = if out.len() == 1 { 0.07 } else { -0.09 };
-        out.push(((h0 + turn).rem_euclid(1.0), s0, (l0 + if out.len() == 1 { -0.1 } else { 0.06 }).clamp(0.3, 0.65)));
-    }
-    let c = |(h, s, l): (f32, f32, f32)| hsl_to_rgb(h, s, l);
-    Some([c(out[0]), c(out[1]), c(out[2])])
 }
 
 #[cfg(test)]
@@ -200,6 +248,61 @@ mod tests {
         let p = pick_palette(&image(200, 20, 30)).unwrap();
         assert_ne!(p[0], p[1]);
         assert_ne!(p[1], p[2]);
+    }
+
+    fn hue(c: Rgb) -> f32 {
+        rgb_to_hsl(c.0 as f32, c.1 as f32, c.2 as f32).0
+    }
+
+    fn hue_gap(a: Rgb, b: Rgb) -> f32 {
+        let d = (hue(a) - hue(b)).rem_euclid(1.0);
+        d.min(1.0 - d)
+    }
+
+    #[test]
+    fn pick_colors_finds_only_what_the_cover_has() {
+        assert_eq!(pick_colors(&image(200, 20, 30)).len(), 1);
+        let mut px: Vec<u8> = (0..32 * 16).flat_map(|_| [200u8, 20, 30, 255]).collect();
+        px.extend((0..32 * 16).flat_map(|_| [20u8, 40, 210, 255]));
+        assert_eq!(pick_colors(&px).len(), 2);
+        assert!(pick_colors(&[0, 0, 0, 0]).is_empty());
+    }
+
+    #[test]
+    fn one_colour_is_shades_of_one_hue() {
+        let p = blend(&[Rgb(200, 30, 60)], Blend::One);
+        assert!(hue_gap(p[0], p[1]) < 0.01 && hue_gap(p[0], p[2]) < 0.01, "{p:?}");
+        assert_ne!(p[0], p[1]);
+        assert_ne!(p[1], p[2]);
+    }
+
+    #[test]
+    fn two_colours_use_the_covers_second_and_no_third_hue() {
+        let found = [Rgb(200, 30, 60), Rgb(30, 60, 200)];
+        let p = blend(&found, Blend::Two);
+        assert_eq!(p[0], found[0]);
+        assert_eq!(p[1], found[1]);
+        assert!(hue_gap(p[2], p[0]) < 0.01, "the third is the first, deeper: {p:?}");
+        // From a one-colour cover, the second is a turned hue.
+        let p = blend(&found[..1], Blend::Two);
+        assert!(hue_gap(p[0], p[1]) > 0.1, "{p:?}");
+    }
+
+    #[test]
+    fn three_colours_are_three_distinct_hues_even_from_one() {
+        let p = blend(&[Rgb(200, 30, 60)], Blend::Three);
+        assert!(hue_gap(p[0], p[1]) > 0.1 && hue_gap(p[0], p[2]) > 0.1 && hue_gap(p[1], p[2]) > 0.1, "{p:?}");
+        let found = [Rgb(200, 30, 60), Rgb(30, 60, 200), Rgb(40, 190, 70)];
+        assert_eq!(blend(&found, Blend::Three), found);
+    }
+
+    #[test]
+    fn auto_keeps_the_old_palette() {
+        let found = [Rgb(200, 30, 60)];
+        let p = blend(&found, Blend::Auto);
+        assert_eq!(p[0], found[0]);
+        assert!(hue_gap(p[0], p[1]) < 0.1, "near neighbours: {p:?}");
+        assert_eq!(blend(&[], Blend::Auto)[0], Rgb::ROSE);
     }
 
     #[test]
