@@ -142,12 +142,31 @@ pub struct GlassPrimitive {
     shadow: f32,
     scene: Scene,
     mode: Mode,
+    /// The slab, as laid out.
     rect: Rectangle,
+    /// The area handed to the renderer, as laid out (the slab and its shadow).
+    area: Rectangle,
     opacity: f32,
 }
 
+/// Where a slab laid out at `rect` lands on screen, given that the area
+/// around it laid out at `drawn` landed at `placed`: inside a scrolled list
+/// or a scaling sheet the renderer moves and scales what it draws, and the
+/// shader has to draw the slab where it shows.
+fn place(rect: Rectangle, drawn: Rectangle, placed: Rectangle) -> (Rectangle, f32) {
+    let scale = if drawn.width > 0.0 { placed.width / drawn.width } else { 1.0 };
+    let rect = Rectangle {
+        x: placed.x + (rect.x - drawn.x) * scale,
+        y: placed.y + (rect.y - drawn.y) * scale,
+        width: rect.width * scale,
+        height: rect.height * scale,
+    };
+    (rect, scale)
+}
+
 impl GlassPrimitive {
-    fn uniforms(&self, viewport: &Viewport) -> Uniforms {
+    fn uniforms(&self, viewport: &Viewport, placed: &Rectangle) -> Uniforms {
+        let (rect, scale) = place(self.rect, self.area, *placed);
         let s = &self.scene;
         let size = s.canvas.map_or_else(|| viewport.logical_size(), |[width, height]| Size::new(width, height));
         let mut spectrum = [[0.0; 4]; 16];
@@ -159,6 +178,7 @@ impl GlassPrimitive {
             Mode::Glass { radius, tint, tint_amount, refraction, blur } => (radius, 1.0, tint, tint_amount, refraction, blur),
             Mode::Bead { radius, tint, tint_amount } => (radius, 2.0, tint, tint_amount, 0.0, 10.0),
         };
+        let radius = radius * scale;
         let viz_style = match s.viz_style {
             VisualiserStyle::Liquid => 0.0,
             VisualiserStyle::Bars => 1.0,
@@ -174,13 +194,13 @@ impl GlassPrimitive {
         let long = size.width.max(size.height).max(1.0);
         Uniforms {
             viewport: [size.width, size.height, viewport.scale_factor(), s.time],
-            rect: [self.rect.x, self.rect.y, self.rect.width, self.rect.height],
+            rect: [rect.x, rect.y, rect.width, rect.height],
             params: [radius, mode, s.viz, tint_amount],
             album: [s.album[0], s.album[1], s.album[2], s.hue],
             tint: [tint[0], tint[1], tint[2], refraction],
             base: s.base,
             blur: [blur, taps, if s.dark { 1.0 } else { 0.35 }, s.level],
-            extra: [self.shadow, if self.shadow < 12.0 { 0.55 } else { 1.0 }, self.opacity, viz_style],
+            extra: [self.shadow * scale, if self.shadow < 12.0 { 0.55 } else { 1.0 }, self.opacity, viz_style],
             palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], s.bass],
             palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], 0.0],
             spectrum,
@@ -277,10 +297,10 @@ impl Primitive for GlassPrimitive {
         pipeline: &mut Pipeline,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        _bounds: &Rectangle,
+        bounds: &Rectangle,
         viewport: &Viewport,
     ) {
-        let uniforms = self.uniforms(viewport);
+        let uniforms = self.uniforms(viewport, bounds);
         let layout = &pipeline.layout;
         let slot = pipeline.slots.entry(self.key).or_insert_with(|| {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -469,7 +489,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
         }
         renderer.draw_primitive(
             area,
-            GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, mode: self.mode, rect: bounds, opacity },
+            GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, mode: self.mode, rect: bounds, area, opacity },
         );
         renderer.with_layer(*viewport, content);
     }
@@ -565,6 +585,24 @@ impl<'a, Message: 'a> From<Glass<'a, Message>> for Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slab_is_drawn_where_the_renderer_puts_it() {
+        let rect = Rectangle { x: 120.0, y: 900.0, width: 80.0, height: 24.0 };
+        // In place: unchanged.
+        assert_eq!(place(rect, rect, rect), (rect, 1.0));
+        // Scrolled 600 px down a list: the slab moves up with its area.
+        let area = rect.expand(10.0);
+        let scrolled = Rectangle { y: area.y - 600.0, ..area };
+        assert_eq!(place(rect, area, scrolled).0, Rectangle { y: 300.0, ..rect });
+        // In a sheet scaled to 0.9 about some point: scaled with it, and kept
+        // at the same spot inside its area.
+        let scaled = Rectangle { x: 50.0, y: 40.0, width: area.width * 0.9, height: area.height * 0.9 };
+        let (placed, scale) = place(rect, area, scaled);
+        assert!((scale - 0.9).abs() < 1e-6);
+        assert!((placed.x - 59.0).abs() < 1e-4 && (placed.y - 49.0).abs() < 1e-4);
+        assert!((placed.width - 72.0).abs() < 1e-4 && (placed.height - 21.6).abs() < 1e-4);
+    }
 
     #[test]
     fn the_blur_taps_spread_over_the_unit_disc() {
