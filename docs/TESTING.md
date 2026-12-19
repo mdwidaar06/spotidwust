@@ -4,9 +4,9 @@ A checklist for going through everything by hand. Tick a box when a check
 works. When one doesn't, note what you did, what you expected and what
 happened (a screenshot helps), plus your Windows version and screen scale.
 
-Sections marked **New in 0.5.2** cover what changed in this version and
-**New in 0.5.0** the big update before it; the rest checks that nothing older
-broke.
+Section 12, **New in 0.6.0**, covers touch, the big change in this version.
+Sections marked **New in 0.5.2** and **New in 0.5.0** cover the updates
+before it; the rest checks that nothing older broke.
 
 ## 1. Install and update
 
@@ -163,7 +163,40 @@ the player bar), then try full screen too.
 - [ ] Scroll down Settings: each choice keeps its highlight (it used to
   vanish once the page was scrolled).
 
-## 12. Other windows
+## 12. Touch — **New in 0.6.0**
+
+On a touchscreen PC or a tablet. Use a finger, not a pen or the mouse.
+
+- [ ] Tap a song: it's selected, with a soft ripple under your finger. Tap
+  buttons, tabs and the sidebar: each works with one tap, never twice.
+- [ ] Tap a song twice quickly: it plays.
+- [ ] Drag a long playlist up and down with a finger: it follows you, with no
+  song pressed or selected on the way.
+- [ ] Flick it: it keeps going and slows to a stop. Touch it while it moves:
+  it stops, and nothing under your finger is clicked.
+- [ ] Pull past the top or bottom of a list: it stretches under your finger and
+  springs back when you let go.
+- [ ] Hold a song still: a ring fills around your finger. Lift it: the song's
+  menu opens.
+- [ ] Hold a song, then move it onto a playlist in the sidebar: it's added.
+  Hold one in the queue and move it up or down: it moves there.
+- [ ] Swipe the song's name in the player bar to the left: the next song
+  plays. To the right: the previous one. A short, slow swipe springs back and
+  doesn't skip.
+- [ ] Open Now Playing and swipe the big cover both ways. Try full screen too.
+- [ ] Drag the volume and seek bars: they follow your finger at once. Tap Play,
+  Next and the other player buttons.
+- [ ] Hold a hold-to-confirm button (sign out, for example): it fills while you
+  hold.
+- [ ] Drag the window by its title bar with a finger. Tap the minimise,
+  maximise and close buttons.
+- [ ] Nothing stays highlighted where your finger was. Move the mouse
+  afterwards: hover comes back as usual.
+- [ ] The pop-out player (Ctrl Shift P) takes touch the same way.
+- [ ] Motion Off: no ripples or rings, and swiping still skips.
+- [ ] Mouse, touchpad and keyboard behave exactly as before.
+
+## 13. Other windows
 
 - [ ] The pop-out player (Ctrl Shift P): controls and the waveform work, the
   queue and lyrics pull down, it stays on top when pinned, and it remembers
@@ -172,7 +205,7 @@ the player bar), then try full screen too.
 - [ ] The mini player (Ctrl M): load a Winamp `.wsz` skin, change its size with
   Ctrl D, and try Z X C V B.
 
-## 13. Windows integration
+## 14. Windows integration
 
 - [ ] Hover over Spotidwid in the taskbar: the preview shows Previous,
   Play/Pause and Next buttons, and they work.
@@ -182,7 +215,7 @@ the player bar), then try full screen too.
   window hides it in the tray.
 - [ ] Song-change notifications, if they're turned on.
 
-## 14. Devices, sleep timer, equalizer, engine
+## 15. Devices, sleep timer, equalizer, engine
 
 - [ ] The devices menu lists your Spotify devices. Switching plays there, and
   the visualisers stop because the audio isn't here.
@@ -191,17 +224,17 @@ the player bar), then try full screen too.
 - [ ] Settings → Engine: switch to Spotify Soloist (needs the Soloist exe and
   key) and back to Built-in.
 
-## 15. Account and friends
+## 16. Account and friends
 
 - [ ] Your avatar: the menu shows your account, profile, settings and sign out
   (hold to confirm).
 - [ ] The person button: friend activity lists what your friends play.
 
-## 16. Shortcuts
+## 17. Shortcuts
 
 - [ ] Press ? and try each shortcut on the list.
 
-## 17. Speed and resources
+## 18. Speed and resources
 
 Open Task Manager (Ctrl Shift Esc) → Details or Processes:
 
@@ -212,7 +245,7 @@ Open Task Manager (Ctrl Shift Esc) → Details or Processes:
 - [ ] Memory: about 40–80 MB in normal use.
 - [ ] Animations stay smooth: panels sliding, full-screen rise, selectors gliding.
 
-## 18. Things only a real account can check
+## 19. Things only a real account can check
 
 - [ ] Liked Songs: saving and removing a song from anywhere shows up there right away.
 - [ ] "Save in": adding and removing a song from several playlists at once.

@@ -4,6 +4,41 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.6.0] - 2026-12-19
+
+Touch support: on a touchscreen, Spotidwid now works the way a phone app does.
+
+### New
+- **Tap.** A tap clicks where your finger landed, with a soft ripple. Tap
+  twice on a song to play it, as with a double click.
+- **Scroll with a finger.** Drag any list or page to scroll it. A flick keeps
+  it going and slows to a stop. Put a finger down to stop it, and that touch
+  doesn't click anything. When a scroll starts, the press under your finger is
+  called off, so scrolling past a song never presses its button.
+- **Hold.** Hold a song for half a second and a ring fills around your
+  finger. Lift it to open the song's menu, or move it to drag the song into a
+  playlist, the queue or another place in the list, as with the mouse.
+- **Swipe to skip.** Swipe the song in the player bar, or the big cover in Now
+  Playing and full screen, to the left for the next song and to the right for
+  the previous one. It follows your finger and springs back if you let go
+  early.
+- **Things that follow your finger.** The volume and seek bars, the player
+  bar's buttons, hold-to-confirm buttons, the pull-down panels and the title
+  bar react the moment you touch them, without waiting to see if you mean to
+  scroll.
+- **Rubber band.** At the end of a list the page stretches under your finger
+  and springs back when you let go.
+- No hover highlight is left behind where a finger lifted. The mouse and
+  touch can be used side by side; moving the mouse brings its hover back.
+- Windows sends every touch a second time as a mouse click. Those copies are
+  ignored, so a tap never counts twice.
+- With Motion off the ripples and rings aren't drawn and a swiped song
+  doesn't slide (it still skips); everything else works the same.
+
+### Fixed
+- In 0.5.2 the shadow of the 3-D cover darkened the song's name and artist
+  in Now Playing. It is drawn under them again.
+
 ## [0.5.2] - 2026-12-19
 
 Lyrics that flow, a choice of where the bass sits, and drag and drop that

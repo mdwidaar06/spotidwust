@@ -404,6 +404,31 @@ hardware)
 artifact hash in each, so cargo can pick up another checkout's build of it. Touch
 `crates/core/src/*.rs crates/app/src/main.rs` before building.
 
+## Touch (0.6.0)
+
+`ui/touch.rs` sits under each window's content (`touch::layer` in `view::window`). It eats raw touch events
+and replays them to the content as mouse events, so every widget that works with a mouse works with a
+finger, without touch code of its own.
+
+- **Gestures** is a small state machine with no iced types in it, so it's unit tested. A finger first goes
+  to Pending. Moving past 10 px starts a scroll, locked to one axis, and calls off the press. Lifting before
+  140 ms is a tap; staying still past it presses; past 500 ms it becomes a hold (lift for the context menu,
+  move to drag). Lifting a scroll starts a fling that decays exponentially (time constant 0.42 s).
+- **Zones.** Before deciding, the layer asks the content what is under the finger with a throwaway probe
+  event. Widgets answer with `touch::claim`: `Direct` (sliders, the seek bar, hold buttons, the pull-down
+  panels, the player bar and title bar) gets the press and every move at once; `Grab` (song rows) turns a
+  hold into a drag; `Swipe` hands horizontal drags to a `touch::swipe` widget, which follows the finger on a
+  rubbery curve and skips past 64 px or a fast flick.
+- **Scrolling** is sent as pixel wheel events (finger dy), so iced's scrollables and `ui/bounce.rs` need no
+  changes. While `touch::scrolling()` is true the rubber band follows the finger instead of springing.
+- **Hover.** After a touch the content sees `Cursor::Unavailable`, so no hover stays behind. Any mouse event
+  that isn't an echo switches back. Windows promotes every touch to mouse messages and winit passes them on,
+  so mouse events within 500 ms of a touch are dropped.
+- Ripples and the hold ring are quads in one layer on top, drawn only with motion on. Frames are requested
+  only while a fling, ripple or ring runs; idle CPU is unchanged.
+- `SPOTIDWID_TOUCH_MOUSE=1` makes the left mouse button act as a finger, for trying it without a
+  touchscreen.
+
 ## Taskbar play buttons (Windows)
 
 Hovering Spotidwid's taskbar button shows **Previous, Play / Pause and Next** under the window preview, as
@@ -482,6 +507,9 @@ on Enter or when the field loses focus), and Start or Stop with a live status li
 - A Settings row for the optional Client Secret. For now it's set in `.env`
   ([SETUP-WINDOWS.md](../SETUP-WINDOWS.md#optional-secrets)). The playback engine and the Soloist API key
   have theirs: Settings → Playback engine.
+- Try touch on a real touchscreen, above all on Windows: so far it was tried with `SPOTIDWID_TOUCH_MOUSE=1`
+  on Linux. Still to see: that promoted mouse clicks are dropped, and that a finger on the title bar drags
+  the window.
 - Try Spotify Soloist with a real `soloist.exe` and API key on Windows: starting it, the hand-over once it
   shows up as a device, and switching back to the built-in player. Demo mode only pretends to start it.
 
