@@ -462,7 +462,8 @@ fn now_playing(app: &App) -> Element<'_, Message> {
     let heart = super::save_in::current_button(app, theme::ICON_PLAYER + 2.0, theme::accent());
     let meta = row![column![name, text(artists(item)).size(theme::T_LABEL).color(theme::DIM)].spacing(theme::S1).width(Length::Fill), heart].spacing(theme::S2).align_y(Alignment::Start);
 
-    let mut body = column![big_cover(app, inner, 12.0, f32::INFINITY), meta].spacing(theme::S4).padding([0.0, theme::S2]);
+    // Room above the cover for its soft shadow, which the list would otherwise cut off flat.
+    let mut body = column![big_cover(app, inner, 12.0, f32::INFINITY), meta].spacing(theme::S4).padding(Padding { top: theme::S4, ..Padding::from([0.0, theme::S2]) });
     let quality = match app.ctl.devices.elsewhere() {
         Some(d) => Some(text(format!("Plays on {}", d.name)).size(theme::T_CAPTION).color(theme::accent())),
         None => (!app.panel.quality.is_empty() && !app.demo).then(|| text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::FAINT)),

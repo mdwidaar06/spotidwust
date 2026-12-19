@@ -64,6 +64,8 @@ const LATE: Duration = Duration::from_millis(1200);
 /// Room around the box for the shadow and covers moving past its sides,
 /// in cover widths.
 const MARGIN: f32 = 0.3;
+/// How far to the sides of its box the scene may draw (its shadow), in cover widths.
+const SIDE_ROOM: f32 = 0.08;
 /// The Tilted cover's reflection strength in Glass and in Clean.
 const REFLECT_GLASS: f32 = 0.34;
 const REFLECT_CLEAN: f32 = 0.26;
@@ -331,6 +333,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
     ) {
         use iced::advanced::image::Renderer as _;
         use iced_wgpu::primitive::Renderer as _;
+        use iced::advanced::Renderer as _;
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
         let child = layout.children().next().unwrap();
@@ -418,7 +421,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
         };
         // The songs either side of this one are uploaded ahead, so a change never waits for them.
         let preload = state.after.first().into_iter().chain(state.before.first()).filter_map(|a| self.picture_of(a)).filter(|h| matches!(h, image::Handle::Rgba { .. })).collect();
-        renderer.draw_primitive(area, CoverPrimitive { key: state.key, uniforms, pictures, preload });
+        // Nothing spills past what holds the cover (the panel's edge), nor far
+        // to the sides: room for the soft shadow, not for the next covers to
+        // reach over the lyrics. The reflection below keeps its room.
+        let side = (SIDE_ROOM * fit.unit).ceil();
+        let band = Rectangle { x: bounds.x - side, width: bounds.width + side * 2.0, ..area };
+        let Some(clip) = band.intersection(viewport) else { return };
+        renderer.with_layer(clip, |renderer| {
+            renderer.draw_primitive(area, CoverPrimitive { key: state.key, uniforms, pictures, preload });
+        });
     }
 }
 
