@@ -43,6 +43,21 @@ impl Art {
     }
 }
 
+/// The songs around the one playing, as the queue has them.
+#[derive(Debug, Clone, Default)]
+pub struct Around {
+    /// Played before it, the latest first.
+    pub before: Vec<Art>,
+    /// Coming after it, the next first.
+    pub after: Vec<Art>,
+    /// The next song of the playlist or album it plays from (songs added
+    /// to the queue play before it).
+    pub resumes: Option<Art>,
+    /// The queue is about the song playing: the queue and the player report
+    /// separately, so for a moment it can be about the one before.
+    pub consistent: bool,
+}
+
 /// A change waiting longer than this for its first frame (the window was
 /// hidden when the song changed) is skipped.
 const LATE: Duration = Duration::from_millis(1200);
@@ -91,17 +106,27 @@ impl State {
     }
 
     /// Every rebuild: when the song is a new one, starts the change to it.
-    #[allow(clippy::too_many_arguments)]
-    fn observe(&mut self, current: Option<&Art>, before: &[Art], after: &[Art], consistent: bool, kind: CoverChange, animate: bool, now: Instant) {
+    fn observe(&mut self, current: Option<&Art>, around: &Around, kind: CoverChange, animate: bool, now: Instant) {
+        let Around { before, after, consistent, .. } = around;
+        let consistent = *consistent;
         let new_song = current.map(|a| &a.uri) != self.shown.as_ref().map(|a| &a.uri);
         if new_song {
             self.change = match (self.shown.take(), current) {
                 (Some(old), Some(new)) if animate => {
-                    let back = self.before.first().is_some_and(|b| b.uri == new.uri) && !self.after.first().is_some_and(|a| a.uri == new.uri);
-                    let strip = if back {
-                        [self.before.get(1).cloned(), Some(new.clone()), Some(old), self.after.first().cloned()]
-                    } else {
-                        [self.before.first().cloned(), Some(old), Some(new.clone()), self.after.get(1).cloned()]
+                    let is = |list: &[Art], i: usize, song: &Art| list.get(i).is_some_and(|a| a.uri == song.uri);
+                    // Back when the new song was the one before, or when the
+                    // old one now comes next, in the queue or in its
+                    // playlist (Previous within a playlist leaves no history).
+                    let returns = is(after, 0, &old) || around.resumes.as_ref().is_some_and(|r| r.uri == old.uri);
+                    let back = (is(&self.before, 0, new) && !is(&self.after, 0, new)) || (consistent && returns && !is(before, 0, &old));
+                    // The neighbours: from the new queue when it agrees with
+                    // the player, else from the one before the change (which
+                    // has what came after the old song).
+                    let strip = match (back, consistent) {
+                        (true, true) => [before.first().cloned(), Some(new.clone()), Some(old), self.after.first().cloned()],
+                        (true, false) => [self.before.get(1).cloned(), Some(new.clone()), Some(old), self.after.first().cloned()],
+                        (false, true) => [before.get(1).cloned(), Some(old), Some(new.clone()), after.first().cloned()],
+                        (false, false) => [self.before.first().cloned(), Some(old), Some(new.clone()), self.after.get(1).cloned()],
                     };
                     Some(Change { strip, back, kind, born: now, start: None, t: 0.0 })
                 }
@@ -115,8 +140,8 @@ impl State {
         // The queue and the player report separately: only a queue that
         // agrees with the player says what is before and after this song.
         if consistent {
-            self.before = before.to_vec();
-            self.after = after.to_vec();
+            self.before.clone_from(before);
+            self.after.clone_from(after);
         }
     }
 
@@ -180,9 +205,7 @@ pub struct Cover<'a, Message> {
     motion: bool,
     clean: bool,
     current: Option<Art>,
-    before: Vec<Art>,
-    after: Vec<Art>,
-    consistent: bool,
+    around: Around,
     picture: Picture<'a>,
     /// Shown while the song's picture hasn't arrived.
     placeholder: Element<'a, Message>,
@@ -199,9 +222,7 @@ pub fn cover<'a, Message>(width: f32, height: f32, radius: f32, picture: impl Fn
         motion: true,
         clean: false,
         current: None,
-        before: Vec::new(),
-        after: Vec::new(),
-        consistent: false,
+        around: Around::default(),
         picture: Box::new(picture),
         placeholder: placeholder.into(),
     }
@@ -226,13 +247,10 @@ impl<Message> Cover<'_, Message> {
         self
     }
 
-    /// The song playing and its neighbours in the queue (the previous
-    /// first, the next first). `consistent`: the queue is about this song.
-    pub fn song(mut self, current: Option<Art>, before: Vec<Art>, after: Vec<Art>, consistent: bool) -> Self {
+    /// The song playing and the songs around it.
+    pub fn song(mut self, current: Option<Art>, around: Around) -> Self {
         self.current = current;
-        self.before = before;
-        self.after = after;
-        self.consistent = consistent;
+        self.around = around;
         self
     }
 
@@ -253,7 +271,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
     fn diff(&self, tree: &mut Tree) {
         tree.diff_children(std::slice::from_ref(&self.placeholder));
         let state = tree.state.downcast_mut::<State>();
-        state.observe(self.current.as_ref(), &self.before, &self.after, self.consistent, self.change, self.motion, Instant::now());
+        state.observe(self.current.as_ref(), &self.around, self.change, self.motion, Instant::now());
         let tilt = if self.style == CoverStyle::Tilted { 1.0 } else { 0.0 };
         if self.motion {
             state.tilt.set(tilt);
@@ -268,9 +286,9 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
 
     fn state(&self) -> tree::State {
         let mut state = State::new(self.current.clone(), self.style == CoverStyle::Tilted);
-        if self.consistent {
-            state.before = self.before.clone();
-            state.after = self.after.clone();
+        if self.around.consistent {
+            state.before = self.around.before.clone();
+            state.after = self.around.after.clone();
         }
         tree::State::new(state)
     }
@@ -727,8 +745,12 @@ mod tests {
     /// A state showing song 5, with 4 and 3 before it and 6 and 7 after.
     fn playing_five() -> State {
         let mut s = State::new(Some(art(5)), false);
-        s.observe(Some(&art(5)), &[art(4), art(3)], &[art(6), art(7)], true, CoverChange::Carousel, true, Instant::now());
+        s.observe(Some(&art(5)), &around(&[art(4), art(3)], &[art(6), art(7)], true), CoverChange::Carousel, true, Instant::now());
         s
+    }
+
+    fn around(before: &[Art], after: &[Art], consistent: bool) -> Around {
+        Around { before: before.to_vec(), after: after.to_vec(), resumes: None, consistent }
     }
 
     fn strip_uris(s: &State) -> Vec<Option<String>> {
@@ -738,7 +760,7 @@ mod tests {
     #[test]
     fn next_runs_forward_with_the_neighbours() {
         let mut s = playing_five();
-        s.observe(Some(&art(6)), &[art(5), art(4)], &[art(7), art(8)], true, CoverChange::Carousel, true, Instant::now());
+        s.observe(Some(&art(6)), &around(&[art(5), art(4)], &[art(7), art(8)], true), CoverChange::Carousel, true, Instant::now());
         let c = s.change.as_ref().expect("a change");
         assert!(!c.back);
         let u = |n: u32| Some(art(n).uri);
@@ -750,7 +772,7 @@ mod tests {
     #[test]
     fn previous_runs_backward() {
         let mut s = playing_five();
-        s.observe(Some(&art(4)), &[art(3)], &[art(5), art(6)], true, CoverChange::Cube, true, Instant::now());
+        s.observe(Some(&art(4)), &around(&[art(3)], &[art(5), art(6)], true), CoverChange::Cube, true, Instant::now());
         let c = s.change.as_ref().expect("a change");
         assert!(c.back && c.kind == CoverChange::Cube);
         let u = |n: u32| Some(art(n).uri);
@@ -758,26 +780,47 @@ mod tests {
     }
 
     #[test]
+    fn previous_within_a_playlist_runs_backward_without_history() {
+        // Started at song 5 of a playlist: nothing played before it.
+        let mut s = State::new(Some(art(5)), false);
+        s.observe(Some(&art(5)), &around(&[], &[art(6), art(7)], true), CoverChange::Carousel, true, Instant::now());
+        // Previous goes to song 4, and 5 is next again.
+        s.observe(Some(&art(4)), &around(&[], &[art(5), art(6)], true), CoverChange::Carousel, true, Instant::now());
+        assert!(s.change.as_ref().unwrap().back);
+        let u = |n: u32| Some(art(n).uri);
+        assert_eq!(strip_uris(&s), vec![None, u(4), u(5), u(6)]);
+        // Picking another song further down still runs forward.
+        s.change = None;
+        s.observe(Some(&art(9)), &around(&[art(4)], &[art(10)], true), CoverChange::Carousel, true, Instant::now());
+        assert!(!s.change.as_ref().unwrap().back);
+        // With songs added to the queue, the old one comes back after them.
+        s.change = None;
+        let queued = Around { resumes: Some(art(9)), ..around(&[art(4)], &[art(50), art(51)], true) };
+        s.observe(Some(&art(8)), &queued, CoverChange::Carousel, true, Instant::now());
+        assert!(s.change.as_ref().unwrap().back);
+    }
+
+    #[test]
     fn a_queue_ahead_of_the_player_is_not_trusted() {
         let mut s = playing_five();
         // The queue already says 4 plays (before: 3), but the player still shows 5.
-        s.observe(Some(&art(5)), &[art(3)], &[art(5)], false, CoverChange::Swipe, true, Instant::now());
+        s.observe(Some(&art(5)), &around(&[art(3)], &[art(5)], false), CoverChange::Swipe, true, Instant::now());
         assert!(s.change.is_none());
         // Then the player catches up: still read as Previous.
-        s.observe(Some(&art(4)), &[art(3)], &[art(5)], true, CoverChange::Swipe, true, Instant::now());
+        s.observe(Some(&art(4)), &around(&[art(3)], &[art(5)], true), CoverChange::Swipe, true, Instant::now());
         assert!(s.change.as_ref().unwrap().back);
     }
 
     #[test]
     fn no_change_without_motion_or_on_the_first_song() {
         let mut s = State::new(None, false);
-        s.observe(Some(&art(1)), &[], &[], true, CoverChange::Fade, true, Instant::now());
+        s.observe(Some(&art(1)), &around(&[], &[], true), CoverChange::Fade, true, Instant::now());
         assert!(s.change.is_none(), "the first song just appears");
-        s.observe(Some(&art(2)), &[], &[], true, CoverChange::Fade, false, Instant::now());
+        s.observe(Some(&art(2)), &around(&[], &[], true), CoverChange::Fade, false, Instant::now());
         assert!(s.change.is_none(), "motion off: an instant swap");
         assert_eq!(s.shown, Some(art(2)));
         // The same song again (a rebuild) changes nothing.
-        s.observe(Some(&art(2)), &[], &[], true, CoverChange::Fade, true, Instant::now());
+        s.observe(Some(&art(2)), &around(&[], &[], true), CoverChange::Fade, true, Instant::now());
         assert!(s.change.is_none());
     }
 
@@ -786,7 +829,7 @@ mod tests {
         let mut s = playing_five();
         let t0 = Instant::now();
         assert!(!s.step(t0), "settled: no frames");
-        s.observe(Some(&art(6)), &[art(5)], &[art(7)], true, CoverChange::Fade, true, t0);
+        s.observe(Some(&art(6)), &around(&[art(5)], &[art(7)], true), CoverChange::Fade, true, t0);
         assert!(s.step(t0));
         assert!(s.step(t0 + Duration::from_millis(300)));
         let t = s.change.as_ref().unwrap().t;
@@ -809,7 +852,7 @@ mod tests {
     fn a_change_that_waited_too_long_is_skipped() {
         let mut s = playing_five();
         let born = Instant::now();
-        s.observe(Some(&art(6)), &[art(5)], &[art(7)], true, CoverChange::Cube, true, born);
+        s.observe(Some(&art(6)), &around(&[art(5)], &[art(7)], true), CoverChange::Cube, true, born);
         assert!(!s.step(born + Duration::from_secs(5)));
         assert!(s.change.is_none());
     }

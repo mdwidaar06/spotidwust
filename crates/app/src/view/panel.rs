@@ -408,14 +408,17 @@ fn big_cover<'a>(app: &'a App, size: f32, radius: f32, max_height: f32) -> Eleme
     let q = &app.queue;
     let current = app.player.item.as_ref();
     // The queue and the player report separately; their neighbours count only when they agree.
-    let consistent = current.is_some() && q.current.as_ref().map(|c| &c.uri) == current.map(|c| &c.uri);
-    let before = q.history.iter().take(2).map(Art::of).collect();
-    let after = q.queue.iter().chain(&q.upcoming).take(2).map(Art::of).collect();
+    let around = cover3d::Around {
+        before: q.history.iter().take(2).map(Art::of).collect(),
+        after: q.queue.iter().chain(&q.upcoming).take(2).map(Art::of).collect(),
+        resumes: q.upcoming.first().map(Art::of),
+        consistent: current.is_some() && q.current.as_ref().map(|c| &c.uri) == current.map(|c| &c.uri),
+    };
     cover3d::cover(size, height, radius, picture, placeholder)
         .style(app.prefs.cover_style, app.prefs.cover_change)
         .motion(app.motion_on())
         .clean(theme::clean())
-        .song(current.map(Art::of), before, after, consistent)
+        .song(current.map(Art::of), around)
         .into()
 }
 

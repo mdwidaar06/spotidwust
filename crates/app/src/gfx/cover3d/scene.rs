@@ -201,7 +201,7 @@ pub fn poses(change: CoverChange, back: bool, t: f32, tilt: f32) -> Vec<Pose> {
                 });
                 staged(faces.to_vec(), tilt)
             };
-            let (lo, hi) = width(&rest(tilt));
+            let (lo, hi) = cube_room(tilt);
             let mut zoom = 1.0;
             // Twice: perspective makes the pull-back not quite proportional.
             for _ in 0..2 {
@@ -219,6 +219,15 @@ pub fn poses(change: CoverChange, back: bool, t: f32, tilt: f32) -> Vec<Pose> {
 fn staged(poses: Vec<Pose>, tilt: f32) -> Vec<Pose> {
     let poses = poses.into_iter().map(|p| p.standing(tilt.clamp(0.0, 1.0))).collect();
     tilted(poses, tilt.max(0.0))
+}
+
+/// How far left and right of the middle the turning cube may reach: as far
+/// as the resting cover, and tilted, a flat cover's width, which its box has
+/// room for (a tilted cover is limited by its height).
+fn cube_room(tilt: f32) -> (f32, f32) {
+    let (lo, hi) = width(&rest(tilt));
+    let wider = smooth(span(tilt, 0.5, 1.0));
+    (lo + (lo.min(-0.5) - lo) * wider, hi + (hi.max(0.5) - hi) * wider)
 }
 
 /// How far left and right of the middle the covers reach on screen.
@@ -525,7 +534,7 @@ mod tests {
     #[test]
     fn the_cube_stays_inside_the_box_as_it_turns() {
         for tilt in [0.0, 1.0] {
-            let (lo, hi) = width(&rest(tilt));
+            let (lo, hi) = cube_room(tilt);
             for back in [false, true] {
                 for i in 0..=20 {
                     // Faces in full view fit; one fading away may lean a
@@ -536,6 +545,16 @@ mod tests {
                         assert!(l >= lo - slack && h <= hi + slack, "tilt {tilt} back {back} t {i}: {p:?} {l}..{h} beyond {lo}..{hi}");
                     }
                 }
+            }
+        }
+        // That room is inside the box, whatever its height (the cover's
+        // box is a square up to 1.12 times as tall).
+        for (w, h) in [(300.0, 300.0), (300.0, 336.0), (500.0, 560.0)] {
+            for tilt in [0.0, 0.25, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0] {
+                let f = fit(tilt, w, h);
+                let (lo, hi) = cube_room(tilt);
+                let (left, right) = (f.origin[0] + lo * f.unit, f.origin[0] + hi * f.unit);
+                assert!(left > -0.01 && right < w + 0.01, "{w}x{h} tilt {tilt}: {left}..{right}");
             }
         }
         // Flat, it pulls back noticeably mid-turn.
