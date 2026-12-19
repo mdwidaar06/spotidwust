@@ -77,10 +77,10 @@ pub fn scene() -> glass::Scene {
     SCENE.with(|s| s.get())
 }
 
-pub fn key_of(text: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
+pub fn key_of(value: &(impl std::hash::Hash + ?Sized)) -> u64 {
+    use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut h);
+    value.hash(&mut h);
     h.finish() | 1 << 63
 }
 
@@ -563,16 +563,19 @@ fn main_panel(app: &App) -> Element<'_, Message> {
             Page::Top => browse::top(app),
         }
     };
+    // A new page rises into place, as a new panel does on the right.
+    let content = crate::ui::rise::rise(content, key_of(&app.page), motion()).keep_state();
     container(content).width(Length::Fill).height(Length::Fill).style(theme::panel).clip(true).into()
 }
 
 fn toasts(app: &App) -> Element<'_, Message> {
     let list = column(app.toasts.iter().map(|t| {
-        container(row![icon(Icon::Music, theme::ICON_ROW, theme::accent()), text(t.as_str()).size(theme::T_BODY)].spacing(theme::S3).align_y(Alignment::Center))
+        let card = container(row![icon(Icon::Music, theme::ICON_ROW, theme::accent()), text(t.as_str()).size(theme::T_BODY)].spacing(theme::S3).align_y(Alignment::Center))
             .padding([theme::S3, theme::S4])
             .max_width(420)
-            .style(theme::card)
-            .into()
+            .style(theme::card);
+        // Each toast rises in as it arrives.
+        crate::ui::rise::rise(card, 0, motion()).appear().into()
     }))
     .spacing(theme::S2)
     .align_x(Alignment::End);
