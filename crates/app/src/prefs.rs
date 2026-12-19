@@ -216,11 +216,13 @@ fn visualiser_compat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Visualise
     enum Saved {
         Switch(bool),
         Choice(Visualiser),
+        Other(serde::de::IgnoredAny),
     }
     Ok(match Saved::deserialize(d)? {
         Saved::Switch(true) => Visualiser::Behind,
         Saved::Switch(false) => Visualiser::Off,
         Saved::Choice(v) => v,
+        Saved::Other(_) => Visualiser::default(),
     })
 }
 
@@ -232,11 +234,13 @@ fn motion_compat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Motion, D::Er
     enum Saved {
         Switch(bool),
         Choice(Motion),
+        Other(serde::de::IgnoredAny),
     }
     Ok(match Saved::deserialize(d)? {
         Saved::Switch(true) => Motion::System,
         Saved::Switch(false) => Motion::Off,
         Saved::Choice(m) => m,
+        Saved::Other(_) => Motion::default(),
     })
 }
 
@@ -304,18 +308,22 @@ impl VizStyle {
     }
 }
 
-/// A spectrum style this version doesn't know (saved by a newer one) falls
-/// back to the default rather than resetting every setting.
-fn viz_style_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<VizStyle, D::Error> {
+/// A choice this version doesn't know (saved by a newer one) falls back to
+/// the default rather than resetting every setting.
+fn known_or_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
     #[derive(Deserialize)]
     #[serde(untagged)]
-    enum Saved {
-        Known(VizStyle),
+    enum Saved<T> {
+        Known(T),
         Other(serde::de::IgnoredAny),
     }
     Ok(match Saved::deserialize(d)? {
-        Saved::Known(style) => style,
-        Saved::Other(_) => VizStyle::default(),
+        Saved::Known(value) => value,
+        Saved::Other(_) => T::default(),
     })
 }
 
@@ -392,7 +400,9 @@ pub struct Geometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    #[serde(deserialize_with = "known_or_default")]
     pub look: Look,
+    #[serde(deserialize_with = "known_or_default")]
     pub performance: Performance,
     /// Interface animation: follow the system, or always on or off.
     #[serde(deserialize_with = "motion_compat")]
@@ -401,17 +411,19 @@ pub struct Prefs {
     #[serde(deserialize_with = "visualiser_compat")]
     pub visualiser: Visualiser,
     /// How that visualiser looks: liquid, bars or a spectrum line.
-    #[serde(default)]
+    #[serde(deserialize_with = "known_or_default")]
     pub visualiser_style: VisualiserStyle,
     /// The album gradient swells and brightens with the bass.
     pub pulse: bool,
     /// Accent and panels follow the colours of the album that's playing.
     pub album_colors: bool,
     /// The gradient (and accent) from the album's cover or a colour you choose.
+    #[serde(deserialize_with = "known_or_default")]
     pub color_source: ColorSource,
     /// The colour you chose, as #rrggbb.
     pub custom_color: String,
     /// How many colours the gradient uses.
+    #[serde(deserialize_with = "known_or_default")]
     pub gradient_colors: GradientColors,
     /// How strongly the gradient colours the window (0..1; Glass).
     pub color_strength: f32,
@@ -421,15 +433,18 @@ pub struct Prefs {
     pub panel_opacity: f32,
     /// How fast the gradient flows (0..2; 1 is the standard speed).
     pub flow_speed: f32,
+    #[serde(deserialize_with = "known_or_default")]
     pub seek_style: SeekStyle,
     /// The player shows the time left instead of the song's length.
     pub remaining_time: bool,
     /// The spectrum in the Now Playing panel and the full view.
-    #[serde(deserialize_with = "viz_style_or_default")]
+    #[serde(deserialize_with = "known_or_default")]
     pub viz_style: VizStyle,
     /// The big cover: flat, or tilted in 3-D.
+    #[serde(deserialize_with = "known_or_default")]
     pub cover_style: CoverStyle,
     /// How the big cover changes when the song does.
+    #[serde(deserialize_with = "known_or_default")]
     pub cover_change: CoverChange,
     pub window: Option<Geometry>,
     /// The mini player's size: 1×, 2× or 3× the classic 275×116.
@@ -627,6 +642,33 @@ mod tests {
             assert_eq!(Prefs::from_ui(&ui).viz_style, style);
         }
         assert_eq!(serde_json::to_value(VizStyle::Radial).unwrap(), "radial");
+    }
+
+    #[test]
+    fn choices_from_a_newer_version_fall_back_one_by_one() {
+        let newer = serde_json::json!({ "native": {
+            "look": "holo", "performance": "ultra", "motion": "bouncy", "visualiser": "above",
+            "visualiser_style": "plasma", "color_source": "wallpaper", "gradient_colors": "five",
+            "seek_style": "ribbon", "viz_style": "sparkles", "cover_style": "spinning",
+            "cover_change": "shatter",
+            "blur": 0.8, "remaining_time": true, "custom_color": "#123456",
+        } });
+        let prefs = Prefs::from_ui(&newer);
+        let fresh = Prefs::default();
+        assert_eq!(
+            (prefs.look, prefs.performance, prefs.motion, prefs.visualiser, prefs.visualiser_style),
+            (fresh.look, fresh.performance, fresh.motion, fresh.visualiser, fresh.visualiser_style)
+        );
+        assert_eq!(
+            (prefs.color_source, prefs.gradient_colors, prefs.seek_style),
+            (fresh.color_source, fresh.gradient_colors, fresh.seek_style)
+        );
+        assert_eq!(
+            (prefs.viz_style, prefs.cover_style, prefs.cover_change),
+            (fresh.viz_style, fresh.cover_style, fresh.cover_change)
+        );
+        // Everything this version understands is kept.
+        assert_eq!((prefs.blur, prefs.remaining_time, prefs.custom_color.as_str()), (0.8, true, "#123456"));
     }
 
     #[test]
