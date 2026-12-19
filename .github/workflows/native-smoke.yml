@@ -15,9 +15,14 @@ on:
     branches: [native-iced]
     paths: ['crates/**', 'Cargo.lock', '.github/workflows/native-smoke.yml']
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit to try (empty for the branch's latest)
+        required: false
+        default: ''
 
 concurrency:
-  group: native-smoke-${{ github.ref }}
+  group: native-smoke-${{ github.ref }}-${{ inputs.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -30,6 +35,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p spotidwid --locked
@@ -135,8 +142,12 @@ jobs:
           $env:SPOTIDWID_HOME = $profileDir
           $env:SPOTIDWID_DEMO = '1'
           $env:SPOTIDWID_DEMO_OPEN = 'mini,widget'
+          $env:RUST_BACKTRACE = '1'
           $exe = (Resolve-Path 'target\debug\spotidwid.exe').Path
+          $started = Get-Date
           $p = Start-Process -FilePath $exe -PassThru -NoNewWindow -RedirectStandardOutput "$out\app-stdout.log" -RedirectStandardError "$out\app-stderr.log"
+          # Holding the handle keeps the exit code readable once the process has ended.
+          $null = $p.Handle
           Write-Host "Started spotidwid.exe, pid $($p.Id)"
 
           function Get-AppWindows {
@@ -169,7 +180,19 @@ jobs:
           function Rect-Text($r) { "{0},{1} {2}x{3}" -f $r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top) }
 
           if ($p.HasExited) {
-            Report 'App running' 'FAIL' $true "spotidwid.exe exited with code $($p.ExitCode)"
+            $p.WaitForExit()
+            $code = $p.ExitCode
+            $hex = if ($null -ne $code) { '0x{0:X8}' -f $code } else { 'unknown' }
+            # 0xC00000FD stack overflow, 0xC0000005 access violation, 0xC0000409 fail fast, 101 a Rust panic.
+            Report 'App running' 'FAIL' $true "spotidwid.exe exited with code $code ($hex)"
+            Write-Host '--- error lines anywhere in the app log ---'
+            Select-String -Path "$out\app-stderr.log", "$out\app-stdout.log" -Pattern 'panick|overflow|fatal|error|backtrace|\.rs:\d' -Encoding UTF8 -ErrorAction SilentlyContinue |
+              Select-Object -First 80 | ForEach-Object { Write-Host $_.Line }
+            Write-Host '--- Windows crash records (Application Error) ---'
+            try {
+              Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1001, 1026; StartTime = $started } -MaxEvents 6 -ErrorAction Stop |
+                ForEach-Object { Write-Host "[$($_.Id) $($_.ProviderName)] $($_.Message)" }
+            } catch { Write-Host "none found: $($_.Exception.Message)" }
             $wins = @()
           } else {
             $wins = Get-AppWindows
