@@ -12,6 +12,7 @@ use iced::advanced::{mouse, overlay, Clipboard, Shell};
 use iced::wgpu;
 use iced::widget::shader::{self, Primitive};
 use iced::{Element, Event, Length, Rectangle, Size, Vector};
+use crate::prefs::VisualiserStyle;
 use crate::ui::spring::Spring;
 use crate::ui::theme;
 use std::collections::HashMap;
@@ -30,6 +31,8 @@ pub struct Scene {
     pub dark: bool,
     /// 0 hides the liquid visualiser.
     pub viz: f32,
+    /// How the visualiser behind the bar is drawn.
+    pub viz_style: VisualiserStyle,
     pub level: f32,
     pub spectrum: [f32; 64],
     /// Blur taps per sample (Performance setting): 0 makes the glass plain frosted tint.
@@ -56,6 +59,7 @@ impl Default for Scene {
             base: [0.055, 0.055, 0.07, 1.0],
             dark: true,
             viz: 0.0,
+            viz_style: VisualiserStyle::Liquid,
             level: 0.0,
             spectrum: [0.0; 64],
             taps: 12,
@@ -124,6 +128,11 @@ impl GlassPrimitive {
             Mode::Glass { radius, tint, tint_amount, refraction, blur } => (radius, 1.0, tint, tint_amount, refraction, blur),
             Mode::Bead { radius, tint, tint_amount } => (radius, 2.0, tint, tint_amount, 0.0, 10.0),
         };
+        let viz_style = match s.viz_style {
+            VisualiserStyle::Liquid => 0.0,
+            VisualiserStyle::Bars => 1.0,
+            VisualiserStyle::Spectrum => 2.0,
+        };
         // No blur taps (Low performance): one sample, plain tint.
         let taps = s.taps.max(1) as f32;
         let blur = if s.taps == 0 { 0.0 } else { blur };
@@ -135,7 +144,7 @@ impl GlassPrimitive {
             tint: [tint[0], tint[1], tint[2], refraction],
             base: s.base,
             blur: [blur, taps, if s.dark { 1.0 } else { 0.35 }, s.level],
-            extra: [self.shadow, if self.shadow < 12.0 { 0.55 } else { 1.0 }, self.opacity, 0.0],
+            extra: [self.shadow, if self.shadow < 12.0 { 0.55 } else { 1.0 }, self.opacity, viz_style],
             palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], s.bass],
             palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], 0.0],
             spectrum,

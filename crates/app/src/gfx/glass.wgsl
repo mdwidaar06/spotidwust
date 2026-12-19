@@ -25,7 +25,7 @@ struct Uniforms {
     base: vec4<f32>,
     // Blur radius in px, number of blur taps, light (0) / dark (1), level (0..1).
     blur: vec4<f32>,
-    // Shadow reach in px, shadow strength, opacity (fade-in), unused.
+    // Shadow reach in px, shadow strength, opacity (fade-in), visualiser style (0 liquid, 1 bars, 2 spectrum).
     extra: vec4<f32>,
     // Second gradient colour (rgb) and the smoothed bass for the pulse (a).
     palette_a: vec4<f32>,
@@ -60,20 +60,30 @@ fn band(i: i32) -> f32 {
     return v.w;
 }
 
-// Smoothly interpolated spectrum at x in 0..1, mirrored so bass sits in the
-// middle of the window and the shape is symmetric, like a liquid surface.
-fn spectrum_at(x: f32) -> f32 {
-    let m = abs(x * 2.0 - 1.0);
-    let f = pow(m, 1.35) * 52.0 + 2.0;
+// The bands at fractional band f, through a Catmull-Rom curve for a soft,
+// rounded line.
+fn smooth_band(f: f32) -> f32 {
     let i = i32(floor(f));
     let t = fract(f);
     let a = band(i - 1);
     let b = band(i);
     let c = band(i + 1);
     let d = band(i + 2);
-    // Catmull-Rom for a soft, rounded surface.
     let v = 0.5 * ((2.0 * b) + (-a + c) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (-a + 3.0 * b - 3.0 * c + d) * t * t * t);
     return clamp(v, 0.0, 1.0);
+}
+
+// Smoothly interpolated spectrum at x in 0..1, mirrored so bass sits in the
+// middle of the window and the shape is symmetric, like a liquid surface.
+fn spectrum_at(x: f32) -> f32 {
+    let m = abs(x * 2.0 - 1.0);
+    return smooth_band(pow(m, 1.35) * 52.0 + 2.0);
+}
+
+// The same bands from the bass on the left to the treble on the right, like a
+// classic analyser (the Spectrum style).
+fn analyser_at(x: f32) -> f32 {
+    return smooth_band(clamp(x, 0.0, 1.0) * 52.0 + 2.0);
 }
 
 fn blob(p: vec2<f32>, c: vec2<f32>, r: f32) -> f32 {
@@ -133,9 +143,14 @@ fn backdrop(p: vec2<f32>) -> vec3<f32> {
     let v = q - 0.5;
     col *= 1.0 - dot(v, v) * 0.35 * u.blur.z;
 
-    // The liquid visualiser along the bottom, behind the player bar.
+    // The visualiser along the bottom, behind the player bar: liquid, or
+    // the bars or the spectrum line below.
     let strength = u.params.z;
-    if strength > 0.001 {
+    if strength > 0.001 && u.extra.w > 1.5 {
+        col = viz_spectrum(col, p, size, strength);
+    } else if strength > 0.001 && u.extra.w > 0.5 {
+        col = viz_bars(col, p, size, strength);
+    } else if strength > 0.001 {
         let h = (18.0 + spectrum_at(q.x) * 150.0 + u.blur.w * 40.0) * strength;
         let surface = size.y - h;
         let edge = smoothstep(surface - 10.0, surface + 14.0, p.y);
@@ -148,6 +163,84 @@ fn backdrop(p: vec2<f32>) -> vec3<f32> {
     }
     // A touch of noise so the soft gradient never bands.
     return col + (hash(p) - 0.5) / 255.0;
+}
+
+// The Bars style behind the player bar: rounded bars across the window, the
+// spectrum mirrored like the liquid surface, bright at the top and deeper
+// down, with a soft glow above each one. Laid out like `viz::BarLayout`.
+fn viz_bars(below: vec3<f32>, p: vec2<f32>, size: vec2<f32>, strength: f32) -> vec3<f32> {
+    let lift = 12.0 + u.blur.w * 40.0;
+    // Nothing reaches this high: skip the rest of the window.
+    if p.y < size.y - (lift + 150.0) * strength - 48.0 {
+        return below;
+    }
+    let n = clamp(round(size.x / 20.0), 24.0, 64.0);
+    let slot = size.x / n;
+    let half_w = max(slot - clamp(slot * 0.35, 2.0, 8.0), 1.0) * 0.5;
+    let i = clamp(floor(p.x / slot), 0.0, n - 1.0);
+    // Sharp to the pixel; seen through frosted glass (mode 1 or 2), soft, so
+    // its few blur taps don't draw each edge as a row of steps.
+    let edge = select(1.0 / u.viewport.z, max(1.0 / u.viewport.z, u.blur.x * 0.5), u.params.y > 0.5);
+    var cover = 0.0;
+    var depth = 0.0;
+    var glow = 0.0;
+    // This bar, and the glow of its neighbours.
+    for (var k = -1; k <= 1; k = k + 1) {
+        let j = i + f32(k);
+        if j < 0.0 || j > n - 1.0 {
+            continue;
+        }
+        let h = (lift + spectrum_at((j + 0.5) / n) * 150.0) * strength;
+        let top = size.y - h;
+        // A pill that runs on past the bottom of the window.
+        let half_h = (h + half_w * 2.0) * 0.5;
+        let sd = sd_round_rect(p - vec2<f32>((j + 0.5) * slot, top + half_h), vec2<f32>(half_w, half_h), half_w);
+        if k == 0 {
+            cover = clamp(0.5 - sd / edge, 0.0, 1.0);
+            depth = clamp((p.y - top) / max(h, 1.0), 0.0, 1.0);
+        }
+        // The glow rises from the top, not into the gaps beside the bars.
+        let above = 1.0 - smoothstep(top - 2.0, top + half_w, p.y);
+        glow = max(glow, exp(-max(sd, 0.0) / 14.0) * above);
+    }
+    let bar = mix(u.album.rgb * 1.25, u.album.rgb * 0.35, sqrt(depth));
+    var col = mix(below, bar, cover * 0.66 * strength);
+    col += u.album.rgb * glow * (1.0 - cover) * 0.22 * strength;
+    return col;
+}
+
+// The Spectrum style behind the player bar: the bands from the bass on the
+// left, as a bright thin line with a soft glow and a faint fill under it.
+fn viz_spectrum(below: vec3<f32>, p: vec2<f32>, size: vec2<f32>, strength: f32) -> vec3<f32> {
+    let lift = 18.0 + u.blur.w * 40.0;
+    if p.y < size.y - (lift + 150.0) * strength - 64.0 {
+        return below;
+    }
+    let w = max(size.x, 1.0);
+    let x = p.x / w;
+    let y = size.y - (lift + analyser_at(x) * 150.0) * strength;
+    // Distance across the line rather than straight down, so it keeps its
+    // width where it climbs.
+    let dx = 1.5;
+    let slope = (analyser_at(x - dx / w) - analyser_at(x + dx / w)) * 150.0 * strength / (2.0 * dx);
+    let d = (p.y - y) / sqrt(1.0 + slope * slope);
+    let px = 1.0 / u.viewport.z;
+    var line = clamp((0.8 - abs(d)) / px + 0.5, 0.0, 1.0);
+    // Through frosted glass (mode 1 or 2) a thin line would show once per
+    // blur tap: there it is a wider, dimmer band with the same light.
+    let soft = select(px, max(px, u.blur.x * 0.4), u.params.y > 0.5);
+    if soft > px {
+        line = exp(-(d * d) / (soft * soft)) * 1.6 / (soft * 1.772);
+    }
+    let near = max(5.0, soft);
+    let glow = exp(-abs(d) / near) * 0.32 * 5.0 / near + exp(-abs(d) / 26.0) * 0.14;
+    // The fill: under the line, fading towards the bottom.
+    let under = clamp(d / soft + 0.5, 0.0, 1.0);
+    let depth = clamp((p.y - y) / max(size.y - y, 1.0), 0.0, 1.0);
+    var col = mix(below, u.album.rgb * 0.9, under * (0.3 - 0.24 * depth) * strength);
+    col += u.album.rgb * glow * strength;
+    col = mix(col, mix(u.album.rgb, vec3<f32>(1.0), 0.45), line * 0.9 * strength);
+    return col;
 }
 
 // Signed distance to a rounded rectangle centred at the origin.

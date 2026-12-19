@@ -359,6 +359,7 @@ pub enum Message {
     SetPerformance(Performance),
     SetMotion(crate::prefs::Motion),
     SetVisualiser(crate::prefs::Visualiser),
+    SetVisualiserStyle(crate::prefs::VisualiserStyle),
     SetPulse(bool),
     SetAlbumColors(bool),
     SetLook(crate::prefs::Look),
@@ -854,6 +855,7 @@ impl App {
         }
         // The spring fades both places in and out; the shader draws only the one behind.
         self.scene.viz = if self.prefs.visualiser.behind() { self.motion.viz.value.clamp(0.0, 1.0) } else { 0.0 };
+        self.scene.viz_style = self.prefs.visualiser_style;
         self.scene.taps = self.prefs.performance.taps();
         self.scene.base[3] = if self.see_through { 0.72 } else { 1.0 };
     }
@@ -1341,6 +1343,11 @@ impl App {
                 self.sync_scene();
                 let old = self.player.clone();
                 return self.after_player_change(&old);
+            }
+            Message::SetVisualiserStyle(style) => {
+                self.prefs.visualiser_style = style;
+                self.save_prefs();
+                self.sync_scene();
             }
             Message::SetPulse(on) => {
                 self.prefs.pulse = on;
