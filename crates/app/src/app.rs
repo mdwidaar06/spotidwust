@@ -1646,8 +1646,8 @@ impl App {
             Ext::Toggle => return self.update(Message::Transport(Transport::Toggle)),
             Ext::Play => return self.transport(Transport::Play),
             Ext::Pause => return self.transport(Transport::Pause),
-            Ext::Next => return self.transport(Transport::Next),
-            Ext::Previous => return self.transport(Transport::Previous),
+            Ext::Next => return self.update(Message::Transport(Transport::Next)),
+            Ext::Previous => return self.update(Message::Transport(Transport::Previous)),
             Ext::SeekBy(ms) => {
                 let to = (self.position_ms() as i64 + ms).max(0) as u32;
                 return self.transport(Transport::Seek(to));
@@ -1670,8 +1670,8 @@ impl App {
         }
         match key.as_ref() {
             Key::Named(Named::Space) if !ctrl => return self.update(Message::Transport(Transport::Toggle)),
-            Key::Named(Named::ArrowRight) if ctrl => return self.transport(Transport::Next),
-            Key::Named(Named::ArrowLeft) if ctrl => return self.transport(Transport::Previous),
+            Key::Named(Named::ArrowRight) if ctrl => return self.update(Message::Transport(Transport::Next)),
+            Key::Named(Named::ArrowLeft) if ctrl => return self.update(Message::Transport(Transport::Previous)),
             Key::Named(Named::ArrowRight) if mods.shift() => return self.external(Ext::SeekBy(10_000)),
             Key::Named(Named::ArrowLeft) if mods.shift() => return self.external(Ext::SeekBy(-10_000)),
             // Alt Shift B saves the song playing, as in Spotify.
