@@ -45,7 +45,7 @@ impl Art {
 
 /// A change waiting longer than this for its first frame (the window was
 /// hidden when the song changed) is skipped.
-const LATE: Duration = Duration::from_millis(400);
+const LATE: Duration = Duration::from_millis(1200);
 /// Room around the box for the shadow and covers moving past its sides,
 /// in cover widths.
 const MARGIN: f32 = 0.3;
@@ -148,11 +148,10 @@ impl State {
     /// The covers to draw now, with the strip slot each shows.
     fn poses(&self) -> Vec<Pose> {
         let tilt = self.tilt.value.max(0.0);
-        let poses = match &self.change {
-            Some(c) => scene::poses(c.kind, c.back, c.t, tilt.min(1.0)),
-            None => scene::rest(tilt.min(1.0)),
-        };
-        scene::tilted(poses, tilt)
+        match &self.change {
+            Some(c) => scene::poses(c.kind, c.back, c.t, tilt),
+            None => scene::rest(tilt),
+        }
     }
 
     fn strip(&self) -> [Option<&Art>; STRIP] {
@@ -340,23 +339,29 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
         let margin = (MARGIN * fit.unit).ceil();
         let area = bounds.expand(margin);
         let strip = state.strip();
+        let poses = state.poses();
+        // Only the pictures drawn now are bound (the rest of the strip may never show).
         let mut pictures: [Option<image::Handle>; STRIP] = Default::default();
         let mut crops = [[1.0, 1.0, 0.0, 0.0]; STRIP];
-        for (i, art) in strip.iter().enumerate() {
-            if let Some(h) = art.and_then(|a| self.picture_of(a)).filter(|h| matches!(h, image::Handle::Rgba { .. })) {
-                crops[i] = crop(&h);
-                pictures[i] = Some(h);
+        for p in &poses {
+            if pictures[p.slot].is_some() {
+                continue;
+            }
+            if let Some(h) = strip[p.slot].and_then(|a| self.picture_of(a)).filter(|h| matches!(h, image::Handle::Rgba { .. })) {
+                crops[p.slot] = crop(&h);
+                pictures[p.slot] = Some(h);
             }
         }
         let reflect = if self.clean { REFLECT_CLEAN } else { REFLECT_GLASS } * tilt.min(1.0);
-        let mut cards: Vec<(f32, usize, Card)> = state
-            .poses()
+        let mut cards: Vec<(f32, usize, Card)> = poses
             .iter()
             .enumerate()
             .map(|(order, p)| {
                 let (u, v) = scene::axes(p);
                 let slot = if pictures[p.slot].is_some() { p.slot as f32 } else { -1.0 };
-                let outline = scene::corners(p).map(scene::project);
+                let corners = scene::corners(p);
+                let outline = corners.map(scene::project);
+                let mirror = corners.map(|c| scene::project([c[0], 2.0 * scene::FLOOR - c[1], c[2]]));
                 let card = Card {
                     center: [p.center[0], p.center[1], p.center[2], p.opacity.clamp(0.0, 1.0)],
                     u: [u[0], u[1], u[2], p.blur],
@@ -365,6 +370,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
                     look: [scene::brightness(p), reflect, GLOSS * tilt.min(1.0), if scene::facing(p) { 1.0 } else { 0.0 }],
                     outline_a: [outline[0][0], outline[0][1], outline[1][0], outline[1][1]],
                     outline_b: [outline[2][0], outline[2][1], outline[3][0], outline[3][1]],
+                    mirror_a: [mirror[0][0], mirror[0][1], mirror[1][0], mirror[1][1]],
+                    mirror_b: [mirror[2][0], mirror[2][1], mirror[3][0], mirror[3][1]],
                 };
                 (p.center[2], order, card)
             })
@@ -437,6 +444,8 @@ struct Card {
     look: [f32; 4],
     outline_a: [f32; 4],
     outline_b: [f32; 4],
+    mirror_a: [f32; 4],
+    mirror_b: [f32; 4],
 }
 
 #[repr(C)]
@@ -817,8 +826,8 @@ mod tests {
 
     #[test]
     fn uniforms_match_the_shader_layout() {
-        // vec4s only: 7 per card, 6 before the cards.
-        assert_eq!(std::mem::size_of::<Card>(), 7 * 16);
-        assert_eq!(std::mem::size_of::<Uniforms>(), (6 + 7 * MAX_CARDS) * 16);
+        // vec4s only: 9 per card, 6 before the cards.
+        assert_eq!(std::mem::size_of::<Card>(), 9 * 16);
+        assert_eq!(std::mem::size_of::<Uniforms>(), (6 + 9 * MAX_CARDS) * 16);
     }
 }

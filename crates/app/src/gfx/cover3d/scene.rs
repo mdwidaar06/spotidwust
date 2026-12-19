@@ -108,87 +108,122 @@ fn span(t: f32, a: f32, b: f32) -> f32 {
     ((t - a) / (b - a)).clamp(0.0, 1.0)
 }
 
-/// The song playing, at rest.
-pub fn rest(stand: f32) -> Vec<Pose> {
-    vec![Pose::at(FOCUS).standing(stand)]
+/// The song playing, at rest: flat, or turned by `tilt` (0..1, the
+/// Tilted style's spring) and standing on the reflection's floor.
+pub fn rest(tilt: f32) -> Vec<Pose> {
+    staged(vec![Pose::at(FOCUS)], tilt)
 }
 
-/// Every cover of a change at time `t` (0..1 of its duration), front to
-/// back in no particular order. `stand` (0..1) is how much shrinking covers
-/// keep their feet on the reflection's floor (the Tilted style).
-pub fn poses(change: CoverChange, back: bool, t: f32, stand: f32) -> Vec<Pose> {
+/// Every cover of a change at time `t` (0..1 of its duration), in no
+/// particular order, for a cover tilted by `tilt` (0..1).
+pub fn poses(change: CoverChange, back: bool, t: f32, tilt: f32) -> Vec<Pose> {
     let (from, to) = ends(back);
     let dir = if back { -1.0 } else { 1.0 };
     let t = t.clamp(0.0, 1.0);
-    let mut out = Vec::with_capacity(STRIP);
     match change {
         CoverChange::Fade => {
             // Automix: the old cover sinks back, softens and fades while the
             // new one settles in over it from a little closer.
             let k = smooth(span(t, 0.0, 0.8));
             let old_scale = if back { 1.0 + 0.1 * k } else { 1.0 - 0.12 * k };
-            out.push(Pose { scale: old_scale, opacity: 1.0 - smooth(span(t, 0.05, 0.75)), blur: 2.5 * k, ..Pose::at(from) });
+            let old = Pose { scale: old_scale, opacity: 1.0 - smooth(span(t, 0.05, 0.75)), blur: 2.5 * k, ..Pose::at(from) };
             let k = spring(span(t, 0.1, 1.0), 0.9);
             let new_scale = if back { 0.88 + 0.12 * k } else { 1.08 - 0.08 * k };
-            out.push(Pose { scale: new_scale, opacity: smooth(span(t, 0.08, 0.62)), blur: 2.0 * (1.0 - k), ..Pose::at(to) });
+            let new = Pose { scale: new_scale, opacity: smooth(span(t, 0.08, 0.62)), blur: 2.0 * (1.0 - k), ..Pose::at(to) };
+            staged(vec![old, new], tilt)
         }
         CoverChange::Swipe => {
             // Flung off sideways, turning away; the next one follows it in.
             let k = smooth(span(t, 0.0, 0.8));
-            out.push(Pose {
+            let old = Pose {
                 center: [-1.1 * k * dir, 0.04 * k, 0.0],
                 yaw: 0.35 * k * dir,
                 roll: -0.12 * k * dir,
                 scale: 1.0 - 0.1 * k,
                 opacity: 1.0 - smooth(span(t, 0.2, 0.7)),
                 ..Pose::at(from)
-            });
+            };
             let k = spring(span(t, 0.12, 1.0), 0.75);
-            out.push(Pose {
+            let new = Pose {
                 center: [(1.0 - k) * dir, 0.0, 0.0],
                 yaw: -0.3 * (1.0 - k) * dir,
                 roll: 0.06 * (1.0 - k) * dir,
                 scale: 0.9 + 0.1 * k,
                 opacity: smooth(span(t, 0.1, 0.45)),
                 ..Pose::at(to)
-            });
+            };
+            staged(vec![old, new], tilt)
         }
         CoverChange::Carousel => {
-            // Cover Flow: the strip glides one place along a curve; the
-            // scene pulls back mid-move so the neighbours show at the sides,
-            // turned toward the middle.
-            // Time is eased in first, so the glide starts gently and lands with a little bounce.
+            // Cover Flow: the strip glides one place; the scene pulls back
+            // mid-move so the neighbours show at the sides, turned toward the
+            // middle. Time is eased in first, so the glide starts gently and
+            // lands with a little bounce. Only the cover in the middle takes
+            // the tilt: the strip itself stays symmetric.
             let p = from as f32 + (to as f32 - from as f32) * spring(t.powf(1.5), 0.7);
-            let b = bump(span(t, 0.0, 0.85));
-            let zoom = 1.0 - 0.22 * b;
+            let zoom = 1.0 - 0.22 * bump(span(t, 0.0, 0.85));
+            // The neighbours show up as the move starts and are gone as it lands.
+            let shown = smooth(span(t, 0.0, 0.12)) * (1.0 - smooth(span(t, 0.6, 0.97)));
+            let angle = TILT * tilt.max(0.0);
+            let mut out = Vec::with_capacity(STRIP);
             for slot in 0..STRIP {
                 let d = slot as f32 - p;
                 let a = d.abs();
                 let near = a.min(1.0);
                 let far = (a - 1.0).max(0.0);
-                let opacity = (1.0 - a).clamp(0.0, 1.0).max(b * (2.2 - a).clamp(0.0, 1.0));
+                let opacity = (1.0 - a).clamp(0.0, 1.0).max(shown * (2.2 - a).clamp(0.0, 1.0));
                 if opacity < 0.002 {
                     continue;
                 }
                 let x = d.signum() * (near * 0.74 + far * 0.3);
                 let z = near * 0.6 + far * 0.15;
-                out.push(Pose { center: [x * zoom, 0.0, z * zoom], yaw: d.signum() * near * 1.0, scale: zoom, opacity, ..Pose::at(slot) });
+                let yaw = d.signum() * near + angle * (1.0 - near);
+                out.push(Pose { center: [x * zoom, 0.0, z * zoom], yaw, scale: zoom, opacity, ..Pose::at(slot) }.standing(tilt.clamp(0.0, 1.0)));
             }
+            out
         }
         CoverChange::Cube => {
             // The covers are faces of a cube: it turns a quarter, bringing
-            // the next song round from the side (the previous one, going back).
+            // the next song round from the side (the previous one, going
+            // back), pulling back just enough to stay inside the box.
             let phi = FRAC_PI_2 * spring(t.powf(1.5), 0.8) * dir;
-            let zoom = 1.0 - 0.14 * bump(t);
-            let center = [0.0, 0.0, 0.5];
-            for (slot, offset, yaw) in [(from, [0.0, 0.0, -0.5], 0.0), (to, [0.5 * dir, 0.0, 0.0], -FRAC_PI_2 * dir)] {
-                let o = turn(offset, phi);
-                let c = [center[0] + o[0], center[1] + o[1], center[2] + o[2]];
-                out.push(Pose { center: [c[0] * zoom, c[1] * zoom, c[2] * zoom], yaw: yaw + phi, scale: zoom, ..Pose::at(slot) });
+            // Tilted, the cube's left face is in view too: the old cover as
+            // the turn ends, the new one (going back) as it starts. It fades,
+            // so the change begins and ends on one cover with nothing popping.
+            let side = tilt.clamp(0.0, 1.0);
+            let fading = side * if back { 1.0 - smooth(span(t, 0.0, 0.4)) } else { smooth(span(t, 0.6, 1.0)) };
+            let shown = if back { [1.0, 1.0 - fading] } else { [1.0 - fading, 1.0] };
+            let cube = |zoom: f32| {
+                let faces = [(from, [0.0, 0.0, -0.5], 0.0, shown[0]), (to, [0.5 * dir, 0.0, 0.0], -FRAC_PI_2 * dir, shown[1])].map(|(slot, offset, yaw, opacity)| {
+                    let o = turn(offset, phi);
+                    let c = [o[0], o[1], 0.5 + o[2]];
+                    Pose { center: [c[0] * zoom, c[1] * zoom, c[2] * zoom], yaw: yaw + phi, scale: zoom, opacity, ..Pose::at(slot) }
+                });
+                staged(faces.to_vec(), tilt)
+            };
+            let (lo, hi) = width(&rest(tilt));
+            let mut zoom = 1.0;
+            // Twice: perspective makes the pull-back not quite proportional.
+            for _ in 0..2 {
+                let (l, h) = width(&cube(zoom));
+                zoom = (zoom * (lo / l.min(-1e-3)).min(hi / h.max(1e-3))).min(1.0);
             }
+            // A face fading away need not fit: the cube comes forward as it
+            // goes, ending on the cover at full size.
+            cube(zoom + (1.0 - zoom) * fading)
         }
     }
-    out.into_iter().map(|p| p.standing(stand)).collect()
+}
+
+/// Stands shrunken covers on the floor and turns the whole scene by the tilt.
+fn staged(poses: Vec<Pose>, tilt: f32) -> Vec<Pose> {
+    let poses = poses.into_iter().map(|p| p.standing(tilt.clamp(0.0, 1.0))).collect();
+    tilted(poses, tilt.max(0.0))
+}
+
+/// How far left and right of the middle the covers reach on screen.
+fn width(poses: &[Pose]) -> (f32, f32) {
+    poses.iter().flat_map(|p| corners(p).map(project)).fold((0.0f32, 0.0f32), |(lo, hi), q| (lo.min(q[0]), hi.max(q[0])))
 }
 
 /// Rotates a point about the vertical axis through the origin (positive:
@@ -270,7 +305,7 @@ pub struct Fit {
 /// reflection) into a `width` × `height` box, centred. Flat, it fills a
 /// square box exactly.
 pub fn fit(tilt: f32, width: f32, height: f32) -> Fit {
-    let pose = tilted(rest(tilt), tilt)[0];
+    let pose = rest(tilt)[0];
     let c = corners(&pose);
     let mut lo = [f32::MAX; 2];
     let mut hi = [f32::MIN; 2];
@@ -446,7 +481,7 @@ mod tests {
     fn tilted_fits_inside_its_box_with_its_reflection() {
         for (w, h) in [(300.0, 336.0), (460.0, 515.0), (300.0, 300.0)] {
             let f = fit(1.0, w, h);
-            let pose = tilted(rest(1.0), 1.0)[0];
+            let pose = rest(1.0)[0];
             let c = corners(&pose);
             let px = |p: [f32; 3]| {
                 let q = project(p);
@@ -469,10 +504,42 @@ mod tests {
 
     #[test]
     fn tilting_turns_the_whole_scene_about_the_cover() {
-        let rest = tilted(rest(0.0), 1.0);
-        assert!(close(rest[0].yaw, TILT) && rest[0].center == [0.0; 3]);
+        let still = rest(1.0);
+        assert!(close(still[0].yaw, TILT) && still[0].center == [0.0; 3]);
         // A cube corner stays a cube corner: both faces turn alike.
-        let mid = tilted(poses(CoverChange::Cube, false, 0.5, 0.0), 1.0);
+        let mid = poses(CoverChange::Cube, false, 0.5, 1.0);
         assert!(close((mid[1].yaw - mid[0].yaw).abs(), FRAC_PI_2));
+        // Every change starts and ends on the tilted cover.
+        for change in ALL {
+            for back in [false, true] {
+                for t in [0.0, 1.0] {
+                    let shown = seen(&poses(change, back, t, 1.0));
+                    assert_eq!(shown.len(), 1, "{change:?} {back} {t}");
+                    let (p, r) = (shown[0], still[0]);
+                    assert!(close(p.yaw, r.yaw) && close(p.scale, 1.0) && (0..3).all(|i| close(p.center[i], r.center[i])), "{change:?} {back} {t}: {p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_cube_stays_inside_the_box_as_it_turns() {
+        for tilt in [0.0, 1.0] {
+            let (lo, hi) = width(&rest(tilt));
+            for back in [false, true] {
+                for i in 0..=20 {
+                    // Faces in full view fit; one fading away may lean a
+                    // little past the edge as it goes.
+                    for p in poses(CoverChange::Cube, back, i as f32 / 20.0, tilt) {
+                        let (l, h) = width(&[p]);
+                        let slack = 0.02 + 0.25 * (1.0 - p.opacity);
+                        assert!(l >= lo - slack && h <= hi + slack, "tilt {tilt} back {back} t {i}: {p:?} {l}..{h} beyond {lo}..{hi}");
+                    }
+                }
+            }
+        }
+        // Flat, it pulls back noticeably mid-turn.
+        let mid = poses(CoverChange::Cube, false, 0.3, 0.0);
+        assert!(mid[0].scale < 0.85, "{mid:?}");
     }
 }

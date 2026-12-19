@@ -22,9 +22,12 @@ struct Card {
     uv: vec4<f32>,
     // Brightness, reflection strength, gloss, facing the eye (1) or not (0).
     look: vec4<f32>,
-    // The outline on the screen plane, for the shadow: corners 0 and 1, 2 and 3.
+    // The outline on the screen plane (for the shadow, and to skip pixels
+    // it can't touch): corners 0 and 1, 2 and 3. Then its reflection's.
     outline_a: vec4<f32>,
     outline_b: vec4<f32>,
+    mirror_a: vec4<f32>,
+    mirror_b: vec4<f32>,
 };
 
 struct Uniforms {
@@ -122,9 +125,21 @@ fn picture(slot: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> 
     }
 }
 
+// Whether `s` is near the box around an outline's corners.
+fn near(s: vec2<f32>, a: vec4<f32>, b: vec4<f32>, pad: f32) -> bool {
+    let lo = min(min(a.xy, a.zw), min(b.xy, b.zw)) - vec2<f32>(pad);
+    let hi = max(max(a.xy, a.zw), max(b.xy, b.zw)) + vec2<f32>(pad);
+    return all(s >= lo) && all(s <= hi);
+}
+
 // One card (or its reflection) at this pixel, premultiplied.
 fn card(i: u32, s: vec2<f32>, sx: vec2<f32>, sy: vec2<f32>, mirror: bool) -> vec4<f32> {
     let c = u.cards[i];
+    // Most of the element is nowhere near this card: skip the ray casts.
+    let pad = 2.0 * max(length(sx), length(sy));
+    if (mirror && !near(s, c.mirror_a, c.mirror_b, pad)) || (!mirror && !near(s, c.outline_a, c.outline_b, pad)) {
+        return vec4<f32>(0.0);
+    }
     let h = hit(c, s, mirror);
     if !h.ok {
         return vec4<f32>(0.0);
