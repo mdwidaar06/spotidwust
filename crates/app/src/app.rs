@@ -52,6 +52,9 @@ pub use widget::Wgt;
 pub const ROW_HEIGHT: f32 = 48.0;
 /// How far the play button leans toward the pointer, at most (px).
 const MAGNET_X: f32 = 2.0;
+/// The gradient before any song has played: the house rose with violet and
+/// coral (the same colours the springs start at).
+const HOUSE_COLORS: [Rgb; 3] = [Rgb(0xfa, 0x2d, 0x48), Rgb(140, 51, 191), Rgb(242, 115, 77)];
 const MAGNET_Y: f32 = 1.0;
 
 /// A Spotify id (22 base62 characters), stored inline so `Page` stays `Copy`.
@@ -197,17 +200,21 @@ pub struct Motion {
     pub side: Spring,
     /// The search field: 0 a small pill, 1 open full width.
     pub search: Spring,
+    /// The full-screen view: 0 down in the player bar, 1 covering the window.
+    pub full: Spring,
+    /// The panel on the right: 0 out of sight, 1 all the way in.
+    pub panel: Spring,
 }
 
 impl Motion {
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz, &mut self.side, &mut self.search]
+        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz, &mut self.side, &mut self.search, &mut self.full, &mut self.panel]
             .into_iter()
             .chain(self.album.iter_mut())
             .chain(self.palette.iter_mut())
     }
     pub fn moving(&self) -> bool {
-        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz, &self.side, &self.search];
+        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz, &self.side, &self.search, &self.full, &self.panel];
         s.iter().any(|s| !s.settled()) || self.album.iter().chain(&self.palette).any(|s| !s.settled())
     }
 }
@@ -219,6 +226,13 @@ pub struct App {
     pub reduced_motion_os: bool,
     /// The search field is open (it starts as a small pill).
     pub search_open: bool,
+    /// The last panel open on the right, drawn while it slides away.
+    pub panel_last: Option<crate::prefs::Panel>,
+    /// The distinct colours of the playing song's cover, strongest first
+    /// (none yet: the house colours).
+    pub cover_colors: Vec<Rgb>,
+    /// What's typed in the custom colour field, until it's left.
+    pub color_draft: Option<String>,
     /// When the clear button was last pressed: that click shouldn't fold the field.
     search_cleared: Option<Instant>,
     pub auth: AuthStatus,
@@ -359,8 +373,22 @@ pub enum Message {
     SetPerformance(Performance),
     SetMotion(crate::prefs::Motion),
     SetVisualiser(crate::prefs::Visualiser),
+    SetVisualiserStyle(crate::prefs::VisualiserStyle),
     SetPulse(bool),
     SetAlbumColors(bool),
+    /// Colours from the album or your own.
+    SetColorSource(crate::prefs::ColorSource),
+    /// A swatch was picked: #rrggbb.
+    SetCustomColor(String),
+    /// Typing in the colour field (applied as soon as it's a whole colour).
+    ColorDraft(String),
+    SetGradientColors(crate::prefs::GradientColors),
+    /// Sliders: applied live while dragging, saved by `SaveLook` on release.
+    SetColorStrength(f32),
+    SetBlur(f32),
+    SetPanelOpacity(f32),
+    SetFlowSpeed(f32),
+    SaveLook,
     SetLook(crate::prefs::Look),
     SetSeekStyle(crate::prefs::SeekStyle),
     /// The big cover flat or tilted, and how it changes with the song.
@@ -440,7 +468,10 @@ impl App {
             window: Some(main),
             reduced_motion_os,
             search_open: false,
+            panel_last: prefs.panel,
             search_cleared: None,
+            cover_colors: Vec::new(),
+            color_draft: None,
             auth: AuthStatus::default(),
             busy: None,
             player: PlayerState { volume: settings.volume, ..PlayerState::default() },
@@ -489,6 +520,11 @@ impl App {
                 side: Spring::with(if library::sidebar_folds(&prefs, window_size.width, false) { 1.0 } else { 0.0 }, 320.0, 34.0),
                 // A little overshoot as it opens, then it settles.
                 search: Spring::with(0.0, 340.0, 26.0),
+                // The sheet arrives quickly with a touch of overshoot, which it
+                // never shows (it stops at the edge); a drawer that overshoots
+                // looks loose, so the panel is all but critically damped.
+                full: Spring::with(0.0, 300.0, 29.0),
+                panel: Spring::with(if prefs.panel.is_some() { 1.0 } else { 0.0 }, 340.0, 36.0),
             },
             visible: true,
             in_tray: false,
@@ -517,9 +553,15 @@ impl App {
         let bus = Task::run(bus, Message::Ext);
         let mut app = app;
         app.engine_refresh();
+        // A custom colour shows from the first frame.
+        app.apply_colors();
+        for s in app.motion.album.iter_mut().chain(app.motion.palette.iter_mut()) {
+            s.snap(s.target);
+        }
+        app.sync_scene();
         if app.demo {
             crate::demo::fill(&mut app);
-            app.set_palette(crate::demo::album_palette());
+            app.set_cover_colors(crate::demo::album_palette().to_vec());
             for s in app.motion.album.iter_mut().chain(app.motion.palette.iter_mut()) {
                 s.snap(s.target);
             }
@@ -655,8 +697,10 @@ impl App {
     }
 
     fn go(&mut self, page: Page, record: bool) -> Task<Message> {
+        // Going anywhere leaves the full-screen view, the page shown included.
+        let leave = if self.panel.full { self.panel_update(Pnl::Full(false)) } else { Task::none() };
         if page == self.page {
-            return Task::none();
+            return leave;
         }
         if record {
             self.back.push(self.page);
@@ -673,7 +717,27 @@ impl App {
         self.menu = None;
         let offset = self.prefs.scroll.get(&page.key()).copied().unwrap_or(0.0);
         let restore = op::scroll_to(page.scroll_id(), AbsoluteOffset { x: 0.0, y: offset });
-        Task::batch([self.load_page(page), restore, self.visible_covers(page), search])
+        Task::batch([self.load_page(page), restore, self.visible_covers(page), search, leave])
+    }
+
+    /// The full-screen view and the right panel move to wherever the last
+    /// message left them: on a spring, or at once with motion off.
+    fn sync_surfaces(&mut self) {
+        if let Some(p) = self.prefs.panel {
+            self.panel_last = Some(p);
+        }
+        let animate = self.motion_on() && self.visible && !self.mini.open;
+        let targets = [(&mut self.motion.full, self.panel.full), (&mut self.motion.panel, self.prefs.panel.is_some())];
+        for (spring, on) in targets {
+            let target = if on { 1.0 } else { 0.0 };
+            if spring.target != target || !animate {
+                if animate {
+                    spring.set(target);
+                } else {
+                    spring.snap(target);
+                }
+            }
+        }
     }
 
     /// Opens the search pill to its full width and puts the cursor in it.
@@ -797,6 +861,23 @@ impl App {
         }
     }
 
+    /// The playing song's cover colours arrived (distinct, strongest first).
+    pub(crate) fn set_cover_colors(&mut self, found: Vec<Rgb>) {
+        self.cover_colors = found;
+        self.apply_colors();
+    }
+
+    /// Points the gradient at the colours Settings asks for: the cover's or
+    /// your own, blended into as many colours as chosen.
+    pub(crate) fn apply_colors(&mut self) {
+        let found = match self.prefs.color_source {
+            crate::prefs::ColorSource::Custom => vec![self.prefs.custom()],
+            crate::prefs::ColorSource::Album if self.cover_colors.is_empty() => HOUSE_COLORS.to_vec(),
+            crate::prefs::ColorSource::Album => self.cover_colors.clone(),
+        };
+        self.set_palette(spotidwid_core::color::blend(&found, self.prefs.gradient_colors.blend()));
+    }
+
     fn set_palette(&mut self, p: [Rgb; 3]) {
         let f = |c: Rgb| [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0];
         let target = f(p[0]).into_iter().chain(f(p[1])).chain(f(p[2]));
@@ -818,7 +899,7 @@ impl App {
         self.flow_last = now;
         // Low has no drift, even while a visualiser you opened brings frames.
         if self.motion_on() && self.prefs.performance.drift_ms().is_some() {
-            self.scene.time += dt * (0.6 + 1.4 * self.scene.level.clamp(0.0, 1.0));
+            self.scene.time += dt * (0.6 + 1.4 * self.scene.level.clamp(0.0, 1.0)) * self.prefs.flow_speed;
         }
     }
 
@@ -833,6 +914,18 @@ impl App {
             self.scene.bass = 0.0;
         }
         self.flow();
+    }
+
+    /// What the accent follows: your colour, or the album's when "Use album
+    /// colours" is on and a song is playing; otherwise the house rose.
+    pub fn accent_source(&self) -> Option<[f32; 3]> {
+        match self.prefs.color_source {
+            crate::prefs::ColorSource::Custom => {
+                let c = self.prefs.custom();
+                Some([c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0])
+            }
+            crate::prefs::ColorSource::Album => (self.prefs.album_colors && self.player.item.is_some()).then_some(self.scene.album),
+        }
     }
 
     pub fn pulse_on(&self) -> bool {
@@ -852,11 +945,14 @@ impl App {
             let c = crate::ui::theme::CLEAN_BG;
             self.scene.base[..3].copy_from_slice(&[c.r, c.g, c.b]);
         } else {
-            self.scene.hue = 0.85;
+            self.scene.hue = self.prefs.color_strength.clamp(0.0, 1.0);
             self.scene.base[..3].copy_from_slice(&[0.045, 0.045, 0.058]);
         }
+        self.scene.blur_scale = (self.prefs.blur * 2.0).clamp(0.0, 2.0);
+        crate::ui::theme::set_panel_alpha(self.prefs.panel_opacity);
         // The spring fades both places in and out; the shader draws only the one behind.
         self.scene.viz = if self.prefs.visualiser.behind() { self.motion.viz.value.clamp(0.0, 1.0) } else { 0.0 };
+        self.scene.viz_style = self.prefs.visualiser_style;
         self.scene.taps = self.prefs.performance.taps();
         self.scene.base[3] = if self.see_through { 0.72 } else { 1.0 };
     }
@@ -888,6 +984,7 @@ impl App {
         if self.drag.is_none() {
             self.widget.dragging = false;
         }
+        self.sync_surfaces();
         // Whatever changed the window, the panel or the setting, the sidebar follows.
         match self.sync_sidebar() {
             Some(relayout) => Task::batch([task, relayout]),
@@ -1197,11 +1294,14 @@ impl App {
             Message::Cover(url, loaded) => self.covers.put(url, loaded),
             Message::AlbumColor(url, loaded) => {
                 if let Some(l) = &loaded {
+                    // The picked accent leads (it's the readable one); the rest add depth.
                     let first = l.color.unwrap_or(Rgb::ROSE);
-                    let mut p = l.palette.unwrap_or([first; 3]);
-                    // The picked accent stays the readable one; the palette adds depth.
-                    p[0] = first;
-                    self.set_palette(p);
+                    let mut found = l.colors.clone();
+                    match found.first_mut() {
+                        Some(c) => *c = first,
+                        None => found.push(first),
+                    }
+                    self.set_cover_colors(found);
                 }
                 self.covers.put(url, loaded);
             }
@@ -1345,6 +1445,11 @@ impl App {
                 let old = self.player.clone();
                 return self.after_player_change(&old);
             }
+            Message::SetVisualiserStyle(style) => {
+                self.prefs.visualiser_style = style;
+                self.save_prefs();
+                self.sync_scene();
+            }
             Message::SetPulse(on) => {
                 self.prefs.pulse = on;
                 if !on {
@@ -1356,6 +1461,51 @@ impl App {
                 self.prefs.album_colors = on;
                 self.save_prefs();
             }
+            Message::SetColorSource(source) => {
+                self.prefs.color_source = source;
+                self.apply_colors();
+                self.save_prefs();
+            }
+            Message::SetCustomColor(hex) => {
+                if let Some(c) = Rgb::parse(&hex) {
+                    self.prefs.custom_color = c.hex();
+                    self.prefs.color_source = crate::prefs::ColorSource::Custom;
+                    self.color_draft = None;
+                    self.apply_colors();
+                    self.save_prefs();
+                }
+            }
+            Message::ColorDraft(text) => {
+                // A whole colour applies at once; anything else waits.
+                if let Some(c) = Rgb::parse(&text) {
+                    self.prefs.custom_color = c.hex();
+                    self.prefs.color_source = crate::prefs::ColorSource::Custom;
+                    self.apply_colors();
+                    self.save_prefs();
+                }
+                self.color_draft = Some(text.chars().take(7).collect());
+            }
+            Message::SetGradientColors(n) => {
+                self.prefs.gradient_colors = n;
+                self.apply_colors();
+                self.save_prefs();
+            }
+            Message::SetColorStrength(v) => {
+                self.prefs.color_strength = v.clamp(0.0, 1.0);
+                self.sync_scene();
+            }
+            Message::SetBlur(v) => {
+                self.prefs.blur = v.clamp(0.0, 1.0);
+                self.sync_scene();
+            }
+            Message::SetPanelOpacity(v) => {
+                self.prefs.panel_opacity = v.clamp(0.15, 0.95);
+                self.sync_scene();
+            }
+            Message::SetFlowSpeed(v) => {
+                self.prefs.flow_speed = v.clamp(0.0, 2.0);
+            }
+            Message::SaveLook => self.save_prefs(),
             Message::SetLook(look) => {
                 self.prefs.look = look;
                 self.sync_scene();
@@ -1692,7 +1842,8 @@ impl App {
         }
         // The hue drifts only while music plays: paused or idle, nothing redraws.
         if !mini && self.motion_on() && self.audible() {
-            if let Some(ms) = perf.drift_ms().filter(|_| self.visible) {
+            // A flow speed of zero holds the gradient still: no frames for it.
+            if let Some(ms) = perf.drift_ms().filter(|_| self.visible && self.prefs.flow_speed > 0.01) {
                 subs.push(time::every(Duration::from_millis(ms)).map(|_| Message::Drift));
             }
         }

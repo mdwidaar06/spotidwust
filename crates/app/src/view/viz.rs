@@ -2,7 +2,7 @@
 //! canvas the way the Tauri app drew them on an HTML canvas. They redraw only
 //! when a visualiser frame arrives, and frames run only while one is on screen.
 use crate::app::Message;
-use crate::prefs::VizStyle;
+use crate::prefs::{VisualiserStyle, VizStyle};
 use iced::widget::canvas::{self, gradient, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
 use iced::{border, mouse, Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 
@@ -12,12 +12,13 @@ pub fn spectrum<'a>(levels: &'a [f32], peaks: &'a [f32], bars: usize, style: Viz
     canvas::Canvas::new(Spectrum { levels, peaks, bars: bars.max(1), style, color }).width(Length::Fill).height(Length::Fill).into()
 }
 
-/// The liquid surface drawn over the player bar: the spectrum mirrored so the
-/// bass sits in the middle, see-through, fading upwards, with a bright line
-/// along its top. `strength` fades it in and out with playback. It never
-/// takes the pointer, so everything under it stays clickable.
-pub fn front<'a>(spectrum: &'a [f32], color: Color, strength: f32, radius: f32) -> Element<'a, Message> {
-    canvas::Canvas::new(Front { spectrum, color, strength, radius }).width(Length::Fill).height(Length::Fill).into()
+/// The visualiser drawn over the player bar, in the chosen style: a liquid
+/// surface (the spectrum mirrored so the bass sits in the middle, see-through,
+/// fading upwards, with a bright line along its top), rounded bars, or a
+/// glowing spectrum line. `strength` fades it in and out with playback. It
+/// never takes the pointer, so everything under it stays clickable.
+pub fn front<'a>(spectrum: &'a [f32], color: Color, strength: f32, radius: f32, style: VisualiserStyle) -> Element<'a, Message> {
+    canvas::Canvas::new(Front { spectrum, color, strength, radius, style }).width(Length::Fill).height(Length::Fill).into()
 }
 
 struct Front<'a> {
@@ -25,6 +26,17 @@ struct Front<'a> {
     color: Color,
     strength: f32,
     radius: f32,
+    style: VisualiserStyle,
+}
+
+/// Catmull-Rom through the bands at fractional band `f`: a soft, rounded line.
+fn smooth_band(spectrum: &[f32], f: f32) -> f32 {
+    let n = spectrum.len();
+    let band = |i: isize| spectrum[i.clamp(0, n as isize - 1) as usize];
+    let (i, t) = (f.floor() as isize, f.fract());
+    let (a, b, c, d) = (band(i - 1), band(i), band(i + 1), band(i + 2));
+    let v = 0.5 * ((2.0 * b) + (-a + c) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (-a + 3.0 * b - 3.0 * c + d) * t * t * t);
+    v.clamp(0.0, 1.0)
 }
 
 /// The spectrum at `x` (0..1), mirrored around the middle and smoothed, the
@@ -34,14 +46,55 @@ pub fn surface_at(spectrum: &[f32], x: f32) -> f32 {
     if n < 4 {
         return 0.0;
     }
-    let band = |i: isize| spectrum[i.clamp(0, n as isize - 1) as usize];
     let m = (x * 2.0 - 1.0).abs();
-    let f = m.powf(1.35) * (n as f32 * 0.81) + 2.0;
-    let (i, t) = (f.floor() as isize, f.fract());
-    let (a, b, c, d) = (band(i - 1), band(i), band(i + 1), band(i + 2));
-    // Catmull-Rom, for a soft rounded surface.
-    let v = 0.5 * ((2.0 * b) + (-a + c) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (-a + 3.0 * b - 3.0 * c + d) * t * t * t);
-    v.clamp(0.0, 1.0)
+    smooth_band(spectrum, m.powf(1.35) * (n as f32 * 0.81) + 2.0)
+}
+
+/// The spectrum at `x` (0..1) from the bass on the left to the treble on the
+/// right, smoothed: the classic analyser of the Spectrum style. It reads the
+/// same bands as `surface_at`.
+pub fn analyser_at(spectrum: &[f32], x: f32) -> f32 {
+    let n = spectrum.len();
+    if n < 4 {
+        return 0.0;
+    }
+    smooth_band(spectrum, x.clamp(0.0, 1.0) * (n as f32 * 0.81) + 2.0)
+}
+
+/// How high the visualiser over the bar reaches, in px: a sliver in silence,
+/// at most half the bar's height at full level, all of it scaled by `strength`.
+pub fn front_height(level: f32, height: f32, strength: f32) -> f32 {
+    (0.06 + level.clamp(0.0, 1.0) * 0.94) * height * 0.5 * strength.clamp(0.0, 1.0)
+}
+
+/// The Bars style's layout across a span of px: one bar per ~20 px (24 to
+/// 64 of them), each centred in an equal slot with a small gap. The shader
+/// behind the bar lays its bars out the same way across the window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BarLayout {
+    pub count: usize,
+    pub slot: f32,
+    pub width: f32,
+}
+
+impl BarLayout {
+    pub fn across(span: f32) -> Self {
+        let span = span.max(1.0);
+        let count = ((span / 20.0).round() as usize).clamp(24, 64);
+        let slot = span / count as f32;
+        let gap = (slot * 0.35).clamp(2.0, 8.0);
+        Self { count, slot, width: (slot - gap).max(1.0) }
+    }
+
+    /// Bar `i`'s left edge, from the start of the span.
+    pub fn left(&self, i: usize) -> f32 {
+        i as f32 * self.slot + (self.slot - self.width) / 2.0
+    }
+
+    /// Where bar `i` reads the spectrum: its centre, 0..1 across the span.
+    pub fn centre(&self, i: usize) -> f32 {
+        (i as f32 + 0.5) / self.count as f32
+    }
 }
 
 impl canvas::Program<Message> for Front<'_> {
@@ -53,39 +106,99 @@ impl canvas::Program<Message> for Front<'_> {
         if s < 0.01 {
             return vec![frame.into_geometry()];
         }
-        let (w, h) = (bounds.width, bounds.height);
-        // Inside the bar's rounded bottom corners: it tapers to nothing there.
+        match self.style {
+            VisualiserStyle::Liquid => self.liquid(&mut frame, s),
+            VisualiserStyle::Bars => self.bars(&mut frame, s),
+            VisualiserStyle::Spectrum => self.analyser(&mut frame, s),
+        }
+        vec![frame.into_geometry()]
+    }
+}
+
+impl Front<'_> {
+    /// A point on a line that runs inside the bar's rounded bottom corners and
+    /// tapers to nothing there over `ramp` px: `u` 0..1 along it, `level` 0..1 high.
+    fn tapered(&self, size: Size, u: f32, level: f32, s: f32, ramp: f32) -> Point {
         let r = self.radius;
-        let span = (w - 2.0 * r).max(1.0);
-        let steps = 96;
-        let top = |k: usize| -> Point {
-            let u = k as f32 / steps as f32;
-            let taper = (u * span / r).min((1.0 - u) * span / r).clamp(0.0, 1.0);
-            let taper = taper * taper * (3.0 - 2.0 * taper);
-            let level = 0.06 + surface_at(self.spectrum, u) * 0.94;
-            Point::new(r + u * span, h - level * h * 0.5 * s * taper)
-        };
+        let span = (size.width - 2.0 * r).max(1.0);
+        let ramp = ramp.max(1.0);
+        let taper = (u * span / ramp).min((1.0 - u) * span / ramp).clamp(0.0, 1.0);
+        let taper = taper * taper * (3.0 - 2.0 * taper);
+        Point::new(r + u * span, size.height - front_height(level, size.height, s) * taper)
+    }
+
+    /// A line across the bar through `steps` points of `level` (0..1 along
+    /// it), and the area under it down to the bottom edge.
+    fn outline(&self, size: Size, s: f32, steps: usize, ramp: f32, level: impl Fn(f32) -> f32) -> (Path, Path) {
+        let (w, h, r) = (size.width, size.height, self.radius);
+        let points: Vec<Point> = (0..=steps)
+            .map(|k| {
+                let u = k as f32 / steps as f32;
+                self.tapered(size, u, level(u), s, ramp)
+            })
+            .collect();
         let body = Path::new(|p| {
             p.move_to(Point::new(r, h));
-            for k in 0..=steps {
-                p.line_to(top(k));
+            for point in &points {
+                p.line_to(*point);
             }
             p.line_to(Point::new(w - r, h));
             p.close();
         });
+        let line = Path::new(|p| {
+            p.move_to(points[0]);
+            for point in &points[1..] {
+                p.line_to(*point);
+            }
+        });
+        (body, line)
+    }
+
+    fn liquid(&self, frame: &mut Frame, s: f32) {
+        let h = frame.height();
+        let (body, line) = self.outline(frame.size(), s, 96, self.radius, |u| surface_at(self.spectrum, u));
         // Light where it crosses the time and the seek bar, so they stay legible.
         let fill = gradient::Linear::new(Point::new(0.0, h * 0.5), Point::new(0.0, h))
             .add_stop(0.0, alpha(self.color, 0.04 * s))
             .add_stop(1.0, alpha(self.color, 0.3 * s));
         frame.fill(&body, fill);
-        let line = Path::new(|p| {
-            p.move_to(top(0));
-            for k in 1..=steps {
-                p.line_to(top(k));
-            }
-        });
         frame.stroke(&line, Stroke::default().with_width(1.5).with_color(alpha(self.color, 0.55 * s)).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round));
-        vec![frame.into_geometry()]
+    }
+
+    /// Rounded bars along the bottom edge, between the rounded corners, each
+    /// bright at its top and fading down to the edge.
+    fn bars(&self, frame: &mut Frame, s: f32) {
+        let (w, h) = (frame.width(), frame.height());
+        let r = self.radius;
+        let layout = BarLayout::across((w - 2.0 * r).max(1.0));
+        let top_color = lighten(self.color, 0.25);
+        for i in 0..layout.count {
+            let bh = front_height(surface_at(self.spectrum, layout.centre(i)), h, s).max(2.0);
+            let (x, top) = (r + layout.left(i), h - bh);
+            let bar = Path::rounded_rectangle(Point::new(x, top), Size::new(layout.width, bh), border::Radius::from(layout.width / 2.0).bottom(0.0));
+            let fill = gradient::Linear::new(Point::new(0.0, top), Point::new(0.0, h))
+                .add_stop(0.0, alpha(top_color, 0.42 * s))
+                .add_stop(0.4, alpha(self.color, 0.24 * s))
+                .add_stop(1.0, alpha(self.color, 0.08 * s));
+            frame.fill(&bar, fill);
+        }
+    }
+
+    /// The spectrum as a bright thin line, bass on the left, with a soft glow
+    /// and a faint fill under it.
+    fn analyser(&self, frame: &mut Frame, s: f32) {
+        let h = frame.height();
+        // The bass is loud at the left end: a gentler rise from the corner there.
+        let (body, line) = self.outline(frame.size(), s, 160, self.radius * 3.0, |u| analyser_at(self.spectrum, u));
+        let fill = gradient::Linear::new(Point::new(0.0, h * 0.5), Point::new(0.0, h))
+            .add_stop(0.0, alpha(self.color, 0.2 * s))
+            .add_stop(1.0, alpha(self.color, 0.04 * s));
+        frame.fill(&body, fill);
+        let stroke = |width: f32, color: Color| Stroke::default().with_width(width).with_color(color).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round);
+        // Canvas has no blur: wider, fainter copies make the glow.
+        frame.stroke(&line, stroke(8.0, alpha(self.color, 0.08 * s)));
+        frame.stroke(&line, stroke(4.0, alpha(self.color, 0.18 * s)));
+        frame.stroke(&line, stroke(1.5, alpha(lighten(self.color, 0.45), 0.95 * s)));
     }
 }
 
@@ -137,6 +250,11 @@ struct Spectrum<'a> {
 
 fn alpha(c: Color, a: f32) -> Color {
     Color { a: c.a * a, ..c }
+}
+
+/// `c` moved towards white by `t` (0..1).
+fn lighten(c: Color, t: f32) -> Color {
+    Color { r: c.r + (1.0 - c.r) * t, g: c.g + (1.0 - c.g) * t, b: c.b + (1.0 - c.b) * t, a: c.a }
 }
 
 impl canvas::Program<Message> for Spectrum<'_> {
@@ -269,7 +387,7 @@ mod tests {
 
 #[cfg(test)]
 mod front_tests {
-    use super::surface_at;
+    use super::{analyser_at, front_height, surface_at, BarLayout};
 
     #[test]
     fn the_surface_is_mirrored_with_the_bass_in_the_middle() {
@@ -281,5 +399,49 @@ mod front_tests {
             assert!((surface_at(&spectrum, x) - surface_at(&spectrum, 1.0 - x)).abs() < 1e-5);
         }
         assert_eq!(surface_at(&[], 0.5), 0.0);
+    }
+
+    #[test]
+    fn the_analyser_runs_from_the_bass_on_the_left() {
+        let mut spectrum = [0.0f32; 64];
+        spectrum[..8].fill(1.0);
+        assert!(analyser_at(&spectrum, 0.0) > 0.9);
+        assert!(analyser_at(&spectrum, 0.5) < 0.05 && analyser_at(&spectrum, 1.0) < 0.05);
+        // The same bands as the liquid surface: its middle is the analyser's left end.
+        let ramp: Vec<f32> = (0..64).map(|i| i as f32 / 63.0).collect();
+        assert!((analyser_at(&ramp, 0.0) - surface_at(&ramp, 0.5)).abs() < 1e-5);
+        assert!((analyser_at(&ramp, 1.0) - surface_at(&ramp, 0.0)).abs() < 1e-5);
+        assert!((0..=20).map(|k| analyser_at(&ramp, k as f32 / 20.0)).collect::<Vec<_>>().windows(2).all(|w| w[1] >= w[0] - 1e-6));
+        assert!(analyser_at(&ramp, -1.0) == analyser_at(&ramp, 0.0) && analyser_at(&ramp, 2.0) == analyser_at(&ramp, 1.0));
+        assert_eq!(analyser_at(&[], 0.5), 0.0);
+    }
+
+    #[test]
+    fn the_front_reaches_half_the_bar_at_most() {
+        let h = 76.0;
+        assert!((front_height(1.0, h, 1.0) - h * 0.5).abs() < 1e-4);
+        assert!(front_height(5.0, h, 3.0) <= h * 0.5 + 1e-4, "clamped");
+        assert!(front_height(0.0, h, 1.0) > 0.0 && front_height(0.0, h, 1.0) < h * 0.05, "a sliver in silence");
+        assert_eq!(front_height(1.0, h, 0.0), 0.0);
+        assert!((front_height(1.0, h, 0.5) - h * 0.25).abs() < 1e-4, "fades with the strength");
+    }
+
+    #[test]
+    fn bars_fill_the_span_evenly() {
+        for span in [200.0, 600.0, 1228.0, 1400.0, 3000.0] {
+            let bars = BarLayout::across(span);
+            assert!((24..=64).contains(&bars.count), "{span}: {} bars", bars.count);
+            assert!((bars.slot * bars.count as f32 - span).abs() < 1e-2, "slots cover the span");
+            assert!(bars.width > 0.0 && bars.width < bars.slot, "a gap between bars");
+            // Centred in their slots: the same margin at both ends.
+            let last = bars.count - 1;
+            assert!((bars.left(0) - (span - bars.left(last) - bars.width)).abs() < 1e-2);
+            assert!(bars.left(0) >= 0.0 && bars.left(last) + bars.width <= span + 1e-3);
+            // Mirrored pairs read mirrored places of the spectrum.
+            assert!((bars.centre(0) + bars.centre(last) - 1.0).abs() < 1e-6);
+        }
+        // A desktop-wide bar gets around 48 to 64 bars.
+        assert!((48..=64).contains(&BarLayout::across(1228.0).count));
+        assert_eq!(BarLayout::across(0.0).count, 24, "a zero-width span still lays out");
     }
 }

@@ -1,7 +1,7 @@
 //! Cover art: downloaded once, decoded off the UI thread into RGBA at the
 //! size it is shown (64 px thumbnails in lists), cached in memory.
 use iced::widget::image;
-use spotidwid_core::color::{pick_color, pick_palette, Rgb};
+use spotidwid_core::color::{pick_color, pick_colors, Rgb};
 use std::collections::HashMap;
 
 pub enum Entry {
@@ -19,8 +19,9 @@ pub struct Covers {
 pub struct Loaded {
     pub handle: image::Handle,
     pub color: Option<Rgb>,
-    /// Three colours for the moving gradient behind the window.
-    pub palette: Option<[Rgb; 3]>,
+    /// The cover's own distinct colours (up to three, strongest first), for
+    /// the moving gradient behind the window.
+    pub colors: Vec<Rgb>,
 }
 
 const MAX: usize = 600;
@@ -63,11 +64,11 @@ pub async fn fetch(http: reqwest::Client, url: String, px: u32) -> Option<Loaded
         let img = ::image::load_from_memory(&bytes).ok()?;
         let small = img.thumbnail_exact(32, 32).into_rgba8();
         let color = pick_color(small.as_raw());
-        let palette = pick_palette(small.as_raw());
+        let colors = pick_colors(small.as_raw());
         let img = if img.width() > px { img.thumbnail(px, px) } else { img };
         let rgba = img.into_rgba8();
         let (w, h) = rgba.dimensions();
-        Some(Loaded { handle: image::Handle::from_rgba(w, h, rgba.into_raw()), color, palette })
+        Some(Loaded { handle: image::Handle::from_rgba(w, h, rgba.into_raw()), color, colors })
     })
     .await
     .ok()

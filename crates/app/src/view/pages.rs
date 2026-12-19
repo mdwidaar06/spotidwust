@@ -1,7 +1,7 @@
 //! Pages: Home, Liked Songs, Settings, onboarding.
 use super::{icon, icon_filled, tracklist, BOLD, SEMIBOLD};
 use crate::app::{App, Message, Page};
-use crate::prefs::{CoverChange, CoverStyle, Look, Motion, Performance, SeekStyle, Visualiser, VizStyle};
+use crate::prefs::{ColorSource, CoverChange, CoverStyle, GradientColors, Look, Motion, Performance, SeekStyle, Visualiser, VisualiserStyle, VizStyle, SWATCHES};
 use crate::ui::icons::Icon;
 use crate::ui::theme;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, Space};
@@ -147,6 +147,84 @@ pub fn segmented<'a>(key: &str, options: Vec<(&'static str, Message)>, selected:
     container(options).padding(2).style(theme::rounded(9.0, theme::well())).into()
 }
 
+/// A settings slider: `value` is 0..1 along the track, `label` the reading.
+fn slider_row<'a>(value: f32, label: String, on_change: fn(f32) -> Message) -> Element<'a, Message> {
+    let track = crate::ui::slider::slider(value.clamp(0.0, 1.0), on_change).on_release(|_| Message::SaveLook).width(180).height(16.0).color(theme::accent());
+    row![track, text(label).size(theme::T_SMALL).color(theme::DIM).width(44).align_x(iced::alignment::Horizontal::Right)]
+        .spacing(theme::S2)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// The swatches and a hex field for your own colour.
+fn swatches(app: &App) -> Element<'_, Message> {
+    let current = app.prefs.custom();
+    let dots = SWATCHES.iter().map(|hex| {
+        let c = spotidwid_core::color::Rgb::parse(hex).unwrap_or(spotidwid_core::color::Rgb::ROSE);
+        let fill = Color::from_rgb8(c.0, c.1, c.2);
+        let on = c == current;
+        button(Space::new().width(18).height(18))
+            .padding(0)
+            .style(move |_, status| button::Style {
+                background: Some(Background::Color(fill)),
+                border: Border {
+                    radius: 999.0.into(),
+                    width: if on { 2.0 } else if matches!(status, button::Status::Hovered) { 1.5 } else { 0.0 },
+                    color: if on { theme::TEXT } else { theme::with_alpha(theme::TEXT, 0.5) },
+                },
+                ..button::Style::default()
+            })
+            .on_press(Message::SetCustomColor((*hex).to_string()))
+            .into()
+    });
+    let draft = app.color_draft.clone().unwrap_or_else(|| app.prefs.custom_color.clone());
+    let field = text_input("#rrggbb", &draft).on_input(Message::ColorDraft).padding([5.0, theme::S2]).size(theme::T_SMALL).width(84).style(theme::input);
+    column![row(dots).spacing(6).align_y(Alignment::Center), field].spacing(theme::S2).align_x(Alignment::End).into()
+}
+
+fn colour_rows(app: &App) -> Vec<Element<'_, Message>> {
+    let p = &app.prefs;
+    let custom = p.color_source == ColorSource::Custom;
+    let mut rows = vec![setting(
+        "Colours from",
+        "The cover of the song playing, or a colour you choose. The background, highlights and visualisers follow it.",
+        segmented(
+            "seg-color-source",
+            ColorSource::ALL.iter().map(|c| (c.label(), Message::SetColorSource(*c))).collect(),
+            ColorSource::ALL.iter().position(|c| *c == p.color_source).unwrap_or(0),
+        ),
+    )];
+    if custom {
+        rows.push(setting("Your colour", "Pick one, or type a hex code like #1ed760.", swatches(app)));
+    }
+    rows.push(setting(
+        "Gradient colours",
+        "How many colours the background uses. Auto takes what the cover has; 1 is shades of one colour; 3 always mixes three.",
+        segmented(
+            "seg-gradient-colors",
+            GradientColors::ALL.iter().map(|g| (g.label(), Message::SetGradientColors(*g))).collect(),
+            GradientColors::ALL.iter().position(|g| *g == p.gradient_colors).unwrap_or(0),
+        ),
+    ));
+    if !custom {
+        rows.push(setting("Use album colours", "Highlights, buttons and toggles take the album's colour too, not just the background.", switch(app, p.album_colors, Message::SetAlbumColors)));
+    }
+    rows.push(setting("Colour strength", "How strongly the gradient colours the window (Glass look).", slider_row(p.color_strength, format!("{:.0}%", p.color_strength * 100.0), Message::SetColorStrength)));
+    rows.push(setting("Blur", "How frosted floating glass is: menus, popovers, buttons and the player bar (Glass look).", slider_row(p.blur, format!("{:.0}%", p.blur * 200.0), Message::SetBlur)));
+    rows.push(setting(
+        "Panel opacity",
+        "How solid the panels are over the gradient (Glass look).",
+        slider_row((p.panel_opacity - 0.15) / 0.8, format!("{:.0}%", p.panel_opacity * 100.0), |v| Message::SetPanelOpacity(0.15 + v * 0.8)),
+    ));
+    rows.push(setting(
+        "Flow speed",
+        "How fast the gradient drifts while music plays. All the way left holds it still.",
+        slider_row(p.flow_speed / 2.0, format!("{:.0}%", p.flow_speed * 100.0), |v| Message::SetFlowSpeed(v * 2.0)),
+    ));
+    rows.push(setting("Pulse with the bass", "The gradient swells and glows with the music (Glass look, motion on).", switch(app, p.pulse, Message::SetPulse)));
+    rows
+}
+
 pub fn settings(app: &App) -> Element<'_, Message> {
     let s = app.core.settings();
     let motion_note = if app.reduced_motion_os && app.prefs.motion == Motion::System {
@@ -185,11 +263,20 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                 ),
                 setting(
                     "Visualiser",
-                    "A liquid surface that moves with the music: behind the player bar, over it, or both. Drawn only while music plays.",
+                    "Moves with the music: behind the player bar, over it, or both. Drawn only while music plays.",
                     segmented(
                         "seg-visualiser",
                         Visualiser::ALL.iter().map(|v| (v.label(), Message::SetVisualiser(*v))).collect(),
                         Visualiser::ALL.iter().position(|v| *v == app.prefs.visualiser).unwrap_or(1)
+                    )
+                ),
+                setting(
+                    "Visualiser style",
+                    "Liquid, bars, or a spectrum line with the bass on the left.",
+                    segmented(
+                        "seg-viz-look",
+                        VisualiserStyle::ALL.iter().map(|v| (v.label(), Message::SetVisualiserStyle(*v))).collect(),
+                        VisualiserStyle::ALL.iter().position(|v| *v == app.prefs.visualiser_style).unwrap_or(0)
                     )
                 ),
                 setting(
@@ -219,10 +306,9 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                         CoverChange::ALL.iter().position(|c| *c == app.prefs.cover_change).unwrap_or(0)
                     )
                 ),
-                setting("Use album colours", "Highlights, buttons, toggles and panels take the colour of the album that's playing.", switch(app, app.prefs.album_colors, Message::SetAlbumColors)),
-                setting("Pulse with the bass", "The album gradient swells and glows with the music (Glass look, motion on).", switch(app, app.prefs.pulse, Message::SetPulse)),
             ]
         ),
+        section("Colours", colour_rows(app)),
         section("Playback engine", super::engine::rows(app)),
         section("Audio & EQ", super::eq::rows(app)),
         section(

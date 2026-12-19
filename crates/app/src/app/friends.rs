@@ -156,7 +156,7 @@ impl App {
             }
             Fr::Fetched(item) => {
                 if self.demo {
-                    self.set_palette(crate::demo::palette_for(&item));
+                    self.set_cover_colors(crate::demo::palette_for(&item).to_vec());
                     crate::demo::play(self, item, 0);
                     return self.panel_follow_song();
                 }

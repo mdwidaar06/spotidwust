@@ -450,9 +450,15 @@ impl App {
     }
 
     pub fn lyrics_geom(&self) -> LyricsGeom {
+        self.lyrics_geom_in(self.panel.full)
+    }
+
+    /// The lyrics' geometry in the full-screen view or in the panel (the
+    /// full-screen view keeps its own while it sinks away).
+    pub fn lyrics_geom_in(&self, full: bool) -> LyricsGeom {
         let (w, h) = (self.window_size.width, self.window_size.height);
         let body = (h - TITLE_BAR - PLAYER_HEIGHT - GAP * 2.0).max(160.0);
-        if self.panel.full {
+        if full {
             let inner = (w - GAP * 2.0 - FULL_PAD * 2.0).max(320.0);
             let column = inner - full_art_width(inner) - FULL_GAP;
             LyricsGeom { size: 30.0, text_width: (column - LINE_PAD_X * 2.0).max(80.0), viewport: (body - FULL_PAD * 2.0 - FULL_TABS).max(80.0) }
@@ -968,7 +974,7 @@ impl App {
     }
 
     fn demo_play(&mut self, item: Item) -> Task<Message> {
-        self.set_palette(crate::demo::palette_for(&item));
+        self.set_cover_colors(crate::demo::palette_for(&item).to_vec());
         crate::demo::play(self, item, 0);
         self.panel_follow_song()
     }

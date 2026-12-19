@@ -5,6 +5,7 @@ use crate::app::library::{Lib, Payload, Target};
 use crate::app::panel::{self as p, LyricsGeom, Pnl, Surface, Tab};
 use crate::app::{App, Message, Page, Sid, Wgt};
 use crate::prefs::Panel;
+use crate::ui::drawer::{drawer, rise};
 use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
 use crate::ui::theme;
@@ -26,15 +27,23 @@ fn hover(surface: Surface, list: List, index: usize, enter: bool) -> Message {
     }
 }
 
-/// The panel on the right, when one is open.
+/// The panel on the right, while one is open or sliding away. It slides in
+/// from the window's edge, and a new one rises into place in the same box.
 pub fn right(app: &App) -> Option<Element<'_, Message>> {
-    let content = match app.prefs.panel? {
+    let shown = app.motion.panel.value;
+    let panel = app.prefs.panel.or(app.panel_last.filter(|_| shown > 0.001))?;
+    let content = match panel {
         Panel::Queue => queue(app),
         Panel::Lyrics => lyrics_panel(app),
         Panel::NowPlaying => now_playing(app),
         Panel::Friends => super::friends::panel(app),
     };
-    Some(container(content).padding(p::PANEL_PAD).width(p::panel_width(app.window_size.width)).height(Length::Fill).style(theme::panel).clip(true).into())
+    let width = p::panel_width(app.window_size.width);
+    let content = rise(content, panel as u64, super::motion());
+    let boxed = container(content).padding(p::PANEL_PAD).width(width).height(Length::Fill).style(theme::panel).clip(true);
+    // The gap before the panel slides with it, so the main panel meets the edge when it's gone.
+    let slab = row![Space::new().width(super::GAP), boxed];
+    Some(drawer(slab, width + super::GAP, shown).into())
 }
 
 pub(super) fn header<'a>(title: impl text::IntoFragment<'a>, extra: Option<Element<'a, Message>>) -> Element<'a, Message> {
@@ -327,7 +336,7 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
 // --- Lyrics ------------------------------------------------------------------------
 
 fn lyrics_panel(app: &App) -> Element<'_, Message> {
-    let geom = app.lyrics_geom();
+    let geom = app.lyrics_geom_in(false);
     let source = &app.panel.lyrics.lyrics.source;
     let foot: Element<'_, Message> = if source.is_empty() || app.panel.lyrics.uri.is_empty() {
         Space::new().height(p::LYRICS_FOOT).into()
@@ -385,18 +394,16 @@ pub fn lyrics_body(app: &App, geom: LyricsGeom, surface: Surface) -> Element<'_,
 // --- Now Playing panel ----------------------------------------------------------------
 
 /// The big cover, `size` wide: flat or tilted over its reflection, changing
-/// with the song as Settings say (see `gfx::cover3d`).
-fn big_cover<'a>(app: &'a App, size: f32, radius: f32) -> Element<'a, Message> {
+/// with the song as Settings say (see `gfx::cover3d`). Tilted, its box grows
+/// a little for the reflection, up to `max_height` (the cover shrinks to fit).
+fn big_cover<'a>(app: &'a App, size: f32, radius: f32, max_height: f32) -> Element<'a, Message> {
     use crate::gfx::cover3d::{self, Art};
     use crate::prefs::CoverStyle;
     let picture = |u: &str| app.covers.get(&p::big_art(u)).or_else(|| app.covers.get(&spotidwid_core::web::thumb(u, 64))).cloned();
     let placeholder = container(icon(Icon::Music, size / 4.0, theme::FAINT)).center(size).style(theme::rounded(radius, theme::well()));
-    // Tilted, the box grows a little for the reflection (in the full view
-    // only as far as the window has room; the cover shrinks to fit).
     let height = match app.prefs.cover_style {
         CoverStyle::Flat => size,
-        CoverStyle::Tilted if app.panel.full => (size * 1.12).min(app.lyrics_geom().viewport - 50.0).max(size),
-        CoverStyle::Tilted => size * 1.12,
+        CoverStyle::Tilted => (size * 1.12).min(max_height).max(size),
     };
     let q = &app.queue;
     let current = app.player.item.as_ref();
@@ -429,7 +436,7 @@ fn now_playing(app: &App) -> Element<'_, Message> {
     let heart = super::save_in::current_button(app, theme::ICON_PLAYER + 2.0, theme::accent());
     let meta = row![column![name, text(artists(item)).size(theme::T_LABEL).color(theme::DIM)].spacing(theme::S1).width(Length::Fill), heart].spacing(theme::S2).align_y(Alignment::Start);
 
-    let mut body = column![big_cover(app, inner, 12.0), meta].spacing(theme::S4).padding([0.0, theme::S2]);
+    let mut body = column![big_cover(app, inner, 12.0, f32::INFINITY), meta].spacing(theme::S4).padding([0.0, theme::S2]);
     let quality = match app.ctl.devices.elsewhere() {
         Some(d) => Some(text(format!("Plays on {}", d.name)).size(theme::T_CAPTION).color(theme::accent())),
         None => (!app.panel.quality.is_empty() && !app.demo).then(|| text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::FAINT)),
@@ -470,14 +477,15 @@ fn now_playing(app: &App) -> Element<'_, Message> {
 // --- Full-screen Now Playing ----------------------------------------------------------
 
 pub fn full(app: &App) -> Element<'_, Message> {
-    let geom = app.lyrics_geom();
+    let geom = app.lyrics_geom_in(true);
     let inner = (app.window_size.width - super::GAP * 2.0 - p::FULL_PAD * 2.0).max(320.0);
     let art = p::full_art_width(inner).min(geom.viewport - 110.0).max(160.0);
     let item = app.player.item.as_ref();
     let title = item.map(|i| i.name.as_str()).unwrap_or("Nothing playing");
     let sub = item.map(artists).unwrap_or_default();
     let left = column![
-        big_cover(app, art, 14.0),
+        // Room for a tilted cover's reflection only as far as the window allows.
+        big_cover(app, art, 14.0, geom.viewport - 50.0),
         column![text(title).size(26).font(BOLD).wrapping(text::Wrapping::WordOrGlyph), text(sub).size(17).color(theme::DIM)].spacing(theme::S1),
     ]
     .spacing(theme::S5)
