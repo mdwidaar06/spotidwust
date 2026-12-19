@@ -66,7 +66,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     } else {
         text(index + 1).size(theme::T_BODY).color(if playing { theme::accent() } else { theme::FAINT }).into()
     };
-    let thumb: Element<'a, Message> = match item.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64)).and_then(|u| app.covers.get(&u).cloned()) {
+    let thumb: Element<'a, Message> = match app.covers.thumb(item.image.as_deref()) {
         Some(h) => image(h).width(THUMB).height(THUMB).border_radius(4).into(),
         None => container(Space::new()).width(THUMB).height(THUMB).style(theme::rounded(4.0, theme::well())).into(),
     };

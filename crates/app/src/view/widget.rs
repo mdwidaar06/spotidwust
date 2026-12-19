@@ -67,7 +67,7 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
     // The bigger cover once it has loaded, the bar's small one until then.
     let handle = item
         .and_then(|i| i.image.as_deref())
-        .and_then(|u| app.covers.get(&spotidwid_core::web::thumb(u, 300)).or_else(|| app.covers.get(&spotidwid_core::web::thumb(u, 64))))
+        .and_then(|u| app.covers.get(&spotidwid_core::web::thumb(u, 300)).or_else(|| app.covers.get(&crate::covers::thumb_url(u))))
         .cloned();
     let cover: Element<'_, Message> = match handle {
         Some(h) => image(h).width(COVER).height(COVER).border_radius(10).into(),

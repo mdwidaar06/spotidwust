@@ -182,11 +182,7 @@ fn card_skeleton<'a>() -> Element<'a, Message> {
 /// double-click and can be dragged onto a playlist.
 fn card<'a>(app: &'a App, image: Option<String>, round: bool, name: String, sub: String, open: Option<Message>, album: Option<(String, String)>) -> Element<'a, Message> {
     let art: Element<'a, Message> = if round {
-        let size = CARD - 16.0;
-        match image.and_then(|u| app.covers.get(&u).cloned()) {
-            Some(h) => iced::widget::image(h).width(size).height(size).content_fit(ContentFit::Cover).border_radius(size / 2.0).into(),
-            None => cover(app, None, size, true, Icon::User),
-        }
+        self::round(app, image, CARD - 16.0)
     } else {
         cover(app, image, CARD - 16.0, false, Icon::Disc3)
     };

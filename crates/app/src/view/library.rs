@@ -348,7 +348,7 @@ fn search_all(app: &App) -> Element<'_, Message> {
         let open = t.album.as_ref().and_then(|a| Sid::new(&a.id)).map(|id| m(Lib::Open(Page::Album(id)))).unwrap_or(Message::PlayRow(Page::Search, 0));
         let artists = t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
         let payload = Payload::Tracks { uris: vec![t.uri.clone()], label: t.name.clone(), from: None };
-        Some(top_result(app, t.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64)), false, t.name.clone(), format!("Song · {artists}"), open, Some(Message::PlayRow(Page::Search, 0)), Some(payload)))
+        Some(top_result(app, t.image.as_deref().map(crate::covers::thumb_url), false, t.name.clone(), format!("Song · {artists}"), open, Some(Message::PlayRow(Page::Search, 0)), Some(payload)))
     } else {
         s.artists.first().map(|a| top_result(app, a.thumb(), true, a.name.clone(), "Artist".into(), a.page().map(|p| m(Lib::Open(p))).unwrap_or(Message::NotYet("Artist pages")), None, None))
     };
@@ -498,7 +498,7 @@ fn finder<'a>(app: &'a App, page: Page, f: &'a crate::app::library::Finder) -> E
     let results = column(f.results.iter().enumerate().map(|(i, t)| {
         let artists = t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
         row![
-            cover(app, t.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64)), 36.0, false, Icon::Music),
+            cover(app, t.image.as_deref().map(crate::covers::thumb_url), 36.0, false, Icon::Music),
             column![text(t.name.as_str()).size(theme::T_LABEL).font(SEMIBOLD).wrapping(text::Wrapping::None), text(artists).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)].width(Length::Fill).clip(true),
             text(time(t.duration_ms)).size(theme::T_BODY).color(theme::DIM),
             button(text("Add").size(theme::T_BODY).font(SEMIBOLD)).padding([5.0, theme::S3 + 2.0]).style(theme::ghost).on_press(m(Lib::FinderAdd(page, i))),

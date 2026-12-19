@@ -64,7 +64,7 @@ fn artists(item: &Item) -> String {
 }
 
 fn thumb<'a>(app: &'a App, item: &Item, size: f32) -> Element<'a, Message> {
-    match item.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64)).and_then(|u| app.covers.get(&u).cloned()) {
+    match app.covers.thumb(item.image.as_deref()) {
         Some(h) => image(h).width(size).height(size).border_radius(5).into(),
         None => container(icon(Icon::Music, 16.0, theme::FAINT)).center(size).style(theme::rounded(5.0, theme::well())).into(),
     }
@@ -400,7 +400,7 @@ pub fn lyrics_body(app: &App, geom: LyricsGeom, surface: Surface) -> Element<'_,
 fn big_cover<'a>(app: &'a App, size: f32, radius: f32, max_height: f32) -> Element<'a, Message> {
     use crate::gfx::cover3d::{self, Art};
     use crate::prefs::CoverStyle;
-    let picture = |u: &str| app.covers.get(&p::big_art(u)).or_else(|| app.covers.get(&spotidwid_core::web::thumb(u, 64))).cloned();
+    let picture = |u: &str| app.covers.get(&p::big_art(u)).cloned().or_else(|| app.covers.thumb(Some(u)));
     let placeholder = container(icon(Icon::Music, size / 4.0, theme::FAINT)).center(size).style(theme::rounded(radius, theme::well()));
     let height = match app.prefs.cover_style {
         CoverStyle::Flat => size,

@@ -11,7 +11,7 @@ use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{Point, Task};
 use serde_json::{json, Value};
 use spotidwid_core::queue::{Item, List};
-use spotidwid_core::web::{self, img, thumb, to_item, Kind};
+use spotidwid_core::web::{self, img, to_item, Kind};
 use std::time::Duration;
 
 /// Where the sidebar folds to icons and covers: the setting, or a window of
@@ -110,7 +110,7 @@ impl Entry {
         })
     }
     pub fn thumb(&self) -> Option<String> {
-        self.image.as_deref().map(|u| thumb(u, 64))
+        self.image.as_deref().map(crate::covers::thumb_url)
     }
     /// The page this entry opens.
     pub fn page(&self) -> Option<Page> {
@@ -906,7 +906,7 @@ impl App {
             }
             _ => {}
         }
-        Task::batch(urls.iter().map(|u| self.cover(u, 64)).collect::<Vec<_>>())
+        Task::batch(urls.iter().map(|u| self.cover(u, crate::covers::THUMB_PX)).collect::<Vec<_>>())
     }
 
     pub fn query_is_empty(&self) -> bool {
@@ -1359,8 +1359,8 @@ impl App {
                         }
                     }
                 }
-                let urls: Vec<String> = self.collections[&page].finder.iter().flat_map(|f| f.results.iter().filter_map(|i| i.image.as_deref().map(|u| thumb(u, 64)))).collect();
-                return Task::batch(urls.iter().map(|u| self.cover(u, 64)).collect::<Vec<_>>());
+                let urls: Vec<String> = self.collections[&page].finder.iter().flat_map(|f| f.results.iter().filter_map(|i| i.image.as_deref().map(crate::covers::thumb_url))).collect();
+                return Task::batch(urls.iter().map(|u| self.cover(u, crate::covers::THUMB_PX)).collect::<Vec<_>>());
             }
             Lib::FinderAdd(page, index) => {
                 let Some(item) = self.collections.get(&page).and_then(|c| c.finder.as_ref()).and_then(|f| f.results.get(index)).cloned() else { return Task::none() };

@@ -688,10 +688,10 @@ impl App {
                 q.current
                     .iter()
                     .chain(q.queue.iter().chain(q.upcoming.iter()).skip(first.saturating_sub(3)).take(count))
-                    .filter_map(|i| i.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64))),
+                    .filter_map(|i| i.image.as_deref().map(crate::covers::thumb_url)),
             );
         }
-        Task::batch(urls.iter().map(|u| self.cover(u, 64)).chain([art]).collect::<Vec<_>>())
+        Task::batch(urls.iter().map(|u| self.cover(u, crate::covers::THUMB_PX)).chain([art]).collect::<Vec<_>>())
     }
 
     fn want_lyrics(&mut self) -> Task<Message> {

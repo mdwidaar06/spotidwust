@@ -26,7 +26,20 @@ pub struct Loaded {
 
 const MAX: usize = 600;
 
+/// The size covers are fetched at for lists, the player bar and the queue.
+pub const THUMB_PX: u32 = 64;
+
+/// The address of a cover's list thumbnail.
+pub fn thumb_url(url: &str) -> String {
+    spotidwid_core::web::thumb(url, THUMB_PX)
+}
+
 impl Covers {
+    /// A cover's list thumbnail, once it has loaded.
+    pub fn thumb(&self, url: Option<&str>) -> Option<image::Handle> {
+        self.get(&thumb_url(url?)).cloned()
+    }
+
     pub fn get(&self, url: &str) -> Option<&image::Handle> {
         match self.map.get(url) {
             Some(Entry::Ready(h)) => Some(h),

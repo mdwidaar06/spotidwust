@@ -124,7 +124,7 @@ impl App {
         let menu = self.account.menu.take();
         self.account = Account { menu, ..Account::read(me) };
         match self.account.image.clone() {
-            Some(url) => self.cover(&url, 64),
+            Some(url) => self.cover(&url, crate::covers::THUMB_PX),
             None => Task::none(),
         }
     }

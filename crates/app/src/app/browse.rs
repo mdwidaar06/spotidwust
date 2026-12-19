@@ -219,7 +219,7 @@ impl Release {
         self.date.get(..4).unwrap_or(&self.date)
     }
     pub fn thumb(&self) -> Option<String> {
-        self.image.as_deref().map(|u| web::thumb(u, 64))
+        self.image.as_deref().map(crate::covers::thumb_url)
     }
     pub fn page(&self) -> Option<Page> {
         Sid::new(&self.id).map(Page::Album)
@@ -835,10 +835,10 @@ impl App {
         let fit = self.cards_fit();
         let Some(a) = self.browse.artists.get(&page) else { return Task::none() };
         let mut urls: Vec<(String, u32)> = a.image.iter().map(|u| (u.clone(), 300)).collect();
-        urls.extend(a.latest.and_then(|l| a.releases[l].thumb()).map(|u| (u, 64)));
+        urls.extend(a.latest.and_then(|l| a.releases[l].thumb()).map(|u| (u, crate::covers::THUMB_PX)));
         for (g, list) in &a.groups {
             let n = if a.expanded.contains(g) { GRID_MAX } else { fit };
-            urls.extend(list.iter().take(n).filter_map(|&i| a.releases[i].thumb()).map(|u| (u, 64)));
+            urls.extend(list.iter().take(n).filter_map(|&i| a.releases[i].thumb()).map(|u| (u, crate::covers::THUMB_PX)));
         }
         self.covers_for(urls)
     }
@@ -857,7 +857,7 @@ impl App {
         let fit = self.cards_fit();
         let t = &self.browse.top;
         let n = if t.all_artists { GRID_MAX } else { fit };
-        let urls = t.current().artists.iter().take(n).filter_map(Entry::thumb).map(|u| (u, 64)).collect();
+        let urls = t.current().artists.iter().take(n).filter_map(Entry::thumb).map(|u| (u, crate::covers::THUMB_PX)).collect();
         Task::batch([self.covers_for(urls), self.visible_covers(Page::Top)])
     }
 

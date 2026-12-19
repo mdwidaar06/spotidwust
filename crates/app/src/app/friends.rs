@@ -186,7 +186,7 @@ impl App {
     /// Profile pictures for the list (demo pictures are already there).
     fn friend_avatars(&mut self) -> Task<Message> {
         let urls: Vec<String> = self.friends.list.iter().filter_map(|f| f.image.clone()).filter(|u| !u.starts_with("demo://")).collect();
-        Task::batch(urls.iter().map(|u| self.cover(u, 64)).collect::<Vec<_>>())
+        Task::batch(urls.iter().map(|u| self.cover(u, crate::covers::THUMB_PX)).collect::<Vec<_>>())
     }
 
     /// Signed out: forget the list, and ignore answers still on their way.

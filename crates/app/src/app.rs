@@ -647,9 +647,9 @@ impl App {
         let Some(list) = self.list(page) else { return Task::none() };
         let urls: Vec<String> = list.items[list.window()]
             .iter()
-            .filter_map(|i| i.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64)))
+            .filter_map(|i| i.image.as_deref().map(covers::thumb_url))
             .collect();
-        let mut tasks: Vec<Task<Message>> = urls.iter().map(|u| self.cover(u, 64)).collect();
+        let mut tasks: Vec<Task<Message>> = urls.iter().map(|u| self.cover(u, covers::THUMB_PX)).collect();
         // The add buttons on these rows need to know which songs are in Liked Songs.
         tasks.push(self.ask_liked(page));
         Task::batch(tasks)
@@ -804,10 +804,10 @@ impl App {
                 self.waveform_full = self.core.waveform_full(&track);
                 self.waveform_track = track.clone();
                 if let Some(url) = &item.image {
-                    let small = spotidwid_core::web::thumb(url, 64);
+                    let small = covers::thumb_url(url);
                     let http = self.core.http.clone();
                     let key = small.clone();
-                    tasks.push(Task::perform(covers::fetch(http, small, 64), move |l| Message::AlbumColor(key, l)));
+                    tasks.push(Task::perform(covers::fetch(http, small, covers::THUMB_PX), move |l| Message::AlbumColor(key, l)));
                 }
                 if self.auth.web && item.uri.starts_with("spotify:track:") && !self.saving.known.contains_key(&item.uri) {
                     let core = self.core.clone();
