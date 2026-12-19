@@ -25,7 +25,7 @@ use crate::gfx::glass;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use iced::widget::{button, column, container, mouse_area, row, space, stack, svg, text, text_input, tooltip, Space};
-use iced::{window, Alignment, Element, Font, Length, Padding};
+use iced::{window, Alignment, Element, Font, Length, Padding, Point, Rectangle, Size};
 
 pub const BOLD: Font = Font { weight: iced::font::Weight::Bold, ..Font::DEFAULT };
 pub const SEMIBOLD: Font = Font { weight: iced::font::Weight::Semibold, ..Font::DEFAULT };
@@ -120,6 +120,26 @@ pub fn tip_for<'a>(content: impl Into<Element<'a, Message>>, tip: &'a str) -> El
         .into()
 }
 
+/// Full-screen Now Playing, the album gradient behind big lyrics: a sheet that
+/// rises out of the player bar and sinks back into it.
+fn full_sheet(app: &App, sides: Padding) -> Element<'_, Message> {
+    let progress = app.motion.full.value;
+    if !app.panel.full && progress < 0.001 {
+        return Space::new().into();
+    }
+    let (w, h) = (app.window_size.width, app.window_size.height);
+    let bar = Rectangle::new(Point::new(GAP, h - GAP - PLAYER_HEIGHT), Size::new((w - GAP * 2.0).max(0.0), PLAYER_HEIGHT));
+    let body = Rectangle::new(Point::new(0.0, TITLE_BAR), Size::new(w, (h - TITLE_BAR - PLAYER_HEIGHT - GAP * 2.0).max(0.0)));
+    let gradient = glass::glass(key_of("full-sheet"), glass::Mode::Backdrop, app.scene, Space::new().width(Length::Fill).height(Length::Fill)).shadow(0.0);
+    let content = column![
+        Space::new().height(TITLE_BAR),
+        container(panel::full(app)).padding(sides).height(Length::Fill),
+        Space::new().height(PLAYER_HEIGHT + GAP * 2.0)
+    ];
+    let covering = app.panel.full && app.motion.full.settled();
+    crate::ui::sheet::sheet(gradient, content, bar, body, progress).radius(theme::RADIUS).covering(covering).into()
+}
+
 pub fn time(ms: u32) -> String {
     let s = ms / 1000;
     format!("{}:{:02}", s / 60, s % 60)
@@ -147,21 +167,22 @@ pub fn view(app: &App) -> Element<'_, Message> {
         return mini::view(app);
     }
     let sides = Padding { top: 0.0, right: GAP, bottom: 0.0, left: GAP };
-    let body: Element<'_, Message> = if app.panel.full {
-        // Full-screen Now Playing: the album gradient behind big lyrics.
-        container(panel::full(app)).padding(sides).height(Length::Fill).into()
+    // Once the full-screen view covers the window, the window under it isn't drawn.
+    let covered = app.panel.full && app.motion.full.settled();
+    let body: Element<'_, Message> = if covered {
+        Space::new().height(Length::Fill).into()
     } else {
-        let mut body = row![sidebar(app), main_panel(app)];
+        let mut body = row![row![sidebar(app), main_panel(app)].spacing(GAP).width(Length::Fill)];
         if let Some(right) = panel::right(app) {
             body = body.push(right);
         }
-        body.spacing(GAP).padding(sides).height(Length::Fill).into()
+        body.padding(sides).height(Length::Fill).into()
     };
     let layout = column![title_bar(app), body, Space::new().height(PLAYER_HEIGHT + GAP * 2.0)];
 
     let player = column![space::vertical(), container(player::bar(app)).padding(GAP)];
 
-    let mut layers = stack![layout, player].width(Length::Fill).height(Length::Fill);
+    let mut layers = stack![layout, full_sheet(app, sides), player].width(Length::Fill).height(Length::Fill);
     // The visualiser in front of the bar, over it exactly; it never takes the pointer.
     let strength = app.motion.viz.value;
     if app.prefs.visualiser.front() && strength > 0.01 && app.ctl.devices.elsewhere().is_none() {

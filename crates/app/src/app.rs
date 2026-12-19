@@ -200,17 +200,21 @@ pub struct Motion {
     pub side: Spring,
     /// The search field: 0 a small pill, 1 open full width.
     pub search: Spring,
+    /// The full-screen view: 0 down in the player bar, 1 covering the window.
+    pub full: Spring,
+    /// The panel on the right: 0 out of sight, 1 all the way in.
+    pub panel: Spring,
 }
 
 impl Motion {
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz, &mut self.side, &mut self.search]
+        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz, &mut self.side, &mut self.search, &mut self.full, &mut self.panel]
             .into_iter()
             .chain(self.album.iter_mut())
             .chain(self.palette.iter_mut())
     }
     pub fn moving(&self) -> bool {
-        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz, &self.side, &self.search];
+        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz, &self.side, &self.search, &self.full, &self.panel];
         s.iter().any(|s| !s.settled()) || self.album.iter().chain(&self.palette).any(|s| !s.settled())
     }
 }
@@ -222,6 +226,8 @@ pub struct App {
     pub reduced_motion_os: bool,
     /// The search field is open (it starts as a small pill).
     pub search_open: bool,
+    /// The last panel open on the right, drawn while it slides away.
+    pub panel_last: Option<crate::prefs::Panel>,
     /// The distinct colours of the playing song's cover, strongest first
     /// (none yet: the house colours).
     pub cover_colors: Vec<Rgb>,
@@ -458,6 +464,7 @@ impl App {
             window: Some(main),
             reduced_motion_os,
             search_open: false,
+            panel_last: prefs.panel,
             search_cleared: None,
             cover_colors: Vec::new(),
             color_draft: None,
@@ -509,6 +516,11 @@ impl App {
                 side: Spring::with(if library::sidebar_folds(&prefs, window_size.width, false) { 1.0 } else { 0.0 }, 320.0, 34.0),
                 // A little overshoot as it opens, then it settles.
                 search: Spring::with(0.0, 340.0, 26.0),
+                // The sheet arrives quickly with a touch of overshoot, which it
+                // never shows (it stops at the edge); a drawer that overshoots
+                // looks loose, so the panel is all but critically damped.
+                full: Spring::with(0.0, 300.0, 29.0),
+                panel: Spring::with(if prefs.panel.is_some() { 1.0 } else { 0.0 }, 340.0, 36.0),
             },
             visible: true,
             in_tray: false,
@@ -681,8 +693,10 @@ impl App {
     }
 
     fn go(&mut self, page: Page, record: bool) -> Task<Message> {
+        // Going anywhere leaves the full-screen view, the page shown included.
+        let leave = if self.panel.full { self.panel_update(Pnl::Full(false)) } else { Task::none() };
         if page == self.page {
-            return Task::none();
+            return leave;
         }
         if record {
             self.back.push(self.page);
@@ -699,7 +713,27 @@ impl App {
         self.menu = None;
         let offset = self.prefs.scroll.get(&page.key()).copied().unwrap_or(0.0);
         let restore = op::scroll_to(page.scroll_id(), AbsoluteOffset { x: 0.0, y: offset });
-        Task::batch([self.load_page(page), restore, self.visible_covers(page), search])
+        Task::batch([self.load_page(page), restore, self.visible_covers(page), search, leave])
+    }
+
+    /// The full-screen view and the right panel move to wherever the last
+    /// message left them: on a spring, or at once with motion off.
+    fn sync_surfaces(&mut self) {
+        if let Some(p) = self.prefs.panel {
+            self.panel_last = Some(p);
+        }
+        let animate = self.motion_on() && self.visible && !self.mini.open;
+        let targets = [(&mut self.motion.full, self.panel.full), (&mut self.motion.panel, self.prefs.panel.is_some())];
+        for (spring, on) in targets {
+            let target = if on { 1.0 } else { 0.0 };
+            if spring.target != target || !animate {
+                if animate {
+                    spring.set(target);
+                } else {
+                    spring.snap(target);
+                }
+            }
+        }
     }
 
     /// Opens the search pill to its full width and puts the cursor in it.
@@ -945,6 +979,7 @@ impl App {
         if self.drag.is_none() {
             self.widget.dragging = false;
         }
+        self.sync_surfaces();
         // Whatever changed the window, the panel or the setting, the sidebar follows.
         match self.sync_sidebar() {
             Some(relayout) => Task::batch([task, relayout]),

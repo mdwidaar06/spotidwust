@@ -5,6 +5,7 @@ use crate::app::library::{Lib, Payload, Target};
 use crate::app::panel::{self as p, LyricsGeom, Pnl, Surface, Tab};
 use crate::app::{App, Message, Page, Sid, Wgt};
 use crate::prefs::Panel;
+use crate::ui::drawer::{drawer, rise};
 use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
 use crate::ui::theme;
@@ -26,15 +27,23 @@ fn hover(surface: Surface, list: List, index: usize, enter: bool) -> Message {
     }
 }
 
-/// The panel on the right, when one is open.
+/// The panel on the right, while one is open or sliding away. It slides in
+/// from the window's edge, and a new one rises into place in the same box.
 pub fn right(app: &App) -> Option<Element<'_, Message>> {
-    let content = match app.prefs.panel? {
+    let shown = app.motion.panel.value;
+    let panel = app.prefs.panel.or(app.panel_last.filter(|_| shown > 0.001))?;
+    let content = match panel {
         Panel::Queue => queue(app),
         Panel::Lyrics => lyrics_panel(app),
         Panel::NowPlaying => now_playing(app),
         Panel::Friends => super::friends::panel(app),
     };
-    Some(container(content).padding(p::PANEL_PAD).width(p::panel_width(app.window_size.width)).height(Length::Fill).style(theme::panel).clip(true).into())
+    let width = p::panel_width(app.window_size.width);
+    let content = rise(content, panel as u64, super::motion());
+    let boxed = container(content).padding(p::PANEL_PAD).width(width).height(Length::Fill).style(theme::panel).clip(true);
+    // The gap before the panel slides with it, so the main panel meets the edge when it's gone.
+    let slab = row![Space::new().width(super::GAP), boxed];
+    Some(drawer(slab, width + super::GAP, shown).into())
 }
 
 pub(super) fn header<'a>(title: impl text::IntoFragment<'a>, extra: Option<Element<'a, Message>>) -> Element<'a, Message> {
@@ -327,7 +336,7 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
 // --- Lyrics ------------------------------------------------------------------------
 
 fn lyrics_panel(app: &App) -> Element<'_, Message> {
-    let geom = app.lyrics_geom();
+    let geom = app.lyrics_geom_in(false);
     let source = &app.panel.lyrics.lyrics.source;
     let foot: Element<'_, Message> = if source.is_empty() || app.panel.lyrics.uri.is_empty() {
         Space::new().height(p::LYRICS_FOOT).into()
@@ -458,7 +467,7 @@ fn now_playing(app: &App) -> Element<'_, Message> {
 // --- Full-screen Now Playing ----------------------------------------------------------
 
 pub fn full(app: &App) -> Element<'_, Message> {
-    let geom = app.lyrics_geom();
+    let geom = app.lyrics_geom_in(true);
     let inner = (app.window_size.width - super::GAP * 2.0 - p::FULL_PAD * 2.0).max(320.0);
     let art = p::full_art_width(inner).min(geom.viewport - 110.0).max(160.0);
     let item = app.player.item.as_ref();
