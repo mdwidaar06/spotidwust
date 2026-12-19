@@ -111,15 +111,26 @@ Settings → Colours, in the Glass look:
 - [ ] Nothing is drawn while paused. It fades in when music plays.
 - [ ] The Now Playing panel and the full-screen Spectrum tab use the app's
   colour: your custom colour, or the album's with "Use album colours" on.
-- [ ] Spectrum style (Now Playing): try every style listed.
+- [ ] Spectrum style (Now Playing and the full-screen Spectrum tab): **Bars**,
+  **Mirrored**, **Glow**, and the new **Dots** (an LED meter), **Wave** (a
+  smooth curve) and **Radial** (bars round a ring; a half ring in the panel).
+  Each follows the app's colour.
 
-## 10. Album cover — **New in 0.5.0**
+## 10. Album cover in 3-D — **New in 0.5.0**
 
-(If this version has the cover options in Settings.)
+Settings → Album cover and Cover change. Open Now Playing (click the cover in
+the player bar), then try full screen too.
 
-- [ ] The 3D tilted cover option, like the old iPods, in Now Playing and full screen.
-- [ ] Each cover transition between songs: Fade, Carousel, Swipe and Cube.
-  Skip forward and back to see both directions.
+- [ ] Album cover **Flat**: looks like before, a rounded cover with a soft shadow.
+- [ ] Album cover **Tilted**: turned to the side over a glossy reflection, like
+  an old iPod. Switching between Flat and Tilted turns the cover smoothly.
+- [ ] Cover change **Fade**: the old cover shrinks and fades as the next grows in.
+- [ ] **Carousel**: the covers slide along, the neighbours showing at the edges.
+- [ ] **Swipe**: the old cover flicks off sideways and the new one follows.
+- [ ] **Cube**: the covers are faces of a cube that turns to the next song.
+- [ ] For each, press Next and Previous: Previous runs it the other way.
+- [ ] Clean look: the reflection and shadow are softer, and the changes still work.
+- [ ] Motion Off: the cover swaps at once and doesn't move.
 
 ## 11. Look, motion and performance
 
@@ -129,6 +140,8 @@ Settings → Colours, in the Glass look:
   including the new slides and the full-screen rise.
 - [ ] Performance: Low (no blur, drift or ambient visualisers), Balanced and Rich.
 - [ ] The ends of long lists have a slight rubber-band bounce.
+- [ ] Scroll down Settings: each choice keeps its highlight (it used to
+  vanish once the page was scrolled).
 
 ## 12. Other windows
 

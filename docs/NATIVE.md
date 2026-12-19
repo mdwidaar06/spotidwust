@@ -350,6 +350,60 @@ Not tested yet:
   quiet tint now.
 - Library and search lists line their thumbnails up with the page title.
 
+## Step 6 checkpoint: 0.5.0 (done)
+
+**Colours** (Settings → Colours)
+- `ColorSource` (album or custom) and `GradientColors` (auto, 1, 2, 3) pick the palette.
+  `core::color::pick_colors` finds up to three distinct colours in a cover; `blend` turns them into the
+  gradient's three.
+- Colour strength, blur, panel opacity and flow speed are sliders. Blur scales the glass shader's radius
+  and its taps (`Scene.blur_scale`).
+
+**Visualisers**
+- Player bar (`visualiser_style`): Liquid, Bars or Spectrum, drawn by the glass shader (`viz_bars`,
+  `viz_spectrum`).
+- Now Playing and full screen (`viz_style`): Bars, Mirrored, Glow, Dots, Wave and Radial, on a canvas in
+  `view/viz.rs`. All take `theme::accent()`. The parts of Dots and Radial that don't move are cached.
+
+**The 3-D cover** (`gfx/cover3d.rs`, `cover3d.wgsl`, the maths in `cover3d/scene.rs`)
+- Flat or Tilted (`cover_style`), and four changes (`cover_change`): Fade, Carousel, Swipe and Cube. Each
+  runs backward for Previous. Previous is read from the queue's history, or from the old song coming next
+  again (going back inside a playlist leaves no history).
+- One wgpu pass draws up to six cards with their reflection and shadow. Pixels away from a cover are
+  skipped.
+- At most six 640 px covers are kept on the GPU (about 13 MB), least recently used dropped first. The next
+  and previous songs' covers load ahead.
+- Frames are requested only while a change runs or the tilt settles. Motion off swaps at once.
+
+**Motion**
+- `ui/sheet.rs`: the full-screen view rises out of the player bar. Its clip grows from the bar to the page
+  while the content scales up from 0.9, and it sinks back the same way.
+- `ui/drawer.rs`: the right panel slides in; the page narrows with it.
+- `ui/rise.rs`: a panel, page, the player's next song and each notification rise 22 px into place.
+  A new key resets the content, so a switched panel starts at its own scroll position.
+
+**CPU and GPU** (Linux container, Xvfb, software Vulkan, so GPU times are much higher than on real
+hardware)
+- Paused or hidden: 0% CPU; nothing draws.
+- Playing: the app's own work per refresh (update, view, layout, draw) is about 0.6 ms in a debug build,
+  well under 1% of a core in release. The rest is iced and wgpu presenting the frame.
+- The glass shader works out the gradient's centres and the blur disc once per frame instead of per
+  pixel. Each blur tap does about a third of the work, and stills match to within 2/255 (dithering only).
+- `lazy` was tried for caching views. It caches view and diff but not layout, and needs views that don't
+  borrow the app, so it was left out for a small gain.
+
+**Fixes**
+- Glass is drawn where the renderer puts it (`glass::place`): inside a scrolled list, or the scaling
+  full-screen sheet, the shader used the layout position, so segmented controls lost their highlight on a
+  scrolled Settings page.
+- Every choice in the settings falls back on its own when a newer version saved a value this one doesn't
+  know (`known_or_default`); before, one unknown value reset everything.
+- Ctrl ←/→ and the media keys go through the same message as the buttons, so they skip in demo mode too.
+
+**Building from more than one worktree:** worktrees share `target/`, and the core crate gets the same
+artifact hash in each, so cargo can pick up another checkout's build of it. Touch
+`crates/core/src/*.rs crates/app/src/main.rs` before building.
+
 ## Taskbar play buttons (Windows)
 
 Hovering Spotidwid's taskbar button shows **Previous, Play / Pause and Next** under the window preview, as

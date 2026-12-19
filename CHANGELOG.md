@@ -4,6 +4,52 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.5.0] - 2026-12-19
+
+Make it yours: your own colours, new visualiser and cover styles, and motion
+that ties the interface together, drawn for less work.
+
+### New
+- **Colours** (Settings → Colours). Take the colours from the song's cover or
+  pick your own: ten swatches or any hex code. The background can use the
+  cover's own colours, shades of one colour, two colours or always three.
+  Sliders set the colour strength, how frosted the glass is, how solid the
+  panels are and how fast the gradient flows. Highlights, buttons and
+  visualisers follow your colour.
+- **Visualiser styles** for the player: Liquid, Bars and Spectrum, behind the
+  player bar, in front of it, or both.
+- **Three new spectrum styles** for Now Playing and the full-screen view:
+  Dots (an LED meter), Wave and Radial, alongside Bars, Mirrored and Glow.
+  Every style takes the app's colour: yours, the album's, or the standard rose.
+- **A 3-D album cover.** Settings → Album cover: Flat, or Tilted to the side
+  over a glossy reflection, like an old iPod. Settings → Cover change sets how
+  it moves to the next song: Fade (like automix), Carousel, Swipe, or a Cube
+  that turns to the next song's face. Going back runs each one the other way.
+- **A full-screen view that rises out of the player bar** and sinks back into it.
+- **Panels that slide.** The queue, lyrics, Now Playing and friend activity
+  slide in from the edge while the page makes room, and switching between
+  them lifts the new one into place.
+- **Pages, the next song and notifications rise into place**, with the same
+  light motion. All of it follows Settings → Motion.
+
+### Faster
+- The glass and gradient shader does about a third of the work per blur
+  sample, with the same picture.
+- The new cover and spectrum styles ask for frames only while something
+  moves, keep at most six covers on the GPU (about 13 MB), and draw the parts
+  that don't move once.
+
+### Fixed
+- The Home button, and every other way to a page, now leaves the full-screen
+  view.
+- Switching panels no longer opens the new one at the old one's scroll
+  position.
+- Once the Settings page was scrolled, the highlight on each choice
+  disappeared. Glass is now drawn where it shows in scrolled lists and in the
+  full-screen view.
+- A setting saved by a newer version no longer resets all your settings when
+  you go back to an older one: only that one setting falls back.
+
 ## [0.4.0] - 2026-12-18
 
 A livelier, more complete player: the waveform is the song's own, the player bar
