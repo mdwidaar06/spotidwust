@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(item.album, Some(Named { id: String::new(), name: "Made-up Album".into() }));
         assert_eq!(item.image.as_deref(), Some("https://example.com/cover.jpg"));
         // Only songs play: an episode or nothing at all doesn't.
-        assert!(item_of(&Friend { track: link("Ep", "spotify:episode:abc"), ..f.clone() }).is_none());
+        assert!(item_of(&Friend { track: link("Ep", "spotify:episode:abc"), ..f }).is_none());
         assert!(item_of(&Friend::default()).is_none());
     }
 }

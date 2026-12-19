@@ -728,7 +728,7 @@ impl App {
             return Task::done(Message::Panel(Pnl::Lyrics(uri, crate::demo::lyrics(&item))));
         }
         let core = self.core.clone();
-        Task::perform(async move { core.lyrics(&item).await }, move |l| Message::Panel(Pnl::Lyrics(uri.clone(), l)))
+        Task::perform(async move { core.lyrics(&item).await }, move |l| Message::Panel(Pnl::Lyrics(uri, l)))
     }
 
     /// On every clock or visualiser tick while playing: light up the line

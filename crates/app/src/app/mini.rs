@@ -594,7 +594,7 @@ impl App {
                     tokio::task::spawn_blocking(move || crate::skin::load(std::path::Path::new(&path)).map(Arc::new)).await.unwrap_or_else(|e| Err(e.to_string()))
                 }
             },
-            move |r| Message::Mini(Mini::SkinLoaded(path.clone(), r)),
+            move |r| Message::Mini(Mini::SkinLoaded(path, r)),
         )
     }
 

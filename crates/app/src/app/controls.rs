@@ -698,7 +698,7 @@ impl App {
             Transport::Pause => Some(false),
             _ => None,
         };
-        let device = ("device_id", id.clone());
+        let device = ("device_id", id);
         let (method, path, query): (Method, &'static str, Vec<(&'static str, String)>) = match action {
             _ if play == Some(true) => (Method::PUT, "play", vec![device]),
             _ if play == Some(false) => (Method::PUT, "pause", vec![device]),

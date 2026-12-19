@@ -31,13 +31,17 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         "Now playing view",
     );
     let heart = save_button(app);
-    let left = row![
+    let details = row![
         cover,
-        column![title_link(app), artist_links(app)]
-        .push(super::controls::playing_on(app))
-        .spacing(2)
-        .width(Length::Fill)
-        .clip(true),
+        column![title_link(app), artist_links(app)].push(super::controls::playing_on(app)).spacing(2).width(Length::Fill).clip(true),
+    ]
+    .spacing(theme::S3)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+    // The next song's cover and name roll up into place.
+    let song = super::key_of(item.map_or("", |i| i.uri.as_str()));
+    let left = row![
+        crate::ui::rise::rise(details, song, super::motion()).keep_state(),
         heart,
     ]
     .spacing(theme::S3)
