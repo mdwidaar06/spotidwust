@@ -189,12 +189,12 @@ impl Visualiser {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum VisualiserStyle {
-    /// A liquid surface, mirrored with the bass in the middle.
+    /// A liquid surface.
     #[default]
     Liquid,
-    /// Rounded bars, mirrored the same way.
+    /// Rounded bars.
     Bars,
-    /// A glowing analyser line, bass on the left.
+    /// A glowing analyser line.
     Spectrum,
 }
 
@@ -205,6 +205,27 @@ impl VisualiserStyle {
             VisualiserStyle::Liquid => "Liquid",
             VisualiserStyle::Bars => "Bars",
             VisualiserStyle::Spectrum => "Spectrum",
+        }
+    }
+}
+
+/// Where the bass sits in the visualiser along the player bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BassAt {
+    /// In the middle, the spectrum mirrored out to both ends.
+    #[default]
+    Middle,
+    /// On the left, running to the treble on the right.
+    Left,
+}
+
+impl BassAt {
+    pub const ALL: [BassAt; 2] = [BassAt::Middle, BassAt::Left];
+    pub fn label(self) -> &'static str {
+        match self {
+            BassAt::Middle => "Middle",
+            BassAt::Left => "Left",
         }
     }
 }
@@ -413,6 +434,9 @@ pub struct Prefs {
     /// How that visualiser looks: liquid, bars or a spectrum line.
     #[serde(deserialize_with = "known_or_default")]
     pub visualiser_style: VisualiserStyle,
+    /// Where that visualiser puts the bass: in the middle or on the left.
+    #[serde(deserialize_with = "known_or_default")]
+    pub visualiser_bass: BassAt,
     /// The album gradient swells and brightens with the bass.
     pub pulse: bool,
     /// Accent and panels follow the colours of the album that's playing.
@@ -473,6 +497,7 @@ impl Default for Prefs {
             motion: Motion::System,
             visualiser: Visualiser::Behind,
             visualiser_style: VisualiserStyle::Liquid,
+            visualiser_bass: BassAt::Middle,
             pulse: true,
             album_colors: false,
             color_source: ColorSource::Album,
@@ -645,12 +670,22 @@ mod tests {
     }
 
     #[test]
+    fn the_bass_stays_in_the_middle_unless_moved() {
+        let old = serde_json::json!({ "native": { "visualiser_style": "bars" } });
+        assert_eq!(Prefs::from_ui(&old).visualiser_bass, BassAt::Middle);
+        let mut ui = serde_json::Value::Null;
+        Prefs { visualiser_bass: BassAt::Left, ..Prefs::default() }.store(&mut ui);
+        assert_eq!(ui["native"]["visualiser_bass"], "left");
+        assert_eq!(Prefs::from_ui(&ui).visualiser_bass, BassAt::Left);
+    }
+
+    #[test]
     fn choices_from_a_newer_version_fall_back_one_by_one() {
         let newer = serde_json::json!({ "native": {
             "look": "holo", "performance": "ultra", "motion": "bouncy", "visualiser": "above",
             "visualiser_style": "plasma", "color_source": "wallpaper", "gradient_colors": "five",
             "seek_style": "ribbon", "viz_style": "sparkles", "cover_style": "spinning",
-            "cover_change": "shatter",
+            "cover_change": "shatter", "visualiser_bass": "top",
             "blur": 0.8, "remaining_time": true, "custom_color": "#123456",
         } });
         let prefs = Prefs::from_ui(&newer);
@@ -664,8 +699,8 @@ mod tests {
             (fresh.color_source, fresh.gradient_colors, fresh.seek_style)
         );
         assert_eq!(
-            (prefs.viz_style, prefs.cover_style, prefs.cover_change),
-            (fresh.viz_style, fresh.cover_style, fresh.cover_change)
+            (prefs.viz_style, prefs.cover_style, prefs.cover_change, prefs.visualiser_bass),
+            (fresh.viz_style, fresh.cover_style, fresh.cover_change, fresh.visualiser_bass)
         );
         // Everything this version understands is kept.
         assert_eq!((prefs.blur, prefs.remaining_time, prefs.custom_color.as_str()), (0.8, true, "#123456"));

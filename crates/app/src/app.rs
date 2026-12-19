@@ -374,6 +374,7 @@ pub enum Message {
     SetMotion(crate::prefs::Motion),
     SetVisualiser(crate::prefs::Visualiser),
     SetVisualiserStyle(crate::prefs::VisualiserStyle),
+    SetVisualiserBass(crate::prefs::BassAt),
     SetPulse(bool),
     SetAlbumColors(bool),
     /// Colours from the album or your own.
@@ -950,6 +951,7 @@ impl App {
         // The spring fades both places in and out; the shader draws only the one behind.
         self.scene.viz = if self.prefs.visualiser.behind() { self.motion.viz.value.clamp(0.0, 1.0) } else { 0.0 };
         self.scene.viz_style = self.prefs.visualiser_style;
+        self.scene.bass_left = self.prefs.visualiser_bass == crate::prefs::BassAt::Left;
         self.scene.taps = self.prefs.performance.taps();
         self.scene.base[3] = if self.see_through { 0.72 } else { 1.0 };
     }
@@ -1444,6 +1446,11 @@ impl App {
             }
             Message::SetVisualiserStyle(style) => {
                 self.prefs.visualiser_style = style;
+                self.save_prefs();
+                self.sync_scene();
+            }
+            Message::SetVisualiserBass(at) => {
+                self.prefs.visualiser_bass = at;
                 self.save_prefs();
                 self.sync_scene();
             }

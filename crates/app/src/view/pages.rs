@@ -1,7 +1,7 @@
 //! Pages: Home, Liked Songs, Settings, onboarding.
 use super::{icon, icon_filled, tracklist, BOLD, SEMIBOLD};
 use crate::app::{App, Message, Page};
-use crate::prefs::{ColorSource, CoverChange, CoverStyle, GradientColors, Look, Motion, Performance, SeekStyle, Visualiser, VisualiserStyle, VizStyle, SWATCHES};
+use crate::prefs::{BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, Look, Motion, Performance, SeekStyle, Visualiser, VisualiserStyle, VizStyle, SWATCHES};
 use crate::ui::icons::Icon;
 use crate::ui::theme;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, Space};
@@ -281,11 +281,20 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                 ),
                 setting(
                     "Visualiser style",
-                    "Liquid, bars, or a spectrum line with the bass on the left.",
+                    "A liquid surface, rounded bars or a glowing spectrum line.",
                     segmented(
                         "seg-viz-look",
                         VisualiserStyle::ALL.iter().map(|v| (v.label(), Message::SetVisualiserStyle(*v))).collect(),
                         VisualiserStyle::ALL.iter().position(|v| *v == app.prefs.visualiser_style).unwrap_or(0)
+                    )
+                ),
+                setting(
+                    "Bass",
+                    "In the middle, mirrored out to both ends, or on the left, running to the treble on the right.",
+                    segmented(
+                        "seg-viz-bass",
+                        BassAt::ALL.iter().map(|b| (b.label(), Message::SetVisualiserBass(*b))).collect(),
+                        BassAt::ALL.iter().position(|b| *b == app.prefs.visualiser_bass).unwrap_or(0)
                     )
                 ),
                 setting_under(

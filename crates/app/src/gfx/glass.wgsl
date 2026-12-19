@@ -92,6 +92,14 @@ fn analyser_at(x: f32) -> f32 {
     return smooth_band(clamp(x, 0.0, 1.0) * 52.0 + 2.0);
 }
 
+// The spectrum at x as Settings place the bass: on the left, or in the middle.
+fn bands_at(x: f32) -> f32 {
+    if u.palette_b.w > 0.5 {
+        return analyser_at(x);
+    }
+    return spectrum_at(x);
+}
+
 fn blob(p: vec2<f32>, c: vec2<f32>, r: f32) -> f32 {
     let d = length(p - c) / r;
     return exp(-d * d);
@@ -158,7 +166,7 @@ fn backdrop_clean(p: vec2<f32>) -> vec3<f32> {
     } else if strength > 0.001 && u.extra.w > 0.5 {
         col = viz_bars(col, p, size, strength);
     } else if strength > 0.001 {
-        let h = (18.0 + spectrum_at(q.x) * 150.0 + u.blur.w * 40.0) * strength;
+        let h = (18.0 + bands_at(q.x) * 150.0 + u.blur.w * 40.0) * strength;
         let surface = size.y - h;
         let edge = smoothstep(surface - 10.0, surface + 14.0, p.y);
         let depth = clamp((p.y - surface) / max(h, 1.0), 0.0, 1.0);
@@ -205,7 +213,7 @@ fn viz_bars(below: vec3<f32>, p: vec2<f32>, size: vec2<f32>, strength: f32) -> v
         if j < 0.0 || j > n - 1.0 {
             continue;
         }
-        let h = (lift + spectrum_at((j + 0.5) / n) * 150.0) * strength;
+        let h = (lift + bands_at((j + 0.5) / n) * 150.0) * strength;
         let top = size.y - h;
         // A pill that runs on past the bottom of the window.
         let half_h = (h + half_w * 2.0) * 0.5;
@@ -233,11 +241,11 @@ fn viz_spectrum(below: vec3<f32>, p: vec2<f32>, size: vec2<f32>, strength: f32) 
     }
     let w = max(size.x, 1.0);
     let x = p.x / w;
-    let y = size.y - (lift + analyser_at(x) * 150.0) * strength;
+    let y = size.y - (lift + bands_at(x) * 150.0) * strength;
     // Distance across the line rather than straight down, so it keeps its
     // width where it climbs.
     let dx = 1.5;
-    let slope = (analyser_at(x - dx / w) - analyser_at(x + dx / w)) * 150.0 * strength / (2.0 * dx);
+    let slope = (bands_at(x - dx / w) - bands_at(x + dx / w)) * 150.0 * strength / (2.0 * dx);
     let d = (p.y - y) / sqrt(1.0 + slope * slope);
     let px = 1.0 / u.viewport.z;
     var line = clamp((0.8 - abs(d)) / px + 0.5, 0.0, 1.0);

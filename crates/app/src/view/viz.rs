@@ -19,8 +19,8 @@ pub fn spectrum<'a>(levels: &'a [f32], peaks: &'a [f32], bars: usize, style: Viz
 /// fading upwards, with a bright line along its top), rounded bars, or a
 /// glowing spectrum line. `strength` fades it in and out with playback. It
 /// never takes the pointer, so everything under it stays clickable.
-pub fn front<'a>(spectrum: &'a [f32], color: Color, strength: f32, radius: f32, style: VisualiserStyle) -> Element<'a, Message> {
-    canvas::Canvas::new(Front { spectrum, color, strength, radius, style }).width(Length::Fill).height(Length::Fill).into()
+pub fn front<'a>(spectrum: &'a [f32], color: Color, strength: f32, radius: f32, style: VisualiserStyle, bass_left: bool) -> Element<'a, Message> {
+    canvas::Canvas::new(Front { spectrum, color, strength, radius, style, bass_left }).width(Length::Fill).height(Length::Fill).into()
 }
 
 struct Front<'a> {
@@ -29,6 +29,8 @@ struct Front<'a> {
     strength: f32,
     radius: f32,
     style: VisualiserStyle,
+    /// From the bass on the left; else mirrored with the bass in the middle.
+    bass_left: bool,
 }
 
 /// Catmull-Rom through the bands at fractional band `f`: a soft, rounded line.
@@ -99,6 +101,17 @@ impl BarLayout {
     }
 }
 
+impl Front<'_> {
+    /// The spectrum at `u` across the bar, as Settings place the bass.
+    fn at(&self, u: f32) -> f32 {
+        if self.bass_left {
+            analyser_at(self.spectrum, u)
+        } else {
+            surface_at(self.spectrum, u)
+        }
+    }
+}
+
 impl canvas::Program<Message> for Front<'_> {
     type State = ();
 
@@ -158,7 +171,7 @@ impl Front<'_> {
 
     fn liquid(&self, frame: &mut Frame, s: f32) {
         let h = frame.height();
-        let (body, line) = self.outline(frame.size(), s, 96, self.radius, |u| surface_at(self.spectrum, u));
+        let (body, line) = self.outline(frame.size(), s, 96, self.radius, |u| self.at(u));
         // Light where it crosses the time and the seek bar, so they stay legible.
         let fill = gradient::Linear::new(Point::new(0.0, h * 0.5), Point::new(0.0, h))
             .add_stop(0.0, alpha(self.color, 0.04 * s))
@@ -175,7 +188,7 @@ impl Front<'_> {
         let layout = BarLayout::across((w - 2.0 * r).max(1.0));
         let top_color = lighten(self.color, 0.25);
         for i in 0..layout.count {
-            let bh = front_height(surface_at(self.spectrum, layout.centre(i)), h, s).max(2.0);
+            let bh = front_height(self.at(layout.centre(i)), h, s).max(2.0);
             let (x, top) = (r + layout.left(i), h - bh);
             let bar = Path::rounded_rectangle(Point::new(x, top), Size::new(layout.width, bh), border::Radius::from(layout.width / 2.0).bottom(0.0));
             let fill = gradient::Linear::new(Point::new(0.0, top), Point::new(0.0, h))
@@ -186,12 +199,12 @@ impl Front<'_> {
         }
     }
 
-    /// The spectrum as a bright thin line, bass on the left, with a soft glow
-    /// and a faint fill under it.
+    /// The spectrum as a bright thin line, with a soft glow and a faint fill
+    /// under it.
     fn analyser(&self, frame: &mut Frame, s: f32) {
         let h = frame.height();
-        // The bass is loud at the left end: a gentler rise from the corner there.
-        let (body, line) = self.outline(frame.size(), s, 160, self.radius * 3.0, |u| analyser_at(self.spectrum, u));
+        // Loud bass at an end: a gentler rise from the corners there.
+        let (body, line) = self.outline(frame.size(), s, 160, self.radius * 3.0, |u| self.at(u));
         let fill = gradient::Linear::new(Point::new(0.0, h * 0.5), Point::new(0.0, h))
             .add_stop(0.0, alpha(self.color, 0.2 * s))
             .add_stop(1.0, alpha(self.color, 0.04 * s));

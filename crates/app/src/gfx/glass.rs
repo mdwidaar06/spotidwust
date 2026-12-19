@@ -33,6 +33,8 @@ pub struct Scene {
     pub viz: f32,
     /// How the visualiser behind the bar is drawn.
     pub viz_style: VisualiserStyle,
+    /// The visualiser runs from the bass on the left (else mirrored, bass in the middle).
+    pub bass_left: bool,
     pub level: f32,
     pub spectrum: [f32; 64],
     /// Blur taps per sample (Performance setting): 0 makes the glass plain frosted tint.
@@ -62,6 +64,7 @@ impl Default for Scene {
             dark: true,
             viz: 0.0,
             viz_style: VisualiserStyle::Liquid,
+            bass_left: false,
             level: 0.0,
             spectrum: [0.0; 64],
             taps: 12,
@@ -202,7 +205,7 @@ impl GlassPrimitive {
             blur: [blur, taps, if s.dark { 1.0 } else { 0.35 }, s.level],
             extra: [self.shadow * scale, if self.shadow < 12.0 { 0.55 } else { 1.0 }, self.opacity, viz_style],
             palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], s.bass],
-            palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], 0.0],
+            palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], if s.bass_left { 1.0 } else { 0.0 }],
             spectrum,
             centres: centres(s.time, [size.width / long, size.height / long]),
             disc: disc(disc_taps),
