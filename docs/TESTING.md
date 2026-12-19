@@ -4,8 +4,9 @@ A checklist for going through everything by hand. Tick a box when a check
 works. When one doesn't, note what you did, what you expected and what
 happened (a screenshot helps), plus your Windows version and screen scale.
 
-Sections marked **New in 0.5.0** cover what changed in this version; the rest
-checks that nothing older broke.
+Sections marked **New in 0.5.2** cover what changed in this version and
+**New in 0.5.0** the big update before it; the rest checks that nothing older
+broke.
 
 ## 1. Install and update
 
@@ -51,8 +52,12 @@ checks that nothing older broke.
 - [ ] Back and forward: the title-bar arrows, Alt ← / →, and your mouse's side buttons.
 - [ ] Each page remembers how far down you scrolled.
 
-## 5. Playlists
+## 5. Playlists — **New in 0.5.2: drops land where you hold them**
 
+- [ ] On one of your playlists, drag a song down and hold it over the lower
+  half of the next song: the line shows below that song, and letting go puts
+  it there. Over the upper half, the line and the drop go above.
+- [ ] Drag a song below the last song: it moves to the end.
 - [ ] Drag a song by its name onto a playlist in the sidebar: it's added.
 - [ ] Drag a song onto the queue.
 - [ ] Make a playlist, rename it, change its description and cover, delete it
@@ -69,7 +74,17 @@ checks that nothing older broke.
   scroll position.
 - [ ] Now Playing and friend activity open and switch the same way.
 - [ ] The queue: drag rows to reorder, remove a song, Clear queue, Save as playlist.
+- [ ] **New in 0.5.2:** in the queue, hold a dragged song over the lower half
+  of a row: the line shows below it and the song lands there. The upper half
+  drops above.
 - [ ] Lyrics follow the song, and clicking a line seeks to it.
+- [ ] **New in 0.5.2:** as the song moves to the next line, the lyrics glide
+  rather than jump, and the lines below catch up a moment later.
+- [ ] **New in 0.5.2:** the sung line lights up from left to right with a
+  small glint in the app's colour; on a line that wraps, the shine carries
+  on onto its second row. Pause: the shine stops where it is.
+- [ ] **New in 0.5.2:** lines further from the sung one look softly blurred,
+  not doubled or outlined. Settings → Performance → Low: no blur.
 
 ## 7. Full-screen view — **New in 0.5.0**
 
@@ -108,6 +123,9 @@ Settings → Colours, in the Glass look:
 - [ ] Settings → Visualiser: Off, Behind, In front, Both.
 - [ ] Visualiser style: **Liquid**, **Bars** and **Spectrum**. Try each with
   Behind, In front and Both.
+- [ ] **New in 0.5.2:** Bass: **Middle** puts the tallest bars in the centre,
+  **Left** at the left edge running down to the treble on the right. Try it
+  with each style, behind and in front.
 - [ ] Nothing is drawn while paused. It fades in when music plays.
 - [ ] The Now Playing panel and the full-screen Spectrum tab use the app's
   colour: your custom colour, or the album's with "Use album colours" on.
@@ -126,6 +144,8 @@ the player bar), then try full screen too.
   an old iPod. Switching between Flat and Tilted turns the cover smoothly.
 - [ ] Cover change **Fade**: the old cover shrinks and fades as the next grows in.
 - [ ] **Carousel**: the covers slide along, the neighbours showing at the edges.
+  **New in 0.5.2:** they stay inside the Now Playing panel, never over the
+  page beside it, and the shadow above the cover fades out softly.
 - [ ] **Swipe**: the old cover flicks off sideways and the new one follows.
 - [ ] **Cube**: the covers are faces of a cube that turns to the next song.
 - [ ] For each, press Next and Previous: Previous runs it the other way.

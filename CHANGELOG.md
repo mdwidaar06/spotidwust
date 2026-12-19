@@ -4,6 +4,32 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.5.2] - 2026-12-19
+
+Lyrics that flow, a choice of where the bass sits, and drag and drop that
+puts songs where you hold them.
+
+### New
+- **Lyrics that flow.** The lyrics glide to the next line on a spring, the
+  lines below trailing a moment behind each other. Lines further from the
+  one being sung are softly out of focus. The sung line lights up as it
+  plays: a shine with a glint in the app's colour runs along it and carries
+  over onto its next row, then hands the light to the next line. It follows
+  the song and holds still when paused. Settings → Performance → Low keeps
+  the shine but drops the blur and glow.
+- **Bass in the middle or on the left.** Settings → Visualiser → Bass: Middle
+  (as before, treble at both edges) or Left, running up to the treble on the
+  right. It applies to Liquid, Bars and Spectrum, behind and in front.
+
+### Fixed
+- Dragging a song in the queue or on a playlist page now drops it in the
+  gap nearest the pointer: the lower half of a row puts it below, the upper
+  half above. Before, it always went above the row under the pointer, so
+  moving a song down meant dragging it a row too far.
+- The 3-D cover's Carousel, Swipe and Cube changes no longer reach outside the
+  Now Playing panel, and the cover's shadow fades out at the top instead of
+  stopping at a hard edge.
+
 ## [0.5.1] - 2026-12-19
 
 ### Fixed
