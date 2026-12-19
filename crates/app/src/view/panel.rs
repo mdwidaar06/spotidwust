@@ -11,7 +11,7 @@ use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, text, Space};
-use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Shadow, Vector};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use spotidwid_core::queue::{Item, List};
 
 fn m(p: Pnl) -> Message {
@@ -394,19 +394,32 @@ pub fn lyrics_body(app: &App, geom: LyricsGeom, surface: Surface) -> Element<'_,
 
 // --- Now Playing panel ----------------------------------------------------------------
 
-fn big_cover<'a>(app: &'a App, size: f32, radius: f32) -> Element<'a, Message> {
-    let handle = app.player.item.as_ref().and_then(|i| i.image.as_deref()).and_then(|u| app.covers.get(&p::big_art(u)).or_else(|| app.covers.get(&spotidwid_core::web::thumb(u, 64)))).cloned();
-    let art: Element<'a, Message> = match handle {
-        Some(h) => image(h).width(size).height(size).content_fit(ContentFit::Cover).border_radius(radius).into(),
-        None => container(icon(Icon::Music, size / 4.0, theme::FAINT)).center(size).style(theme::rounded(radius, theme::well())).into(),
+/// The big cover, `size` wide: flat or tilted over its reflection, changing
+/// with the song as Settings say (see `gfx::cover3d`). Tilted, its box grows
+/// a little for the reflection, up to `max_height` (the cover shrinks to fit).
+fn big_cover<'a>(app: &'a App, size: f32, radius: f32, max_height: f32) -> Element<'a, Message> {
+    use crate::gfx::cover3d::{self, Art};
+    use crate::prefs::CoverStyle;
+    let picture = |u: &str| app.covers.get(&p::big_art(u)).or_else(|| app.covers.get(&spotidwid_core::web::thumb(u, 64))).cloned();
+    let placeholder = container(icon(Icon::Music, size / 4.0, theme::FAINT)).center(size).style(theme::rounded(radius, theme::well()));
+    let height = match app.prefs.cover_style {
+        CoverStyle::Flat => size,
+        CoverStyle::Tilted => (size * 1.12).min(max_height).max(size),
     };
-    let clean = theme::clean();
-    container(art)
-        .style(move |_| container::Style {
-            shadow: if clean { Shadow::default() } else { Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 18.0), blur_radius: 44.0 } },
-            border: Border { radius: radius.into(), ..Border::default() },
-            ..Default::default()
-        })
+    let q = &app.queue;
+    let current = app.player.item.as_ref();
+    // The queue and the player report separately; their neighbours count only when they agree.
+    let around = cover3d::Around {
+        before: q.history.iter().take(2).map(Art::of).collect(),
+        after: q.queue.iter().chain(&q.upcoming).take(2).map(Art::of).collect(),
+        resumes: q.upcoming.first().map(Art::of),
+        consistent: current.is_some() && q.current.as_ref().map(|c| &c.uri) == current.map(|c| &c.uri),
+    };
+    cover3d::cover(size, height, radius, picture, placeholder)
+        .style(app.prefs.cover_style, app.prefs.cover_change)
+        .motion(app.motion_on())
+        .clean(theme::clean())
+        .song(current.map(Art::of), around)
         .into()
 }
 
@@ -427,7 +440,7 @@ fn now_playing(app: &App) -> Element<'_, Message> {
     let heart = super::save_in::current_button(app, theme::ICON_PLAYER + 2.0, theme::accent());
     let meta = row![column![name, text(artists(item)).size(theme::T_LABEL).color(theme::DIM)].spacing(theme::S1).width(Length::Fill), heart].spacing(theme::S2).align_y(Alignment::Start);
 
-    let mut body = column![big_cover(app, inner, 12.0), meta].spacing(theme::S4).padding([0.0, theme::S2]);
+    let mut body = column![big_cover(app, inner, 12.0, f32::INFINITY), meta].spacing(theme::S4).padding([0.0, theme::S2]);
     let quality = match app.ctl.devices.elsewhere() {
         Some(d) => Some(text(format!("Plays on {}", d.name)).size(theme::T_CAPTION).color(theme::accent())),
         None => (!app.panel.quality.is_empty() && !app.demo).then(|| text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::FAINT)),
@@ -475,7 +488,8 @@ pub fn full(app: &App) -> Element<'_, Message> {
     let title = item.map(|i| i.name.as_str()).unwrap_or("Nothing playing");
     let sub = item.map(artists).unwrap_or_default();
     let left = column![
-        big_cover(app, art, 14.0),
+        // Room for a tilted cover's reflection only as far as the window allows.
+        big_cover(app, art, 14.0, geom.viewport - 50.0),
         column![text(title).size(26).font(BOLD).wrapping(text::Wrapping::WordOrGlyph), text(sub).size(17).color(theme::DIM)].spacing(theme::S1),
     ]
     .spacing(theme::S5)
