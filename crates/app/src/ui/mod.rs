@@ -5,6 +5,7 @@ pub mod grab;
 pub mod grow;
 pub mod hold;
 pub mod icons;
+pub mod lyric;
 pub mod probe;
 pub mod progress;
 pub mod pull;

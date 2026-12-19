@@ -26,6 +26,8 @@ use serde_json::Value;
 use spotidwid_core::lyrics::Lyrics;
 use spotidwid_core::queue::{Item, List, Queue};
 use spotidwid_core::Transport;
+use crate::ui::spring::Spring;
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 // --- Geometry, shared with the view so scrolling lands exactly ------------------
@@ -40,8 +42,14 @@ pub const LYRICS_FOOT: f32 = 30.0;
 pub const LINE_PAD_X: f32 = 12.0;
 pub const LINE_PAD_Y: f32 = 6.0;
 pub const LINE_HEIGHT: f32 = 1.3;
-/// How long the lyrics take to glide to the next line, in seconds.
-const GLIDE: f32 = 0.5;
+/// The glide to the next line: a spring that keeps its speed when the next
+/// line comes mid-glide, nearly there in about 0.4 s.
+const GLIDE_STIFFNESS: f32 = 110.0;
+const GLIDE_DAMPING: f32 = 21.0;
+/// Each line further from the one being sung trails the glide by this much,
+/// up to `TRAIL_LINES` lines away.
+const TRAIL_STEP: f32 = 0.028;
+const TRAIL_LINES: usize = 6;
 /// Padding around the full-screen view and the gap between its two columns.
 pub const FULL_PAD: f32 = 48.0;
 pub const FULL_GAP: f32 = 56.0;
@@ -290,9 +298,12 @@ pub struct Follow {
     /// Each line's height for the size and width in `measured`.
     pub heights: Vec<f32>,
     pub measured: (f32, f32),
-    /// Scroll position, and the glide under way (from, to, start).
+    /// Scroll position, and the glide under way.
     pub pos: f32,
-    pub glide: Option<(f32, f32, Instant)>,
+    glide: Option<Spring>,
+    last_frame: Option<Instant>,
+    /// Recent positions while gliding, for the lines that trail behind.
+    trail: VecDeque<(Instant, f32)>,
     /// The offset last sent to the scrollable (NaN: send on the next frame).
     pub sent: f32,
     /// Following pauses for a moment after a scroll by hand.
@@ -325,33 +336,69 @@ impl Follow {
         };
         if snap || !motion {
             self.glide = None;
+            self.trail.clear();
             self.pos = target;
         } else if (target - self.pos).abs() > 0.5 {
-            // By the clock, not by frames: the same half second on a slow machine.
-            self.glide = Some((self.pos, target, Instant::now()));
+            match &mut self.glide {
+                Some(spring) => spring.set(target),
+                None => {
+                    let mut spring = Spring::with(self.pos, GLIDE_STIFFNESS, GLIDE_DAMPING);
+                    spring.set(target);
+                    self.glide = Some(spring);
+                    self.last_frame = None;
+                }
+            }
         }
         // Sent on the next frame, once the lyrics are on screen.
         self.sent = f32::NAN;
     }
 
-    /// Gliding, or waiting to be sent.
+    /// Gliding, waiting to be sent, or with lines still catching up.
     pub fn moving(&self) -> bool {
-        self.glide.is_some() || self.pos != self.sent
+        self.glide.is_some() || self.pos != self.sent || self.trailing(Instant::now())
     }
 
-    /// One animation frame: where the scrollable goes now.
+    /// Some line still trails behind the glide.
+    fn trailing(&self, now: Instant) -> bool {
+        let horizon = Duration::from_secs_f32(TRAIL_STEP * TRAIL_LINES as f32);
+        self.trail.iter().any(|&(t, p)| now.saturating_duration_since(t) <= horizon && (p - self.pos).abs() > 0.25)
+    }
+
+    /// One animation frame: where the scrollable goes now. By the clock, so
+    /// a slow machine glides in the same time.
     fn frame(&mut self) -> f32 {
-        if let Some((from, to, start)) = self.glide {
-            let t = (start.elapsed().as_secs_f32() / GLIDE).min(1.0);
-            // Ease out: quick to start, soft landing.
-            let k = 1.0 - (1.0 - t).powi(3);
-            self.pos = from + (to - from) * k;
-            if t >= 1.0 {
+        let now = Instant::now();
+        let dt = self.last_frame.map_or(1.0 / 60.0, |l| now.saturating_duration_since(l).as_secs_f32()).min(0.05);
+        self.last_frame = Some(now);
+        if let Some(spring) = &mut self.glide {
+            spring.step(dt);
+            self.pos = spring.value;
+            // Close enough to a pixel: land.
+            if (spring.value - spring.target).abs() < 0.3 && spring.velocity.abs() < 4.0 {
+                self.pos = spring.target;
                 self.glide = None;
+                self.last_frame = None;
             }
+        }
+        self.trail.push_back((now, self.pos));
+        let horizon = Duration::from_secs_f32(TRAIL_STEP * TRAIL_LINES as f32 + 0.1);
+        // Keep one position older than the horizon to read back to.
+        while self.trail.len() > 2 && self.trail.get(1).is_some_and(|&(t, _)| now.saturating_duration_since(t) > horizon) {
+            self.trail.pop_front();
         }
         self.sent = self.pos;
         self.pos.max(0.0)
+    }
+
+    /// How far a line `away` lines from the one being sung trails behind
+    /// the glide, in px (down while the lyrics move up).
+    pub fn lag(&self, away: usize, now: Instant) -> f32 {
+        let delay = away.min(TRAIL_LINES) as f32 * TRAIL_STEP;
+        if delay == 0.0 || self.trail.is_empty() {
+            return 0.0;
+        }
+        let then = now.checked_sub(Duration::from_secs_f32(delay)).unwrap_or(now);
+        self.pos - position_at(&self.trail, then)
     }
 
     /// The scrollable moved. It reports every change, ours included: only a
@@ -363,6 +410,7 @@ impl Follow {
         // Let the reader look around for a moment.
         self.paused_until = Some(Instant::now() + Duration::from_secs(4));
         self.glide = None;
+        self.trail.clear();
         self.pos = y;
         self.sent = y;
     }
@@ -370,9 +418,31 @@ impl Follow {
     /// New lyrics, or the same in a new place: measure again and follow at once.
     fn reset(&mut self) {
         self.heights.clear();
+        self.trail.clear();
         self.paused_until = None;
         self.line = None;
     }
+}
+
+/// Where the glide was at `t`, from its recent positions (oldest first).
+fn position_at(trail: &VecDeque<(Instant, f32)>, t: Instant) -> f32 {
+    let mut before = trail.front().map_or(0.0, |&(_, p)| p);
+    let mut last = None;
+    for &(at, p) in trail {
+        if at >= t {
+            return match last {
+                Some((t0, p0)) => {
+                    let span = at.saturating_duration_since(t0).as_secs_f32();
+                    let k = if span > 0.0 { t.saturating_duration_since(t0).as_secs_f32() / span } else { 1.0 };
+                    p0 + (p - p0) * k
+                }
+                None => p,
+            };
+        }
+        before = p;
+        last = Some((at, p));
+    }
+    before
 }
 
 #[derive(Debug, Clone)]

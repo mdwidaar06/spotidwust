@@ -165,6 +165,11 @@ pub fn with_alpha(c: Color, a: f32) -> Color {
     Color { a, ..c }
 }
 
+/// Part way from `a` to `b` (`t` 0 to 1), alpha included.
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
+    Color { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t }
+}
+
 /// `c` with its own alpha scaled by `k` (`with_alpha` replaces it).
 pub fn fade(c: Color, k: f32) -> Color {
     Color { a: c.a * k, ..c }

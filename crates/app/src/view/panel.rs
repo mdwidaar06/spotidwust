@@ -9,6 +9,7 @@ use crate::ui::drawer::drawer;
 use crate::ui::rise::rise;
 use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
+use crate::ui::lyric;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, text, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
@@ -366,26 +367,47 @@ pub fn lyrics_body(app: &App, geom: LyricsGeom, surface: Surface) -> Element<'_,
     }
     let synced = l.lyrics.synced();
     let pad = if synced { geom.viewport / 2.0 } else { theme::S3 };
+    let motion = app.motion_on();
+    let rich = app.prefs.performance != crate::prefs::Performance::Low;
+    let follow = l.follow(surface);
+    let now = std::time::Instant::now();
+    // The song's clock, for the shine across the line being sung.
+    let clock = lyric::Clock { ms: app.player.position_ms, at: app.anchor, playing: app.player.playing && !app.player.buffering };
+    let song_end = item.duration_ms;
+    let glint = theme::mix(theme::accent(), theme::TEXT, 0.45);
     let mut col = column![Space::new().height(pad)];
     for (i, line) in l.lyrics.lines.iter().enumerate() {
-        let color = match (synced, l.active) {
-            (false, _) => theme::TEXT,
-            (true, Some(a)) if i == a => theme::TEXT,
-            (true, Some(a)) if i < a => theme::DIM,
-            _ => theme::FAINT,
+        let shown: Element<'_, Message> = if synced {
+            let current = l.active.unwrap_or(0);
+            let away = i.abs_diff(current);
+            let rest = if l.active.is_some_and(|a| i < a) { theme::DIM } else { theme::FAINT };
+            let mut shown = lyric::line(line.text.as_str(), geom.size, BOLD, p::LINE_HEIGHT, rest)
+                // Lines further from the one being sung blur a little more, up to three away.
+                .blur(away.min(3) as f32 * geom.size * 0.035)
+                .motion(motion)
+                .rich(rich);
+            if l.active == Some(i) {
+                let next = l.lyrics.lines[i + 1..].iter().find_map(|n| n.t).unwrap_or(song_end);
+                let sweep = line.t.map(|t| lyric::Sweep::new(t, next, line.text.chars().count(), clock));
+                shown = shown.active(theme::TEXT, glint, sweep);
+            }
+            // Lines away from the one being sung trail the glide a little.
+            let lag = if motion { follow.lag(away, now) } else { 0.0 };
+            let b = button(shown).padding([p::LINE_PAD_Y, p::LINE_PAD_X]).width(Length::Fill).style(|_, status| button::Style {
+                background: matches!(status, button::Status::Hovered | button::Status::Pressed).then(|| Background::Color(theme::hover())),
+                border: Border { radius: theme::RADIUS_SM.into(), ..Border::default() },
+                ..button::Style::default()
+            });
+            let b = match line.t {
+                Some(t) => b.on_press(m(Pnl::SeekLine(t))),
+                None => b,
+            };
+            lyric::shift(b, lag).into()
+        } else {
+            let t = text(line.text.as_str()).size(geom.size).font(BOLD).line_height(p::LINE_HEIGHT).color(theme::TEXT).width(Length::Fill);
+            container(t).padding([p::LINE_PAD_Y, p::LINE_PAD_X]).width(Length::Fill).into()
         };
-        let t = text(line.text.as_str()).size(geom.size).font(BOLD).line_height(p::LINE_HEIGHT).color(color).width(Length::Fill);
-        let b = button(t).padding([p::LINE_PAD_Y, p::LINE_PAD_X]).width(Length::Fill).style(move |_, status| button::Style {
-            background: (synced && matches!(status, button::Status::Hovered | button::Status::Pressed)).then(|| Background::Color(theme::hover())),
-            text_color: color,
-            border: Border { radius: theme::RADIUS_SM.into(), ..Border::default() },
-            ..button::Style::default()
-        });
-        let b = match line.t {
-            Some(t) if synced => b.on_press(m(Pnl::SeekLine(t))),
-            _ => b,
-        };
-        col = col.push(b);
+        col = col.push(shown);
     }
     col = col.push(Space::new().height(pad));
     let list = scrollable(col).id(surface.lyrics_id()).on_scroll(move |v| m(Pnl::LyricsScrolled(surface, v))).style(theme::scroll).height(Length::Fill);
