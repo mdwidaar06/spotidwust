@@ -103,6 +103,34 @@ struct Uniforms {
     palette_a: [f32; 4],
     palette_b: [f32; 4],
     spectrum: [[f32; 4]; 16],
+    centres: [[f32; 4]; 2],
+    disc: [[f32; 4]; 16],
+}
+
+/// Where the gradient's four colour fields are at time `t`, in a square the
+/// size of the canvas's longer side (`aspect` is the canvas over that side).
+/// They circle the middle on slow orbits of different speeds.
+fn centres(t: f32, aspect: [f32; 2]) -> [[f32; 4]; 2] {
+    let at = |x: f32, y: f32, reach: f32| [aspect[0] * (0.5 + x * reach), aspect[1] * (0.5 + y * reach)];
+    let c1 = at((t * 0.11).cos(), (t * 0.13).sin(), 0.34);
+    let c2 = at((t * 0.09 + 2.1).cos(), (t * 0.12 + 2.1).sin(), 0.38);
+    let c3 = at((t * 0.07 + 4.2).cos(), (t * 0.10 + 4.2).sin(), 0.32);
+    let c4 = at((t * 0.05).sin(), (t * 0.06).cos(), 0.14);
+    [[c1[0], c1[1], c2[0], c2[1]], [c3[0], c3[1], c4[0], c4[1]]]
+}
+
+/// `taps` points spread evenly over a unit disc (a Vogel spiral), two to a row.
+fn disc(taps: usize) -> [[f32; 4]; 16] {
+    const GOLDEN: f32 = 2.399_963_2;
+    let mut out = [[0.0; 4]; 16];
+    let n = taps.clamp(1, 32);
+    for i in 0..n {
+        let fi = i as f32 + 0.5;
+        let (r, a) = ((fi / n as f32).sqrt(), fi * GOLDEN);
+        out[i / 2][(i % 2) * 2] = a.cos() * r;
+        out[i / 2][(i % 2) * 2 + 1] = a.sin() * r;
+    }
+    out
 }
 
 /// Space around a glass element for its shadow.
@@ -141,6 +169,9 @@ impl GlassPrimitive {
         let scale = s.blur_scale.clamp(0.0, 2.0);
         let taps = if s.taps == 0 { 1.0 } else { (s.taps as f32 * scale.max(1.0)).round().min(32.0) };
         let blur = if s.taps == 0 { 0.0 } else { blur * scale };
+        // A bead blurs with half the taps (see the shader).
+        let disc_taps = if matches!(self.mode, Mode::Bead { .. }) { (taps as usize / 2).max(1) } else { taps as usize };
+        let long = size.width.max(size.height).max(1.0);
         Uniforms {
             viewport: [size.width, size.height, viewport.scale_factor(), s.time],
             rect: [self.rect.x, self.rect.y, self.rect.width, self.rect.height],
@@ -153,6 +184,8 @@ impl GlassPrimitive {
             palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], s.bass],
             palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], 0.0],
             spectrum,
+            centres: centres(s.time, [size.width / long, size.height / long]),
+            disc: disc(disc_taps),
         }
     }
 }
@@ -526,5 +559,42 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
 impl<'a, Message: 'a> From<Glass<'a, Message>> for Element<'a, Message> {
     fn from(glass: Glass<'a, Message>) -> Self {
         Element::new(glass)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_blur_taps_spread_over_the_unit_disc() {
+        for taps in [1usize, 6, 12, 24, 32] {
+            let d = disc(taps);
+            let points: Vec<[f32; 2]> = (0..32).map(|i| [d[i / 2][(i % 2) * 2], d[i / 2][(i % 2) * 2 + 1]]).collect();
+            for (i, p) in points.iter().enumerate() {
+                let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+                if i < taps {
+                    // The spiral steps outward: tap i sits at radius sqrt((i + 0.5) / taps).
+                    assert!((r - ((i as f32 + 0.5) / taps as f32).sqrt()).abs() < 1e-5, "{taps} taps, tap {i}");
+                } else {
+                    assert_eq!(r, 0.0, "unused taps stay empty");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_colour_fields_circle_the_middle_of_the_canvas() {
+        // At t = 0 the first field sits right of the middle, the fourth just below it.
+        let [a, b] = centres(0.0, [1.0, 0.5]);
+        assert!((a[0] - (0.5 + 0.34)).abs() < 1e-6 && (a[1] - 0.25).abs() < 1e-6);
+        assert!((b[2] - 0.5).abs() < 1e-6 && (b[3] - 0.5 * (0.5 + 0.14)).abs() < 1e-6);
+        // Always within the canvas, whenever it is.
+        for t in 0..2000 {
+            let [a, b] = centres(t as f32 * 0.37, [1.0, 0.62]);
+            for c in [[a[0], a[1]], [a[2], a[3]], [b[0], b[1]], [b[2], b[3]]] {
+                assert!((0.0..=1.0).contains(&c[0]) && (0.0..=0.62).contains(&c[1]));
+            }
+        }
     }
 }

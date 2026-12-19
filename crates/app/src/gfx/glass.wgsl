@@ -33,6 +33,12 @@ struct Uniforms {
     palette_b: vec4<f32>,
     // 64 spectrum bands, 0..1.
     spectrum: array<vec4<f32>, 16>,
+    // The gradient's four colour fields' centres this frame (xy, zw), worked
+    // out once on the CPU rather than for every pixel.
+    centres: array<vec4<f32>, 2>,
+    // The blur's tap offsets on a unit disc (a Vogel spiral, two per vec4),
+    // also worked out once a frame.
+    disc: array<vec4<f32>, 16>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -100,16 +106,15 @@ fn hash(p: vec2<f32>) -> f32 {
 // Apple Music's animated backgrounds. Returns the colour and its coverage.
 fn gradient(p: vec2<f32>, size: vec2<f32>, t: f32) -> vec4<f32> {
     let s = max(size.x, size.y);
-    let aspect = size / s;
     let q = p / s;
     let bass = u.palette_a.w;
     let warp = vec2<f32>(sin(q.y * 3.1 + t * 0.21), cos(q.x * 2.7 - t * 0.17)) * 0.07;
     let r = q + warp;
-    let mid = aspect * 0.5;
-    let c1 = mid + vec2<f32>(cos(t * 0.11), sin(t * 0.13)) * aspect * 0.34;
-    let c2 = mid + vec2<f32>(cos(t * 0.09 + 2.1), sin(t * 0.12 + 2.1)) * aspect * 0.38;
-    let c3 = mid + vec2<f32>(cos(t * 0.07 + 4.2), sin(t * 0.10 + 4.2)) * aspect * 0.32;
-    let c4 = mid + vec2<f32>(sin(t * 0.05), cos(t * 0.06)) * aspect * 0.14;
+    // The centres circle the middle on slow, different orbits (see `centres()`).
+    let c1 = u.centres[0].xy;
+    let c2 = u.centres[0].zw;
+    let c3 = u.centres[1].xy;
+    let c4 = u.centres[1].zw;
     // On a kick the fields swell a little.
     let swell = 1.0 + bass * 0.24;
     let w1 = blob(r, c1, 0.44 * swell);
@@ -123,7 +128,9 @@ fn gradient(p: vec2<f32>, size: vec2<f32>, t: f32) -> vec4<f32> {
     return vec4<f32>(colour, clamp(w1 + w2 + w3 + w4, 0.0, 1.0));
 }
 
-fn backdrop(p: vec2<f32>) -> vec3<f32> {
+// What lies behind the glass at p, without the dithering noise (a blur
+// averages that away, so its taps leave it out and the result gets it once).
+fn backdrop_clean(p: vec2<f32>) -> vec3<f32> {
     let size = u.viewport.xy;
     let t = u.viewport.w;
     let q = p / max(size, vec2<f32>(1.0));
@@ -161,8 +168,16 @@ fn backdrop(p: vec2<f32>) -> vec3<f32> {
         let glow = exp(-max(surface - p.y, 0.0) / 46.0) * (1.0 - edge);
         col += u.album.rgb * glow * 0.22 * strength;
     }
-    // A touch of noise so the soft gradient never bands.
-    return col + (hash(p) - 0.5) / 255.0;
+    return col;
+}
+
+// A touch of noise so the soft gradient never bands.
+fn dither(p: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>((hash(p) - 0.5) / 255.0);
+}
+
+fn backdrop(p: vec2<f32>) -> vec3<f32> {
+    return backdrop_clean(p) + dither(p);
 }
 
 // The Bars style behind the player bar: rounded bars across the window, the
@@ -259,17 +274,16 @@ fn sd_gradient(p: vec2<f32>, half_size: vec2<f32>, r: f32) -> vec2<f32> {
     return g / l;
 }
 
-// Frosted sample: a Vogel-spiral disc of taps around p.
+// Frosted sample: a Vogel-spiral disc of taps around p. The offsets come
+// from `u.disc`, laid out for this element's number of taps.
 fn frosted(p: vec2<f32>, radius: f32, taps: i32) -> vec3<f32> {
     var acc = vec3<f32>(0.0);
-    let golden = 2.39996323;
     for (var i = 0; i < taps; i = i + 1) {
-        let fi = f32(i) + 0.5;
-        let r = sqrt(fi / f32(taps)) * radius;
-        let a = fi * golden;
-        acc += backdrop(p + vec2<f32>(cos(a), sin(a)) * r);
+        let pair = u.disc[i / 2];
+        let o = select(pair.xy, pair.zw, (i & 1) == 1);
+        acc += backdrop_clean(p + o * radius);
     }
-    return acc / f32(taps);
+    return acc / f32(taps) + dither(p);
 }
 
 @fragment
