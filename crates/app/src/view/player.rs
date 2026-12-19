@@ -181,9 +181,11 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     // Pinned to the right edge, as in Spotify.
     let right = container(right).align_right(Length::FillPortion(3)).align_y(Alignment::Center);
 
+    // Centred in the bar: the row is shorter than the bar.
     let content = container(row![left, centre, right].spacing(theme::S4).align_y(Alignment::Center).padding([0.0, theme::S3]))
         .height(PLAYER_HEIGHT)
-        .width(Length::Fill);
+        .width(Length::Fill)
+        .align_y(Alignment::Center);
 
     let tint = [app.scene.album[0] * 0.5 + 0.5, app.scene.album[1] * 0.5 + 0.5, app.scene.album[2] * 0.5 + 0.5];
     let mode = match Mode::glass(theme::RADIUS + 2.0) {

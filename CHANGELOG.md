@@ -4,6 +4,12 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.5.1] - 2026-12-19
+
+### Fixed
+- The player bar's contents sat at its top edge, with a wide gap below the
+  seek bar. They are centred in the bar now.
+
 ## [0.5.0] - 2026-12-19
 
 Make it yours: your own colours, new visualiser and cover styles, and motion
