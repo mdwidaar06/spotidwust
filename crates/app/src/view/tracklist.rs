@@ -111,19 +111,27 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
         border: Border { radius: 6.0.into(), ..Border::default() },
         ..container::Style::default()
     });
-    // While dragging over a playlist, a line shows where the song will land.
-    let drop_here = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Row(page, index)));
-    let body: Element<'a, Message> = if drop_here {
-        let line = container(Space::new().height(2)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::accent())), border: Border { radius: 1.0.into(), ..Border::default() }, ..Default::default() });
-        stack![body, column![line]].into()
+    // While dragging over a playlist, a line shows where the song will land: above a row, or
+    // below the last one.
+    let target = app.drag.as_ref().and_then(|d| d.target.as_ref());
+    let last = app.list(page).is_some_and(|l| index + 1 == l.items.len());
+    let line = || container(Space::new().height(2)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::accent())), border: Border { radius: 1.0.into(), ..Border::default() }, ..Default::default() });
+    let body: Element<'a, Message> = if target == Some(&Target::Row(page, index)) {
+        stack![body, column![line()]].into()
+    } else if last && target == Some(&Target::Row(page, index + 1)) {
+        stack![body, column![Space::new().height(Length::Fill), line()]].into()
     } else {
         body.into()
     };
-    let area = mouse_area(body)
+    let mut area = mouse_area(body)
         .on_press(Message::SelectRow(page, index))
         .on_double_click(Message::PlayRow(page, index))
         .on_enter(Message::HoverRow(page, Some(index)))
         .on_exit(Message::LeaveRow(page, index));
+    if app.drag.is_some() {
+        // The drop lands in the gap nearest the pointer, so a song goes where it is held.
+        area = area.on_move(move |at| Message::DragOverRow(page, index, at.y > ROW_HEIGHT / 2.0));
+    }
     let payload = Payload::Tracks { uris: vec![item.uri.clone()], label: item.name.clone(), from: Some((page, index)) };
     grab(area)
         .on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p)))

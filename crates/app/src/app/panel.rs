@@ -233,6 +233,9 @@ pub struct PanelState {
     pub queue_offset: f32,
     pub queue_height: f32,
     pub hovered: Option<(List, usize)>,
+    /// The queue row (in the panel or the drawer) whose half under a drag
+    /// set where the drop goes: only leaving that row clears it.
+    pub drop_row: Option<(List, usize)>,
     /// "Save as playlist": spinner, then a tick or a cross.
     pub save: Progress,
     /// "Ogg Vorbis · 320 kbps", for the Now Playing panel.
@@ -251,6 +254,7 @@ impl Default for PanelState {
             queue_offset: 0.0,
             queue_height: 600.0,
             hovered: None,
+            drop_row: None,
             save: Progress::Idle,
             quality: String::new(),
             demo_queue: None,
@@ -458,6 +462,8 @@ pub enum Pnl {
     Clear,
     Hover(List, usize),
     Leave(List, usize),
+    /// A drag moved over a queue row: past its middle (true), the drop goes below it.
+    DragOver(List, usize, bool),
     QueueScrolled(Viewport),
     SaveAsPlaylist,
     Saved(Result<(Value, usize), String>),
@@ -593,19 +599,16 @@ impl App {
             }
             Pnl::Hover(list, index) => {
                 self.panel.hovered = Some((list, index));
-                if self.drag.is_some() {
-                    return self.update(Message::Lib(Lib::DropEnter(Target::Queue(list, index))));
-                }
+                return self.queue_drag_over((list, index), index);
             }
             Pnl::Leave(list, index) => {
                 // Leaving carries its own row: moving up, the next row's enter comes first.
                 if self.panel.hovered == Some((list, index)) {
                     self.panel.hovered = None;
                 }
-                if self.drag.is_some() {
-                    return self.update(Message::Lib(Lib::DropLeave(Target::Queue(list, index))));
-                }
+                return self.queue_drag_leave((list, index));
             }
+            Pnl::DragOver(list, index, below) => return self.queue_drag_over((list, index), index + below as usize),
             Pnl::QueueScrolled(v) => {
                 self.panel.queue_offset = v.absolute_offset().y;
                 self.panel.queue_height = v.bounds().height;
@@ -875,6 +878,34 @@ impl App {
     }
 
     // --- The queue ---------------------------------------------------------------
+
+    /// A drag over queue row `row`: the drop goes to `gap` in its list (the
+    /// row's own place, or the next one once past the row's middle).
+    pub(super) fn queue_drag_over(&mut self, row: (List, usize), gap: usize) -> Task<Message> {
+        if self.drag.is_none() {
+            return Task::none();
+        }
+        self.panel.drop_row = Some(row);
+        let target = Target::Queue(row.0, gap);
+        if self.drag.as_ref().is_some_and(|d| d.local.as_ref() == Some(&target)) {
+            return Task::none();
+        }
+        self.update(Message::Lib(Lib::DropEnter(target)))
+    }
+
+    /// A drag left queue row `row`. Moving down, a row's exit comes before
+    /// the next row's enter; moving up, after it: only the row that set the
+    /// drop place takes it away.
+    pub(super) fn queue_drag_leave(&mut self, row: (List, usize)) -> Task<Message> {
+        if self.panel.drop_row != Some(row) {
+            return Task::none();
+        }
+        self.panel.drop_row = None;
+        match self.drag.as_ref().and_then(|d| d.local.clone()) {
+            Some(target @ Target::Queue(..)) => self.update(Message::Lib(Lib::DropLeave(target))),
+            _ => Task::none(),
+        }
+    }
 
     /// Something was dropped on the queue (or a queue row elsewhere).
     pub(super) fn queue_drop(&mut self, payload: Payload, target: Target) -> Task<Message> {

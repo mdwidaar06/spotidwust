@@ -367,6 +367,9 @@ pub enum Message {
     HoverRow(Page, Option<usize>),
     /// The pointer left a row (it names the row: moving up, the next row's enter comes first).
     LeaveRow(Page, usize),
+    /// While dragging, the pointer moved over a row: `true` in its lower half, where a drop
+    /// lands after it.
+    DragOverRow(Page, usize, bool),
     PlayHover(Option<Point>),
     PlayPress,
     // Settings
@@ -1382,13 +1385,17 @@ impl App {
                 }
             }
             Message::LeaveRow(page, index) => {
+                let mut left = false;
                 if let Some(list) = self.list_mut(page) {
                     if list.hovered == Some(index) {
                         list.hovered = None;
+                        left = true;
                     }
                 }
-                if self.drag.is_some() {
-                    return self.update(Message::Lib(Lib::DropLeave(library::Target::Row(page, index))));
+                // Only the row the pointer is on owns the drop place: when the next row's enter
+                // came first, this leave changes nothing.
+                if left {
+                    return self.row_drop_leave(page);
                 }
             }
             Message::HoverRow(page, index) => {
@@ -1400,9 +1407,18 @@ impl App {
                 if self.drag.is_some() {
                     return match (index, old) {
                         (Some(i), _) => self.update(Message::Lib(Lib::DropEnter(library::Target::Row(page, i)))),
-                        (None, Some(i)) => self.update(Message::Lib(Lib::DropLeave(library::Target::Row(page, i)))),
+                        (None, Some(_)) => self.row_drop_leave(page),
                         _ => Task::none(),
                     };
+                }
+            }
+            Message::DragOverRow(page, index, below) => {
+                // A drop lands in the gap nearest the pointer: before the row in its upper half,
+                // after it in its lower half.
+                let target = library::Target::Row(page, index + below as usize);
+                let mine = self.list(page).is_some_and(|l| l.hovered == Some(index));
+                if mine && self.drag.as_ref().is_some_and(|d| d.local.as_ref() != Some(&target)) {
+                    return self.update(Message::Lib(Lib::DropEnter(target)));
                 }
             }
             Message::PlayHover(point) => {

@@ -1622,6 +1622,14 @@ impl App {
 
     /// Adds songs to a playlist (at `position`, or the end), updating the page
     /// when it is open.
+    /// The pointer left a playlist's rows while dragging: its drop place goes.
+    pub(super) fn row_drop_leave(&mut self, page: Page) -> Task<Message> {
+        match self.drag.as_ref().and_then(|d| d.local.clone()) {
+            Some(target @ Target::Row(p, _)) if p == page => self.update(Message::Lib(Lib::DropLeave(target))),
+            _ => Task::none(),
+        }
+    }
+
     fn add_items(&mut self, page: Page, items: Vec<Item>, position: Option<usize>) -> Task<Message> {
         if page == Page::Liked {
             return self.set_liked(items, true, true);

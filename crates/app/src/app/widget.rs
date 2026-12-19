@@ -365,6 +365,8 @@ pub enum Wgt {
     QueueScrolled(Viewport),
     Hover(List, usize),
     Leave(List, usize),
+    /// A drag moved over a queue row in the drawer: past its middle (true), the drop goes below it.
+    DragOver(List, usize, bool),
     /// A queue row in the drawer is being dragged.
     DragBegin(Payload, Point),
 }
@@ -457,19 +459,16 @@ impl App {
             }
             Wgt::Hover(list, index) => {
                 self.widget.hovered = Some((list, index));
-                if self.drag.is_some() {
-                    return self.update(Message::Lib(Lib::DropEnter(super::library::Target::Queue(list, index))));
-                }
+                return self.queue_drag_over((list, index), index);
             }
             Wgt::Leave(list, index) => {
                 // Leaving carries its own row: moving up, the next row's enter comes first.
                 if self.widget.hovered == Some((list, index)) {
                     self.widget.hovered = None;
                 }
-                if self.drag.is_some() {
-                    return self.update(Message::Lib(Lib::DropLeave(super::library::Target::Queue(list, index))));
-                }
+                return self.queue_drag_leave((list, index));
             }
+            Wgt::DragOver(list, index, below) => return self.queue_drag_over((list, index), index + below as usize),
             Wgt::DragBegin(payload, at) => {
                 self.widget.dragging = true;
                 let begin = self.update(Message::Lib(Lib::DragBegin(payload, at)));

@@ -19,6 +19,21 @@ fn m(p: Pnl) -> Message {
     Message::Panel(p)
 }
 
+/// A drag moving over a queue row, in the panel or the drawer: `below` once past its middle.
+fn drag_over(surface: Surface, list: List, index: usize, below: bool) -> Message {
+    match surface {
+        Surface::Panel => m(Pnl::DragOver(list, index, below)),
+        Surface::Drawer => Message::Widget(Wgt::DragOver(list, index, below)),
+    }
+}
+
+/// Whether a drop can go below queue row `index` of `list`: not below the
+/// last of a list cut short (the rest isn't shown to drop beside).
+fn can_drop_below(app: &App, list: List, index: usize) -> bool {
+    let cut = app.queue.upcoming.len() > p::UPCOMING_MAX;
+    !(list == List::Context && cut && index + 1 >= p::UPCOMING_MAX)
+}
+
 /// The pointer entering (or leaving) a queue row, in the panel or the drawer.
 fn hover(surface: Surface, list: List, index: usize, enter: bool) -> Message {
     match (surface, enter) {
@@ -148,15 +163,20 @@ fn queue_parts(app: &App) -> Vec<Part<'_>> {
 }
 
 /// Where songs dropped this far down the queue's content would go, as the
-/// rows' own hover would say: before the row under it. Used for a drag that
-/// comes from the other window, which no row here sees.
+/// rows' own hover would say: the gap nearest the pointer, above the row
+/// under it or below it once past its middle. Used for a drag that comes
+/// from the other window, which no row here sees.
 pub fn queue_drop_at(app: &App, y: f32) -> Option<Target> {
     let mut top = 0.0;
     for part in queue_parts(app) {
         let h = part.height();
         if y >= top && y < top + h {
             return match part {
-                Part::Row(list, index, _) | Part::Zone(list, index) | Part::End(list, index) => Some(Target::Queue(list, index)),
+                Part::Row(list, index, _) => {
+                    let below = y - top > h / 2.0 && can_drop_below(app, list, index);
+                    Some(Target::Queue(list, index + below as usize))
+                }
+                Part::Zone(list, index) | Part::End(list, index) => Some(Target::Queue(list, index)),
                 _ => None,
             };
         }
@@ -321,6 +341,12 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
     let mut area = mouse_area(body).on_enter(hover(surface, list, index, true)).on_exit(hover(surface, list, index, false));
     if editable {
         area = area.on_double_click(m(Pnl::Jump(list, index)));
+    }
+    // While dragging, the drop goes to the gap nearest the pointer: above
+    // this row, or below it once past its middle.
+    if app.drag.is_some() {
+        let below_ok = can_drop_below(app, list, index);
+        area = area.on_move(move |at| drag_over(surface, list, index, below_ok && at.y > p::QUEUE_ROW / 2.0));
     }
     let g = grab(area);
     if !editable {
