@@ -9,7 +9,7 @@ use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, text, Space};
-use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Shadow, Vector};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use spotidwid_core::queue::{Item, List};
 
 fn m(p: Pnl) -> Message {
@@ -384,19 +384,31 @@ pub fn lyrics_body(app: &App, geom: LyricsGeom, surface: Surface) -> Element<'_,
 
 // --- Now Playing panel ----------------------------------------------------------------
 
+/// The big cover, `size` wide: flat or tilted over its reflection, changing
+/// with the song as Settings say (see `gfx::cover3d`).
 fn big_cover<'a>(app: &'a App, size: f32, radius: f32) -> Element<'a, Message> {
-    let handle = app.player.item.as_ref().and_then(|i| i.image.as_deref()).and_then(|u| app.covers.get(&p::big_art(u)).or_else(|| app.covers.get(&spotidwid_core::web::thumb(u, 64)))).cloned();
-    let art: Element<'a, Message> = match handle {
-        Some(h) => image(h).width(size).height(size).content_fit(ContentFit::Cover).border_radius(radius).into(),
-        None => container(icon(Icon::Music, size / 4.0, theme::FAINT)).center(size).style(theme::rounded(radius, theme::well())).into(),
+    use crate::gfx::cover3d::{self, Art};
+    use crate::prefs::CoverStyle;
+    let picture = |u: &str| app.covers.get(&p::big_art(u)).or_else(|| app.covers.get(&spotidwid_core::web::thumb(u, 64))).cloned();
+    let placeholder = container(icon(Icon::Music, size / 4.0, theme::FAINT)).center(size).style(theme::rounded(radius, theme::well()));
+    // Tilted, the box grows a little for the reflection (in the full view
+    // only as far as the window has room; the cover shrinks to fit).
+    let height = match app.prefs.cover_style {
+        CoverStyle::Flat => size,
+        CoverStyle::Tilted if app.panel.full => (size * 1.12).min(app.lyrics_geom().viewport - 50.0).max(size),
+        CoverStyle::Tilted => size * 1.12,
     };
-    let clean = theme::clean();
-    container(art)
-        .style(move |_| container::Style {
-            shadow: if clean { Shadow::default() } else { Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 18.0), blur_radius: 44.0 } },
-            border: Border { radius: radius.into(), ..Border::default() },
-            ..Default::default()
-        })
+    let q = &app.queue;
+    let current = app.player.item.as_ref();
+    // The queue and the player report separately; their neighbours count only when they agree.
+    let consistent = current.is_some() && q.current.as_ref().map(|c| &c.uri) == current.map(|c| &c.uri);
+    let before = q.history.iter().take(2).map(Art::of).collect();
+    let after = q.queue.iter().chain(&q.upcoming).take(2).map(Art::of).collect();
+    cover3d::cover(size, height, radius, picture, placeholder)
+        .style(app.prefs.cover_style, app.prefs.cover_change)
+        .motion(app.motion_on())
+        .clean(theme::clean())
+        .song(current.map(Art::of), before, after, consistent)
         .into()
 }
 

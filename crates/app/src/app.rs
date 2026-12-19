@@ -363,6 +363,9 @@ pub enum Message {
     SetAlbumColors(bool),
     SetLook(crate::prefs::Look),
     SetSeekStyle(crate::prefs::SeekStyle),
+    /// The big cover flat or tilted, and how it changes with the song.
+    SetCoverStyle(crate::prefs::CoverStyle),
+    SetCoverChange(crate::prefs::CoverChange),
     /// Song length or time left, under the seek bar.
     ToggleRemaining,
     /// Open (and focus) or fold the search pill.
@@ -1360,6 +1363,14 @@ impl App {
             }
             Message::SetSeekStyle(style) => {
                 self.prefs.seek_style = style;
+                self.save_prefs();
+            }
+            Message::SetCoverStyle(style) => {
+                self.prefs.cover_style = style;
+                self.save_prefs();
+            }
+            Message::SetCoverChange(change) => {
+                self.prefs.cover_change = change;
                 self.save_prefs();
             }
             Message::SearchPill(true) => return self.open_search(),

@@ -1,7 +1,7 @@
 //! Pages: Home, Liked Songs, Settings, onboarding.
 use super::{icon, icon_filled, tracklist, BOLD, SEMIBOLD};
 use crate::app::{App, Message, Page};
-use crate::prefs::{Look, Motion, Performance, SeekStyle, Visualiser, VizStyle};
+use crate::prefs::{CoverChange, CoverStyle, Look, Motion, Performance, SeekStyle, Visualiser, VizStyle};
 use crate::ui::icons::Icon;
 use crate::ui::theme;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, Space};
@@ -199,6 +199,24 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                         "seg-viz",
                         VizStyle::ALL.iter().map(|v| (v.label(), Message::Panel(crate::app::Pnl::VizStyle(*v)))).collect(),
                         VizStyle::ALL.iter().position(|v| *v == app.prefs.viz_style).unwrap_or(2)
+                    )
+                ),
+                setting(
+                    "Album cover",
+                    "The big cover in the Now Playing panel and the full-screen view. Tilted turns it to the side over a glossy reflection, like an old iPod.",
+                    segmented(
+                        "seg-cover",
+                        CoverStyle::ALL.iter().map(|c| (c.label(), Message::SetCoverStyle(*c))).collect(),
+                        CoverStyle::ALL.iter().position(|c| *c == app.prefs.cover_style).unwrap_or(0)
+                    )
+                ),
+                setting(
+                    "Cover change",
+                    "How the big cover moves on to the next song. Going back plays it the other way. Off when motion is off.",
+                    segmented(
+                        "seg-cover-change",
+                        CoverChange::ALL.iter().map(|c| (c.label(), Message::SetCoverChange(*c))).collect(),
+                        CoverChange::ALL.iter().position(|c| *c == app.prefs.cover_change).unwrap_or(0)
                     )
                 ),
                 setting("Use album colours", "Highlights, buttons, toggles and panels take the colour of the album that's playing.", switch(app, app.prefs.album_colors, Message::SetAlbumColors)),

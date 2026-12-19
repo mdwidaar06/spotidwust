@@ -214,6 +214,54 @@ impl VizStyle {
     }
 }
 
+/// How the big cover (Now Playing panel, full-screen view) stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CoverStyle {
+    /// Square on, as printed.
+    #[default]
+    Flat,
+    /// Turned to the side in 3-D over a glossy reflection, like an old iPod.
+    Tilted,
+}
+
+impl CoverStyle {
+    pub const ALL: [CoverStyle; 2] = [CoverStyle::Flat, CoverStyle::Tilted];
+    pub fn label(self) -> &'static str {
+        match self {
+            CoverStyle::Flat => "Flat",
+            CoverStyle::Tilted => "Tilted",
+        }
+    }
+}
+
+/// How the big cover changes to the next song's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CoverChange {
+    /// The old cover sinks away as the new one fades in over it, like automix.
+    #[default]
+    Fade,
+    /// Covers glide along a curve, the neighbours turning at the sides.
+    Carousel,
+    /// The old cover is swiped off sideways and the new one follows it in.
+    Swipe,
+    /// The covers are faces of a cube that turns to the next one.
+    Cube,
+}
+
+impl CoverChange {
+    pub const ALL: [CoverChange; 4] = [CoverChange::Fade, CoverChange::Carousel, CoverChange::Swipe, CoverChange::Cube];
+    pub fn label(self) -> &'static str {
+        match self {
+            CoverChange::Fade => "Fade",
+            CoverChange::Carousel => "Carousel",
+            CoverChange::Swipe => "Swipe",
+            CoverChange::Cube => "Cube",
+        }
+    }
+}
+
 /// The panel on the right of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -256,6 +304,10 @@ pub struct Prefs {
     pub remaining_time: bool,
     /// The spectrum in the Now Playing panel and the full view.
     pub viz_style: VizStyle,
+    /// The big cover: flat, or tilted in 3-D.
+    pub cover_style: CoverStyle,
+    /// How the big cover changes when the song does.
+    pub cover_change: CoverChange,
     pub window: Option<Geometry>,
     /// The mini player's size: 1×, 2× or 3× the classic 275×116.
     pub mini_scale: u8,
@@ -287,6 +339,8 @@ impl Default for Prefs {
             seek_style: SeekStyle::Wave,
             remaining_time: false,
             viz_style: VizStyle::Glow,
+            cover_style: CoverStyle::Flat,
+            cover_change: CoverChange::Fade,
             window: None,
             mini_scale: 2,
             mini_skin: None,
@@ -384,6 +438,23 @@ mod tests {
         assert_eq!(load(serde_json::json!(false)), Visualiser::Off);
         assert_eq!(load(serde_json::json!("front")), Visualiser::Front);
         assert!(Visualiser::Both.front() && Visualiser::Both.behind() && !Visualiser::Front.behind());
+    }
+
+    #[test]
+    fn cover_settings_load_and_default() {
+        // Settings saved before the cover options existed get the defaults.
+        let old = serde_json::json!({ "native": { "look": "clean", "viz_style": "bars" } });
+        let prefs = Prefs::from_ui(&old);
+        assert_eq!(prefs.look, Look::Clean);
+        assert_eq!(prefs.cover_style, CoverStyle::Flat);
+        assert_eq!(prefs.cover_change, CoverChange::Fade);
+        let mut ui = serde_json::Value::Null;
+        Prefs { cover_style: CoverStyle::Tilted, cover_change: CoverChange::Cube, ..Prefs::default() }.store(&mut ui);
+        assert_eq!(ui["native"]["cover_style"], "tilted");
+        assert_eq!(ui["native"]["cover_change"], "cube");
+        let back = Prefs::from_ui(&ui);
+        assert_eq!((back.cover_style, back.cover_change), (CoverStyle::Tilted, CoverChange::Cube));
+        assert_eq!(CoverChange::ALL.map(|c| c.label()), ["Fade", "Carousel", "Swipe", "Cube"]);
     }
 
     #[test]

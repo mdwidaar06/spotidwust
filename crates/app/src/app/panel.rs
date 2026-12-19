@@ -650,19 +650,22 @@ impl App {
         Task::batch([self.want_lyrics(), self.want_art(), self.queue_covers(), self.widget_art()])
     }
 
+    /// The big cover of the song playing, and of the next one, so the cover
+    /// change to it never waits for (or shows a blurry stand-in of) its picture.
     fn want_art(&mut self) -> Task<Message> {
         if !(self.panel.full || self.prefs.panel == Some(Panel::NowPlaying)) {
             return Task::none();
         }
-        let Some(url) = self.player.item.as_ref().and_then(|i| i.image.clone()) else { return Task::none() };
-        if url.starts_with("demo://") {
-            return Task::none();
-        }
-        self.cover(&big_art(&url), 640)
+        let q = &self.queue;
+        let next = q.queue.first().or(q.upcoming.first());
+        let urls: Vec<String> = self.player.item.iter().chain(next).filter_map(|i| i.image.clone()).filter(|u| !u.starts_with("demo://")).collect();
+        Task::batch(urls.iter().map(|u| self.cover(&big_art(u), 640)).collect::<Vec<_>>())
     }
 
-    /// Thumbnails for the queue rows on screen, in the panel and the pop-out player's drawer.
+    /// Thumbnails for the queue rows on screen, in the panel and the pop-out
+    /// player's drawer, and the next song's big cover when one is on screen.
     pub(super) fn queue_covers(&mut self) -> Task<Message> {
+        let art = self.want_art();
         let mut views = Vec::new();
         if self.prefs.panel == Some(Panel::Queue) || self.prefs.panel == Some(Panel::NowPlaying) {
             views.push((self.panel.queue_offset, self.panel.queue_height));
@@ -682,7 +685,7 @@ impl App {
                     .filter_map(|i| i.image.as_deref().map(|u| spotidwid_core::web::thumb(u, 64))),
             );
         }
-        Task::batch(urls.iter().map(|u| self.cover(u, 64)).collect::<Vec<_>>())
+        Task::batch(urls.iter().map(|u| self.cover(u, 64)).chain([art]).collect::<Vec<_>>())
     }
 
     fn want_lyrics(&mut self) -> Task<Message> {
