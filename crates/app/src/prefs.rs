@@ -185,6 +185,30 @@ impl Visualiser {
     }
 }
 
+/// How the visualiser along the player bar is drawn, behind it and in front.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum VisualiserStyle {
+    /// A liquid surface, mirrored with the bass in the middle.
+    #[default]
+    Liquid,
+    /// Rounded bars, mirrored the same way.
+    Bars,
+    /// A glowing analyser line, bass on the left.
+    Spectrum,
+}
+
+impl VisualiserStyle {
+    pub const ALL: [VisualiserStyle; 3] = [VisualiserStyle::Liquid, VisualiserStyle::Bars, VisualiserStyle::Spectrum];
+    pub fn label(self) -> &'static str {
+        match self {
+            VisualiserStyle::Liquid => "Liquid",
+            VisualiserStyle::Bars => "Bars",
+            VisualiserStyle::Spectrum => "Spectrum",
+        }
+    }
+}
+
 /// Older settings saved the visualiser as a switch: on meant behind the bar.
 fn visualiser_compat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Visualiser, D::Error> {
     #[derive(Deserialize)]
@@ -303,6 +327,9 @@ pub struct Prefs {
     /// The liquid visualiser: behind the player bar, in front of it, both or off.
     #[serde(deserialize_with = "visualiser_compat")]
     pub visualiser: Visualiser,
+    /// How that visualiser looks: liquid, bars or a spectrum line.
+    #[serde(default)]
+    pub visualiser_style: VisualiserStyle,
     /// The album gradient swells and brightens with the bass.
     pub pulse: bool,
     /// Accent and panels follow the colours of the album that's playing.
@@ -352,6 +379,7 @@ impl Default for Prefs {
             performance: Performance::Balanced,
             motion: Motion::System,
             visualiser: Visualiser::Behind,
+            visualiser_style: VisualiserStyle::Liquid,
             pulse: true,
             album_colors: false,
             color_source: ColorSource::Album,
@@ -477,6 +505,20 @@ mod tests {
         assert_eq!(p.custom(), spotidwid_core::color::Rgb::ROSE);
         let p = Prefs { custom_color: "not a colour".into(), ..Prefs::default() };
         assert_eq!(p.custom(), spotidwid_core::color::Rgb::ROSE);
+    }
+
+    #[test]
+    fn settings_from_before_visualiser_styles_load_as_liquid() {
+        let old = serde_json::json!({ "native": { "visualiser": "front", "viz_style": "bars" } });
+        let prefs = Prefs::from_ui(&old);
+        assert_eq!(prefs.visualiser_style, VisualiserStyle::Liquid);
+        // The rest of the old settings are kept, not reset.
+        assert_eq!(prefs.visualiser, Visualiser::Front);
+        assert_eq!(prefs.viz_style, VizStyle::Bars);
+        let mut ui = serde_json::Value::Null;
+        Prefs { visualiser_style: VisualiserStyle::Spectrum, ..Prefs::default() }.store(&mut ui);
+        assert_eq!(ui["native"]["visualiser_style"], "spectrum");
+        assert_eq!(Prefs::from_ui(&ui).visualiser_style, VisualiserStyle::Spectrum);
     }
 
     #[test]
