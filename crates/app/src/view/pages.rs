@@ -121,6 +121,15 @@ pub(super) fn setting<'a>(label: &'a str, note: impl text::IntoFragment<'a>, con
         .into()
 }
 
+/// A setting whose control is too wide to sit beside its label in a narrow
+/// window: it goes on a line of its own, under the note.
+fn setting_under<'a>(label: &'a str, note: &'a str, control: Element<'a, Message>) -> Element<'a, Message> {
+    column![column![text(label).size(theme::T_LABEL), text(note).size(theme::T_SMALL).color(theme::DIM)].spacing(2), control]
+        .spacing(theme::S2)
+        .padding([theme::S2 + 2.0, theme::S3])
+        .into()
+}
+
 fn switch<'a>(app: &App, on: bool, f: fn(bool) -> Message) -> Element<'a, Message> {
     crate::ui::switch::switch(on, app.motion_on()).on_toggle(f).into()
 }
@@ -279,7 +288,7 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                         VisualiserStyle::ALL.iter().position(|v| *v == app.prefs.visualiser_style).unwrap_or(0)
                     )
                 ),
-                setting(
+                setting_under(
                     "Spectrum style",
                     "The spectrum in the Now Playing panel and the full-screen view.",
                     segmented(

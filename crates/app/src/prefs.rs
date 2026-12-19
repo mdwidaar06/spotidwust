@@ -271,7 +271,8 @@ impl SeekStyle {
     }
 }
 
-/// How the spectrum visualisers draw their bars.
+/// How the spectrum visualisers of the Now Playing panel and the full-screen
+/// view draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum VizStyle {
@@ -281,17 +282,41 @@ pub enum VizStyle {
     /// Mirrored, with a soft glow.
     #[default]
     Glow,
+    /// An LED meter: columns of lit cells, with falling peak caps.
+    Dots,
+    /// A smooth filled curve with a glowing line along its top.
+    Wave,
+    /// Bars round a ring, the bass at the top.
+    Radial,
 }
 
 impl VizStyle {
-    pub const ALL: [VizStyle; 3] = [VizStyle::Bars, VizStyle::Mirror, VizStyle::Glow];
+    pub const ALL: [VizStyle; 6] = [VizStyle::Bars, VizStyle::Mirror, VizStyle::Glow, VizStyle::Dots, VizStyle::Wave, VizStyle::Radial];
     pub fn label(self) -> &'static str {
         match self {
             VizStyle::Bars => "Bars",
             VizStyle::Mirror => "Mirrored",
             VizStyle::Glow => "Glow",
+            VizStyle::Dots => "Dots",
+            VizStyle::Wave => "Wave",
+            VizStyle::Radial => "Radial",
         }
     }
+}
+
+/// A spectrum style this version doesn't know (saved by a newer one) falls
+/// back to the default rather than resetting every setting.
+fn viz_style_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<VizStyle, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Known(VizStyle),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Saved::deserialize(d)? {
+        Saved::Known(style) => style,
+        Saved::Other(_) => VizStyle::default(),
+    })
 }
 
 /// The panel on the right of the window.
@@ -352,6 +377,7 @@ pub struct Prefs {
     /// The player shows the time left instead of the song's length.
     pub remaining_time: bool,
     /// The spectrum in the Now Playing panel and the full view.
+    #[serde(deserialize_with = "viz_style_or_default")]
     pub viz_style: VizStyle,
     pub window: Option<Geometry>,
     /// The mini player's size: 1×, 2× or 3× the classic 275×116.
@@ -505,6 +531,31 @@ mod tests {
         assert_eq!(p.custom(), spotidwid_core::color::Rgb::ROSE);
         let p = Prefs { custom_color: "not a colour".into(), ..Prefs::default() };
         assert_eq!(p.custom(), spotidwid_core::color::Rgb::ROSE);
+    }
+
+    #[test]
+    fn settings_from_before_the_new_spectrum_styles_still_load() {
+        let load = |v: Option<serde_json::Value>| {
+            let mut native = serde_json::json!({ "look": "clean", "seek_style": "dots" });
+            if let Some(v) = v {
+                native["viz_style"] = v;
+            }
+            Prefs::from_ui(&serde_json::json!({ "native": native }))
+        };
+        // Saved before the spectrum had a style, or with one of the first three.
+        assert_eq!(load(None).viz_style, VizStyle::Glow);
+        assert_eq!(load(Some(serde_json::json!("bars"))).viz_style, VizStyle::Bars);
+        assert_eq!(load(Some(serde_json::json!("mirror"))).viz_style, VizStyle::Mirror);
+        // A style from a newer version: the default, and the other settings are kept.
+        let newer = load(Some(serde_json::json!("sparkles")));
+        assert_eq!(newer.viz_style, VizStyle::Glow);
+        assert_eq!((newer.look, newer.seek_style), (Look::Clean, SeekStyle::Dots));
+        for style in VizStyle::ALL {
+            let mut ui = serde_json::Value::Null;
+            Prefs { viz_style: style, ..Prefs::default() }.store(&mut ui);
+            assert_eq!(Prefs::from_ui(&ui).viz_style, style);
+        }
+        assert_eq!(serde_json::to_value(VizStyle::Radial).unwrap(), "radial");
     }
 
     #[test]
