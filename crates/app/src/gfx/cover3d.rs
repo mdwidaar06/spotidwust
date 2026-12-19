@@ -333,7 +333,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
     ) {
         use iced::advanced::image::Renderer as _;
         use iced_wgpu::primitive::Renderer as _;
-        use iced::advanced::Renderer as _;
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
         let child = layout.children().next().unwrap();
@@ -427,9 +426,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
         let side = (SIDE_ROOM * fit.unit).ceil();
         let band = Rectangle { x: bounds.x - side, width: bounds.width + side * 2.0, ..area };
         let Some(clip) = band.intersection(viewport) else { return };
-        renderer.with_layer(clip, |renderer| {
-            renderer.draw_primitive(area, CoverPrimitive { key: state.key, uniforms, pictures, preload });
-        });
+        renderer.draw_primitive(area, CoverPrimitive { key: state.key, uniforms, pictures, preload, area, clip });
     }
 }
 
@@ -495,6 +492,10 @@ pub struct CoverPrimitive {
     uniforms: Uniforms,
     pictures: [Option<image::Handle>; STRIP],
     preload: Vec<image::Handle>,
+    /// The box the scene is drawn in, and the part of it that may show, both
+    /// in the widget's own coordinates.
+    area: Rectangle,
+    clip: Rectangle,
 }
 
 struct Texture {
@@ -509,6 +510,8 @@ struct Slot {
     /// The textures bound (0: none).
     bound: [u64; STRIP],
     idle: u8,
+    /// The part of the target it may draw on: x, y, width, height in pixels.
+    scissor: [u32; 4],
 }
 
 pub struct Pipeline {
@@ -520,6 +523,20 @@ pub struct Pipeline {
     textures: HashMap<u64, Texture>,
     slots: HashMap<u64, Slot>,
     frame: u64,
+}
+
+/// Where the scene may draw, in the target's pixels: `clip` (in the widget's
+/// own coordinates, like `area`) put where the renderer put `area`
+/// (`placed`: scrolled, moved by a swipe), and kept inside it and the target.
+fn scissor(area: Rectangle, clip: Rectangle, placed: Rectangle, scale: f32, target: Size<u32>) -> [u32; 4] {
+    let s = if area.width > 0.0 { placed.width / area.width } else { 1.0 };
+    let clip = Rectangle { x: placed.x + (clip.x - area.x) * s, y: placed.y + (clip.y - area.y) * s, width: clip.width * s, height: clip.height * s };
+    let Some(shown) = clip.intersection(&placed) else { return [0; 4] };
+    let x0 = (shown.x * scale).floor().clamp(0.0, target.width as f32);
+    let y0 = (shown.y * scale).floor().clamp(0.0, target.height as f32);
+    let x1 = ((shown.x + shown.width) * scale).ceil().clamp(x0, target.width as f32);
+    let y1 = ((shown.y + shown.height) * scale).ceil().clamp(y0, target.height as f32);
+    [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32]
 }
 
 /// A picture's key in the texture cache: its handle's id.
@@ -726,18 +743,26 @@ impl Primitive for CoverPrimitive {
                 mapped_at_creation: false,
             });
             let bind_group = bind(&buffer);
-            Slot { buffer, bind_group, bound: keys, idle: 0 }
+            Slot { buffer, bind_group, bound: keys, idle: 0, scissor: [0; 4] }
         });
         if slot.bound != keys {
             slot.bind_group = bind(&slot.buffer);
             slot.bound = keys;
         }
         slot.idle = 0;
+        slot.scissor = scissor(self.area, self.clip, *bounds, viewport.scale_factor(), viewport.physical_size());
         queue.write_buffer(&slot.buffer, 0, bytemuck::bytes_of(&uniforms));
     }
 
     fn draw(&self, pipeline: &Pipeline, render_pass: &mut wgpu::RenderPass<'_>) -> bool {
         let Some(slot) = pipeline.slots.get(&self.key) else { return true };
+        let [x, y, width, height] = slot.scissor;
+        if width == 0 || height == 0 {
+            return true;
+        }
+        // Clipped here rather than in a layer of its own, which would be drawn
+        // over the song's name below it.
+        render_pass.set_scissor_rect(x, y, width, height);
         render_pass.set_pipeline(&pipeline.pipeline);
         render_pass.set_bind_group(0, &slot.bind_group, &[]);
         render_pass.draw(0..3, 0..1);
@@ -748,6 +773,21 @@ impl Primitive for CoverPrimitive {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scene_is_cut_off_where_its_clip_ends_wherever_it_is_drawn() {
+        let area = Rectangle { x: 10.0, y: 20.0, width: 100.0, height: 200.0 };
+        let clip = Rectangle { x: 0.0, y: 20.0, width: 120.0, height: 100.0 };
+        let target = Size::new(1000, 1000);
+        // Drawn where it stands, at twice the size in pixels: the clip's top half.
+        assert_eq!(scissor(area, clip, area, 2.0, target), [20, 40, 200, 200]);
+        // Scrolled up 30 and moved 5 to the right by a swipe: the clip goes along, and the window cuts its top off.
+        let placed = Rectangle { x: 15.0, y: -10.0, ..area };
+        assert_eq!(scissor(area, clip, placed, 1.0, target), [15, 0, 100, 90]);
+        // Off the target: nothing.
+        let gone = Rectangle { y: -500.0, ..area };
+        assert_eq!(scissor(area, clip, gone, 1.0, target)[3], 0);
+    }
 
     fn art(n: u32) -> Art {
         Art { uri: format!("spotify:track:{n}"), image: Some(format!("https://i/{n}")) }
