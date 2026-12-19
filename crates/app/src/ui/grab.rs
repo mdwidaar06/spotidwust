@@ -106,6 +106,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grab<'_, Message>
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        // Touches here are this widget's: see `touch`.
+        crate::ui::touch::claim(crate::ui::touch::Zone::Grab, cursor, layout.bounds());
         let state = tree.state.downcast_mut::<State>();
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {

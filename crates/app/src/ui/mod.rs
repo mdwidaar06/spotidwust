@@ -17,3 +17,4 @@ pub mod spring;
 pub mod stagger;
 pub mod switch;
 pub mod theme;
+pub mod touch;

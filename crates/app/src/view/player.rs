@@ -40,10 +40,15 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     .width(Length::Fill);
     // The next song's cover and name roll up into place.
     let song = super::key_of(item.map_or("", |i| i.uri.as_str()));
-    let left = row![
+    // Swipe the song sideways to skip it: to the left for the next, to the right for the one before.
+    let details = crate::ui::touch::swipe(
         crate::ui::rise::rise(details, song, super::motion()).keep_state(),
-        heart,
-    ]
+        Some(Message::Transport(Transport::Next)),
+        Some(Message::Transport(Transport::Previous)),
+        super::motion(),
+    )
+    .clip(true);
+    let left = row![details, heart]
     .spacing(theme::S3)
     .align_y(Alignment::Center)
     .width(Length::FillPortion(3));
@@ -192,7 +197,8 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         Mode::Glass { radius, refraction, blur, .. } => Mode::Glass { radius, tint, tint_amount: 0.09, refraction, blur },
         m => m,
     };
-    glass::glass(1, mode, app.scene, content).into()
+    // No list scrolls in the bar: touches go straight to its buttons and sliders.
+    crate::ui::touch::direct(glass::glass(1, mode, app.scene, content))
 }
 
 /// The add button for the song playing: saves it to Liked Songs, and once it

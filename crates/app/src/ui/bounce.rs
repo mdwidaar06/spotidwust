@@ -31,6 +31,8 @@ struct State {
     offset: f32,
     velocity: f32,
     last: Option<Instant>,
+    /// A finger's movement past the end, while it holds the list there.
+    pulled: f32,
 }
 
 impl State {
@@ -44,6 +46,16 @@ impl State {
         let give = (1.0 - self.offset.abs() / MAX).clamp(0.0, 1.0).powi(2);
         // Past the top the content moves down; past the bottom, up.
         self.velocity -= leftover.clamp(-120.0, 120.0) * KICK * give;
+    }
+
+    /// A finger holds the list `pulled` pixels past its end: the content
+    /// follows, with less give the further it goes.
+    fn hold(&mut self, pulled: f32) {
+        self.pulled = pulled;
+        let x = pulled.abs() * 0.55;
+        self.offset = -pulled.signum() * MAX * (1.0 - 1.0 / (x / MAX + 1.0));
+        self.velocity = 0.0;
+        self.last = None;
     }
 
     fn step(&mut self, dt: f32) {
@@ -95,6 +107,54 @@ impl<Message> Bounce<'_, Message> {
         let mut probe = Probe::default();
         self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, &mut probe);
         probe.0
+    }
+}
+
+impl<Message> Bounce<'_, Message> {
+    /// A finger moving the list by `want` pixels (positive downwards). Past an
+    /// end the stretch follows the finger; coming back, the stretch gives way
+    /// before the list scrolls again.
+    #[allow(clippy::too_many_arguments)]
+    fn follow(
+        &mut self,
+        tree: &mut Tree,
+        want: f32,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_ref::<(State, bool)>().0;
+        let mut want = want;
+        if state.pulled != 0.0 && want * state.pulled < 0.0 {
+            let pulled = state.pulled + want;
+            if pulled * state.pulled > 0.0 {
+                tree.state.downcast_mut::<(State, bool)>().0.hold(pulled);
+                shell.request_redraw();
+                return;
+            }
+            // Back past the end: the rest scrolls the list.
+            tree.state.downcast_mut::<(State, bool)>().0 = State::default();
+            want = pulled;
+            shell.request_redraw();
+        }
+        let before = self.probe(tree, layout, renderer);
+        let event = Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -want } });
+        let offset = tree.state.downcast_ref::<(State, bool)>().0.offset;
+        self.content.as_widget_mut().update(&mut tree.children[0], &event, layout, shifted(cursor, offset), renderer, clipboard, shell, viewport);
+        let after = self.probe(tree, layout, renderer);
+        if let (Some(before), Some(after)) = (before, after) {
+            let leftover = want - (after.y - before.y);
+            let at_top = leftover < 0.0 && after.y <= 0.5;
+            let at_bottom = leftover > 0.0 && after.y >= after.max - 0.5;
+            if (at_top || at_bottom) && leftover.abs() > 0.5 {
+                let pulled = tree.state.downcast_ref::<(State, bool)>().0.pulled + leftover;
+                tree.state.downcast_mut::<(State, bool)>().0.hold(pulled);
+                shell.request_redraw();
+            }
+        }
     }
 }
 
@@ -195,8 +255,12 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Bounce<'_, Messag
             Event::Keyboard(iced::keyboard::Event::ModifiersChanged(mods)) => {
                 tree.state.downcast_mut::<(State, bool)>().1 = mods.shift();
             }
+            // Held past the end by a finger: it stays where the finger has it.
+            Event::Window(window::Event::RedrawRequested(_)) if state.pulled != 0.0 && crate::ui::touch::scrolling() => {}
             Event::Window(window::Event::RedrawRequested(now)) if state.moving() => {
                 let mut next = state;
+                // Let go: it springs back from wherever the finger left it.
+                next.pulled = 0.0;
                 let dt = state.last.map(|l| now.saturating_duration_since(l).as_secs_f32()).unwrap_or(1.0 / 60.0);
                 next.step(dt);
                 if next.moving() {
@@ -204,6 +268,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Bounce<'_, Messag
                     shell.request_redraw();
                 }
                 tree.state.downcast_mut::<(State, bool)>().0 = next;
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta: delta @ mouse::ScrollDelta::Pixels { .. } }) if self.enabled && crate::ui::touch::scrolling() && cursor.is_over(layout.bounds()) => {
+                self.follow(tree, wanted(delta, shift), layout, cursor, renderer, clipboard, shell, viewport);
+                return;
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) if self.enabled && cursor.is_over(layout.bounds()) => {
                 let want = wanted(delta, shift);

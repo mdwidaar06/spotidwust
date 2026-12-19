@@ -14,7 +14,7 @@ use crate::prefs::{Geometry, Performance, Prefs};
 use crate::ui::spring::{Clock, Spring};
 use iced::keyboard::{self, key::Named, Key, Modifiers};
 use iced::widget::operation::{self as op, AbsoluteOffset};
-use iced::{event, mouse, time, window, Event, Point, Size, Subscription, Task};
+use iced::{event, mouse, time, touch, window, Event, Point, Size, Subscription, Task};
 use serde_json::Value;
 use spotidwid_core::auth::Kind;
 use spotidwid_core::color::Rgb;
@@ -1810,8 +1810,9 @@ impl App {
             let from = if self.widget.dragging { self.widget.id } else { self.window };
             subs.push(
                 event::listen_with(|event, _, window| match event {
-                    Event::Mouse(mouse::Event::CursorMoved { position }) => Some((window, Message::Lib(Lib::DragMove(position)))),
-                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some((window, Message::Lib(Lib::DragEnd))),
+                    // A finger that picked a song up (a long hold) moves it the same way.
+                    Event::Mouse(mouse::Event::CursorMoved { position }) | Event::Touch(touch::Event::FingerMoved { position, .. }) => Some((window, Message::Lib(Lib::DragMove(position)))),
+                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) | Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. }) => Some((window, Message::Lib(Lib::DragEnd))),
                     _ => None,
                 })
                 .with(from)
@@ -1823,6 +1824,7 @@ impl App {
             subs.push(
                 event::listen_with(|event, _, window| match event {
                     Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                    | Event::Touch(touch::Event::FingerPressed { .. })
                     | Event::Keyboard(keyboard::Event::KeyPressed { key: Key::Named(Named::Escape), .. }) => Some((window, Message::SearchCheck)),
                     _ => None,
                 })

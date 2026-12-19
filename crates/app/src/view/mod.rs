@@ -145,16 +145,17 @@ pub fn time(ms: u32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// Each window's view: the main window, or the pop-out player.
+/// Each window's view: the main window, or the pop-out player. Touches on
+/// either go through the touch layer (taps, scrolling with momentum, long holds).
 pub fn window(app: &App, id: window::Id) -> Element<'_, Message> {
     if app.widget.id == Some(id) {
-        return widget::view(app);
+        return crate::ui::touch::layer(widget::view(app), app.motion_on()).into();
     }
     if app.in_tray {
         // Hidden, but still redrawn whenever the pop-out player changes.
         return Space::new().into();
     }
-    view(app)
+    crate::ui::touch::layer(view(app), app.motion_on()).into()
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -294,7 +295,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
         window_button(Icon::X, Message::Close, true),
     ]
     .spacing(2);
-    container(
+    let bar = container(
         row![
             mouse_area(row![logo, text("Spotidwid").size(theme::T_BODY).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
                 .on_press(Message::Drag),
@@ -309,8 +310,9 @@ fn title_bar(app: &App) -> Element<'_, Message> {
         .align_y(Alignment::Center),
     )
     .padding(Padding { top: 0.0, right: 0.0, bottom: 0.0, left: theme::S4 })
-    .height(TITLE_BAR)
-    .into()
+    .height(TITLE_BAR);
+    // Nothing scrolls up here: a finger presses at once, and drags the window by its empty space.
+    crate::ui::touch::direct(bar)
 }
 
 /// The folded search pill's width.

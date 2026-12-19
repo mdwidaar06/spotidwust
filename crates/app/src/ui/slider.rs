@@ -143,6 +143,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
+        // Touches here are this widget's: see `touch`.
+        crate::ui::touch::claim(crate::ui::touch::Zone::Direct, cursor, layout.bounds());
         let state = tree.state.downcast_mut::<State>();
         let bounds = layout.bounds();
         let over = cursor.is_over(bounds);

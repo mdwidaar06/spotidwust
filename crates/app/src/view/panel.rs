@@ -463,12 +463,18 @@ fn big_cover<'a>(app: &'a App, size: f32, radius: f32, max_height: f32) -> Eleme
         resumes: q.upcoming.first().map(Art::of),
         consistent: current.is_some() && q.current.as_ref().map(|c| &c.uri) == current.map(|c| &c.uri),
     };
-    cover3d::cover(size, height, radius, picture, placeholder)
+    let cover = cover3d::cover(size, height, radius, picture, placeholder)
         .style(app.prefs.cover_style, app.prefs.cover_change)
         .motion(app.motion_on())
-        .clean(theme::clean())
-        .song(current.map(Art::of), around)
-        .into()
+        .clean(theme::clean());
+    // A finger swipes the cover to the next song (left) or back (right); it follows a little.
+    crate::ui::touch::swipe(
+        cover.song(current.map(Art::of), around),
+        Some(Message::Transport(spotidwid_core::Transport::Next)),
+        Some(Message::Transport(spotidwid_core::Transport::Previous)),
+        app.motion_on(),
+    )
+    .into()
 }
 
 fn now_playing(app: &App) -> Element<'_, Message> {
