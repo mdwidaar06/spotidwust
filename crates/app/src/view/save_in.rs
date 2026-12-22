@@ -152,7 +152,9 @@ pub fn picker(app: &App) -> Option<Element<'_, Message>> {
         container(text(format!("No playlists match “{}”.", p.filter.trim())).size(theme::T_SMALL).color(theme::DIM)).padding([theme::S3, theme::S2]).into()
     } else {
         let height = PICKER_ROW * shown.min(PICKER_ROWS) as f32 + if shown > PICKER_ROWS { PICKER_ROW / 2.0 } else { 0.0 };
-        scrollable(column(rows)).style(theme::scroll).height(height).into()
+        // The ticks keep clear of the scrollbar.
+        let clear = if shown > PICKER_ROWS { theme::S2 } else { 0.0 };
+        scrollable(column(rows).padding(Padding { right: clear, ..Padding::ZERO })).style(theme::scroll).height(height).into()
     };
     let divider = || container(Space::new().height(1)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::border())), ..Default::default() });
     let cancel = button(text("Cancel").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::chip(false)).on_press(m(Save::Close));
@@ -164,7 +166,8 @@ pub fn picker(app: &App) -> Option<Element<'_, Message>> {
     }
     .on_press(m(Save::Done));
     let footer = row![Space::new().width(Length::Fill), cancel, done].spacing(theme::S2).align_y(Alignment::Center);
-    let card = container(column![head, search, new, divider(), list, divider(), footer].spacing(theme::S2)).padding(theme::S3).width(PICKER_W).style(theme::popup);
+    let card = container(column![head, search, new, divider(), list, divider(), footer].spacing(theme::S2)).padding(theme::S3).width(PICKER_W);
+    let card = super::floating("save-in", theme::radius(), card);
     let card = mouse_area(card).interaction(iced::mouse::Interaction::Idle);
 
     // Beside the button that opened it, above it near the bottom of the window.

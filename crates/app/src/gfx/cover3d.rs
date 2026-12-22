@@ -64,8 +64,9 @@ const LATE: Duration = Duration::from_millis(1200);
 /// Room around the box for the shadow and covers moving past its sides,
 /// in cover widths.
 const MARGIN: f32 = 0.3;
-/// How far to the sides of its box the scene may draw (its shadow), in cover widths.
-const SIDE_ROOM: f32 = 0.08;
+/// How far to the sides of its box the scene may draw (its shadow, which is
+/// gone by there), in cover widths.
+const SIDE_ROOM: f32 = 0.1;
 /// The Tilted cover's reflection strength in Glass and in Clean.
 const REFLECT_GLASS: f32 = 0.34;
 const REFLECT_CLEAN: f32 = 0.26;
@@ -346,7 +347,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
             return;
         }
         // The software renderer (no GPU) can't draw the scene: a flat cover.
-        if matches!(renderer, iced::Renderer::Secondary(_)) {
+        if crate::ui::theme::software() {
             match current {
                 Some(h) => renderer.draw_image(iced::advanced::image::Image { border_radius: self.radius.into(), ..iced::advanced::image::Image::new(h) }, child.bounds(), *viewport),
                 None => placeholder(renderer),
@@ -409,22 +410,23 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
         let k = tilt.min(1.0);
         let (strength, offset, soft) = if self.quiet { (0.22 * k, 0.02, 0.05) } else { (0.45 - 0.11 * k, 0.06 - 0.038 * k, 0.075 - 0.025 * k) };
         let well = crate::ui::theme::well();
-        let uniforms = Uniforms {
-            area: [0.0; 4],
-            stage: [(fit.origin[0] + margin) / area.width, (fit.origin[1] + margin) / area.height, fit.unit / area.width, fit.unit / area.height],
-            camera: [scene::FOCAL, 1.0, count as f32, (self.radius / self.width.min(self.height)).clamp(0.0, 0.5)],
-            floor: [scene::FLOOR, scene::REFLECTION, strength, soft],
-            extra: [offset, 0.0, 0.0, 0.0],
-            well: [well.r * well.a, well.g * well.a, well.b * well.a, well.a],
-            cards: list,
-        };
-        // The songs either side of this one are uploaded ahead, so a change never waits for them.
-        let preload = state.after.first().into_iter().chain(state.before.first()).filter_map(|a| self.picture_of(a)).filter(|h| matches!(h, image::Handle::Rgba { .. })).collect();
         // Nothing spills past what holds the cover (the panel's edge), nor far
         // to the sides: room for the soft shadow, not for the next covers to
         // reach over the lyrics. The reflection below keeps its room.
         let side = (SIDE_ROOM * fit.unit).ceil();
         let band = Rectangle { x: bounds.x - side, width: bounds.width + side * 2.0, ..area };
+        let across = |x: f32| (x - area.x - fit.origin[0] - margin) / fit.unit;
+        let uniforms = Uniforms {
+            area: [0.0; 4],
+            stage: [(fit.origin[0] + margin) / area.width, (fit.origin[1] + margin) / area.height, fit.unit / area.width, fit.unit / area.height],
+            camera: [scene::FOCAL, 1.0, count as f32, (self.radius / self.width.min(self.height)).clamp(0.0, 0.5)],
+            floor: [scene::FLOOR, scene::REFLECTION, strength, soft],
+            extra: [offset, across(band.x), across(band.x + band.width), SIDE_ROOM],
+            well: [well.r * well.a, well.g * well.a, well.b * well.a, well.a],
+            cards: list,
+        };
+        // The songs either side of this one are uploaded ahead, so a change never waits for them.
+        let preload = state.after.first().into_iter().chain(state.before.first()).filter_map(|a| self.picture_of(a)).filter(|h| matches!(h, image::Handle::Rgba { .. })).collect();
         let Some(clip) = band.intersection(viewport) else { return };
         renderer.draw_primitive(area, CoverPrimitive { key: state.key, uniforms, pictures, preload, area, clip });
     }

@@ -11,19 +11,18 @@ use iced::widget::{button, column, container, row, text, Space};
 use iced::{Alignment, Background, Border, Element, Font, Length, Rectangle, Renderer, Size, Theme};
 
 /// A segmented control; the chosen option sits on a pill in the look's own
-/// material (`theme::segment_pill`). `key` is unused now that the pill is
-/// plain, and kept so callers read the same.
-pub fn segmented<'a>(key: &str, options: Vec<(&'static str, Message)>, selected: usize) -> Element<'a, Message> {
+/// material (`theme::segment_pill`).
+pub fn segmented<'a>(options: Vec<(&'static str, Message)>, selected: usize) -> Element<'a, Message> {
     let options = options.into_iter().enumerate().map(|(i, (label, message))| (label, if i == selected { SEMIBOLD } else { Font::DEFAULT }, message)).collect();
-    segmented_in(key, options, selected)
+    segmented_in(options, selected, theme::S3)
 }
 
-/// The same, each option in a font of its own.
-pub fn segmented_in<'a>(key: &str, options: Vec<(&'static str, Font, Message)>, selected: usize) -> Element<'a, Message> {
+/// The same, each option in a font of its own with `sides` left and right of it.
+pub fn segmented_in<'a>(options: Vec<(&'static str, Font, Message)>, selected: usize, sides: f32) -> Element<'a, Message> {
     let buttons = options.into_iter().enumerate().map(|(i, (label, font, message))| {
         let on = i == selected;
         button(text(label).size(theme::T_BODY).font(font))
-            .padding([5.0, theme::S3])
+            .padding([5.0, sides])
             .style(move |_, status| button::Style {
                 background: (!on && matches!(status, button::Status::Hovered)).then_some(Background::Color(theme::hover())),
                 text_color: theme::segment_text(on),
@@ -34,8 +33,7 @@ pub fn segmented_in<'a>(key: &str, options: Vec<(&'static str, Font, Message)>, 
             .into()
     });
     // One pill behind the chosen option, gliding to the next one chosen.
-    let _ = key;
-    // Windows' short accent bar sits under the chosen option.
+    // Windows' short accent bar sits under it.
     let mark: Element<'a, Message> = match theme::marker() {
         Some((length, thick, color)) => container(Space::new().width(length).height(thick - 1.0)).style(theme::rounded(1.0, color)).into(),
         None => Space::new().into(),

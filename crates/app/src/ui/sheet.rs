@@ -15,7 +15,7 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Renderer as _};
 use iced::advanced::widget::{Operation, Tree, Widget};
 use iced::advanced::{mouse, overlay, Clipboard, Shell};
-use iced::{Border, Color, Element, Event, Length, Rectangle, Shadow, Size, Transformation, Vector};
+use iced::{Border, Color, Element, Event, Length, Rectangle, Size, Transformation, Vector};
 
 /// The content's scale when the sheet starts to open.
 const START_SCALE: f32 = 0.9;
@@ -137,17 +137,21 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Sheet<'_, Message
                 renderer::Quad {
                     bounds: shown,
                     border: Border { radius: self.radius.into(), ..Border::default() },
-                    shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.5 * depth), offset: Vector::new(0.0, -6.0), blur_radius: 36.0 },
+                    shadow: super::theme::shadow(Color::from_rgba(0.0, 0.0, 0.0, 0.5 * depth), -6.0, 36.0),
                     ..Default::default()
                 },
                 Color::TRANSPARENT,
             );
         }
         let inner = self.cursor(cursor, origin);
-        renderer.with_layer(clip, |renderer| {
-            if !self.covering {
+        // In a layer of its own: the backdrop is a shader, which one layer
+        // draws after the content's panels and so over them.
+        if !self.covering {
+            renderer.with_layer(clip, |renderer| {
                 self.background.as_widget().draw(&tree.children[0], renderer, theme, style, background, mouse::Cursor::Unavailable, &clip);
-            }
+            });
+        }
+        renderer.with_layer(clip, |renderer| {
             match self.transformation(origin) {
                 None => self.content.as_widget().draw(&tree.children[1], renderer, theme, style, content, inner, &clip),
                 Some(t) => {

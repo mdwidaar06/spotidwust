@@ -559,11 +559,7 @@ pub fn full(app: &App) -> Element<'_, Message> {
     .spacing(theme::S5)
     .width(p::full_art_width(inner));
     let left = container(left).center_y(Length::Fill);
-    let tabs = super::choice::segmented(
-        "seg-full-tab",
-        Tab::ALL.iter().map(|t| (t.label(), m(Pnl::Tab(*t)))).collect(),
-        Tab::ALL.iter().position(|t| *t == app.panel.tab).unwrap_or(0),
-    );
+    let tabs = super::choice::segmented(Tab::ALL.iter().map(|t| (t.label(), m(Pnl::Tab(*t)))).collect(), Tab::ALL.iter().position(|t| *t == app.panel.tab).unwrap_or(0));
     let content = match app.panel.tab {
         Tab::Lyrics => lyrics_body(app, geom, Surface::Panel),
         Tab::Spectrum => super::viz::spectrum(&app.panel.viz.levels, &app.panel.viz.peaks, 72, app.prefs.viz_style, theme::accent()),

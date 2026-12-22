@@ -201,7 +201,7 @@ pub fn library(app: &App) -> Element<'_, Message> {
             .size(theme::T_BODY)
             .width(if wide { Length::Fixed(180.0) } else { Length::Fill })
             .style(theme::input);
-        let sort = super::choice::segmented("seg-lib-sort", LibSort::ALL.iter().map(|s| (s.label(), m(Lib::Sort(*s)))).collect(), LibSort::ALL.iter().position(|s| *s == lib.sort).unwrap_or(0));
+        let sort = super::choice::segmented(LibSort::ALL.iter().map(|s| (s.label(), m(Lib::Sort(*s)))).collect(), LibSort::ALL.iter().position(|s| *s == lib.sort).unwrap_or(0));
         let tabs = chips(&LibTab::ALL, lib.tab, LibTab::label, |t| m(Lib::Tab(t)));
         if wide {
             row![tabs, Space::new().width(Length::Fill), filter, sort].spacing(theme::S2).align_y(Alignment::Center).into()
@@ -560,7 +560,7 @@ pub fn editor(app: &App) -> Option<Element<'_, Message>> {
     buttons = buttons.push(button(text("Cancel").size(theme::T_LABEL)).padding([8.0, theme::S4]).style(theme::ghost).on_press(m(Lib::CancelEdit)));
     buttons = buttons.push(button(text(if e.saving { "Saving…" } else { "Save" }).size(theme::T_LABEL).font(SEMIBOLD)).padding([8.0, theme::S5]).style(theme::pill(theme::accent())).on_press_maybe((!e.saving).then_some(m(Lib::SaveEdit))));
     body = body.push(buttons);
-    let dialog = container(body).padding(theme::S5).width(540).style(theme::popup);
+    let dialog = super::floating("editor", theme::radius(), container(body).padding(theme::S5).width(540));
     // The scrim closes the editor. Reporting a cursor over the dialog keeps
     // clicks on its empty parts from reaching the scrim below.
     let dialog = mouse_area(dialog).interaction(iced::mouse::Interaction::Idle);

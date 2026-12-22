@@ -18,11 +18,7 @@ const FIELD: f32 = 200.0;
 /// The rows of the "Playback engine" section.
 pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
     let e = &app.engine;
-    let choice = segmented(
-        "seg-engine",
-        Engine::ALL.iter().map(|x| (x.label(), Eng::Use(*x).into())).collect(),
-        Engine::ALL.iter().position(|x| *x == e.engine).unwrap_or(0),
-    );
+    let choice = segmented(Engine::ALL.iter().map(|x| (x.label(), Eng::Use(*x).into())).collect(), Engine::ALL.iter().position(|x| *x == e.engine).unwrap_or(0));
     let mut rows = vec![setting("Engine", e.engine.note(), choice)];
     if e.engine == Engine::BuiltIn {
         return rows;

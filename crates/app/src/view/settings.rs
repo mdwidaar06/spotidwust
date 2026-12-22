@@ -13,7 +13,7 @@ use crate::ui::icons::Icon;
 use crate::ui::{theme, typeface};
 use iced::font::Weight;
 use iced::widget::{button, column, container, responsive, row, scrollable, space, stack, text, text_input, Space};
-use iced::{Alignment, Border, Color, Element, Length, Padding};
+use iced::{Alignment, Border, Color, Element, Font, Length, Padding};
 use std::sync::LazyLock;
 
 const PAGE: Padding = Padding { top: 20.0, right: 24.0, bottom: 16.0, left: 24.0 };
@@ -41,7 +41,6 @@ fn page(app: &App, width: f32) -> Element<'_, Message> {
     STACKED.with(|s| s.set(width < STACK_UNDER));
     let tab = app.settings.tab;
     let tabs = segmented(
-        "seg-settings",
         Tab::ALL.iter().map(|t| (t.label(), Set::Tab(*t).into())).collect(),
         Tab::ALL.iter().position(|t| *t == tab).unwrap_or(0),
     );
@@ -74,11 +73,11 @@ fn look(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
 
     let custom = p.color_source == ColorSource::Custom;
     let mut own = vec![
-        setting("Surfaces", surfaces_note(p.look), one_of("seg-look", &Look::ALL, p.look, Look::label, Set::Look)),
+        setting("Surfaces", surfaces_note(p.look), one_of(&Look::ALL, p.look, Look::label, Set::Look)),
         setting("Font", "Other scripts use your computer's font.", fonts(p.typeface)),
-        setting("Background", "How the colours behind the window move.", one_of("seg-background", &Background::ALL, p.background, Background::label, Set::Background)),
+        setting("Background", "How the colours behind the window move.", one_of(&Background::ALL, p.background, Background::label, Set::Background)),
         setting("Pulse with the bass", "The background swells and glows with the music.", switch(app, p.pulse, Set::Pulse)),
-        setting("Colours from", "The cover of the song playing, or one you choose.", one_of("seg-color-source", &ColorSource::ALL, p.color_source, ColorSource::label, Set::ColorSource)),
+        setting("Colours from", "The cover of the song playing, or one you choose.", one_of(&ColorSource::ALL, p.color_source, ColorSource::label, Set::ColorSource)),
     ];
     if custom {
         own.push(setting("Your colour", "Pick one, or type a code like #1ed760.", swatches(app)));
@@ -96,7 +95,7 @@ fn fine(app: &App, custom: bool) -> Vec<Element<'_, Message>> {
     let mut rows = vec![setting(
         "Gradient colours",
         "How many colours the background mixes. Auto takes what the cover has.",
-        one_of("seg-gradient-colors", &GradientColors::ALL, p.gradient_colors, GradientColors::label, Set::GradientColors),
+        one_of(&GradientColors::ALL, p.gradient_colors, GradientColors::label, Set::GradientColors),
     )];
     if !custom && p.look != Look::Material {
         rows.push(setting("Album colours on buttons", "Highlights and switches take the cover's colour too.", switch(app, p.album_colors, Set::AlbumColors)));
@@ -121,7 +120,7 @@ fn player(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     });
     let mut bar = vec![
         under("Seek bar", "Right-click the seek bar to go to the next one.", tiles(width, seek.collect())),
-        setting("Visualiser", "Moves with the music, in the player bar.", one_of("seg-visualiser", &Visualiser::ALL, p.visualiser, Visualiser::label, Set::Visualiser)),
+        setting("Visualiser", "Moves with the music, in the player bar.", one_of(&Visualiser::ALL, p.visualiser, Visualiser::label, Set::Visualiser)),
     ];
     if p.visualiser.on() {
         let left = p.visualiser_bass == BassAt::Left;
@@ -132,7 +131,7 @@ fn player(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
             message: Set::VisualiserStyle(style).into(),
         });
         bar.push(under("Visualiser style", "", tiles(width, styles.collect())));
-        bar.push(setting("Bass", "In the middle, or on the left with the treble on the right.", one_of("seg-viz-bass", &BassAt::ALL, p.visualiser_bass, BassAt::label, Set::Bass)));
+        bar.push(setting("Bass", "In the middle, or on the left with the treble on the right.", one_of(&BassAt::ALL, p.visualiser_bass, BassAt::label, Set::Bass)));
     }
     let spectra = VizStyle::ALL.into_iter().map(|style| Tile {
         picture: viz::spectrum(&viz::SAMPLE[..], &viz::SAMPLE[..], 20, style, theme::accent()),
@@ -142,8 +141,8 @@ fn player(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     });
     let playing = vec![
         under("Spectrum", "In the Now Playing panel and the full-screen view.", tiles(width, spectra.collect())),
-        setting("Album cover", "Tilted turns it to the side over a glossy reflection.", one_of("seg-cover", &CoverStyle::ALL, p.cover_style, CoverStyle::label, Set::CoverStyle)),
-        setting("Cover change", "How it moves on to the next song.", one_of("seg-cover-change", &CoverChange::ALL, p.cover_change, CoverChange::label, Set::CoverChange)),
+        setting("Album cover", "Tilted turns it to the side over a glossy reflection.", one_of(&CoverStyle::ALL, p.cover_style, CoverStyle::label, Set::CoverStyle)),
+        setting("Cover change", "How it moves on to the next song.", one_of(&CoverChange::ALL, p.cover_change, CoverChange::label, Set::CoverChange)),
     ];
     column![section("Player bar", bar), section("Now Playing", playing)]
 }
@@ -172,8 +171,8 @@ fn app_tab(app: &App) -> iced::widget::Column<'_, Message> {
     let p = &app.prefs;
     let motion_note = if app.reduced_motion_os && p.motion == Motion::System { "Off for now: your computer asks for less motion." } else { "Springs and glides. System follows your computer." };
     let smooth = vec![
-        setting("Motion", motion_note, one_of("seg-motion", &Motion::ALL, p.motion, Motion::label, Set::Motion)),
-        setting("Performance", "Low stops blur and moving colour. Rich is the smoothest.", one_of("seg-performance", &Performance::ALL, p.performance, Performance::label, Set::Performance)),
+        setting("Motion", motion_note, one_of(&Motion::ALL, p.motion, Motion::label, Set::Motion)),
+        setting("Performance", "Low stops blur and moving colour. Rich is the smoothest.", one_of(&Performance::ALL, p.performance, Performance::label, Set::Performance)),
     ];
     let account = if app.auth.web { "Signed in. Your sign-in is kept in the system keyring." } else { "Not signed in." };
     let about = vec![
@@ -217,17 +216,22 @@ fn under<'a>(label: &'a str, note: &'a str, control: Element<'a, Message>) -> El
 }
 
 /// A segmented control with all of `options`.
-fn one_of<'a, T: Copy + PartialEq>(key: &str, options: &[T], chosen: T, label: fn(T) -> &'static str, set: fn(T) -> Set) -> Element<'a, Message> {
-    segmented(key, options.iter().map(|o| (label(*o), set(*o).into())).collect(), options.iter().position(|o| *o == chosen).unwrap_or(0))
+fn one_of<'a, T: Copy + PartialEq>(options: &[T], chosen: T, label: fn(T) -> &'static str, set: fn(T) -> Set) -> Element<'a, Message> {
+    segments(options, chosen, |o| (label(o), if o == chosen { SEMIBOLD } else { Font::DEFAULT }), set)
+}
+
+/// The same with each option's own font; closer together in a narrow page.
+fn segments<'a, T: Copy + PartialEq>(options: &[T], chosen: T, name: impl Fn(T) -> (&'static str, Font), set: fn(T) -> Set) -> Element<'a, Message> {
+    let named = options.iter().map(|o| {
+        let (label, font) = name(*o);
+        (label, font, set(*o).into())
+    });
+    segmented_in(named.collect(), options.iter().position(|o| *o == chosen).unwrap_or(0), if STACKED.with(|s| s.get()) { theme::S2 } else { theme::S3 })
 }
 
 /// The typefaces, each named in itself.
 fn fonts<'a>(chosen: Typeface) -> Element<'a, Message> {
-    let options = Typeface::ALL.map(|face| {
-        let weight = if face == chosen { Weight::Semibold } else { Weight::Normal };
-        (face.label(), typeface::sample(face, weight), Set::Typeface(face).into())
-    });
-    segmented_in("seg-typeface", options.to_vec(), Typeface::ALL.iter().position(|f| *f == chosen).unwrap_or(0))
+    segments(&Typeface::ALL, chosen, |face| (face.label(), typeface::sample(face, if face == chosen { Weight::Semibold } else { Weight::Normal })), Set::Typeface)
 }
 
 fn switch<'a>(app: &App, on: bool, set: fn(bool) -> Set) -> Element<'a, Message> {

@@ -328,6 +328,8 @@ pub enum Message {
     WindowEvent(window::Event),
     Minimized(Option<bool>),
     PlatformReady { see_through: bool, hwnd: Option<usize> },
+    /// The app has been up long enough to say that it started.
+    Started,
     Drag,
     Minimize,
     ToggleMaximize,
@@ -434,7 +436,8 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 impl App {
-    pub fn boot(core: Arc<Core>, bus: futures::channel::mpsc::UnboundedReceiver<Ext>) -> (Self, Task<Message>) {
+    /// `died`: the last start never got through (see `start`).
+    pub fn boot(core: Arc<Core>, bus: futures::channel::mpsc::UnboundedReceiver<Ext>, died: bool) -> (Self, Task<Message>) {
         let settings = core.settings();
         let prefs = Prefs::from_ui(&settings.ui);
         crate::ui::typeface::apply(prefs.typeface);
@@ -543,6 +546,9 @@ impl App {
         let auth = Task::perform(async move { core.auth_status().await }, Message::Auth);
         let bus = Task::run(bus, Message::Ext);
         let mut app = app;
+        if died {
+            app.toast("Spotidwid stopped while it was starting last time, so for now it draws without the graphics card. Close and open it to try again.");
+        }
         app.engine_refresh();
         // A custom colour shows from the first frame.
         app.apply_colors();
@@ -564,6 +570,12 @@ impl App {
             return (app, Task::batch([open, bus, page, panel]));
         }
         (app, Task::batch([open, auth, bus]))
+    }
+
+    fn quit(&self) -> Task<Message> {
+        self.core.shutdown();
+        crate::start::done();
+        iced::exit()
     }
 
     /// Music is coming out: playing, and the audio has started.
@@ -1062,7 +1074,10 @@ impl App {
                     self._keys = platform::hotkeys::register();
                 }
                 self.update_media();
+                // Shaders are still being made for the first frames.
+                return Task::perform(tokio::time::sleep(Duration::from_secs(20)), |_| Message::Started);
             }
+            Message::Started => crate::start::done(),
             Message::WindowEvent(event) => match event {
                 // The mini player keeps the big window's place for later.
                 window::Event::Moved(p) => {
@@ -1167,8 +1182,7 @@ impl App {
                         return window::close(id);
                     }
                 }
-                self.core.shutdown();
-                return iced::exit();
+                return self.quit();
             }
             Message::Frame(now) => {
                 let dt = self.motion.clock.tick(now);
@@ -1608,8 +1622,7 @@ impl App {
             }
             Ext::Quit => {
                 self.save_prefs();
-                self.core.shutdown();
-                return iced::exit();
+                return self.quit();
             }
             Ext::Toggle => return self.update(Message::Transport(Transport::Toggle)),
             Ext::Play => return self.transport(Transport::Play),

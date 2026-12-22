@@ -671,7 +671,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
             );
         };
         // The software renderer (no GPU) can't draw the primitive.
-        let software = matches!(renderer, iced::Renderer::Secondary(_));
+        let software = theme::software();
         let flat = match self.mode {
             Mode::Bead { radius, tint, tint_amount } => Some(theme::bead(radius, theme::rgb(tint), tint_amount, opacity)),
             Mode::Glass { radius, tint, tint_amount, .. } if !self.scene.look.floats() || software => {

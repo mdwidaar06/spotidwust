@@ -60,6 +60,26 @@ thread_local! {
     static PANEL_ALPHA: Cell<f32> = const { Cell::new(0.5) };
     /// Material's palette, and the colour it was made from.
     static TONES: Cell<Option<(Color, Tones)>> = const { Cell::new(None) };
+    static SOFTWARE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether a window is being drawn without a graphics card: set as each
+/// window starts to draw.
+pub fn set_software(renderer: &iced::Renderer) {
+    SOFTWARE.with(|s| s.set(matches!(renderer, iced::Renderer::Secondary(_))));
+}
+
+pub fn software() -> bool {
+    SOFTWARE.with(Cell::get)
+}
+
+/// A shadow cast `down` pixels, `blur` pixels soft. The software renderer
+/// gets none: it would add to a shadow with each small redraw, up to black.
+pub fn shadow(color: Color, down: f32, blur: f32) -> Shadow {
+    if software() {
+        return Shadow::default();
+    }
+    Shadow { color, offset: Vector::new(0.0, down), blur_radius: blur }
 }
 
 /// Set once per frame by the view; styles read it when they are drawn.
@@ -397,7 +417,7 @@ pub fn card(_: &Theme) -> container::Style {
         background: Some(Background::Color(surface_strong())),
         border: Border { color: outline(), width: 1.0, radius: radius().into() },
         text_color: Some(TEXT),
-        shadow: if look() == Look::Clean { Shadow::default() } else { Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.3), offset: Vector::new(0.0, 8.0), blur_radius: 28.0 } },
+        shadow: if look() == Look::Clean { Shadow::default() } else { shadow(Color::from_rgba(0.0, 0.0, 0.0, 0.3), 8.0, 28.0) },
         ..container::Style::default()
     }
 }
@@ -518,7 +538,7 @@ pub fn segment_pill(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(fill)),
         border: Border { radius: if look() == Look::Material { 999.0 } else { radius_segment() }.into(), width: if rim.a > 0.0 { 1.0 } else { 0.0 }, color: rim },
-        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, shadow), offset: Vector::new(0.0, 1.0), blur_radius: 4.0 },
+        shadow: self::shadow(Color::from_rgba(0.0, 0.0, 0.0, shadow), 1.0, 4.0),
         ..container::Style::default()
     }
 }
@@ -619,7 +639,7 @@ pub fn raised(radius: f32, tint: Color, amount: f32, see_through: bool, reach: f
         background: Some(Background::Color(with_alpha(base, alpha))),
         border: Border { radius: radius.into(), width: 1.0, color: if look() == Look::Material { Color::TRANSPARENT } else { white(0.08) } },
         // A shadow would show through a see-through surface.
-        shadow: if see_through { Shadow::default() } else { Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.5), offset: Vector::new(0.0, reach * 0.4), blur_radius: reach * 1.3 } },
+        shadow: if see_through { Shadow::default() } else { shadow(Color::from_rgba(0.0, 0.0, 0.0, 0.5), reach * 0.4, reach * 1.3) },
         ..container::Style::default()
     }
 }
@@ -630,7 +650,7 @@ pub fn play_ball(color: Color, d: f32, playing: f32) -> impl Fn(&Theme) -> conta
     move |_| container::Style {
         background: Some(Background::Color(color)),
         border: Border { radius: (d * by_look([0.5, 0.5, 0.5 - 0.2 * playing.clamp(-0.2, 1.4), 0.5])).max(0.0).into(), ..Border::default() },
-        shadow: if look().floats() { Shadow { color: with_alpha(color, 0.4), offset: Vector::new(0.0, 3.0), blur_radius: 12.0 } } else { Shadow::default() },
+        shadow: if look().floats() { shadow(with_alpha(color, 0.4), 3.0, 12.0) } else { Shadow::default() },
         ..container::Style::default()
     }
 }
@@ -669,7 +689,7 @@ pub fn pill(color: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
             background: Some(Background::Color(c)),
             text_color: on(color),
             border: Border { radius: if pressed { 12.0 } else { radius_button() }.into(), ..Border::default() },
-            shadow: if look() == Look::Glass { Shadow { color: with_alpha(color, 0.35), offset: Vector::new(0.0, 6.0), blur_radius: 18.0 } } else { Shadow::default() },
+            shadow: if look() == Look::Glass { shadow(with_alpha(color, 0.35), 6.0, 18.0) } else { Shadow::default() },
             ..button::Style::default()
         }
     }
@@ -734,7 +754,7 @@ pub fn tooltip(_: &Theme) -> container::Style {
         background: Some(Background::Color(if look() == Look::Material { tones().high } else { Color::from_rgba(0.12, 0.12, 0.14, 0.96) })),
         border: Border { color: outline(), width: 1.0, radius: by_look([8.0, 4.0, 10.0, 8.0]).into() },
         text_color: Some(TEXT),
-        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: Vector::new(0.0, 4.0), blur_radius: 14.0 },
+        shadow: shadow(Color::from_rgba(0.0, 0.0, 0.0, 0.4), 4.0, 14.0),
         ..container::Style::default()
     }
 }
@@ -791,14 +811,14 @@ pub fn pick_menu(_: &Theme) -> iced::overlay::menu::Style {
         text_color: TEXT,
         selected_text_color: TEXT,
         selected_background: Background::Color(active()),
-        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: Vector::new(0.0, 8.0), blur_radius: 24.0 },
+        shadow: shadow(Color::from_rgba(0.0, 0.0, 0.0, 0.4), 8.0, 24.0),
     }
 }
 
 fn popup_fill() -> Color {
     match look() {
-        Look::Glass => Color::from_rgba(0.12, 0.12, 0.14, 0.97),
-        Look::Acrylic => Color::from_rgba(0.17, 0.17, 0.175, 0.98),
+        Look::Glass => Color::from_rgb(0.12, 0.12, 0.14),
+        Look::Acrylic => Color::from_rgb(0.17, 0.17, 0.175),
         Look::Material => tones().high,
         Look::Clean => CLEAN_POPUP,
     }
@@ -810,7 +830,7 @@ pub fn popup(_: &Theme) -> container::Style {
         background: Some(Background::Color(popup_fill())),
         border: Border { color: if look() == Look::Material { Color::TRANSPARENT } else { white(0.09) }, width: 1.0, radius: radius_sm().into() },
         text_color: Some(TEXT),
-        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, if look() == Look::Clean { 0.55 } else { 0.45 }), offset: Vector::new(0.0, 12.0), blur_radius: 34.0 },
+        shadow: shadow(Color::from_rgba(0.0, 0.0, 0.0, if look() == Look::Clean { 0.55 } else { 0.45 }), 12.0, 34.0),
         ..container::Style::default()
     }
 }

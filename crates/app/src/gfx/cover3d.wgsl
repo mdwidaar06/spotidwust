@@ -40,7 +40,8 @@ struct Uniforms {
     camera: vec4<f32>,
     // Floor y, reflection fade length, shadow strength, shadow softness.
     floor: vec4<f32>,
-    // Shadow offset down (x), unused.
+    // Shadow offset down (x); the left and right end of the scene's room (yz),
+    // and how far before them the shadow starts to go (w).
     extra: vec4<f32>,
     // A card without a picture yet: the placeholder well (premultiplied).
     well: vec4<f32>,
@@ -219,6 +220,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let k = (1.0 - smoothstep(-soft, soft * 2.4, d)) * u.floor.z * c.center.w * c.center.w;
             shadow = 1.0 - (1.0 - shadow) * (1.0 - k);
         }
+        // Gone by the end of the room, where it would be cut off.
+        shadow *= smoothstep(0.0, u.extra.w, min(s.x - u.extra.y, u.extra.z - s.x));
     }
     var acc = vec4<f32>(0.0, 0.0, 0.0, shadow);
 

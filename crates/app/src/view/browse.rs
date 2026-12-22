@@ -376,11 +376,7 @@ fn show_head<'a>(app: &'a App, page: Page, s: &'a ShowPage, width: f32) -> Eleme
     .spacing(theme::S2)
     .align_y(Alignment::Center);
     let order = s.episodes.order.unwrap_or(Order::Newest);
-    let sort = super::choice::segmented(
-        "seg-show-order",
-        vec![("Newest", m(Browse::Order(page, Order::Newest))), ("Oldest", m(Browse::Order(page, Order::Oldest)))],
-        usize::from(order == Order::Oldest),
-    );
+    let sort = super::choice::segmented(vec![("Newest", m(Browse::Order(page, Order::Newest))), ("Oldest", m(Browse::Order(page, Order::Oldest)))], usize::from(order == Order::Oldest));
     let toolbar = row![section_title("All episodes"), Space::new().width(Length::Fill), sort].align_y(Alignment::Center);
     column![header, actions, toolbar].spacing(theme::S4).into()
 }

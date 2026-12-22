@@ -8,6 +8,7 @@ mod gfx;
 mod platform;
 mod prefs;
 mod skin;
+mod start;
 mod ui;
 mod view;
 
@@ -17,8 +18,6 @@ use std::sync::Arc;
 
 fn main() -> iced::Result {
     spotidwid_core::service::load_env_files(None);
-    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,librespot=warn,wgpu=warn,naga=warn,iced_wgpu=warn"))
-        .try_init();
 
     // A second launch shows the running window and exits. A separate profile
     // (SPOTIDWID_HOME, used for demos and tests) runs alongside instead.
@@ -34,11 +33,18 @@ fn main() -> iced::Result {
         }
         None => spotidwid_core::service::default_dirs(),
     };
+    start::log_to(&cache_dir);
+    // Demos are for looking at the real thing, crash or no crash.
+    let died = !demo::enabled() && start::begin(&config_dir);
+    if died {
+        log::warn!("the last start didn't get through: drawing without the graphics card this time");
+        std::env::set_var("ICED_BACKEND", "tiny-skia");
+    }
     let events: spotidwid_core::Events = Arc::new(|event| platform::send(platform::Ext::Core(Box::new(event))));
     let core = match spotidwid_core::Core::new(config_dir, cache_dir, events) {
         Ok(core) => core,
         Err(e) => {
-            eprintln!("Spotidwid couldn't start: {e}");
+            log::error!("Spotidwid couldn't start: {e}");
             std::process::exit(1);
         }
     };
@@ -51,7 +57,7 @@ fn main() -> iced::Result {
     iced::daemon(
         move || {
             let (core, bus) = start.borrow_mut().take().expect("the app boots once");
-            App::boot(core, bus)
+            App::boot(core, bus, died)
         },
         App::update,
         view::window,

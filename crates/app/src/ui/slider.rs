@@ -404,7 +404,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
                 Quad {
                     bounds: Rectangle::new(Point::new(thumb.x - r, thumb.y - r), Size::new(r * 2.0, r * 2.0)),
                     border: Border { radius: r.into(), ..Border::default() },
-                    shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.35), offset: iced::Vector::new(0.0, 1.0), blur_radius: 6.0 },
+                    shadow: super::theme::shadow(Color::from_rgba(0.0, 0.0, 0.0, 0.35), 1.0, 6.0),
                     ..Quad::default()
                 },
                 Background::Color(Color::WHITE),
