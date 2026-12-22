@@ -447,7 +447,7 @@ impl App {
     pub fn boot(core: Arc<Core>, bus: futures::channel::mpsc::UnboundedReceiver<Ext>, died: bool) -> (Self, Task<Message>) {
         let settings = core.settings();
         let prefs = Prefs::from_ui(&settings.ui);
-        crate::ui::typeface::apply(prefs.typeface);
+        crate::ui::typeface::apply(crate::ui::typeface::Wanted::of(&prefs, &crate::ui::typeface::folder(&core.config_dir)));
         let page = prefs.last_page.as_deref().and_then(Page::parse).filter(|_| settings.start_page == "last");
         let page = page.unwrap_or(match settings.start_page.as_str() {
             "liked" => Page::Liked,
@@ -985,6 +985,42 @@ impl App {
         crate::ui::theme::Source { accent, others: None }
     }
 
+    /// What the interface size scales a window by, on top of the display's
+    /// own scaling. The Winamp player works out its own pixels: it stays at 1.
+    pub fn scale_factor(&self, id: window::Id) -> f32 {
+        if self.mini.open && self.window == Some(id) { 1.0 } else { self.interface_scale() }
+    }
+
+    /// The same for the main window as the big player, and the pop-out one.
+    pub fn interface_scale(&self) -> f32 {
+        self.prefs.interface_size.scale()
+    }
+
+    /// Where the maximise button is, in the screen's pixels: for the snap
+    /// menu Windows shows over it.
+    fn maximize_button(&self) -> platform::frame::Button {
+        let (b, scale) = (crate::view::MAXIMIZE_BUTTON, self.interface_scale());
+        platform::frame::Button { from_right: b.from_right * scale, width: b.width * scale, height: b.height * scale }
+    }
+
+    /// The interface size changed from `before`: the windows keep their size
+    /// on screen, so they are now more or fewer of their own pixels across.
+    pub(crate) fn rescaled(&mut self, before: f32) -> Task<Message> {
+        let k = before / self.interface_scale();
+        if (k - 1.0).abs() < 1e-4 {
+            return Task::none();
+        }
+        if let Some(g) = &mut self.geometry {
+            (g.width, g.height) = (g.width * k, g.height * k);
+        }
+        let Some(id) = self.window.filter(|_| !self.mini.open) else { return Task::none() };
+        self.window_size = Size::new(self.window_size.width * k, self.window_size.height * k);
+        self.set_list_heights((self.window_size.height - 100.0).max(300.0));
+        platform::frame::set_maximize_button(Some(self.maximize_button()));
+        // The smallest it may be is counted in its own pixels too.
+        Task::batch([window::set_min_size(id, Some(MIN_SIZE)), self.lyrics_relayout(), self.widget_rescaled()])
+    }
+
     pub fn pulse_on(&self) -> bool {
         self.prefs.pulse && self.motion_on() && self.prefs.performance.viz_fps() > 0
     }
@@ -1103,7 +1139,7 @@ impl App {
                 // Every main window gets the taskbar's play buttons and the
                 // snap menu on its maximise button (Windows).
                 platform::taskbar::attach(hwnd, self.player.playing);
-                platform::frame::set_maximize_button(Some(crate::view::MAXIMIZE_BUTTON));
+                platform::frame::set_maximize_button(Some(self.maximize_button()));
                 platform::frame::attach(hwnd);
                 // Once only: a main window opened again after closing to the
                 // tray keeps the tray, media keys and overlay it had.
@@ -1125,6 +1161,8 @@ impl App {
                 // The mini player keeps the big window's place for later.
                 window::Event::Moved(p) => {
                     if let Some(id) = self.window.filter(|_| !self.mini.open) {
+                        // A window's place is told in its own scaled pixels, and asked for in the screen's.
+                        let p = Point::new(p.x * self.interface_scale(), p.y * self.interface_scale());
                         return window::is_maximized(id).map(move |m| Message::Placed(p, m));
                     }
                 }
@@ -1890,16 +1928,22 @@ impl App {
 
 }
 
+/// The smallest the main window gets, in its own pixels.
+pub const MIN_SIZE: Size = Size::new(760.0, 520.0);
+
 pub fn window_settings(prefs: &Prefs) -> window::Settings {
     let g = prefs.window;
+    // Sizes are in the window's own pixels; its place and smallest size at
+    // the start are in the screen's.
+    let scale = prefs.interface_size.scale();
     // Not where a screen was that has been unplugged since.
-    let place = g.filter(|g| platform::on_a_screen(g.x, g.y, g.width));
+    let place = g.filter(|g| platform::on_a_screen(g.x, g.y, g.width * scale));
     #[allow(unused_mut)]
     let mut settings = window::Settings {
         size: g.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0)),
         position: place.map(|g| window::Position::Specific(Point::new(g.x, g.y))).unwrap_or(window::Position::Centered),
         maximized: g.map(|g| g.maximized).unwrap_or(false),
-        min_size: Some(Size::new(760.0, 520.0)),
+        min_size: Some(Size::new(MIN_SIZE.width * scale, MIN_SIZE.height * scale)),
         decorations: false,
         transparent: true,
         exit_on_close_request: false,
@@ -1939,4 +1983,22 @@ fn hwnd_of(w: &dyn window::Window) -> Option<usize> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prefs::InterfaceSize;
+
+    #[test]
+    fn a_larger_interface_keeps_room_for_itself() {
+        let saved = Geometry { x: 40.0, y: 30.0, width: 1000.0, height: 700.0, maximized: false };
+        let standard = window_settings(&Prefs { window: Some(saved), ..Prefs::default() });
+        assert_eq!((standard.size, standard.min_size), (Size::new(1000.0, 700.0), Some(MIN_SIZE)));
+        // The saved size is in the window's own pixels, whatever their size; the
+        // smallest it may be is given in the screen's, so it grows with them.
+        let larger = window_settings(&Prefs { window: Some(saved), interface_size: InterfaceSize::Larger, ..Prefs::default() });
+        assert_eq!(larger.size, Size::new(1000.0, 700.0));
+        assert_eq!(larger.min_size, Some(Size::new(950.0, 650.0)));
+    }
 }

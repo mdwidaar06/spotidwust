@@ -2,11 +2,12 @@
 use super::panel::LyricsView;
 use super::{App, Message, Page};
 use crate::prefs::{
-    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, Performance, Prefs, SeekStyle, Styles, Typeface, Visualiser, VisualiserStyle,
+    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, SeekStyle, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle,
 };
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::Task;
 use crate::ui::picker::Hsv;
+use crate::ui::typeface;
 use spotidwid_core::color::Rgb;
 use std::time::Instant;
 
@@ -15,6 +16,7 @@ pub enum Tab {
     #[default]
     Look,
     Colours,
+    Text,
     Player,
     Lyrics,
     Sound,
@@ -22,17 +24,23 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [Tab::Look, Tab::Colours, Tab::Player, Tab::Lyrics, Tab::Sound, Tab::App];
+    pub const ALL: [Tab; 7] = [Tab::Look, Tab::Colours, Tab::Text, Tab::Player, Tab::Lyrics, Tab::Sound, Tab::App];
     pub fn label(self) -> &'static str {
         match self {
             Tab::Look => "Look",
             Tab::Colours => "Colours",
+            Tab::Text => "Text",
             Tab::Player => "Player",
             Tab::Lyrics => "Lyrics",
             Tab::Sound => "Sound",
             Tab::App => "App",
         }
     }
+}
+
+/// The list of fonts in Settings, for scrolling it back to the top.
+pub fn font_list_id() -> iced::widget::Id {
+    iced::widget::Id::new("settings-fonts")
 }
 
 /// Where lyrics come from: `lyrics_source` in the core's settings.
@@ -85,6 +93,27 @@ pub struct Editing {
     pub code: Option<String>,
 }
 
+/// The fonts to choose from: read when the list is opened, not before.
+#[derive(Debug, Default)]
+pub struct Fonts {
+    /// The families installed on the computer.
+    pub installed: Vec<String>,
+    /// The font files brought in.
+    pub imported: Vec<String>,
+    /// What is typed in the field to find one.
+    pub find: String,
+    /// How far the list is scrolled, in px.
+    pub offset: f32,
+}
+
+impl Fonts {
+    /// The installed families that match what is typed.
+    pub fn found(&self) -> impl Iterator<Item = &String> {
+        let find = self.find.trim().to_lowercase();
+        self.installed.iter().filter(move |name| find.is_empty() || name.to_lowercase().contains(&find))
+    }
+}
+
 /// The page's own state.
 #[derive(Debug, Default)]
 pub struct State {
@@ -95,6 +124,8 @@ pub struct State {
     pub colour: Option<String>,
     /// The colour being changed in the palette of yours that is in use.
     pub editing: Option<Editing>,
+    /// The list of fonts to choose your own from, while it is open.
+    pub fonts: Option<Fonts>,
     /// The lyrics that show what the Lyrics tab's settings do.
     pub sample: Sample,
 }
@@ -108,6 +139,23 @@ pub enum Set {
     Surprise,
     Look(Look),
     Typeface(Typeface),
+    /// A font of your own in place of the typeface.
+    Font(OwnFont),
+    /// The list of fonts to choose from, open or closed.
+    FontList(bool),
+    FontFind(String),
+    FontScrolled(f32),
+    /// Choose a font file to bring in; then the file chosen, if one was.
+    FontImport,
+    FontPicked(Option<std::path::PathBuf>),
+    /// Delete a font file that was brought in.
+    FontRemove(String),
+    TextWeight(TextWeight),
+    InterfaceSize(InterfaceSize),
+    /// A typeface for the lyrics alone (none: the interface's).
+    LyricsTypeface(Option<Typeface>),
+    /// Font, weight and sizes back to where they start.
+    ResetText,
     Background(prefs::Background),
     Visualiser(Visualiser),
     VisualiserStyle(VisualiserStyle),
@@ -171,8 +219,9 @@ impl From<Set> for Message {
 impl App {
     pub(super) fn settings_update(&mut self, set: Set) -> Task<Message> {
         // What decides where the lines of lyrics are.
-        let laid_out = |p: &Prefs| (p.typeface, p.lyrics_motion, p.lyrics_size, p.lyrics_align);
+        let laid_out = |p: &Prefs| (p.typeface, p.lyrics_motion, p.lyrics_size, p.lyrics_align, p.font.clone(), p.text_weight, p.lyrics_typeface);
         let before = laid_out(&self.prefs);
+        let scale = self.interface_scale();
         match set {
             Set::Tab(tab) => {
                 self.settings.tab = tab;
@@ -195,7 +244,73 @@ impl App {
                 self.prefs.set_styles(styles);
             }
             Set::Look(look) => self.prefs.look = look,
-            Set::Typeface(face) => self.prefs.typeface = face,
+            Set::Typeface(face) => {
+                self.prefs.typeface = face;
+                self.prefs.font = None;
+                self.settings.fonts = None;
+            }
+            Set::Font(font) => self.prefs.font = Some(font),
+            Set::FontList(open) => {
+                let dir = typeface::folder(&self.core.config_dir);
+                self.settings.fonts = open.then(|| Fonts { installed: typeface::installed(), imported: typeface::imported(&dir), ..Fonts::default() });
+                return Task::none();
+            }
+            Set::FontFind(find) => {
+                if let Some(fonts) = &mut self.settings.fonts {
+                    fonts.find = find.chars().take(40).collect();
+                    fonts.offset = 0.0;
+                }
+                return op::scroll_to(font_list_id(), AbsoluteOffset { x: 0.0, y: 0.0 });
+            }
+            Set::FontScrolled(offset) => {
+                if let Some(fonts) = &mut self.settings.fonts {
+                    fonts.offset = offset;
+                }
+                return Task::none();
+            }
+            Set::FontImport => {
+                let pick = async {
+                    let file = rfd::AsyncFileDialog::new().set_title("Choose a font file").add_filter("Fonts", &typeface::KINDS).pick_file().await?;
+                    Some(file.path().to_path_buf())
+                };
+                return Task::perform(pick, |path| Set::FontPicked(path).into());
+            }
+            Set::FontPicked(path) => {
+                let Some(path) = path else { return Task::none() };
+                let dir = typeface::folder(&self.core.config_dir);
+                match typeface::import(&path, &dir) {
+                    Ok(file) => {
+                        if let Some(fonts) = &mut self.settings.fonts {
+                            fonts.imported = typeface::imported(&dir);
+                        }
+                        self.prefs.font = Some(OwnFont::Imported(file));
+                    }
+                    Err(problem) => {
+                        self.toast(problem.words());
+                        return Task::none();
+                    }
+                }
+            }
+            Set::FontRemove(file) => {
+                let dir = typeface::folder(&self.core.config_dir);
+                if self.prefs.font == Some(OwnFont::Imported(file.clone())) {
+                    self.prefs.font = None;
+                    self.apply_fonts();
+                }
+                typeface::remove(&dir, &file);
+                if let Some(fonts) = &mut self.settings.fonts {
+                    fonts.imported = typeface::imported(&dir);
+                }
+            }
+            Set::TextWeight(weight) => self.prefs.text_weight = weight,
+            Set::InterfaceSize(size) => self.prefs.interface_size = size,
+            Set::LyricsTypeface(face) => self.prefs.lyrics_typeface = face,
+            Set::ResetText => {
+                let start = Prefs::default();
+                let p = &mut self.prefs;
+                (p.typeface, p.font, p.text_weight, p.interface_size, p.lyrics_typeface) = (start.typeface, start.font, start.text_weight, start.interface_size, start.lyrics_typeface);
+                self.settings.fonts = None;
+            }
             Set::Background(background) => self.prefs.background = background,
             Set::Visualiser(place) => self.prefs.visualiser = place,
             Set::VisualiserStyle(style) => self.prefs.visualiser_style = style,
@@ -324,7 +439,16 @@ impl App {
                 self.sidebar_peek = false;
             }
         }
-        let restyled = self.restyle();
+        let restyled = Task::batch([self.restyle(), self.rescaled(scale)]);
+        // A font that has just been chosen says at once what it can't do.
+        if self.prefs.font.is_some() && self.prefs.font != before.4 {
+            let applied = typeface::applied();
+            if !applied.found {
+                self.toast("That font isn't there any more, so the typeface is used.");
+            } else if !applied.latin {
+                self.toast("That font has no Latin letters. Those are set in your computer's font.");
+            }
+        }
         if laid_out(&self.prefs) == before {
             return restyled;
         }
@@ -373,10 +497,15 @@ impl App {
     /// A setting changed: saves it, and brings everything it shows in to line.
     fn restyle(&mut self) -> Task<Message> {
         self.save_prefs();
-        crate::ui::typeface::apply(self.prefs.typeface);
+        self.apply_fonts();
         self.sync_scene();
         let player = self.player.clone();
         self.after_player_change(&player)
+    }
+
+    /// Sets the interface in the fonts Settings asks for.
+    fn apply_fonts(&mut self) -> typeface::Applied {
+        typeface::apply(typeface::Wanted::of(&self.prefs, &typeface::folder(&self.core.config_dir)))
     }
 
     fn set_core(&mut self, change: impl FnOnce(&mut spotidwid_core::config::Settings)) -> Task<Message> {

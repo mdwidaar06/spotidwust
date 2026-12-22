@@ -484,6 +484,15 @@ impl App {
         Task::none()
     }
 
+    /// The interface size changed: the pop-out player is as many of its own
+    /// pixels across as before, so its window grows or shrinks.
+    pub(super) fn widget_rescaled(&self) -> Task<Message> {
+        match self.widget.id {
+            Some(id) => window::resize(id, Size::new(WIDTH, self.widget.drawer.window_height())),
+            None => Task::none(),
+        }
+    }
+
     fn open_widget(&mut self) -> Task<Message> {
         let mut widget = Widget::new(&self.prefs.widget);
         let (id, open) = window::open(settings(&self.prefs.widget, widget.drawer.window_height()));
@@ -521,6 +530,8 @@ impl App {
     fn widget_window(&mut self, event: window::Event) -> Task<Message> {
         match event {
             window::Event::Moved(p) => {
+                // Told in the window's own scaled pixels; kept in the screen's, as it is asked for.
+                let p = Point::new(p.x * self.interface_scale(), p.y * self.interface_scale());
                 self.widget.position = Some(p);
                 // Not while it is lifted for the drawer: it goes back down after.
                 if self.widget.lifted.is_none() {
@@ -594,10 +605,13 @@ impl App {
         let Some(id) = self.widget.id else { return Task::none() };
         let mut tasks = Vec::new();
         if let (Some(at), Some(screen), None) = (self.widget.position, screen, self.widget.lifted) {
-            let room = screen.height - SCREEN_MARGIN;
-            if at.y + EXPANDED > room {
+            // The window's place is in the screen's pixels; its height and the
+            // screen's own size come in the window's scaled ones.
+            let scale = self.interface_scale();
+            let room = screen.height * scale - SCREEN_MARGIN;
+            if at.y + EXPANDED * scale > room {
                 self.widget.lifted = Some(at);
-                tasks.push(window::move_to(id, Point::new(at.x, (room - EXPANDED).max(0.0))));
+                tasks.push(window::move_to(id, Point::new(at.x, (room - EXPANDED * scale).max(0.0))));
             }
         }
         tasks.push(window::resize(id, Size::new(WIDTH, EXPANDED)));
@@ -732,7 +746,11 @@ impl App {
         let Some(d) = &self.drag else { return };
         let Some(c) = d.cross else { return };
         let (own, other, own_size, other_size) = if from_widget { (c.widget, c.main, widget_size, self.window_size) } else { (c.main, c.widget, self.window_size, widget_size) };
-        let there = Point::new(own.x + d.at.x - other.x, own.y + d.at.y - other.y);
+        // The windows' places are in the screen's pixels, the pointer in its
+        // window's own, which the interface size scales (the Winamp player's never).
+        let main_scale = if self.mini.open { 1.0 } else { self.interface_scale() };
+        let (own_scale, other_scale) = if from_widget { (self.interface_scale(), main_scale) } else { (main_scale, self.interface_scale()) };
+        let there = Point::new((own.x + d.at.x * own_scale - other.x) / other_scale, (own.y + d.at.y * own_scale - other.y) / other_scale);
         let showing = if from_widget { self.visible } else { self.widget.shown() };
         // The pinned pop-out player stays in front of the main window.
         let over = showing && over_other(d.at, own_size, there, other_size, !from_widget && self.prefs.widget.pinned);

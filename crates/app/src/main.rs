@@ -67,6 +67,7 @@ fn main() -> iced::Result {
     .theme(|_: &App, _| ui::theme::theme())
     .style(|_, _| iced::theme::Style { background_color: iced::Color::TRANSPARENT, text_color: ui::theme::TEXT })
     .subscription(App::subscription)
+    .scale_factor(App::scale_factor)
     .antialiasing(true)
     .run()
 }

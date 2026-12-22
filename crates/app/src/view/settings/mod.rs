@@ -7,6 +7,7 @@ mod look;
 mod lyrics;
 mod player;
 mod rows;
+mod fonts;
 
 pub(super) use rows::{action, section, setting, switch};
 
@@ -43,6 +44,7 @@ fn page(app: &App, width: f32) -> Element<'_, Message> {
     let body = match tab {
         Tab::Look => look::tab(app, width),
         Tab::Colours => colours::tab(app, width),
+        Tab::Text => fonts::tab(app),
         Tab::Player => player::tab(app, width),
         Tab::Lyrics => lyrics::tab(app, width),
         Tab::Sound => column![section("Playback engine", super::engine::rows(app)), section("Equalizer", super::eq::rows(app))],

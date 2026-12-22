@@ -125,7 +125,7 @@ fn paragraph(content: &str, size: f32, width: f32, align: LyricsAlign) -> text::
         bounds: Size::new(width, f32::INFINITY),
         size: Pixels(size),
         line_height: LineHeight::Relative(LINE_HEIGHT),
-        font: crate::view::BOLD,
+        font: crate::ui::typeface::lyrics(),
         align_x: match align {
             LyricsAlign::Left => text::Alignment::Left,
             LyricsAlign::Centre => text::Alignment::Center,

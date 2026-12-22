@@ -1,10 +1,10 @@
 //! The Look tab: themes, and the single styles of the window.
-use super::rows::{action, heading, one_of, remark, section, segments, setting, slider, switch, title};
+use super::rows::{action, heading, one_of, remark, section, setting, slider, switch, title};
 use super::WAVE;
 use crate::app::settings::Set;
 use crate::app::{App, Message};
 use crate::gfx::glass::{self, Mode, Scene};
-use crate::prefs::{Background, Look, Prefs, Styles, Typeface, PRESETS};
+use crate::prefs::{Background, Look, Prefs, Styles, PRESETS};
 use crate::ui::icons::Icon;
 use crate::ui::{theme, typeface};
 use crate::view::choice::{even_rows, grid};
@@ -32,7 +32,6 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
 
     let mut own = vec![
         setting("Surfaces", surfaces_note(p.look), one_of(&Look::ALL, p.look, Look::label, Set::Look)),
-        setting("Font", "Other scripts use your computer's font.", fonts(p.typeface)),
         setting("Background", "How the colours behind the window move.", one_of(&Background::ALL, p.background, Background::label, Set::Background)),
         setting("Pulse with the bass", "The background swells and glows with the music.", switch(app, p.pulse, Set::Pulse)),
     ];
@@ -53,11 +52,6 @@ fn fine(app: &App) -> Vec<Element<'_, Message>> {
     rows.push(setting("Panel opacity", "How solid the panels are.", slider((p.panel_opacity - 0.15) / 0.8, format!("{:.0}%", p.panel_opacity * 100.0), |v| Set::PanelOpacity(0.15 + v * 0.8))));
     rows.push(setting("Flow speed", "How fast the background moves. All the way left holds it still.", slider(p.flow_speed / 2.0, format!("{:.0}%", p.flow_speed * 100.0), |v| Set::FlowSpeed(v * 2.0))));
     rows
-}
-
-/// The typefaces, each named in itself.
-fn fonts<'a>(chosen: Typeface) -> Element<'a, Message> {
-    segments(&Typeface::ALL, chosen, |face| (face.label(), typeface::sample(face, if face == chosen { Weight::Semibold } else { Weight::Normal })), Set::Typeface)
 }
 
 /// Folds the fine-tuning rows out and in, with a way back to the standard

@@ -132,6 +132,87 @@ impl Typeface {
     }
 }
 
+/// A font of your own for the interface, in place of the typeface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OwnFont {
+    /// One installed on the computer: its family name.
+    Installed(String),
+    /// A file brought in to the app's `fonts` folder: its file name.
+    Imported(String),
+}
+
+impl OwnFont {
+    /// What to call it in Settings.
+    pub fn name(&self) -> &str {
+        match self {
+            OwnFont::Installed(family) => family,
+            OwnFont::Imported(file) => file.rsplit_once('.').map_or(file.as_str(), |(name, _)| name),
+        }
+    }
+}
+
+/// How heavy the interface's text is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TextWeight {
+    Light,
+    #[default]
+    Regular,
+    Strong,
+}
+
+impl TextWeight {
+    pub const ALL: [TextWeight; 3] = [TextWeight::Light, TextWeight::Regular, TextWeight::Strong];
+    pub fn label(self) -> &'static str {
+        match self {
+            TextWeight::Light => "Light",
+            TextWeight::Regular => "Regular",
+            TextWeight::Strong => "Strong",
+        }
+    }
+    /// How many steps of a hundred lighter or heavier than regular.
+    pub fn shift(self) -> i32 {
+        match self {
+            TextWeight::Light => -1,
+            TextWeight::Regular => 0,
+            TextWeight::Strong => 1,
+        }
+    }
+}
+
+/// How large everything in the window is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum InterfaceSize {
+    Small,
+    #[default]
+    Standard,
+    Large,
+    Larger,
+}
+
+impl InterfaceSize {
+    pub const ALL: [InterfaceSize; 4] = [InterfaceSize::Small, InterfaceSize::Standard, InterfaceSize::Large, InterfaceSize::Larger];
+    pub fn label(self) -> &'static str {
+        match self {
+            InterfaceSize::Small => "90%",
+            InterfaceSize::Standard => "100%",
+            InterfaceSize::Large => "110%",
+            InterfaceSize::Larger => "125%",
+        }
+    }
+    /// What the window is scaled by, on top of the display's own scaling.
+    pub fn scale(self) -> f32 {
+        match self {
+            InterfaceSize::Small => 0.9,
+            InterfaceSize::Standard => 1.0,
+            InterfaceSize::Large => 1.1,
+            InterfaceSize::Larger => 1.25,
+        }
+    }
+}
+
 /// Interface animation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -828,6 +909,16 @@ pub struct Prefs {
     pub look: Look,
     #[serde(deserialize_with = "known_or_default")]
     pub typeface: Typeface,
+    /// A font of your own, which then takes the typeface's place.
+    #[serde(deserialize_with = "known_or_default")]
+    pub font: Option<OwnFont>,
+    #[serde(deserialize_with = "known_or_default")]
+    pub text_weight: TextWeight,
+    #[serde(deserialize_with = "known_or_default")]
+    pub interface_size: InterfaceSize,
+    /// A typeface for the lyrics alone (none: the interface's).
+    #[serde(deserialize_with = "known_or_default")]
+    pub lyrics_typeface: Option<Typeface>,
     /// How the backdrop moves.
     #[serde(deserialize_with = "known_or_default")]
     pub background: Background,
@@ -922,6 +1013,10 @@ impl Default for Prefs {
         Self {
             look: Look::Glass,
             typeface: Typeface::System,
+            font: None,
+            text_weight: TextWeight::Regular,
+            interface_size: InterfaceSize::Standard,
+            lyrics_typeface: None,
             background: Background::Flow,
             performance: Performance::Balanced,
             motion: Motion::System,
@@ -1261,6 +1356,36 @@ mod tests {
         let mut many = Prefs::default();
         while many.add_palette(PALETTES[0].colours).is_some() {}
         assert_eq!(many.palettes.len(), PALETTES_MOST);
+    }
+
+    #[test]
+    fn fonts_and_sizes_are_kept_and_unknown_ones_fall_back() {
+        let prefs = Prefs {
+            font: Some(OwnFont::Imported("Recursive.ttf".into())),
+            text_weight: TextWeight::Strong,
+            interface_size: InterfaceSize::Larger,
+            lyrics_typeface: Some(Typeface::Pixel),
+            ..Prefs::default()
+        };
+        let mut ui = serde_json::Value::Null;
+        prefs.store(&mut ui);
+        assert_eq!(ui["native"]["font"]["imported"], "Recursive.ttf");
+        assert_eq!(Prefs::from_ui(&ui), prefs);
+        assert_eq!(prefs.font.as_ref().unwrap().name(), "Recursive");
+        assert_eq!(OwnFont::Installed("Inter".into()).name(), "Inter");
+        // A theme leaves all of this alone.
+        let mut themed = prefs.clone();
+        themed.set_styles(PRESETS[6].styles);
+        assert_eq!((themed.font, themed.text_weight, themed.interface_size), (prefs.font.clone(), prefs.text_weight, prefs.interface_size));
+        // What a newer version might write.
+        for (key, value) in [("font", serde_json::json!({ "cloud": "x" })), ("text_weight", "black".into()), ("interface_size", "huge".into()), ("lyrics_typeface", "serif".into())] {
+            ui["native"][key] = value;
+        }
+        ui["native"]["look"] = "material".into();
+        let loaded = Prefs::from_ui(&ui);
+        assert_eq!((loaded.font, loaded.text_weight, loaded.interface_size, loaded.lyrics_typeface), (None, TextWeight::Regular, InterfaceSize::Standard, None));
+        assert_eq!(loaded.look, Look::Material);
+        assert_eq!(InterfaceSize::default().scale(), 1.0);
     }
 
     #[test]

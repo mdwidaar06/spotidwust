@@ -462,8 +462,8 @@ impl App {
     /// Physical pixels in a logical one, in the window the lyrics are in.
     pub fn lyrics_scale(&self, s: Surface) -> f32 {
         match s {
-            Surface::Panel => self.mini.os_scale(),
-            Surface::Drawer => self.widget.scale,
+            Surface::Panel => self.mini.os_scale() * self.interface_scale(),
+            Surface::Drawer => self.widget.scale * self.interface_scale(),
         }
     }
 
