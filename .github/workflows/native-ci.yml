@@ -4,9 +4,9 @@ name: Native CI
 on:
   push:
     branches: [native-iced, main]
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/native-ci.yml']
+    paths: ['crates/**', 'vendor/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/native-ci.yml']
   pull_request:
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock']
+    paths: ['crates/**', 'vendor/**', 'Cargo.toml', 'Cargo.lock']
   workflow_dispatch:
 
 concurrency:

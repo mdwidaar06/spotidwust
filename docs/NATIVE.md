@@ -16,18 +16,30 @@ crates/core           spotidwid-core: no UI code
   color.rs            cover colour picker (port of color.ts)
 crates/app            the iced interface (binary "spotidwid")
   app.rs              state, messages, update, subscriptions (redraw policy)
+  app/settings.rs     Settings: the tabs, and `Set`, the one message type for every setting
+  app/menu.rs         the right-click menu: what was clicked, and what its entries do
   app/saving.rs       Liked Songs as a playlist, the add button and the Save in picker
   app/mini.rs         the Winamp-style mini player (Ctrl M), a mode of the main window
+  app/mini/corners.rs round or square window corners on Windows 11
   app/widget.rs       the pop-out player (Ctrl Shift P), a second window (the app runs as an iced daemon)
-  skin.rs             classic Winamp 2 skins (.wsz): sprite sheets, viscolor.txt, pledit.txt
-  gfx/glass.wgsl/.rs  backdrop + liquid glass shader (custom wgpu primitive)
-  ui/                 springs, Lucide icons, theme, wheel-aware slider / waveform seek bar, pull handle
+  prefs.rs            what is kept under ui.native: the styles, the themes (PRESETS), colours, sizes
+  start.rs            the log file, and a start without the graphics card after one that failed
+  skin.rs             classic Winamp 2 skins (.wsz): sprite sheets, letters, viscolor.txt, pledit.txt
+  pixelfont.rs        the 8-bit font of the Winamp player, for looks and letters a skin doesn't have
+  gfx/glass.wgsl/.rs  the backdrop, and the floating glass that copies and blurs the frame under it
+  gfx/cover3d*        the 3-D cover
+  assets/fonts        Google Sans, Rounded and Pixelify Sans (SIL OFL), cut down; see its README
+  ui/                 springs, Lucide icons, theme (the four looks), typeface, wheel-aware slider / waveform
+                      seek bar, synced lyrics (lyric), menu highlight (trail), pull handle
   view/               window, title bar, sidebar, pages, player bar, virtualised track list,
                       mini player, pop-out player, Save in
+  view/settings.rs    the Settings tabs and the theme pictures; view/choice.rs: segmented controls and tiles
+  view/menu.rs        the right-click menu
   platform/           single instance, tray (tray-icon), media overlay (souvlaki), media keys
                       (global-hotkey), notifications (notify-rust), reduced motion, Mica (window-vibrancy),
                       taskbar play buttons (Windows)
   demo.rs             SPOTIDWID_DEMO=1: made-up content, no sign-in, for screenshots and measuring
+vendor/iced_wgpu      iced's renderer with one change (see "Glass that sees what is under it")
 ```
 
 Settings and caches stay in the same folders as the Tauri app (`com.dwidar.spotidwid`), so sign-ins and the
@@ -49,43 +61,146 @@ Linux needs: `libasound2-dev libdbus-1-dev libgtk-3-dev libxdo-dev pkg-config li
 (runtime: `libxkbcommon-x11-0`, `libayatana-appindicator3-1` for the tray).
 `vergen` stays pinned at 9.0.6 in `Cargo.lock`.
 
-## Looks: Glass and Clean
+## Looks
 
-Both looks share one layout and one spacing scale (4/8/12/16/24 px) and type scale (11–26 px) in
-`ui/theme.rs`. The sizes follow Spotify's desktop client: 38 px title bar, 220 px sidebar with 34 px items,
-48 px song rows with 36 px covers, a 76 px player bar and 8 px gaps between the panels. Icons are Lucide
-at one stroke width (1.7), 16 px in rows and the sidebar and 18 px in the player, snapped to whole pixels.
-Only play, pause, skip and the liked heart are filled.
+There are four looks (`prefs::Look`), chosen in Settings → Look → Surfaces. They share one layout and one
+spacing scale (4/8/12/16/24 px) and type scale (11–26 px) in `ui/theme.rs`. The sizes follow Spotify's
+desktop client: 38 px title bar, 220 px sidebar with 34 px items, 48 px song rows with 36 px covers, a 76 px
+player bar and 8 px gaps between the panels. Icons are Lucide at one stroke width (1.7), 16 px in rows and the
+sidebar and 18 px in the player, snapped to whole pixels. Only play, pause, skip and the liked heart are filled.
 
-- **Glass** (default): translucent panels with a 5 % hairline and a 16 px radius over the album gradient.
-  Strong liquid glass is kept for the player bar. Icon buttons get a quiet frosted bead (low alpha, 1 px
-  rim, no refraction or shadow) that fades in on hover with a spring and takes a gentle album tint while a
-  toggle is on. The sidebar selector and the selected segment use the same bead.
-- **Clean**: no glass and no shader effects. Flat opaque surfaces (#121214, #1a1a1d, #222226), 1 px
-  dividers and a solid player bar. The album colour appears only on the play button, the seek fill and
-  the visualiser.
+What differs between the looks is decided in `ui/theme.rs` and `gfx/glass.rs`, not in the views. The theme
+reads the look from a thread-local that `sync_scene` sets once a frame (`theme::set_look`), and `by_look`
+picks a number per look. The corner radii, in the order Glass, Acrylic, Material, Clean:
 
-Change the look in Settings → Look and feel → Look.
+| What | Glass | Acrylic | Material | Clean |
+|---|---|---|---|---|
+| Panels, dialogs, cards | 16 | 8 | 24 | 16 |
+| Menus, wells, fields | 10 | 6 | 16 | 10 |
+| Rows in lists and menus | 6 | 4 | 12 | 6 |
+| Player bar | 26 | 8 | 28 | 18 |
+| Covers in rows and the player bar | 10 | 4 | 12 | 8 |
+| An option in a segmented control | 8 | 4 | 14 | 7 |
+| Buttons with a label | pill | 4 | pill | pill |
 
-## The album gradient
+- **Liquid Glass** (default, label "Liquid Glass"): translucent panels with a 5 % hairline over the moving
+  backdrop. The player bar, menus, popovers and dialogs are glass that shows and bends what is under them
+  (next section). Icon buttons get a quiet frosted bead (low alpha, 1 px rim, no refraction or shadow) that
+  fades in on hover with a spring and takes a gentle album tint while a toggle is on. The sidebar selector and
+  the selected segment use the same bead.
+- **Acrylic** (`Look::Acrylic`): Windows'
+  frosted material. The same floating pieces, but with an even blur, a tint, a fine grain and a hairline
+  instead of a lens. Small corners, thin lines. The base is a little lighter than Glass.
+- **Material** (after Google's current design): tonal surfaces. `theme::Tones` makes a palette from the cover's
+  colour (primary, container, surface and three steps between, in tones of the eye's own lightness, L*), and
+  the accent is its primary, so "Album colours on buttons" has no use and is hidden. Big round corners, no
+  outlines, a play button that turns from a circle into a rounded square as the music starts, and a button
+  that is on turns squarer. Nothing is blurred: the player bar and menus are solid cards (`theme::raised`).
+- **Clean**: flat opaque-ish surfaces (#121214, #1a1a1d, #222226), 1 px dividers, nothing blurred, a solid
+  player bar. Since 0.7.0 it has the moving backdrop, Pulse with the bass and the visualiser as well. The
+  panels are more solid than in Glass (half opaque, plus half of the panel opacity setting), and the album
+  colour appears on the play button, the seek fill, the visualiser and the backdrop.
 
-`glass.wgsl` defines one function, `backdrop(p)`: the dark base, the album gradient and the liquid
-visualiser along the bottom. The gradient works like Apple Music's animated backgrounds. Four soft
-colour fields circle each other with a light warp and blend by weight, so the colours flow into one
-another. The three colours come from the cover (`color::pick_palette`: the strongest hues at least 40°
-apart, with derived shades when the cover has only one). They change with a spring when the song changes.
-The gradient moves only while music plays, and a little faster when the music is loud. **Pulse with the
-bass** (Settings, on by default) makes the fields swell and glow on each kick. It reads the same spectrum
-as the visualiser, so it costs no extra redraws, and it is off when motion is off. A touch of noise keeps
-the soft gradient from banding.
+`Look::floats()` is true for Glass and Acrylic: floating pieces show what is under them, so lists run on
+below the player bar. In Material and Clean the layout stops above the bar, and the visualiser is drawn on the
+backdrop along the bottom (`GlassPrimitive::uniforms` in `gfx/glass.rs`) rather than inside the bar. In every look "In
+front" is a canvas (`view/viz.rs::front`) over the bar that clicks pass through.
 
-Glass elements evaluate the same `backdrop` at refracted positions (a rounded-lens offset that bends the
-rim inward) with a Vogel-disc blur, soft colour fringing, a tint and a thin specular rim. So the player bar
-really refracts and frosts what is behind it without reading the framebuffer back. Limitation: iced can't
-sample already-drawn widgets, so text or covers scrolling *under* a glass element are not refracted. The
-layout keeps content above the player bar. The software renderer (no GPU) falls back to plain fills.
+## The backdrop
+
+`glass.wgsl` paints the window's backdrop with `ground(p)`, the dark base and the chosen background style
+(`prefs::Background`), and `visualiser(...)` over it along the bottom. The shader knows styles by their
+number, which is their place in the enum, so the order in `prefs.rs` and in the shader must stay the same.
+
+- **Flow** (default) works like Apple Music's animated backgrounds. Four soft colour fields circle each other
+  with a light warp and blend by weight, so the colours flow into one another. Their centres are worked out
+  once per frame on the CPU (`centres`). The three colours come from the cover (`color::pick_palette`: the
+  strongest hues at least 40° apart, with derived shades when the cover has only one). They change with a
+  spring when the song changes.
+- **Aurora** is curtains of light that hang from the top and wave sideways. **Spotlight** is one wide glow
+  that rises from under the player and beats. **Solid** is the base with the album's colour laid evenly over it.
+- The backdrop moves only while music plays, and a little faster when the music is loud. **Pulse with the
+  bass** (Settings, on by default) makes it swell and glow on each kick. It reads the same spectrum as the
+  visualiser, so it costs no extra redraws, and it is off when motion is off. A touch of noise keeps the soft
+  gradient from banding.
+- The visualiser in the bar (`VisualiserStyle`: Liquid, Round bars, Flat bars, Blocks, Line, Ribbon) is drawn
+  by the same shader, from the 64 bands, with the bass in the middle or on the left.
+
+## Glass that sees what is under it
+
+Before 0.7.0, glass could only evaluate the backdrop at bent positions, so text and covers under a glass
+element were not bent: iced can't hand a widget the pixels already drawn. Now it can, by copying them. The
+way it works, in `gfx/glass.rs` (the header comments of it and of `glass.wgsl` say the same):
+
+1. **Where.** A floating surface (`Mode::Glass`: the player bar, menus, popovers, dialogs) is a custom wgpu
+   primitive. In `prepare` it decides which part of the frame it needs: its own bounds and its shadow, plus
+   twice the blur's reach (`seen`), in whole pixels. It keeps textures for that part and their blurred steps
+   between frames, in sizes that are multiples of 128 so a growing menu doesn't make new ones each frame.
+2. **Ending the pass.** The primitive's `draw` returns false when it needs the frame as it is so far. iced then
+   ends its render pass, and calls `render` with the command encoder and the frame's texture. This is how
+   the surface comes after everything under it: lists, covers, text. (The widget's content is drawn in a new
+   layer above, so the surface's own text stays sharp.)
+3. **The copy.** `render` copies that part of the frame into a texture (`copy_texture_to_texture`). The frame
+   has to allow copying: see the next section.
+4. **The blur.** A dual Kawase blur: `fs_down` passes make the copy half the size, up to seven times (enough
+   for the widest blur on a screen at 200 %), and
+   `fs_up` passes build it back to half size. The number of passes and how far each reaches
+   (`blur_passes`) come from the blur's spread: the surface's own (12 px for menus in Glass, 24 in Acrylic)
+   times the Blur setting (`Scene::blur_scale`, 0 to 2) and the screen scale. The blurred steps are 16-bit
+   float so soft dark gradients don't band.
+5. **The surface.** `fs_slab` draws it over the frame with the copy and the blur as inputs.
+   - **Glass, the lens.** The rim of a surface is a curved bezel (its width about 1.3 times the radius,
+     between 14 and 34 px). A pixel there reads the copy from a bent place: the way out of the shape times a
+     curve that is flat in the middle and ever steeper at the edge, times the surface's refraction (30 px for
+     menus). Red, green and blue are read at slightly different distances, so the rim fringes as real glass
+     does. The middle is the blur, and the clearer, bent copy mixes in towards the rim.
+   - **Brightness is held back.** Light colours under the glass are darkened by up to half (`luminance`
+     above 0.2), then the tint is mixed in (0.52 for menus in Glass, 0.74 in Acrylic) and the rim catches
+     light. This is so text on the surface stays readable over bright covers. How well it does is something
+     to look at on real hardware: see section 12 of [TESTING.md](TESTING.md).
+   - **Acrylic.** No lens: the blur, with livelier colours, a tint, a fine grain and a hairline.
+   - The surface replaces the pixels it covers, so it mixes its own edge and shadow with the copy.
+
+**When it falls back to a plain surface.** A surface is then a tinted piece of the backdrop (`fs_main`), or in
+the looks that don't float a solid card (`theme::raised`):
+- Performance is Low (`Scene::blur` is off), or the look is Material or Clean.
+- The window's frame can't be copied (the surface doesn't allow `COPY_SRC`). The first time, it logs
+  "this window's frame can't be copied: glass shows the backdrop only" and stops trying for the session.
+- The graphics card can't draw into the blur's 16-bit format (an old OpenGL driver). The pipelines are built
+  inside an error scope, so that is one line in the log rather than the end of the app.
+- The part wanted doesn't fit in the frame (a window in the middle of a resize): that frame is plain.
+- The software renderer (no GPU) is in use: it can't draw primitives at all, so every glass piece is a flat
+  quad, and the backdrop is the base colour. Shadows are left out too (`theme::shadow`): that renderer doesn't
+  clip them, so with every small redraw they would add up to black.
+- The surface is marked `painted`: the pop-out player's card and drawer, which float over the desktop and
+  have nothing of ours under them.
+
+Beads (the quiet discs behind icon buttons and chosen options) and the pictures of whole windows in Settings
+(`Mode::Picture`) don't copy anything; they are drawn from the backdrop function.
+
+Costs: each surface that sees does one copy, up to seven down and up passes on ever smaller textures, and one
+draw, every frame it is on screen. That is a few at once (the player bar, and a menu or two). Nothing changes
+while nothing redraws, so idle and paused are as before. Not measured on a real graphics card yet; see
+"Measurements" under 0.7.0 for what can be said without one.
+
+### Why `vendor/iced_wgpu` exists
+
+iced configures the window's texture for drawing into only (`RENDER_ATTACHMENT`). A texture can only be
+copied from if it was made with `COPY_SRC`. iced has no setting for that, so Spotidwid carries `iced_wgpu`
+0.14.0 as published (MIT, `LICENSE` beside it) with one change in `src/window/compositor.rs`,
+`configure_surface`: the usages also include `COPY_SRC`, where the surface's capabilities list it.
+`Cargo.toml` points at it with `[patch.crates-io] iced_wgpu = { path = "vendor/iced_wgpu" }`, and the
+workspace excludes the folder from its members. `vendor/iced_wgpu/README.md` says the same.
+
+To move to a newer iced: take the matching `iced_wgpu` from crates.io, make the same change (search for
+`COPY_SRC`), and replace the folder. To drop it: if iced ever lets a window's texture be copied from, delete
+`vendor/` and the `[patch.crates-io]` lines (and `vendor` from `exclude`), and run `cargo update -p iced_wgpu`.
+Until then, without the change nothing breaks: `render` sees there is no `COPY_SRC` and falls back as above.
 
 ## Step 1 checkpoint (done)
+
+The checkpoints below are kept as they were written. Where they name a place in Settings, that is where it was then:
+0.7.0 moved everything into tabs (see "0.7.0" below).
 
 Workspace + core crate; frameless window with custom controls and resize edges; backdrop and glass shader;
 player bar (cover, title, liquid heart, magnetic play button, shuffle/repeat, waveform seek bar with
@@ -120,7 +235,8 @@ Not tested here: real Spotify playback (no account in the build container), the 
 
 ## Album colours
 
-With **Settings → Use album colours** on, the accent follows the album that's playing. That covers the
+With **Settings → Look → Fine-tune → Album colours on buttons** on, the accent follows the album that's playing (Material
+always takes its colours from the cover, so it has no such switch). That covers the
 active page, the playing row, primary buttons, toggles, focus rings and drop targets, and the panels take a
 faint (6 %) tint. The album colour is pushed to at least 60 % saturation and 56–66 % lightness, so it stays
 readable on dark panels. Near-grey covers keep the house rose. It's off by default.
@@ -233,8 +349,9 @@ actions stay local apart from Add to queue.
   - **Skins draw in full.** Nothing is cut off at 1×, 2× or 3× (Ctrl D cycles the size). At 125 %, 150 %
     and 200 % display scaling, a skin matches its 1× drawing pixel for pixel. On Windows 11 the window
     asks for square corners.
-  - **The skin's own fonts.** The clock uses the skin's number images, the scrolling title its letter
-    images, and the playlist the font named in pledit.txt, or the closest one installed.
+  - **The skin's own letters.** The clock uses the skin's number images; since 0.7.0 the title, the playlist
+    and the menu all use its letter images, or the built-in pixel font (see 0.7.0). The font named in
+    pledit.txt, or the closest one installed, is only for characters neither has.
   - **What was checked:** 14 real skins load, including odd zips (folders, upper-case names, Mac
     metadata, duplicate files) and Winamp's run-length encoded sheets.
   - **What differs from Winamp:** fonts packed inside a .wsz aren't loaded (Winamp 2 doesn't load them
@@ -429,6 +546,148 @@ finger, without touch code of its own.
 - `SPOTIDWID_TOUCH_MOUSE=1` makes the left mouse button act as a finger, for trying it without a
   touchscreen.
 
+## 0.7.0
+
+**Themes and styles** (`prefs.rs`)
+- `Styles` is what a theme sets, nine choices: `look`, `typeface`, `background`, `visualiser`,
+  `visualiser_style`, `seek_style`, `viz_style` (the spectrum), `cover_style` and `lyrics_motion`. A theme leaves out the colours,
+  motion, performance, the finer sliders, the bass side and how the cover changes. `Prefs::styles()` reads the
+  ones in use and `set_styles` writes them, so a theme is a single assignment.
+- `PRESETS` has seven themes: Liquid Glass, Acrylic, Material, Clean, Aurora, Stage and Arcade. The first is
+  `Styles::default()`. `Styles::preset()` says which theme the current styles are, if any. A test checks that
+  each theme is recognised as itself and that applying one changes nothing else.
+- **Yours.** `Prefs::mine` keeps a mix of your own that a theme replaced. `Prefs::keep_mix` runs before a theme
+  or a surprise is applied and decides whether there is one to keep: not when the styles are a theme, and not when
+  they are what Surprise me made last (`Prefs::surprise`, saved too, so it still holds after a restart) unless
+  you changed something after. The last card of the gallery is `mine`, or the styles in use when they match no theme.
+- `Styles::random(seed)` makes any mix from a SplitMix64 stream. The visualiser is never Off, so a surprise
+  shows something. The same seed gives the same mix (tested).
+- Every choice loads with `known_or_default`, so a value saved by a newer version resets only itself.
+  The old switches for visualiser and motion still load (`visualiser_compat`, `motion_compat`).
+- Names changed in 0.7.0 (the saved value did not): Glass is "Liquid Glass", visualiser Bars is "Round bars" and
+  Spectrum is "Line", seek bar Off is "Line", spectrum Dots is "Blocks".
+- Seek bar: Waveform, Peaks, Dots, Blocks, Wavy, Line (`SeekStyle`; Blocks and Wavy are new). Wavy
+  (`ui/slider.rs`) draws a line that runs along the played part while a song plays, in 40 ms frames; it asks
+  for frames only then, and holds still with motion off. Spectrum: nine `VizStyle`s, three new (Flat bars,
+  Steps, Needles), drawn by `view/viz.rs` on a canvas; the parts that don't move are cached.
+
+**Settings** (`app/settings.rs`, `view/settings.rs`, `view/choice.rs`)
+- Five tabs, `Tab`: Look, Player, Lyrics, Sound, App. Look has the themes, then "Make it yours": Surfaces, Font, Background,
+  Pulse with the bass, Colours from (and Your colour), and a fold, **Fine-tune**, with
+  Gradient colours, Album colours on buttons (hidden with a custom colour and in Material), Colour strength,
+  Blur (Glass and Acrylic only), Panel opacity and Flow speed. A Reset shows beside Fine-tune once the four sliders
+  differ from the start. Player has the seek bar, the visualiser, its styles and bass side, the spectrum, the
+  album cover and how it changes. Sound has the playback engine and the equalizer. App has the window, motion and
+  performance, the small players (pop-out, Winamp, skin) and About (sign out, shortcuts, version).
+- The Lyrics tab sets `lyrics_motion`, `lyrics_size`, `lyrics_align`, `lyrics_blur` and the core's `lyrics_source`.
+  Its preview is the real widget (`lyric::Lines` with `scrolls: false`) on a few lines of its own, on a clock that
+  starts over at the end (`settings::Sample`). It asks for frames only while the tab is on screen.
+- Below 520 px a setting's control goes under its name (`STACK_UNDER`), and the tabs sit closer together.
+- **One message type.** Everything a Settings control does is `Message::Set(Set)`, handled by
+  `settings_update`, in place of a message for each setting. Sliders apply live while dragging and save on
+  release (`Set::Save`). `restyle` is what a change ends in: it saves, applies the typeface, updates the scene
+  and the colours.
+- **Pictures.** `view/choice.rs` has the segmented control (with the pill that glides, a `Bead` glass element),
+  `tiles` and `grid`. Seek bar tiles are the real `Slider` with a made-up wave. Visualiser tiles are
+  `view/viz.rs::picture`; spectrum tiles are `viz::spectrum` with a made-up `SAMPLE`; tiles are drawn inside
+  `still`, so they take no events. Each theme's card is `picture`: the window in small, with its real backdrop
+  (`Mode::Picture`, shader mode 2, laid out as a 640 px window) under blocks for the sidebar, page, panel and
+  player bar, built with `App::in_styles`, which sets the look and the accent for the picture alone.
+  This costs a draw for each card, so it only runs on the Look tab.
+
+**The right-click menu** (`app/menu.rs`, `view/menu.rs`, `ui/trail.rs`)
+- `On` says what was clicked: a row of a page, a row of the queue, the song playing, or an `Entry` (playlist,
+  album, artist, podcast). `Menu` keeps it with the item as it was when the menu opened, so a queue that moves
+  on under it doesn't change the target (`find` looks the item up again).
+- `Card` builds what is shown: the cover and name, a row of tiles (`Play`, `Play next`, `Queue` or `Remove`,
+  `Like` or `Save`; for entries `Play`, `Shuffle`, `Play next`, `Queue`) and a list (Add to playlist, Remove
+  from this playlist, the pages the song leads to with `leads_to`, Copy link; for entries Go to, Edit details,
+  Follow or Save to Your Library, Copy link). Every part has a fixed height, so `Card::height` knows the whole
+  before layout and the card is placed inside the window without measuring.
+- `ui/trail.rs`: one highlight that glides from row to row on a spring and fades out when the pointer leaves.
+  Rows under it don't highlight by themselves. The menu opens out of the click (`ui/grow.rs`).
+
+**Typefaces** (`ui/typeface.rs`)
+- Every text asks for "the sans-serif", so a change of face has to change what that means. The nine files
+  (Regular, SemiBold and Bold of Google Sans, Google Sans Rounded and Pixelify Sans) are embedded with
+  `include_bytes!`, loaded once into the text engine's font database, and `apply` points the sans-serif family
+  at the chosen one. It then loads an empty font collection, which is what makes every text lay itself out
+  again. System leads to whatever the database called its sans-serif before.
+- The files are cut to Latin, Greek and Cyrillic, with no hinting, so other scripts come from the system's
+  fonts. They are under the SIL Open Font License; `assets/fonts/README.md` says what each was cut from, and
+  `THIRD_PARTY.md` has the credits. `sample` gives a face to name it in Settings, whatever the app is set in.
+- The Winamp player keeps its own letters.
+
+**Starting** (`start.rs`)
+- What the app logs goes to the console and to `spotidwid.log` in the cache folder, up to 2 MB a run; the run
+  before is kept as `spotidwid.old.log`. Panics are logged too. Secrets never are.
+- A graphics driver can take the whole app down while the first frames are drawn, and no code of ours runs then.
+  So a start leaves a file, `starting`, in the settings folder, and takes it away 20 s after the window opened or when
+  you quit. If it is still there at the next start, that one uses the software renderer (`ICED_BACKEND=tiny-skia`),
+  once, and a notice says so. The start after that uses the graphics card again.
+
+**Windows**
+- The main window asks for rounded corners when it opens (`window_settings`, on Windows) and again whenever the
+  Winamp player gives the window back (`corners::set(window, false)` now asks for `DWMWCP_ROUND`, not the
+  system's default, which may keep a window with no title bar square). The Winamp player still asks for square
+  corners and no edge line. Older Windows refuses both requests and nothing changes.
+
+**Lyrics** (`ui/lyric.rs`, `core/src/lyrics.rs`, `prefs.rs`)
+- Synced lyrics are one widget that draws every line itself: the app says which line is being sung and where
+  the list is, and each line moves by its own spring. Nothing is rebuilt while lines move. A line is one
+  text layout drawn several times for the blur and the glow, and a line that swells is drawn larger, never laid
+  out again, so it can't wrap differently.
+- A line that has times for its words is lit word by word. They come from enhanced LRC (`<mm:ss.xx>` marks)
+  and from Spotify's lyrics that are timed by syllable, used only when they add up to the whole line and run
+  in order. A line that has only its start lights up whole and pulses into the next, with no light running
+  across it.
+- `LyricsMotion` is Pulse, Glide, Fade, Bounce or Stage; `LyricsSize` Small, Medium or Large; `LyricsAlign`
+  Left or Centre; `lyrics_blur` blurs the lines away from the one sung. They are saved with `known_or_default`
+  like the others. Frames are asked for only while something moves or a word is sung.
+- Where the lines are depends on their measured heights, so a change of typeface, size, alignment or movement
+  measures them again (`lyrics_restyle`).
+
+**The Winamp player's letters** (`skin.rs`, `pixelfont.rs`, `view/mini/text.rs`)
+- The title and the playlist are drawn from the skin's text.bmp, read as shapes (`Letters` in `skin.rs`) so
+  they can take other colours, when the sheet has usable letters. Otherwise, and with no skin, they use the
+  built-in 8-bit font in `pixelfont.rs` (capitals 7 dots tall, up to 8 dots wide, accented letters put
+  together from a letter and its accent). The marquee moves in skin pixels, not in letters, and the menu is drawn
+  in the same letters.
+- What neither has (Japanese, Cyrillic, Arabic, emoji) stays in a system font: just those stretches of a line, in
+  a layer over the picture (`text::over`).
+
+**Shortcuts in words** (`help::keyed`)
+- Tooltips and notes are written with "Ctrl"; `keyed` turns that into ⌘ and ⇧⌘ on a Mac. Every tooltip goes
+  through `tip_at`.
+
+**Measurements**
+
+Release builds, 1280×820, the demo's song playing, two rounds. Four cores and no graphics card: `llvmpipe` draws
+in software and stands in for one. Percent of one core, about the same frame rate everywhere.
+
+| | The app itself | Drawing |
+|---|---|---|
+| 0.6.0 Glass | 5.7 | 332 |
+| 0.6.0 Clean | 5.3–5.7 | 68–69 |
+| 0.7.0 Liquid Glass | 6.3–6.8 | 156–160 |
+| 0.7.0 Acrylic | 7.0–7.2 | 166–172 |
+| 0.7.0 Material | 6.7–7.0 | 151 |
+| 0.7.0 Clean | 5.7–6.2 | 161–168 |
+
+- Clean draws more than it did because it has the moving background and the visualiser now. With the background
+  on Solid and the visualiser off it is where it was. The moving background is about 70 of these points, round
+  bars 60, flat bars 20.
+- Paused: no frames at all, 0–0.2 % for the app.
+- **A path in a canvas costs a pass over the whole window.** iced draws every canvas path through a
+  multisampled picture as large as the window, filled and copied each frame: the wavy seek bar was more than half
+  of Material's drawing until it became a row of round quads. Fine for something still (the equalizer), wrong for
+  anything that moves.
+- Memory with Liquid Glass: 216 MB, against 203 with 0.6.0. The software driver and the system's libraries are
+  about 180 of it, and the difference is that driver's compiled effects. The app's own part is its program file
+  (21 MB) and about 5 MB of heap.
+- Not measured on a real graphics card. There, the drawing column is the card's work, and its driver takes the place
+  of the software one.
+
 ## Taskbar play buttons (Windows)
 
 Hovering Spotidwid's taskbar button shows **Previous, Play / Pause and Next** under the window preview, as
@@ -444,9 +703,9 @@ at the system's small-icon size. If a step fails, the window just has no buttons
   Automation there, which is common on a runner with no GPU, so the buttons in the preview still need a
   look on a real PC. `native-smoke.yml` keeps checking both, for information.
 
-## Playback engine (Settings)
+## Playback engine (Settings → Sound)
 
-Settings → Playback engine chooses between the built-in player and Spotify Soloist (`app/engine.rs`,
+Settings → Sound → Playback engine chooses between the built-in player and Spotify Soloist (`app/engine.rs`,
 `view/engine.rs`). With the built-in player it's a single row. With Soloist it also has: where `soloist.exe`
 is (Browse… or Reset), a link to download it, the API key (saved straight to the system keyring with
 `secrets::set`, or read from `.env`; the field never shows or logs it), the device name (cleaned and saved
@@ -488,11 +747,13 @@ on Enter or when the field loses focus), and Start or Stop with a live status li
     tried with the parser's tests and in demo mode here, never against a real account, and it can stop
     working whenever Spotify changes it. The panel says so in a line at its bottom.
 
-![The account menu](native/account-menu.png)
-![Friend activity](native/friend-activity.png)
 
 ## Next
 
+- Look at the glass on real graphics cards: that text over the player bar and menus stays readable with bright
+  covers under it, what it costs in GPU time (every surface that sees copies and blurs part of the frame each
+  frame), and that the frame can be copied on each system. So far it is only known to compile and to match its
+  uniforms in tests (`glass.rs`).
 - Try Liked Songs, Save in and the browse pages against a real account. The demo catalogue stands in
   so far.
   - Until then, `web.rs` has tests that run the Save in calls against a stand-in server (`against_a_server`):
@@ -523,64 +784,56 @@ taskbar shows no button for it. It also looks at the mini player's corners on Wi
 only: a runner without a GPU doesn't round corners), and that the taskbar play buttons were added (also for
 information). Screenshots are in the run's `smoke-<os>` artifact.
 
-## Screenshots (demo mode, software renderer)
+## Screenshots
 
-Glass and Clean:
+Version 0.7.0 in demo mode, drawn without a graphics card. The songs, covers and friends are made up.
 
-![Glass, Home](native/look-glass-home.png)
-![Clean, Home](native/look-clean-home.png)
-![Glass, Settings](native/look-glass-settings.png)
-![Clean, Settings](native/look-clean-settings.png)
+The four looks, with the right-click menu open. Smaller together in [looks.jpg](native/looks.jpg):
 
-Settings → Playback engine (Spotify Soloist, running; demo mode pretends):
+![Liquid Glass](native/look-glass.jpg)
+![Acrylic](native/look-acrylic.jpg)
+![Material](native/look-material.jpg)
+![Clean](native/look-clean.jpg)
 
-![Playback engine, Glass](native/settings-soloist-glass.png)
-![Playback engine, Clean](native/settings-soloist-clean.png)
+Settings:
 
-Step 4:
+![Look: themes and styles](native/settings-look.jpg)
+![Player: seek bars and visualisers](native/settings-player.jpg)
+![Lyrics, with their preview](native/settings-lyrics.jpg)
+![Sound: Spotify Soloist, not installed yet](native/settings-sound.jpg)
+![Sound: the equalizer with the Electronic preset](native/settings-equalizer.jpg)
 
-![Liked Songs as a playlist](native/step4-liked.png)
-![Save in, from a song's tick](native/step4-save-in.png)
-![Dragging a song by its name onto Liked Songs (collapsed sidebar)](native/step4-drag-liked.png)
-![Pop-out player, Glass](native/widget-glass.png)
-![Pop-out player with the queue, Glass](native/widget-glass-queue.png)
-![Pop-out player with lyrics, Glass](native/widget-glass-lyrics.png)
-![Pop-out player, Clean](native/widget-clean.png)
-![Pop-out player with the queue, Clean](native/widget-clean-queue.png)
-![Pop-out player with lyrics, Clean](native/widget-clean-lyrics.png)
-![Mini player, built-in look at 2×](native/mini-builtin-2x.png)
+Pages:
 
-Step 3:
+![Welcome, before signing in](native/welcome.jpg)
+![Your Library](native/library.jpg)
+![Search](native/search.jpg)
+![Liked Songs, with the sidebar collapsed to covers](native/liked-collapsed.jpg)
+![An artist](native/artist.jpg)
+![A podcast](native/podcast.jpg)
+![Your Episodes](native/episodes.jpg)
+![Your top music](native/top-music.jpg)
 
-![Queue panel](native/step3-queue.png)
-![Synced lyrics](native/step3-lyrics.png)
-![Now Playing](native/step3-nowplaying.png)
-![Full-screen lyrics](native/step3-full-lyrics.png)
-![Full-screen spectrum](native/step3-full-spectrum.png)
-![Full-screen oscilloscope](native/step3-full-scope.png)
-![Keyboard shortcuts](native/step3-shortcuts.png)
-![Sidebar collapsed to covers](native/step3-sidebar-collapsed.png)
-![Artist page](native/step3-artist.png)
-![Podcast page](native/step3-show.png)
-![Your Episodes](native/step3-episodes.png)
-![Your top music](native/step3-top.png)
-![Devices menu](native/step3-devices.png)
-![Sleep timer](native/step3-sleep.png)
-![Equalizer with the Electronic preset](native/step3-eq.png)
+Panels and popovers:
 
-Step 2:
+![Now Playing](native/now-playing.jpg)
+![Lyrics](native/lyrics.jpg)
+![Friend activity](native/friends.jpg)
+![Devices](native/devices.jpg)
+![Sleep timer](native/sleep-timer.jpg)
+![Save in](native/save-in.jpg)
+![Account](native/account.jpg)
+![Keyboard shortcuts](native/shortcuts.jpg)
 
-![Library](native/step2-library.png)
-![Search](native/step2-search.png)
-![Playlist after renaming](native/step2-playlist.png)
-![Dragging a song onto a sidebar playlist](native/step2-drag.png)
-![Song menu](native/step2-menu.png)
-![Edit details, Clean](native/step2-editor-clean.png)
-![Album colours (Glass)](native/album-colors-glass.png)
-![Search in the title bar (Clean, album colours)](native/titlebar-search-clean.png)
+Full screen:
 
-Step 1:
+![Lyrics that pulse](native/full-lyrics.jpg)
+![Lyrics on stage, one line at a time](native/full-stage.jpg)
+![Spectrum](native/full-spectrum.jpg)
+![Oscilloscope](native/full-scope.jpg)
 
-![Home](native/step1-home.png)
-![Settings](native/step1-settings.png)
-![Onboarding](native/step1-onboarding.png)
+The small players:
+
+![Pop-out player with the queue](native/popout-queue.jpg)
+![Pop-out player with lyrics](native/popout-lyrics.jpg)
+![Winamp player, built-in look at 2×](native/winamp.png)

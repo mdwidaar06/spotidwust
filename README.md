@@ -15,9 +15,13 @@
   <a href="https://github.com/mdwidaar06/spotidwust/actions/workflows/native-ci.yml"><img alt="Native CI" src="https://github.com/mdwidaar06/spotidwust/actions/workflows/native-ci.yml/badge.svg?branch=native-iced"></a>
 </p>
 
-A Spotify desktop player in the spirit of [Spotifast](https://github.com/crmne/spotifast): a queue you can drag around, the best audio quality Spotify gives third-party players, a Liquid Glass look or a clean Spotify-style layout, and a live waveform.
+A Spotify desktop player in the spirit of [Spotifast](https://github.com/crmne/spotifast): a queue you can drag around, the best audio quality Spotify gives third-party players, four looks to choose from (Liquid Glass, Acrylic, Material and Clean), and a live waveform.
 
 Native Rust ([iced](https://iced.rs) and librespot), with no webview, so it starts quickly and uses little memory. The port from the original Tauri + Svelte app (still in `src-tauri/` and `src/`) is going step by step; [docs/NATIVE.md](docs/NATIVE.md) says what's done.
+
+![The four looks: Liquid Glass, Acrylic, Material and Clean](docs/native/looks.jpg)
+
+<p align="center"><sub>Liquid Glass, Acrylic, Material and Clean, each with its right-click menu (demo songs and covers). <a href="docs/NATIVE.md#screenshots">More pictures</a></sub></p>
 
 ## Download
 
@@ -47,18 +51,18 @@ These links always give the newest version. Release notes, older versions and SH
 - **Podcasts:** show pages with every episode, newest or oldest first, resume points, follow, play episodes, save episodes.
 - **Your top music:** top artists and songs for the last 4 weeks, 6 months or year.
 - **Playlists:** create, rename, change the description and cover picture, make public, private or collaborative, delete, drag to reorder, sort, add or remove songs, search for songs to add, follow and unfollow. Drag a song onto a playlist in the sidebar to add it.
-- **Like and save** songs, albums, artists, podcasts and episodes. Right-click any song for queue, playlist, artist, album and copy-link actions.
+- **Like and save** songs, albums, artists, podcasts and episodes. Right-click a song, a playlist, an album, an artist, a podcast, a row of the queue or the song playing for play, queue, like or save, playlist, go-to and copy-link actions.
 - **Sleep timer** (5 to 90 minutes, or the end of the song).
 - **Tray icon and the Windows media overlay:** play, pause and skip from the tray, the volume flyout, the lock screen, media keys and headset buttons; optionally keep playing in the tray when you close the window, and get a notification when the song changes.
-- **Lyrics** from Spotify where available, otherwise synced lyrics from LRCLIB. Click a line to jump there.
+- **Lyrics** from Spotify where available, otherwise synced lyrics from LRCLIB. Click a line to jump there. Lines that only have a start time light up whole; where words are timed, they light word by word. Choose how they move, their size, alignment, focus and source in Settings → Lyrics, with a preview.
 - **Waveform seek bar** drawn from the audio as it plays (and remembered next time), plus a spectrum analyser and an oscilloscope.
 - **Full-screen Now Playing** with a moving album-art backdrop, big lyrics and visualisers.
-- **Two layouts you can switch any time:** *Liquid Glass* (translucent panels over Windows Mica or Acrylic, your own accent colour, light or dark) and *Classic* (the familiar dark Spotify desktop layout).
-- **Deliberate motion:** a liquid heart for likes, a magnetic play button, highlight pills that glide between options, menus that grow from where you clicked, hold-to-confirm for things you can't undo, buttons that turn into progress and a tick, staggered lists, springy side panels, and drag-anywhere queue reordering where the row tilts as you move it. All of it switches off with Animations in Settings or Windows' reduced-motion setting.
+- **Four looks you can switch any time** (Settings → Look → Surfaces): *Liquid Glass*, where the player bar and menus bend and blur the lists, covers and text under them; *Acrylic*, a frosted blur like Windows' own; *Material*, round shapes in shades taken from the cover; and *Clean*, flat panels over the same moving background.
+- **Deliberate motion:** a liquid heart for likes, a magnetic play button, highlight pills that glide between options, menus that grow from where you clicked, hold-to-confirm for things you can't undo, buttons that turn into progress and a tick, staggered lists, springy side panels, and drag-anywhere queue reordering where the row tilts as you move it. All of it switches off with Motion (Settings → App) or your computer's own reduced-motion setting.
 - **Album colour, gently:** the player bar, its full-width liquid visualiser and the Now Playing visualisers take the colour of the cover; the rest of the window gets only a faint, slowly drifting hue of it.
-- **10-band equalizer** for the built-in player, with 15 presets, a live response curve and a preamp (Settings → Audio & EQ).
-- **Make it yours** (Settings → Appearance): eight ready-made themes (Liquid Glass, Aurora, Sunset, Midnight, Paper, Blossom, Mono, Classic), any accent colour or one taken from the album art as songs change, colour-matched album and playlist headers, glass blur, panel opacity and colour strength, corner roundness, interface size, density, five fonts, three visualiser styles, a collapsible library sidebar (Ctrl B), animations on or off, and your own CSS on top.
-- **Winamp mini player** with classic `.wsz` skins (or the built-in original skin), always on top.
+- **10-band equalizer** for the built-in player, with 15 presets, a live response curve and a preamp (Settings → Sound).
+- **Make it yours** (Settings → Look and Player): seven themes that set everything at once, each shown as a picture of the window (Liquid Glass, Acrylic, Material, Clean, Aurora, Stage, Arcade), a *Surprise me* button, and a place for your own mix. Or pick each style yourself: four typefaces (your computer's own, Google Sans, Rounded, Pixel), four backgrounds, six visualisers for the player bar, six seek bars, nine spectrum styles, a flat or tilted 3-D cover, any accent colour or the cover's, and finer settings for colour strength, blur, panel opacity and speed. Also a library sidebar that folds away (Ctrl B).
+- **Winamp mini player** with classic `.wsz` skins (or the built-in original skin), always on top. Its text uses the skin's own letters, or a built-in pixel font.
 - **Keyboard shortcuts and media keys** (listed in Settings).
 
 ## What it can't do (honest limits)
@@ -84,11 +88,11 @@ These links always give the newest version. Release notes, older versions and SH
 4. Tick **Web API**, agree to Spotify's developer terms, and save.
 5. Open the app's **Settings** and copy the **Client ID**.
 
-Paste the Client ID into Spotidwid's welcome screen (or later under **Settings → Spotify account**). It's saved only on your computer. You can instead put it in a `.env` file as `SPOTIDWID_CLIENT_ID=...` (see `.env.example`).
+Paste the Client ID into Spotidwid's welcome screen. It's saved only on your computer. You can instead put it in a `.env` file as `SPOTIDWID_CLIENT_ID=...` (see `.env.example`).
 
 ### Secrets stay on your computer
 
-Spotidwid doesn't need your app's Client Secret (it signs in with PKCE). If you want to use one anyway, or you use the Soloist engine and need its API key (which you can also save in **Settings → Playback engine**), put them in a `.env` file next to `spotidwid.exe`, in `%APPDATA%\com.dwidar.spotidwid\`, or in the repo folder when running from source (values saved in the old Tauri version's Settings, in Windows Credential Manager, still work):
+Spotidwid doesn't need your app's Client Secret (it signs in with PKCE). If you want to use one anyway, or you use the Soloist engine and need its API key (which you can also save in **Settings → Sound → Playback engine**), put them in a `.env` file next to `spotidwid.exe`, in `%APPDATA%\com.dwidar.spotidwid\`, or in the repo folder when running from source (values saved in the old Tauri version's Settings, in Windows Credential Manager, still work):
 
 ```
 SPOTIDWID_CLIENT_SECRET=...
@@ -142,25 +146,17 @@ The first build compiles librespot and takes a few minutes; later builds are qui
 ## How it's put together
 
 ```
-src-tauri/src
-  auth.rs      two PKCE sign-ins (your app for the Web API, the player for streaming), tokens in the OS keyring
-  secrets.rs   optional Client Secret and Soloist API key: OS keyring or .env, never in settings
-  soloist.rs   starts and stops Spotify Soloist as an alternative playback engine
-  media.rs     Windows media overlay / MPRIS / Now Playing integration
-  engine.rs    librespot session and player, preloading, transport, events to the UI
-  queue.rs     the editable queue: Next in queue, context, shuffle, repeat (unit-tested)
-  sink.rs      taps decoded audio on its way to the speakers
-  analysis.rs  waveform peaks (cached per song), 64-band spectrum, oscilloscope
-  lib.rs       Tauri commands, tray icon, media keys, settings
-src
-  lib/         Web API client, player store, navigation, themes
-  components/  title bar, sidebar, player bar, queue, lyrics, track list, menus
-  views/       Home, Search, Library, Playlist, Album, Artist, Show, Your Episodes, Top, Liked Songs, Now Playing, Settings
-  skins/       .wsz loader and the Winamp-style mini player
-  viz/         waveform, spectrum and oscilloscope
+crates/core    the player without its interface: sign-in, librespot, the queue, equalizer, waveforms,
+               Spotify's Web API, lyrics, settings and secrets
+crates/app     the interface, in iced: pages, player bar, menus, the looks and themes (ui/theme.rs), the glass
+               and the backdrop (gfx/), lyrics (ui/lyric.rs), the pop-out and Winamp players
+vendor         iced's renderer with one small change, so glass can see what is under it
+packaging      installers for Windows, macOS and Linux
+docs           NATIVE.md (how it all works), TESTING.md (a checklist), RELEASING.md
+src-tauri, src the original Tauri + Svelte app
 ```
 
-Checks: `npm run check`, `npx vitest run`, `cargo test --manifest-path src-tauri/Cargo.toml --lib`.
+Checks: `cargo clippy --workspace --all-targets` and `cargo test --workspace`. `SPOTIDWID_DEMO=1` starts the app with made-up music, without signing in.
 
 ## Credits
 

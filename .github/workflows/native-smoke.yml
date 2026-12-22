@@ -13,7 +13,7 @@ name: Native smoke
 on:
   push:
     branches: [native-iced]
-    paths: ['crates/**', 'Cargo.lock', '.github/workflows/native-smoke.yml']
+    paths: ['crates/**', 'vendor/**', 'Cargo.lock', '.github/workflows/native-smoke.yml']
   workflow_dispatch:
     inputs:
       ref:
