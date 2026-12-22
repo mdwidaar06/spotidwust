@@ -8,8 +8,21 @@ use super::{send, Ext};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
+/// Drawn for the size Windows shows; one colour for the Mac's menu bar, which
+/// makes it light or dark itself.
 fn icon() -> Option<tray_icon::Icon> {
-    let img = image::load_from_memory(include_bytes!("../../assets/icon-64.png")).ok()?.into_rgba8();
+    #[cfg(windows)]
+    {
+        let size = super::icon::tray_size();
+        if let Ok(icon) = tray_icon::Icon::from_resource(super::icon::RESOURCE, Some((size, size))) {
+            return Some(icon);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    let file = include_bytes!("../../assets/tray-mac.png").as_slice();
+    #[cfg(not(target_os = "macos"))]
+    let file = include_bytes!("../../assets/icon-64.png").as_slice();
+    let img = image::load_from_memory(file).ok()?.into_rgba8();
     let (w, h) = img.dimensions();
     tray_icon::Icon::from_rgba(img.into_raw(), w, h).ok()
 }
@@ -56,7 +69,7 @@ fn build() -> Option<TrayIcon> {
     }));
     let mut builder = TrayIconBuilder::new().with_tooltip("Spotidwid").with_menu(Box::new(menu)).with_menu_on_left_click(false);
     if let Some(icon) = icon() {
-        builder = builder.with_icon(icon);
+        builder = builder.with_icon(icon).with_icon_as_template(cfg!(target_os = "macos"));
     }
     builder.build().map_err(|e| log::warn!("tray unavailable: {e}")).ok()
 }

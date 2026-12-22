@@ -291,7 +291,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
 }
 
 fn title_bar(app: &App) -> Element<'_, Message> {
-    let logo = svg(icons::LOGO.clone()).width(18).height(18);
+    let (logo, size) = icons::title_logo(app.mini.os_scale() * app.interface_scale());
+    let logo = svg(logo).width(size).height(size);
     let nav = row![
         icon_button(Icon::ChevronLeft, "Back (Alt ←)", Message::Back, false),
         icon_button(Icon::ChevronRight, "Forward (Alt →)", Message::Forward, false),

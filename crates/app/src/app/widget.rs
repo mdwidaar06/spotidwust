@@ -91,7 +91,7 @@ pub fn settings(prefs: &WidgetPrefs, size: InterfaceSize, height: f32) -> window
         transparent: true,
         level: if prefs.pinned { window::Level::AlwaysOnTop } else { window::Level::Normal },
         exit_on_close_request: false,
-        icon: window::icon::from_file_data(include_bytes!("../../assets/icon-256.png"), None).ok(),
+        icon: crate::platform::icon::picture(),
         ..window::Settings::default()
     };
     // A small tool window: no taskbar button of its own (not possible on Linux).
@@ -513,8 +513,9 @@ impl App {
         self.widget = widget;
         // Changes of its scale are reported, the one it starts with isn't.
         let open = open.then(window::scale_factor).map(|scale| Message::Widget(Wgt::Window(window::Event::Rescaled(scale))));
+        let icon = window::run(id, |w| crate::platform::icon::sharpen(super::hwnd_of(w))).discard();
         // Lyrics, covers and the bigger cover for whatever it shows.
-        Task::batch([open, self.drawer_follow(), self.widget_art()])
+        Task::batch([open, icon, self.drawer_follow(), self.widget_art()])
     }
 
     /// Closes the pop-out player, once its place is known: not every window

@@ -1185,6 +1185,7 @@ impl App {
                 platform::taskbar::attach(hwnd, self.player.playing);
                 platform::frame::set_maximize_button(Some(self.maximize_button()));
                 platform::frame::attach(hwnd);
+                platform::icon::sharpen(hwnd);
                 // Once only: a main window opened again after closing to the
                 // tray keeps the tray, media keys and overlay it had.
                 if self.tray.is_some() {
@@ -1240,7 +1241,10 @@ impl App {
                     }
                 }
                 window::Event::CloseRequested => return self.update(Message::Close),
-                window::Event::Rescaled(os) => return self.mini_update(Mini::Rescaled(os)),
+                window::Event::Rescaled(os) => {
+                    platform::icon::sharpen(self.hwnd);
+                    return self.mini_update(Mini::Rescaled(os));
+                }
                 _ => {}
             },
             // Snapping, a double click or a shortcut maximise the window without
@@ -1933,7 +1937,7 @@ pub fn window_settings(prefs: &Prefs) -> window::Settings {
         decorations: false,
         transparent: true,
         exit_on_close_request: false,
-        icon: window::icon::from_file_data(include_bytes!("../assets/icon-256.png"), None).ok(),
+        icon: platform::icon::picture(),
         ..window::Settings::default()
     };
     // Windows 11 rounds a window without a title bar only when asked to.
