@@ -1,10 +1,10 @@
 //! The Look tab: themes, and the single styles of the window.
-use super::rows::{action, heading, one_of, remark, section, setting, slider, switch, title};
+use super::rows::{fold, heading, one_of, remark, section, setting, slider};
 use super::WAVE;
-use crate::app::settings::Set;
+use crate::app::settings::{Fold, Set};
 use crate::app::{App, Message};
 use crate::gfx::glass::{self, Mode, Scene};
-use crate::prefs::{Background, Look, Prefs, Styles, PRESETS};
+use crate::prefs::{Background, Corners, Look, Prefs, Styles, PRESETS};
 use crate::ui::icons::Icon;
 use crate::ui::{theme, typeface};
 use crate::view::choice::{even_rows, grid};
@@ -30,13 +30,14 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     ]
     .spacing(theme::S3);
 
+    let (now, start) = (p, Prefs::default());
+    let changed = (now.blur, now.panel_opacity, now.flow_speed, now.panel_tint, now.corners) != (start.blur, start.panel_opacity, start.flow_speed, start.panel_tint, start.corners);
     let mut own = vec![
         setting("Surfaces", surfaces_note(p.look), one_of(&Look::ALL, p.look, Look::label, Set::Look)),
         setting("Background", "How the colours behind the window move.", one_of(&Background::ALL, p.background, Background::label, Set::Background)),
-        setting("Pulse with the bass", "The background swells and glows with the music.", switch(app, p.pulse, Set::Pulse)),
+        fold(app, Fold::Look, "Fine-tune", "Corners, colour in panels, blur, opacity and speed.", changed.then(|| Set::ResetFine.into())),
     ];
-    own.push(fold(app));
-    if app.settings.fine {
+    if app.settings.open(Fold::Look) {
         own.extend(fine(app));
     }
     column![themes, section("Make it yours", own)]
@@ -45,29 +46,17 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
 /// The rows most people never need.
 fn fine(app: &App) -> Vec<Element<'_, Message>> {
     let p = &app.prefs;
-    let mut rows = Vec::new();
+    let mut rows = vec![setting("Corners", "Of panels, cards and buttons.", one_of(&Corners::ALL, p.corners, Corners::label, Set::Corners))];
+    // Material takes all its shades from the colour already.
+    if p.look != Look::Material {
+        rows.push(setting("Colour in panels", "How much of the colour the panels take.", slider(p.panel_tint, format!("{:.0}%", p.panel_tint * 100.0), Set::PanelTint)));
+    }
     if p.look.floats() {
         rows.push(setting("Blur", "How soft things look through menus and the player bar.", slider(p.blur, format!("{:.0}%", p.blur * 200.0), Set::Blur)));
     }
     rows.push(setting("Panel opacity", "How solid the panels are.", slider((p.panel_opacity - 0.15) / 0.8, format!("{:.0}%", p.panel_opacity * 100.0), |v| Set::PanelOpacity(0.15 + v * 0.8))));
     rows.push(setting("Flow speed", "How fast the background moves. All the way left holds it still.", slider(p.flow_speed / 2.0, format!("{:.0}%", p.flow_speed * 100.0), |v| Set::FlowSpeed(v * 2.0))));
     rows
-}
-
-/// Folds the fine-tuning rows out and in, with a way back to the standard
-/// ones once they are changed.
-fn fold(app: &App) -> Element<'_, Message> {
-    let open = app.settings.fine;
-    let arrow = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::ICON_ROW, theme::DIM);
-    let label = row![arrow, title("Fine-tune", if open { "" } else { "Blur, opacity and speed." })].spacing(theme::S2 + 2.0).align_y(Alignment::Center);
-    let unfold = button(label).width(Length::Fill).padding([theme::S2 + 2.0, theme::S3]).style(theme::row_button(false)).on_press(Set::Fine(!open).into());
-    let (now, start) = (&app.prefs, Prefs::default());
-    let changed = (now.blur, now.panel_opacity, now.flow_speed) != (start.blur, start.panel_opacity, start.flow_speed);
-    let mut line = row![unfold].align_y(Alignment::Center);
-    if open && changed {
-        line = line.push(container(action("Reset", Set::ResetFine.into())).padding([0.0, theme::S3]));
-    }
-    line.into()
 }
 
 fn surfaces_note(look: Look) -> &'static str {

@@ -213,6 +213,63 @@ impl InterfaceSize {
     }
 }
 
+/// How round the corners of panels, cards and buttons are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Corners {
+    Tighter,
+    #[default]
+    Standard,
+    Rounder,
+}
+
+impl Corners {
+    pub const ALL: [Corners; 3] = [Corners::Tighter, Corners::Standard, Corners::Rounder];
+    pub fn label(self) -> &'static str {
+        match self {
+            Corners::Tighter => "Tighter",
+            Corners::Standard => "Standard",
+            Corners::Rounder => "Rounder",
+        }
+    }
+    /// What each look's own corners are multiplied by.
+    pub fn scale(self) -> f32 {
+        match self {
+            Corners::Tighter => 0.6,
+            Corners::Standard => 1.0,
+            Corners::Rounder => 1.35,
+        }
+    }
+}
+
+/// A button on the right of the player bar that can be left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BarButton {
+    NowPlaying,
+    Lyrics,
+    Queue,
+    Sleep,
+    Devices,
+    PopOut,
+    FullScreen,
+}
+
+impl BarButton {
+    pub const ALL: [BarButton; 7] = [BarButton::NowPlaying, BarButton::Lyrics, BarButton::Queue, BarButton::Sleep, BarButton::Devices, BarButton::PopOut, BarButton::FullScreen];
+    pub fn label(self) -> &'static str {
+        match self {
+            BarButton::NowPlaying => "Now playing",
+            BarButton::Lyrics => "Lyrics",
+            BarButton::Queue => "Queue",
+            BarButton::Sleep => "Sleep timer",
+            BarButton::Devices => "Devices",
+            BarButton::PopOut => "Pop-out player",
+            BarButton::FullScreen => "Full screen",
+        }
+    }
+}
+
 /// Interface animation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -961,6 +1018,13 @@ pub struct Prefs {
     pub panel_opacity: f32,
     /// How fast the backdrop moves (0..2; 1 is the standard speed).
     pub flow_speed: f32,
+    /// How much of the accent colour the panels take (0..1; 0.25 is the standard tint).
+    pub panel_tint: f32,
+    #[serde(deserialize_with = "known_or_default")]
+    pub corners: Corners,
+    /// Buttons left out of the player bar. Their shortcuts still work.
+    #[serde(deserialize_with = "known_or_default")]
+    pub bar_hidden: Vec<BarButton>,
     #[serde(deserialize_with = "known_or_default")]
     pub seek_style: SeekStyle,
     /// The player shows the time left instead of the song's length.
@@ -1034,6 +1098,9 @@ impl Default for Prefs {
             blur: 0.5,
             panel_opacity: 0.5,
             flow_speed: 1.0,
+            panel_tint: 0.25,
+            corners: Corners::Standard,
+            bar_hidden: Vec::new(),
             seek_style: SeekStyle::Wave,
             remaining_time: false,
             viz_style: VizStyle::Glow,
@@ -1104,6 +1171,11 @@ impl Prefs {
     /// The custom colour (the house rose if what's saved doesn't parse).
     pub fn custom(&self) -> Rgb {
         Rgb::parse(&self.custom_color).unwrap_or(Rgb::ROSE)
+    }
+
+    /// Whether a button of the player bar is shown.
+    pub fn bar_shows(&self, button: BarButton) -> bool {
+        !self.bar_hidden.contains(&button)
     }
 
     /// The palette in use, if the colours come from one: one of yours, or
@@ -1356,6 +1428,21 @@ mod tests {
         let mut many = Prefs::default();
         while many.add_palette(PALETTES[0].colours).is_some() {}
         assert_eq!(many.palettes.len(), PALETTES_MOST);
+    }
+
+    #[test]
+    fn finer_choices_are_kept_and_unknown_ones_fall_back() {
+        // What 0.7.0 saved has none of them: corners, tint and the bar are as they were.
+        let old: Prefs = serde_json::from_str(r#"{"look":"acrylic","panel_opacity":0.6}"#).unwrap();
+        assert_eq!((old.corners, old.panel_tint, old.bar_hidden.len()), (Corners::Standard, 0.25, 0));
+        assert_eq!(Corners::Standard.scale(), 1.0);
+        let saved = Prefs { corners: Corners::Rounder, panel_tint: 0.6, bar_hidden: vec![BarButton::Sleep, BarButton::PopOut], ..Prefs::default() };
+        let back: Prefs = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!((back.corners, back.panel_tint, back.bar_hidden.clone()), (Corners::Rounder, 0.6, vec![BarButton::Sleep, BarButton::PopOut]));
+        assert!(!back.bar_shows(BarButton::Sleep) && back.bar_shows(BarButton::Queue));
+        // From a later version: what isn't known is as if it weren't there.
+        let later: Prefs = serde_json::from_str(r#"{"corners":"sharp","bar_hidden":["karaoke"],"look":"clean"}"#).unwrap();
+        assert_eq!((later.corners, later.bar_hidden.len(), later.look), (Corners::Standard, 0, Look::Clean));
     }
 
     #[test]

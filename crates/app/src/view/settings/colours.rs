@@ -1,9 +1,9 @@
 //! The Colours tab: where the window's colours come from. The cover, one
 //! colour, or a palette of several, each on a tile in its real colours; and
 //! an editor for palettes of your own.
-use super::rows::{action, one_of, section, setting, slider, switch};
+use super::rows::{action, fold, one_of, section, setting, slider, switch};
 use super::STACKED;
-use crate::app::settings::{Editing, Set};
+use crate::app::settings::{Editing, Fold, Set};
 use crate::app::{App, Message};
 use crate::prefs::{ColorSource, Colours, GradientColors, Look, BUTTONS, PALETTES, PALETTE_NAME, SWATCHES};
 use crate::ui::icons::Icon;
@@ -49,7 +49,11 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     if in_use.is_none() && source != ColorSource::Custom && p.look != Look::Material {
         fine.push(setting("Album colours on buttons", "Highlights and switches take the cover's colour too.", switch(app, p.album_colors, Set::AlbumColors)));
     }
-    column![column![tiles(width, all), chosen].spacing(theme::S3), section("Fine-tune", fine)]
+    let mut rows = vec![fold(app, Fold::Colours, "Fine-tune", "How strong the colours are, and where they go.", None)];
+    if app.settings.open(Fold::Colours) {
+        rows.extend(fine);
+    }
+    column![column![tiles(width, all), chosen].spacing(theme::S3), section("", rows)]
 }
 
 const SWATCH_RADIUS: f32 = 6.0;

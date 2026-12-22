@@ -2,7 +2,7 @@
 use super::panel::LyricsView;
 use super::{App, Message, Page};
 use crate::prefs::{
-    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, SeekStyle, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle,
+    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, BarButton, Corners, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, SeekStyle, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle,
 };
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::Task;
@@ -18,19 +18,42 @@ pub enum Tab {
     Colours,
     Text,
     Player,
+    Visualisers,
     Lyrics,
     Sound,
     App,
 }
 
+/// Rows that stay folded away until asked for, one fold to a tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    Look,
+    Colours,
+    Player,
+}
+
 impl Tab {
-    pub const ALL: [Tab; 7] = [Tab::Look, Tab::Colours, Tab::Text, Tab::Player, Tab::Lyrics, Tab::Sound, Tab::App];
+    pub const ALL: [Tab; 8] = [Tab::Look, Tab::Colours, Tab::Text, Tab::Player, Tab::Visualisers, Tab::Lyrics, Tab::Sound, Tab::App];
+    pub fn icon(self) -> crate::ui::icons::Icon {
+        use crate::ui::icons::Icon;
+        match self {
+            Tab::Look => Icon::Paintbrush,
+            Tab::Colours => Icon::Palette,
+            Tab::Text => Icon::Type,
+            Tab::Player => Icon::SquarePlay,
+            Tab::Visualisers => Icon::AudioLines,
+            Tab::Lyrics => Icon::MicVocal,
+            Tab::Sound => Icon::Speaker,
+            Tab::App => Icon::AppWindow,
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Tab::Look => "Look",
             Tab::Colours => "Colours",
             Tab::Text => "Text",
             Tab::Player => "Player",
+            Tab::Visualisers => "Visualisers",
             Tab::Lyrics => "Lyrics",
             Tab::Sound => "Sound",
             Tab::App => "App",
@@ -118,8 +141,10 @@ impl Fonts {
 #[derive(Debug, Default)]
 pub struct State {
     pub tab: Tab,
-    /// The rows for fine-tuning the look are unfolded.
-    pub fine: bool,
+    /// The folds that are open.
+    pub folds: Vec<Fold>,
+    /// What is typed in the field that finds a setting.
+    pub find: String,
     /// What is typed in the colour field so far.
     pub colour: Option<String>,
     /// The colour being changed in the palette of yours that is in use.
@@ -130,10 +155,27 @@ pub struct State {
     pub sample: Sample,
 }
 
+impl State {
+    /// Whether a tab's finer rows are unfolded.
+    pub fn open(&self, fold: Fold) -> bool {
+        self.folds.contains(&fold)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Set {
     Tab(Tab),
-    Fine(bool),
+    /// Unfold or fold a tab's finer rows.
+    Fold(Fold, bool),
+    /// What is typed to find a setting; then the one chosen: its tab, and its fold opened.
+    Find(String),
+    Found(Tab, Option<Fold>),
+    Corners(Corners),
+    PanelTint(f32),
+    /// Show or leave out a button of the player bar.
+    BarButton(BarButton, bool),
+    /// The buttons of the player bar all back.
+    ResetBar,
     /// A theme, or your own mix again.
     Styles(Styles),
     Surprise,
@@ -224,14 +266,40 @@ impl App {
         let scale = self.interface_scale();
         match set {
             Set::Tab(tab) => {
+                self.settings.find.clear();
                 self.settings.tab = tab;
                 self.settings.sample = Sample::default();
                 return op::scroll_to(Page::Settings.scroll_id(), AbsoluteOffset { x: 0.0, y: 0.0 });
             }
-            Set::Fine(open) => {
-                self.settings.fine = open;
+            Set::Fold(fold, open) => {
+                self.settings.folds.retain(|f| *f != fold);
+                if open {
+                    self.settings.folds.push(fold);
+                }
                 return Task::none();
             }
+            Set::Find(find) => {
+                self.settings.find = find.chars().take(40).collect();
+                return op::scroll_to(Page::Settings.scroll_id(), AbsoluteOffset { x: 0.0, y: 0.0 });
+            }
+            Set::Found(tab, fold) => {
+                self.settings.find.clear();
+                self.settings.tab = tab;
+                self.settings.sample = Sample::default();
+                if let Some(fold) = fold.filter(|f| !self.settings.folds.contains(f)) {
+                    self.settings.folds.push(fold);
+                }
+                return op::scroll_to(Page::Settings.scroll_id(), AbsoluteOffset { x: 0.0, y: 0.0 });
+            }
+            Set::Corners(corners) => self.prefs.corners = corners,
+            Set::PanelTint(tint) => self.prefs.panel_tint = tint.clamp(0.0, 1.0),
+            Set::BarButton(button, show) => {
+                self.prefs.bar_hidden.retain(|b| *b != button);
+                if !show {
+                    self.prefs.bar_hidden.push(button);
+                }
+            }
+            Set::ResetBar => self.prefs.bar_hidden.clear(),
             Set::Styles(styles) => {
                 self.prefs.keep_mix();
                 self.prefs.set_styles(styles);
@@ -429,7 +497,7 @@ impl App {
             Set::ResetFine => {
                 let start = Prefs::default();
                 let p = &mut self.prefs;
-                (p.blur, p.panel_opacity, p.flow_speed) = (start.blur, start.panel_opacity, start.flow_speed);
+                (p.blur, p.panel_opacity, p.flow_speed, p.panel_tint, p.corners) = (start.blur, start.panel_opacity, start.flow_speed, start.panel_tint, start.corners);
             }
             Set::CloseToTray(on) => return self.set_core(|s| s.close_to_tray = on),
             Set::Notifications(on) => return self.set_core(|s| s.notifications = on),

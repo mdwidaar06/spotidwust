@@ -1,0 +1,123 @@
+//! Finding a setting by a word of its name, or of what people call it.
+use crate::app::settings::{Fold, Set, Tab};
+use crate::app::Message;
+use crate::ui::icons::Icon;
+use crate::ui::theme;
+use crate::view::icon;
+use iced::widget::{button, column, container, row, space, text};
+use iced::{Alignment, Element, Length};
+
+/// A setting to find: where it is, its name there, and other words for it.
+pub struct Entry {
+    pub tab: Tab,
+    pub fold: Option<Fold>,
+    pub name: &'static str,
+    pub words: &'static str,
+}
+
+const fn at(tab: Tab, name: &'static str, words: &'static str) -> Entry {
+    Entry { tab, fold: None, name, words }
+}
+
+const fn folded(tab: Tab, fold: Fold, name: &'static str, words: &'static str) -> Entry {
+    Entry { tab, fold: Some(fold), name, words }
+}
+
+/// Every setting, in the order of the tabs.
+pub const INDEX: &[Entry] = &[
+    at(Tab::Look, "Themes", "theme preset style skin surprise"),
+    at(Tab::Look, "Surfaces", "glass acrylic material clean look frosted"),
+    at(Tab::Look, "Background", "backdrop gradient flow still solid"),
+    folded(Tab::Look, Fold::Look, "Corners", "round radius square"),
+    folded(Tab::Look, Fold::Look, "Colour in panels", "tint color"),
+    folded(Tab::Look, Fold::Look, "Blur", "soft frost"),
+    folded(Tab::Look, Fold::Look, "Panel opacity", "transparent see through solid"),
+    folded(Tab::Look, Fold::Look, "Flow speed", "background movement slow fast"),
+    at(Tab::Colours, "Colours", "color palette accent cover album one colour custom hex"),
+    at(Tab::Colours, "Palettes", "color multi gradient own new"),
+    folded(Tab::Colours, Fold::Colours, "Colour strength", "color vivid saturation"),
+    folded(Tab::Colours, Fold::Colours, "Gradient colours", "color mix two three"),
+    folded(Tab::Colours, Fold::Colours, "Album colours on buttons", "color accent cover"),
+    at(Tab::Text, "Font", "typeface text import ttf otf install own"),
+    at(Tab::Text, "Weight", "bold light thin strong text"),
+    at(Tab::Text, "Size", "scale zoom larger smaller text interface big"),
+    at(Tab::Text, "Lyrics font", "typeface text"),
+    at(Tab::Player, "Seek bar", "progress wave waveform line dots"),
+    folded(Tab::Player, Fold::Player, "Buttons in the player bar", "hide show queue lyrics sleep devices pop-out full screen"),
+    at(Tab::Player, "Album cover", "art tilted flat now playing"),
+    at(Tab::Player, "Cover change", "art animation flip slide"),
+    at(Tab::Visualisers, "Visualiser", "viz bars liquid player bar music"),
+    at(Tab::Visualisers, "Bass", "viz left middle treble"),
+    at(Tab::Visualisers, "Spectrum", "viz bars now playing full screen"),
+    at(Tab::Visualisers, "Pulse with the bass", "background beat glow swell"),
+    at(Tab::Lyrics, "Movement", "lyrics animation pulse glide fade bounce stage"),
+    at(Tab::Lyrics, "Lyrics size", "text large small"),
+    at(Tab::Lyrics, "Alignment", "lyrics left centre center"),
+    at(Tab::Lyrics, "Soft focus", "lyrics blur"),
+    at(Tab::Lyrics, "Look for them on", "lyrics source spotify lrclib"),
+    at(Tab::Sound, "Playback engine", "soloist audio api key device name quality"),
+    at(Tab::Sound, "Equalizer", "eq equaliser preset bass treble bands"),
+    at(Tab::App, "Close to the tray", "minimise hide window background"),
+    at(Tab::App, "Song notifications", "toast alert"),
+    at(Tab::App, "Collapse Your Library", "sidebar narrow icons"),
+    at(Tab::App, "Motion", "animation reduce spring"),
+    at(Tab::App, "Performance", "fps frame rate low rich battery cpu smooth"),
+    at(Tab::App, "Pop-out player", "widget mini small window"),
+    at(Tab::App, "Winamp player", "classic skin mini wsz"),
+    at(Tab::App, "Sign out", "account spotify log out"),
+    at(Tab::App, "Keyboard shortcuts", "keys hotkeys"),
+    at(Tab::App, "Updates", "version new check download"),
+];
+
+/// The settings that have every word typed: in their name, their tab's, or their other words.
+pub fn found(find: &str) -> impl Iterator<Item = &'static Entry> {
+    let find = find.to_lowercase();
+    let words: Vec<String> = find.split_whitespace().map(str::to_string).collect();
+    INDEX.iter().filter(move |e| {
+        let all = format!("{} {} {}", e.name, e.tab.label(), e.words).to_lowercase();
+        // Each word typed starts a word of the setting's.
+        words.iter().all(|w| all.split_whitespace().any(|word| word.starts_with(w.as_str())))
+    })
+}
+
+/// What was found, each a way to its tab.
+pub fn results<'a>(find: &str) -> iced::widget::Column<'a, Message> {
+    let rows: Vec<Element<'a, Message>> = found(find)
+        .map(|e| {
+            let line = row![
+                icon(e.tab.icon(), theme::ICON_ROW, theme::DIM),
+                text(e.name).size(theme::T_LABEL),
+                space::horizontal(),
+                text(e.tab.label()).size(theme::T_SMALL).color(theme::DIM),
+                icon(Icon::ChevronRight, 14.0, theme::DIM),
+            ]
+            .spacing(theme::S2 + 2.0)
+            .align_y(Alignment::Center);
+            button(container(line).center_y(Length::Fill)).width(Length::Fill).height(40).padding([0.0, theme::S3]).style(theme::row_button(false)).on_press(Set::Found(e.tab, e.fold).into()).into()
+        })
+        .collect();
+    if rows.is_empty() {
+        return column![container(text("No setting of that name. Try another word for it.").size(theme::T_BODY).color(theme::DIM)).padding([theme::S3, theme::S1])];
+    }
+    column![super::section("", rows)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tab_can_be_found() {
+        for tab in Tab::ALL {
+            assert!(INDEX.iter().any(|e| e.tab == tab), "{tab:?}");
+            assert!(found(tab.label()).any(|e| e.tab == tab), "{tab:?} by its name");
+        }
+        // By a word of the name, by another word for it, by several, in any case.
+        let names = |find: &str| found(find).map(|e| e.name).collect::<Vec<_>>();
+        assert_eq!(names("corner"), ["Corners"]);
+        assert_eq!(names("ROUND"), ["Corners"]);
+        assert!(names("lyrics font").contains(&"Lyrics font"));
+        assert!(names("zoom").contains(&"Size"));
+        assert!(names("no such thing").is_empty());
+    }
+}

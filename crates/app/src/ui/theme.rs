@@ -61,6 +61,10 @@ thread_local! {
     /// The colour the accent was made from, as it is on the cover.
     static SOURCE: Cell<Color> = const { Cell::new(ROSE) };
     static PANEL_ALPHA: Cell<f32> = const { Cell::new(0.5) };
+    /// How much of their usual tint the panels take (1: the standard).
+    static PANEL_TINT: Cell<f32> = const { Cell::new(1.0) };
+    /// What every corner is multiplied by (1: the look's own).
+    static CORNERS: Cell<f32> = const { Cell::new(1.0) };
     /// A palette's second and third colour, light enough to draw with (none: one colour).
     static OTHERS: Cell<Option<[Color; 2]>> = const { Cell::new(None) };
     /// Material's palette, and the colours it was made from.
@@ -98,39 +102,49 @@ pub fn look() -> Look {
 
 // --- Shapes -------------------------------------------------------------------
 
-/// Corners by look: Liquid Glass, Acrylic, Material, Clean.
+/// By look: Liquid Glass, Acrylic, Material, Clean.
 fn by_look<T: Copy>(values: [T; 4]) -> T {
     values[look() as usize]
 }
 
+/// The Corners setting: every corner tighter or rounder than the look's own.
+pub fn set_corners(scale: f32) {
+    CORNERS.with(|c| c.set(scale.clamp(0.4, 1.6)));
+}
+
+/// A corner of the look's own, as the Corners setting has it, in whole pixels.
+fn corner(values: [f32; 4]) -> f32 {
+    (by_look(values) * CORNERS.with(Cell::get)).round()
+}
+
 /// The corners of panels, dialogs and cards.
 pub fn radius() -> f32 {
-    by_look([16.0, 8.0, 24.0, 16.0])
+    corner([16.0, 8.0, 24.0, 16.0])
 }
 
 /// Menus, wells, fields and small cards.
 pub fn radius_sm() -> f32 {
-    by_look([10.0, 6.0, 16.0, 10.0])
+    corner([10.0, 6.0, 16.0, 10.0])
 }
 
 /// Rows in lists and menus.
 pub fn radius_row() -> f32 {
-    by_look([6.0, 4.0, 12.0, 6.0])
+    corner([6.0, 4.0, 12.0, 6.0])
 }
 
 /// The player bar.
 pub fn radius_bar() -> f32 {
-    by_look([26.0, 8.0, 28.0, 18.0])
+    corner([26.0, 8.0, 28.0, 18.0])
 }
 
 /// Covers in the player bar and in rows.
 pub fn radius_cover() -> f32 {
-    by_look([10.0, 4.0, 12.0, 8.0])
+    corner([10.0, 4.0, 12.0, 8.0])
 }
 
 /// An option in a segmented control.
 pub fn radius_segment() -> f32 {
-    by_look([8.0, 4.0, 14.0, 7.0])
+    corner([8.0, 4.0, 14.0, 7.0])
 }
 
 /// Buttons with a label: pills, except in Acrylic.
@@ -356,9 +370,15 @@ pub fn vivid(c: [f32; 3]) -> Color {
     hsl(hue, saturation.max(0.6), ((max + min) / 2.0).clamp(0.56, 0.66))
 }
 
+/// How much of the accent colour the panels take: 1 is the standard tint,
+/// 0 none, up to 4 (the "Colour in panels" setting).
+pub fn set_panel_tint(k: f32) {
+    PANEL_TINT.with(|p| p.set(k.clamp(0.0, 4.0)));
+}
+
 fn tinted(base: Color, amount: f32) -> Color {
     match TINT.with(|t| t.get()) {
-        Some(t) => Color { a: base.a, ..mix(base, t, amount) },
+        Some(t) => Color { a: base.a, ..mix(base, t, amount * PANEL_TINT.with(Cell::get)) },
         None => base,
     }
 }

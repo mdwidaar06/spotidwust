@@ -230,6 +230,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
     SCENE.with(|s| s.set(app.scene));
     MOTION.with(|m| m.set(app.motion_on()));
     theme::set_panel_alpha(app.prefs.panel_opacity);
+    theme::set_panel_tint(app.prefs.panel_tint * 4.0);
+    theme::set_corners(app.prefs.corners.scale());
     theme::set_look(app.prefs.look);
     theme::set_accent(app.accent_source());
     if app.mini.open {

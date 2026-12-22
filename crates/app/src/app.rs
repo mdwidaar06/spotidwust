@@ -1068,6 +1068,8 @@ impl App {
         self.scene.hue = self.hue_in(look);
         self.scene.blur_scale = (self.prefs.blur * 2.0).clamp(0.0, 2.0);
         crate::ui::theme::set_panel_alpha(self.prefs.panel_opacity);
+        crate::ui::theme::set_panel_tint(self.prefs.panel_tint * 4.0);
+        crate::ui::theme::set_corners(self.prefs.corners.scale());
         // The spring fades both places in and out; the shader draws only the one behind.
         self.scene.viz = if self.prefs.visualiser.behind() { self.motion.viz.value.clamp(0.0, 1.0) } else { 0.0 };
         self.scene.viz_style = self.prefs.visualiser_style;

@@ -1,6 +1,8 @@
 //! What a tab is made of: sections, and rows with a name, a note and a control.
 use super::STACKED;
-use crate::app::settings::Set;
+use crate::app::settings::{Fold, Set};
+use crate::ui::icons::Icon;
+use crate::view::icon;
 use crate::app::{App, Message};
 use crate::ui::theme;
 use crate::view::choice::segmented_in;
@@ -61,6 +63,21 @@ pub fn segments<'a, T: Copy + PartialEq>(options: &[T], chosen: T, name: impl Fn
     });
     segmented_in(named.collect(), options.iter().position(|o| *o == chosen).unwrap_or(0), if STACKED.with(|s| s.get()) { theme::S2 } else { theme::S3 })
 }
+
+/// Folds a tab's finer rows out and in. `hint` says what is in there while
+/// it is shut; `reset` is offered while it is open and something was changed.
+pub fn fold<'a>(app: &App, fold: Fold, label: &'a str, hint: &'a str, reset: Option<Message>) -> Element<'a, Message> {
+    let open = app.settings.open(fold);
+    let arrow = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::ICON_ROW, theme::DIM);
+    let label = row![arrow, title(label, if open { "" } else { hint })].spacing(theme::S2 + 2.0).align_y(Alignment::Center);
+    let unfold = button(label).width(Length::Fill).padding([theme::S2 + 2.0, theme::S3]).style(theme::row_button(false)).on_press(Set::Fold(fold, !open).into());
+    let mut line = row![unfold].align_y(Alignment::Center);
+    if let Some(reset) = reset.filter(|_| open) {
+        line = line.push(container(action("Reset", reset)).padding([0.0, theme::S3]));
+    }
+    line.into()
+}
+
 pub fn switch<'a>(app: &App, on: bool, set: fn(bool) -> Set) -> Element<'a, Message> {
     crate::ui::switch::switch(on, app.motion_on()).on_toggle(move |on| set(on).into()).into()
 }

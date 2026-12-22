@@ -4,7 +4,7 @@ use super::{icon, icon_button, icon_filled, time, tip_for, PLAYER_HEIGHT};
 use crate::app::menu::{Mnu, On};
 use crate::app::{App, Message, Page, Pnl, Set, Sid, Wgt};
 use crate::gfx::glass::{self, Mode};
-use crate::prefs::{Look, Panel};
+use crate::prefs::{BarButton, Look, Panel};
 use crate::ui::icons::Icon;
 use crate::ui::slider::slider;
 use crate::ui::theme;
@@ -154,22 +154,32 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     };
     let open = |p: Panel| app.prefs.panel == Some(p) && !app.panel.full;
     let toggle = |p: Panel| Message::Panel(Pnl::Toggle(p));
+    let shows = |b: BarButton| app.prefs.bar_shows(b);
     let mut right = row![];
-    if fit.extras {
+    if fit.extras && shows(BarButton::NowPlaying) {
         right = right.push(icon_button(Icon::SquarePlay, "Now playing view", toggle(Panel::NowPlaying), open(Panel::NowPlaying)));
     }
-    right = right
-        .push(icon_button(Icon::MicVocal, "Lyrics (Ctrl Shift L)", toggle(Panel::Lyrics), open(Panel::Lyrics) || app.panel.full))
-        .push(icon_button(Icon::ListMusic, "Queue (Ctrl Shift Q)", toggle(Panel::Queue), open(Panel::Queue)))
-        .push(super::controls::sleep_button(app))
-        .push(super::controls::devices_button(app))
-        .push(mute);
+    if shows(BarButton::Lyrics) {
+        right = right.push(icon_button(Icon::MicVocal, "Lyrics (Ctrl Shift L)", toggle(Panel::Lyrics), open(Panel::Lyrics) || app.panel.full));
+    }
+    if shows(BarButton::Queue) {
+        right = right.push(icon_button(Icon::ListMusic, "Queue (Ctrl Shift Q)", toggle(Panel::Queue), open(Panel::Queue)));
+    }
+    if shows(BarButton::Sleep) {
+        right = right.push(super::controls::sleep_button(app));
+    }
+    if shows(BarButton::Devices) {
+        right = right.push(super::controls::devices_button(app));
+    }
+    right = right.push(mute);
     if let Some(width) = fit.slider {
         right = right.push(slider(volume, Message::VolumePreview).on_release(Message::VolumeCommit).step(0.05).width(width).color(Color::WHITE));
     }
     // As in Spotify, after the volume: the compact player in a window of its own.
-    right = right.push(icon_button(Icon::PictureInPicture2, "Pop-out player (Ctrl Shift P)", Message::Widget(Wgt::Toggle), app.widget.id.is_some()));
-    if fit.extras {
+    if shows(BarButton::PopOut) {
+        right = right.push(icon_button(Icon::PictureInPicture2, "Pop-out player (Ctrl Shift P)", Message::Widget(Wgt::Toggle), app.widget.id.is_some()));
+    }
+    if fit.extras && shows(BarButton::FullScreen) {
         let full = app.panel.full;
         right = right.push(icon_button(
             if full { Icon::Minimize2 } else { Icon::Maximize2 },
