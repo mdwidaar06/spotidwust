@@ -110,6 +110,8 @@ pub struct Engine {
     stopped: AtomicBool,
     /// Songs in a row that wouldn't play.
     failures: AtomicU32,
+    /// Counts the times the player began to load, to tell one from the next.
+    loads: AtomicU32,
     /// Pause when the song playing has ended (the sleep timer).
     pause_after: AtomicBool,
     /// Not shut down: after that, nothing more is said about this player.
@@ -126,12 +128,22 @@ fn bitrate(kbps: u16) -> Bitrate {
     }
 }
 
+/// Long enough to try all of the servers Spotify names, some of which a network may block.
+const CONNECT_LIMIT: Duration = Duration::from_secs(60);
+/// A song that takes longer than this to load isn't going to.
+const LOAD_LIMIT: Duration = Duration::from_secs(40);
+
 async fn connect(grant: &Grant, cache_dir: &Path) -> Result<Session> {
     let token = grant.token().await.context("playback isn't signed in")?;
     let cache = Cache::new(None::<PathBuf>, None, Some(cache_dir.join("audio")), Some(2 * 1024 * 1024 * 1024)).ok();
     let config = SessionConfig { device_id: device_id(cache_dir), ..SessionConfig::default() };
     let session = Session::new(config, cache);
-    if let Err(e) = session.connect(Credentials::with_access_token(token), false).await {
+    // Once connected, librespot waits for Spotify's answer without end.
+    let connecting = session.connect(Credentials::with_access_token(token), false);
+    let Ok(connected) = tokio::time::timeout(CONNECT_LIMIT, connecting).await else {
+        return Err(anyhow!("Spotify didn't answer. A firewall, a VPN or the network may be blocking it"));
+    };
+    if let Err(e) = connected {
         // It may be the token: the next try gets a new one.
         grant.invalidate();
         return Err(anyhow!("Spotify refused the playback session: {e}"));
@@ -202,6 +214,7 @@ impl Engine {
             file: Mutex::default(),
             stopped: AtomicBool::new(false),
             failures: AtomicU32::new(0),
+            loads: AtomicU32::new(0),
             pause_after: AtomicBool::new(false),
             open,
             measuring: Arc::default(),
@@ -258,6 +271,7 @@ impl Engine {
                 let (playing, _) = self.flags();
                 self.set_clock(playing, playing, position_ms);
                 self.emit_state();
+                self.watch_load();
             }
             PlayerEvent::TimeToPreloadNextTrack { .. } => {
                 if let Some(next) = self.queue.lock().peek_next().cloned() {
@@ -280,6 +294,26 @@ impl Engine {
             }
             _ => {}
         }
+    }
+
+    /// Says so when the song now loading never gets there, instead of
+    /// showing it as loading for ever.
+    fn watch_load(self: &Arc<Self>) {
+        let load = self.loads.fetch_add(1, Ordering::Relaxed) + 1;
+        let engine = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(LOAD_LIMIT).await;
+            let Some(engine) = engine.upgrade() else { return };
+            if engine.loads.load(Ordering::Relaxed) != load || engine.flags() != (true, true) {
+                return; // it plays, was paused, or something else was chosen
+            }
+            log::warn!("a song was still loading after {LOAD_LIMIT:?}");
+            // The next try starts with a new connection.
+            engine.session().shutdown();
+            engine.stop();
+            engine.emit_state();
+            (engine.events)(Event::PlayerError("The song didn't load. Check the internet connection, then press Play again".into()));
+        });
     }
 
     /// A song wouldn't load. The player also says so about the next song when
