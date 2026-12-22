@@ -12,7 +12,7 @@ mod rows;
 mod visualisers;
 mod fonts;
 
-pub(super) use rows::{action, section, setting, switch};
+pub(super) use rows::{action, section, setting, slider_to, switch};
 
 use super::{icon, BOLD, SEMIBOLD};
 use crate::app::settings::{Set, Tab};

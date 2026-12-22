@@ -4,6 +4,43 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.8.0] - not out yet
+
+A sound engine of its own: everything you press is heard at once, and one song
+follows the next without a gap. And touch works in every corner. For Windows
+and Linux; the Mac version follows later.
+
+### New
+- **Pause, jumping in a song and the volume work at once.** Before, you heard
+  what was already on its way to the speakers first.
+- **No gap between songs.** Live albums and mixes play as they were made.
+- **Crossfade** (Settings → Sound), if you want one: a song fades into the next
+  for as many seconds as you choose. An album played in order stays as it is.
+  Off unless you switch it on.
+- **Volume levelling** (Settings → Sound): every song about as loud as the
+  others. Off unless you switch it on.
+- **Sound quality** (Settings → Sound): 96, 160 or 320 kbps.
+- **Spotify Soloist answers at once** to play, pause, jumps and the volume, and
+  shows right away what it plays. Spotidwid no longer has to ask Spotify every
+  few seconds. The live waveform, the visualisers, MilkDrop and the equalizer
+  still need the built-in player: Spotify's rules don't let other apps listen
+  to Soloist. Settings says so now.
+
+### Touch
+- The pop-out player and the Winamp player move when you drag them by an empty
+  spot, and the title bar of the big window too.
+- The Winamp player's sliders follow the finger. Hold it for its menu.
+- Drag up or down on the pop-out player's volume to change it.
+- The colour picker and the equalizer's curve follow the finger instead of
+  scrolling the page.
+
+### Fixed
+- A click could get lost on Windows when the pointer hadn't moved since a menu
+  of Windows' own closed, most often on the maximise button.
+- The sound follows when you plug in headphones or choose another device.
+- On Linux, the window can be dragged by the title bar beside the search field
+  as well.
+
 ## [0.7.2] - 2026-12-22
 
 The look of 0.7.0 is back: the music glows behind the app again, soft and

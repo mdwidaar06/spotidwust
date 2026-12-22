@@ -1,26 +1,31 @@
-//! The built-in player: librespot plays Spotify's own streams on this
-//! computer, and Spotidwid decides what plays next (see `queue.rs`).
+//! The built-in player: librespot fetches and decodes Spotify's own streams,
+//! [`Output`] plays them, and Spotidwid decides what comes next (`queue.rs`).
+//!
+//! A song is decoded some seconds before it is heard. So when the player is
+//! done with one it's given the next while the first is still playing, and the
+//! output joins the two. What's shown goes by what is heard: the queue moves on
+//! when the next song starts, not when the player gets it.
 use crate::analysis::Analyzer;
 use crate::auth::Grant;
 use crate::eq::Equalizer;
+use crate::events::{Event, Events};
+use crate::listen::SAMPLE_RATE;
+use crate::output::{Feed, Follow, Now, Output, Place, Told, SOON};
 use crate::queue::{Item, List, Queue, Repeat, Snapshot};
-use crate::sink::TapSink;
 use anyhow::{anyhow, Context, Result};
 use librespot_core::{authentication::Credentials, cache::Cache, config::SessionConfig, session::Session, SpotifyUri};
 use librespot_playback::{
-    audio_backend,
-    config::{AudioFormat, Bitrate, PlayerConfig},
-    mixer::VolumeGetter,
-    player::{Player, PlayerEvent},
+    config::{Bitrate, PlayerConfig},
+    mixer::NoOpVolume,
+    player::{Player, PlayerEvent, PlayerEventChannel},
 };
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
-use crate::events::{Event, Events};
 
 #[derive(Clone, Debug, Serialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -28,12 +33,11 @@ pub struct PlayerState {
     pub ready: bool,
     /// Playing, or asked to play (the button shows pause).
     pub playing: bool,
-    /// Asked to play, but the audio hasn't started yet (loading or buffering).
-    /// The position stands still until it has.
+    /// Asked to play, but there's no sound yet (loading or buffering).
+    /// The position stands still until there is.
     pub buffering: bool,
     pub position_ms: u32,
-    /// How long until the position is heard, and starts to move: after a seek
-    /// or a change of songs the output first plays what it already has.
+    /// How long until the position is heard, and starts to move.
     pub lead_ms: u32,
     pub item: Option<Item>,
     pub volume: f64,
@@ -42,68 +46,76 @@ pub struct PlayerState {
     pub bitrate: u16,
 }
 
-/// Playback settings read when the engine starts.
-#[derive(Clone, Copy, Debug)]
+/// What can be chosen in Settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
     pub kbps: u16,
-    pub normalisation: bool,
-    pub gapless: bool,
-    pub volume: f64,
+    /// Every song about as loud as the others.
+    pub levelling: bool,
+    /// For how many seconds one song runs into the next.
+    pub crossfade: f32,
 }
 
-struct Volume(Arc<AtomicU64>);
-
-impl VolumeGetter for Volume {
-    fn attenuation_factor(&self) -> f64 {
-        let v = f64::from_bits(self.0.load(Ordering::Relaxed)).clamp(0.0, 1.0);
-        // A perceptual curve: halfway on the slider sounds about half as loud.
-        v * v
-    }
-}
-
-struct Clock {
-    playing: bool,
-    buffering: bool,
-    position_ms: u32,
-    /// When that position is heard: a moment ago, or soon.
-    at: Instant,
-}
-
-impl Clock {
-    /// Where the song is at `now`, and how long until it moves on from there.
-    /// Time counts only while audio really plays.
-    fn position(&self, now: Instant) -> (u32, u32) {
-        if !self.playing || self.buffering {
-            return (self.position_ms, 0);
-        }
-        let ms = |d: Duration| d.as_millis() as u32;
-        (self.position_ms.saturating_add(ms(now.saturating_duration_since(self.at))), ms(self.at.saturating_duration_since(now)))
-    }
-}
+/// The longest crossfade, in seconds.
+pub const MOST_CROSSFADE: f32 = 12.0;
 
 /// The clock may be this far off, in ms, before the app hears about it.
-const DRIFT: u32 = 100;
+const DRIFT: i64 = 60;
 
 /// After this many songs in a row that won't play, playback stops instead of
 /// racing through the rest of the list.
 const GIVE_UP: u32 = 10;
 
+/// The song that was given to the player to come after the one that's heard.
+struct Next {
+    load: u64,
+    item: Item,
+    /// The player has decoded it to its end, too.
+    done: bool,
+}
+
+/// What was asked of the player, and what's heard of that.
+#[derive(Default)]
+struct Flow {
+    /// The button shows pause.
+    playing: bool,
+    /// The last thing asked of the player.
+    asked: Place,
+    /// The number of the song that's heard, and whether the player has
+    /// decoded it to its end.
+    now: u64,
+    done: bool,
+    next: Option<Next>,
+    /// A song that couldn't be loaded ahead of time. It gets another chance when it's its turn.
+    refused: Option<u64>,
+    /// Where the song is to start, until it is heard.
+    waits: Option<u32>,
+    /// There should be sound by now, but there isn't.
+    late: bool,
+    /// The list ended, so Play has to load the song again.
+    stopped: bool,
+    /// The position the app was told last, and when that was or will be true.
+    said: Option<(u32, Instant)>,
+}
+
 pub struct Engine {
+    me: Weak<Self>,
     session: Mutex<Session>,
+    /// What can't be chosen.
+    config: PlayerConfig,
     /// Held while reconnecting, so it happens once however many ask for it.
     reconnecting: tokio::sync::Mutex<()>,
-    player: Arc<Player>,
-    volume: Arc<AtomicU64>,
+    player: Mutex<Option<Arc<Player>>>,
+    output: Output,
+    volume: Mutex<f64>,
+    options: Mutex<Options>,
+    /// Locked before the queue where both are needed.
+    flow: Mutex<Flow>,
     pub queue: Mutex<Queue>,
-    clock: Mutex<Clock>,
     events: Events,
     analyzer: Arc<Analyzer>,
     grant: Arc<Grant>,
     cache_dir: PathBuf,
-    bitrate: u16,
-    /// The player let go of the current song (the list ended), so Play has to
-    /// load it again.
-    stopped: AtomicBool,
     /// Songs in a row that wouldn't play.
     failures: AtomicU32,
     /// Pause when the song playing has ended (the sleep timer).
@@ -111,7 +123,9 @@ pub struct Engine {
     /// Not shut down: after that, nothing more is said about this player.
     open: Arc<AtomicBool>,
     /// Songs whose whole-file waveform is being measured.
-    measuring: Arc<Mutex<HashSet<String>>>,
+    measuring: Mutex<HashSet<String>>,
+    /// The thread that plays the sound starts tasks, too.
+    runtime: tokio::runtime::Handle,
 }
 
 fn bitrate(kbps: u16) -> Bitrate {
@@ -147,33 +161,30 @@ fn device_id(dir: &Path) -> String {
     id
 }
 
+/// Songs that follow one another on an album belong together, so they don't run
+/// into each other.
+fn belong_together(a: &Item, b: &Item) -> bool {
+    a.album.as_ref().zip(b.album.as_ref()).is_some_and(|(a, b)| !a.id.is_empty() && a.id == b.id)
+}
+
+/// A place in the song that there certainly is, however exact its length is known.
+fn within(item: &Item, ms: u32) -> u32 {
+    if item.duration_ms == 0 { ms } else { ms.min(item.duration_ms.saturating_sub(1000)) }
+}
+
+/// How loud the slider at `volume` is. Halfway sounds about half as loud.
+fn loudness(volume: f64) -> f32 {
+    (volume * volume) as f32
+}
+
 impl Engine {
-    pub async fn start(
-        events: Events,
-        grant: Arc<Grant>,
-        analyzer: Arc<Analyzer>,
-        eq: Arc<Equalizer>,
-        cache_dir: PathBuf,
-        options: Options,
-    ) -> Result<Arc<Self>> {
-        let Options { kbps, normalisation, gapless, volume } = options;
+    pub async fn start(events: Events, grant: Arc<Grant>, analyzer: Arc<Analyzer>, eq: Arc<Equalizer>, cache_dir: PathBuf, options: Options, volume: f64) -> Result<Arc<Self>> {
         let session = connect(&grant, &cache_dir).await?;
-        let config = PlayerConfig {
-            bitrate: bitrate(kbps),
-            gapless,
-            normalisation,
-            position_update_interval: Some(Duration::from_millis(1000)),
-            ..PlayerConfig::default()
-        };
-        let volume_bits = Arc::new(AtomicU64::new(volume.to_bits()));
-        let tap = analyzer.clone();
-        let backend = audio_backend::find(None).ok_or_else(|| anyhow!("no audio output available"))?;
-        let gain = volume_bits.clone();
-        let player = Player::new(config, session.clone(), Box::new(Volume(volume_bits.clone())), move || {
-            let volume = Volume(gain.clone());
-            let gain = Box::new(move || volume.attenuation_factor());
-            Box::new(TapSink::new(backend(None, AudioFormat::default()), tap.clone(), eq, gain))
-        });
+        Ok(Self::new(session, PlayerConfig::default(), events, grant, analyzer, cache_dir, options, volume, |tell| Output::new(eq, tell)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new(session: Session, config: PlayerConfig, events: Events, grant: Arc<Grant>, analyzer: Arc<Analyzer>, cache_dir: PathBuf, options: Options, volume: f64, output: impl FnOnce(Box<dyn Fn(Told) + Send>) -> Output) -> Arc<Self> {
         let open = Arc::new(AtomicBool::new(true));
         let events: Events = {
             let open = open.clone();
@@ -183,218 +194,433 @@ impl Engine {
                 }
             })
         };
-        let engine = Arc::new(Self {
-            session: Mutex::new(session),
-            reconnecting: tokio::sync::Mutex::new(()),
-            player,
-            volume: volume_bits,
-            queue: Mutex::new(Queue::default()),
-            clock: Mutex::new(Clock { playing: false, buffering: false, position_ms: 0, at: Instant::now() }),
-            events,
-            analyzer,
-            grant,
-            cache_dir,
-            bitrate: kbps,
-            stopped: AtomicBool::new(false),
-            failures: AtomicU32::new(0),
-            pause_after: AtomicBool::new(false),
-            open,
-            measuring: Arc::default(),
+        let engine = Arc::new_cyclic(|me: &Weak<Self>| {
+            let engine = me.clone();
+            let output = output(Box::new(move |told| {
+                if let Some(engine) = engine.upgrade() {
+                    engine.hear(told);
+                }
+            }));
+            output.set_volume(loudness(volume));
+            output.set_blend(options.crossfade);
+            analyzer.listen_to(output.ring().clone());
+            Self {
+                me: me.clone(),
+                session: Mutex::new(session),
+                config,
+                reconnecting: tokio::sync::Mutex::new(()),
+                player: Mutex::new(None),
+                output,
+                volume: Mutex::new(volume),
+                options: Mutex::new(options),
+                flow: Mutex::default(),
+                queue: Mutex::new(Queue::default()),
+                events,
+                analyzer,
+                grant,
+                cache_dir,
+                failures: AtomicU32::new(0),
+                pause_after: AtomicBool::new(false),
+                open,
+                measuring: Mutex::default(),
+                runtime: tokio::runtime::Handle::current(),
+            }
         });
-        engine.clone().spawn_events();
-        Ok(engine)
+        engine.make_player(0);
+        engine
     }
 
-    fn spawn_events(self: Arc<Self>) {
-        let mut events = self.player.get_player_event_channel();
-        tokio::spawn(async move {
+    /// A player with the options as they are now, in place of the one there
+    /// was, which has been given `loads` songs.
+    fn make_player(&self, loads: u64) {
+        let options = *self.options.lock();
+        let config = PlayerConfig { bitrate: bitrate(options.kbps), normalisation: options.levelling, ..self.config.clone() };
+        let analyzer = self.analyzer.clone();
+        let says = Arc::new(Mutex::new(None));
+        let feed = Feed::new(&self.output, says.clone(), loads, Box::new(move |uri, at, frames| analyzer.measure(&uri_id(uri), at, frames)));
+        let player = Player::new(config, self.session(), Box::new(NoOpVolume), move || Box::new(feed));
+        *says.lock() = Some(player.get_player_event_channel());
+        self.listen(player.get_player_event_channel(), loads);
+        let old = self.player.lock().replace(player);
+        // This waits until it's done with whatever it's doing.
+        std::thread::spawn(move || drop(old));
+    }
+
+    fn listen(&self, mut events: PlayerEventChannel, loads: u64) {
+        let engine = self.me.clone();
+        self.runtime.spawn(async move {
+            let mut follow = Follow::new(loads);
             while let Some(event) = events.recv().await {
-                self.handle(event);
+                let Some(engine) = engine.upgrade() else { break };
+                follow.hear(&event);
+                engine.handle(event, follow.place);
             }
         });
     }
 
-    fn handle(self: &Arc<Self>, event: PlayerEvent) {
+    fn ask(&self, what: impl FnOnce(&Player)) {
+        if let Some(player) = &*self.player.lock() {
+            what(player);
+        }
+    }
+
+    /// The player always plays, as far as it knows. Pausing is up to the output.
+    fn load(&self, uri: SpotifyUri, position_ms: u32) {
+        let album = {
+            let queue = self.queue.lock();
+            !queue.shuffle && queue.context_uri().is_some_and(|uri| uri.contains(":album:"))
+        };
+        self.ask(|player| {
+            // An album in its order keeps its soft songs soft.
+            player.set_auto_normalise_as_album(album);
+            if position_ms > 0 {
+                // If it has this song open already it would only seek, and end
+                // the whole program should that fail.
+                player.stop();
+            }
+            player.load(uri, true, position_ms);
+        });
+    }
+
+    /// The player says something about what was asked of it at `place`.
+    fn handle(&self, event: PlayerEvent, place: Place) {
         match event {
-            PlayerEvent::Playing { track_id, position_ms, .. } => {
-                self.failures.store(0, Ordering::Relaxed);
-                self.analyzer.check_position(&uri_id(&track_id), position_ms);
-                self.follow_sound(true, false);
-                self.emit_state();
-                self.measure_wave(&track_id);
-            }
-            PlayerEvent::Paused { position_ms, .. } => {
-                self.set_clock(false, false, position_ms);
-                self.emit_state();
-            }
-            PlayerEvent::Seeked { track_id, position_ms, .. } => {
-                let (playing, buffering) = self.flags();
-                self.analyzer.set_position(&uri_id(&track_id), position_ms);
-                self.follow_sound(playing, buffering);
-                self.emit_state();
-            }
-            // Where the player has got to with decoding: well ahead of what is heard.
-            PlayerEvent::PositionCorrection { track_id, position_ms, .. } | PlayerEvent::PositionChanged { track_id, position_ms, .. } => {
-                let (playing, buffering) = self.flags();
-                let before = self.position().1;
-                self.analyzer.check_position(&uri_id(&track_id), position_ms);
-                self.follow_sound(playing, buffering);
-                if self.position().1.abs_diff(before) > DRIFT {
-                    self.emit_state();
-                }
-            }
-            PlayerEvent::Loading { position_ms, .. } => {
-                // A load or a buffer underrun: the position waits for the audio.
-                let (playing, _) = self.flags();
-                self.set_clock(playing, playing, position_ms);
-                self.emit_state();
-            }
             PlayerEvent::TimeToPreloadNextTrack { .. } => {
-                if let Some(next) = self.queue.lock().peek_next().cloned() {
-                    if let Ok(uri) = SpotifyUri::from_uri(&next.uri) {
-                        self.player.preload(uri);
-                    }
+                let next = self.queue.lock().peek_next();
+                if let Some(uri) = next.and_then(|next| SpotifyUri::from_uri(&next.uri).ok()) {
+                    self.ask(|player| player.preload(uri));
                 }
             }
-            PlayerEvent::EndOfTrack { .. } => {
-                let pause = self.pause_after.swap(false, Ordering::Relaxed);
-                self.advance(true, !pause);
-                if pause {
-                    (self.events)(Event::PausedAfterSong);
-                }
-            }
-            PlayerEvent::Unavailable { track_id, .. } => self.unavailable(&uri_id(&track_id)),
-            PlayerEvent::Stopped { .. } => {
-                self.set_clock(false, false, 0);
-                self.emit_state();
-            }
+            PlayerEvent::EndOfTrack { .. } => self.decoded(place),
+            PlayerEvent::Unavailable { track_id, .. } => self.unavailable(&uri_id(&track_id), place),
             _ => {}
         }
     }
 
-    /// A song wouldn't load. The player also says so about the next song when
-    /// it fetches that ahead of time: it's skipped when its turn comes, and the
-    /// one playing goes on.
-    fn unavailable(self: &Arc<Self>, id: &str) {
-        let Some(item) = self.queue.lock().current().filter(|i| i.track_id() == id).cloned() else { return };
-        if self.failures.fetch_add(1, Ordering::Relaxed) + 1 >= GIVE_UP {
-            (self.events)(Event::PlayerError("Too many songs in a row wouldn't play, so playback stopped".into()));
-            self.stop();
-            self.emit_state();
-        } else if self.session().is_invalid() {
-            // Not the song's fault: the connection is gone. Reconnect and load it again.
-            let engine = self.clone();
-            let (_, position_ms) = self.position();
-            tokio::spawn(async move {
-                let result = engine.ensure_session().await;
-                if engine.queue.lock().current().map(|i| i.uid) != Some(item.uid) {
-                    return; // something else was chosen meanwhile
+    /// The player has decoded a song to its end.
+    fn decoded(&self, place: Place) {
+        let mut flow = self.flow.lock();
+        if let Some(next) = flow.next.as_mut().filter(|next| next.load == place.load) {
+            // The one after it has to wait until this one is heard.
+            if !std::mem::replace(&mut next.done, true) {
+                self.output.end(place);
+            }
+            return;
+        }
+        if place.load != flow.now || flow.done {
+            return;
+        }
+        if place < flow.asked && flow.asked.load == flow.now {
+            if let Some(ms) = flow.waits {
+                // It was done with the song when it was asked to go to another place in it.
+                let (item, playing) = (self.queue.lock().current().cloned(), flow.playing);
+                if let Some(item) = item {
+                    self.start_song(&mut flow, &item, playing, ms);
                 }
-                match result {
-                    Ok(()) => engine.load(&item, true, position_ms),
-                    Err(e) => {
-                        (engine.events)(Event::PlayerError(format!("Lost the connection to Spotify: {e:#}")));
-                        engine.stop();
+                return;
+            }
+        }
+        self.output.end(place);
+        flow.done = true;
+        self.load_next(&mut flow);
+    }
+
+    /// Gives the player the song after the one that's heard, once it's done with that.
+    fn load_next(&self, flow: &mut Flow) {
+        if !flow.done || flow.next.is_some() || flow.stopped {
+            return;
+        }
+        let (item, together) = {
+            let mut queue = self.queue.lock();
+            let Some(item) = queue.peek_next() else { return };
+            let together = !queue.shuffle && queue.current().is_some_and(|current| belong_together(current, &item));
+            (item, together)
+        };
+        let Ok(uri) = SpotifyUri::from_uri(&item.uri) else { return };
+        let place = Place { load: flow.asked.load + 1, seek: 0 };
+        if flow.refused == Some(item.uid) || !self.output.follow(place, !together) {
+            return;
+        }
+        flow.asked = place;
+        flow.next = Some(Next { load: place.load, item, done: false });
+        self.load(uri, 0);
+    }
+
+    /// The list has changed: the song given to the player may not be next any more.
+    fn check_next(&self) {
+        let mut flow = self.flow.lock();
+        let Some(next) = &flow.next else { return self.load_next(&mut flow) };
+        if self.queue.lock().peek_next().is_some_and(|item| item.uid == next.item.uid) {
+            return;
+        }
+        let place = Place { load: flow.asked.load + 1, seek: 0 };
+        // If it can be heard already, that's found out when it starts.
+        if self.output.follow(place, false) {
+            flow.next = None;
+            self.load_next(&mut flow);
+            if flow.next.is_none() {
+                self.ask(|player| player.stop());
+            }
+        }
+    }
+
+    /// The output says what can be heard.
+    fn hear(&self, told: Told) {
+        match told {
+            Told::Starts(place) => {
+                let mut flow = self.flow.lock();
+                let mut moved = false;
+                if place.load != flow.now {
+                    let Some(next) = flow.next.take_if(|next| next.load == place.load) else { return };
+                    moved = true;
+                    if !self.move_on(&mut flow, next) {
+                        drop(flow);
+                        self.emit_queue();
+                        return self.emit_state();
+                    }
+                } else if flow.asked.load == flow.now && place < flow.asked {
+                    return; // another place in it was asked for meanwhile
+                }
+                (flow.waits, flow.late) = (None, false);
+                self.failures.store(0, Ordering::Relaxed);
+                // It may be so short that the player is done with it already.
+                self.load_next(&mut flow);
+                drop(flow);
+                if moved {
+                    self.emit_queue();
+                }
+                self.emit_state();
+                self.measure_wave();
+            }
+            Told::Stalls => {
+                self.flow.lock().late = true;
+                self.emit_state();
+            }
+            Told::Ends(place) => self.ended(place),
+            Told::Plays => {
+                let off = {
+                    let mut flow = self.flow.lock();
+                    flow.late = false;
+                    let (position, _) = self.position(&flow);
+                    let now = Instant::now();
+                    // How long ago that was, or how long it still is until then.
+                    let since = |at: Instant| (now - at).as_millis() as i64 - (at - now).as_millis() as i64;
+                    flow.said.is_none_or(|(ms, at)| (i64::from(ms) + since(at) - i64::from(position)).abs() > DRIFT)
+                };
+                if off {
+                    self.emit_state();
+                }
+            }
+            Told::On(device) => (self.events)(Event::PlaysOn(device)),
+            Told::Mute(why) => (self.events)(Event::PlayerError(format!("There's no sound: {why}"))),
+        }
+    }
+
+    /// The song after the one that was heard is the one that's heard now. False
+    /// if another one should have come: then that's started instead.
+    fn move_on(&self, flow: &mut Flow, next: Next) -> bool {
+        let right = self.queue.lock().next(true);
+        (flow.now, flow.done, flow.refused) = (next.load, next.done, None);
+        match right {
+            Some(item) if item.uid == next.item.uid => {
+                self.analyzer.show(item.track_id());
+                return true;
+            }
+            Some(item) => {
+                let playing = flow.playing;
+                self.start_song(flow, &item, playing, 0);
+            }
+            None => self.stop(flow),
+        }
+        false
+    }
+
+    /// The song was heard to its end, and no other has followed.
+    fn ended(&self, place: Place) {
+        let pause = {
+            let mut flow = self.flow.lock();
+            if place.load != flow.now {
+                return;
+            }
+            let pause = self.pause_after.swap(false, Ordering::Relaxed);
+            if pause {
+                flow.playing = false;
+                self.output.play(false);
+                self.output.hold(false);
+            }
+            if let Some(next) = flow.next.take() {
+                // It's on its way, or waits because of the sleep timer.
+                if self.move_on(&mut flow, next) {
+                    (flow.waits, flow.late) = (Some(0), !pause);
+                }
+                drop(flow);
+                self.emit_queue();
+                self.emit_state();
+            } else {
+                drop(flow);
+                self.advance(true, !pause);
+            }
+            pause
+        };
+        if pause {
+            (self.events)(Event::PausedAfterSong);
+        }
+    }
+
+    /// A song wouldn't load.
+    fn unavailable(&self, id: &str, place: Place) {
+        let (item, position_ms) = {
+            let mut flow = self.flow.lock();
+            if place.load != flow.asked.load {
+                return;
+            }
+            if let Some(next) = flow.next.take_if(|next| next.item.track_id() == id) {
+                // The one playing goes on, so there's time to connect again. If
+                // it's the song's fault, it's skipped when its turn comes.
+                if self.session().is_invalid() {
+                    self.connect_again(|engine, _| engine.load_next(&mut engine.flow.lock()));
+                } else {
+                    flow.refused = Some(next.item.uid);
+                }
+                return;
+            }
+            // The player also says so about songs it only gets ready.
+            let current = self.queue.lock().current().filter(|i| i.track_id() == id).cloned();
+            let Some(it) = current.zip(flow.waits) else { return };
+            it
+        };
+        if self.session().is_invalid() {
+            // Not the song's fault either. Load it once more when it's back.
+            self.connect_again(move |engine, back| {
+                {
+                    let mut flow = engine.flow.lock();
+                    if flow.asked.load != place.load {
+                        return; // something else was chosen meanwhile
+                    }
+                    let (playing, ms) = (flow.playing, flow.waits.unwrap_or(position_ms));
+                    match back {
+                        Ok(()) => engine.start_song(&mut flow, &item, playing, ms),
+                        Err(e) => {
+                            (engine.events)(Event::PlayerError(format!("Lost the connection to Spotify: {e:#}")));
+                            engine.stop(&mut flow);
+                        }
                     }
                 }
                 engine.emit_state();
             });
+        } else if self.failures.fetch_add(1, Ordering::Relaxed) + 1 >= GIVE_UP {
+            self.failures.store(0, Ordering::Relaxed);
+            (self.events)(Event::PlayerError("Too many songs in a row wouldn't play, so playback stopped".into()));
+            self.stop(&mut self.flow.lock());
+            self.emit_state();
         } else {
             (self.events)(Event::PlayerError(format!("{} isn't available to play", item.name)));
-            self.advance(false, true);
+            let playing = self.is_playing();
+            self.advance(false, playing);
         }
+    }
+
+    fn connect_again(&self, then: impl FnOnce(&Self, Result<()>) + Send + 'static) {
+        let Some(engine) = self.me.upgrade() else { return };
+        self.runtime.spawn(async move {
+            let back = engine.ensure_session().await;
+            then(&engine, back);
+        });
     }
 
     /// Measures the whole song from librespot's cache once it's downloaded,
     /// unless that's been done before.
-    fn measure_wave(&self, uri: &SpotifyUri) {
-        let track = uri_id(uri);
-        let Ok(text) = uri.to_uri() else { return };
+    fn measure_wave(&self) {
+        let Some((uri, track)) = self.queue.lock().current().map(|i| (i.uri.clone(), i.track_id().to_string())) else { return };
         if track.is_empty() || self.analyzer.has_full(&track) || !self.measuring.lock().insert(track.clone()) {
             return;
         }
-        let (session, analyzer, events, measuring, kbps) =
-            (self.session(), self.analyzer.clone(), self.events.clone(), self.measuring.clone(), self.bitrate);
-        tokio::spawn(async move {
-            match crate::fullwave::measure(session, &text, kbps).await {
+        let Some(engine) = self.me.upgrade() else { return };
+        let (session, kbps) = (self.session(), self.options.lock().kbps);
+        self.runtime.spawn(async move {
+            match crate::fullwave::measure(session, &uri, kbps).await {
                 Ok(peaks) => {
-                    analyzer.set_full(&track, peaks.clone());
-                    events(Event::Waveform { track: track.clone(), peaks });
+                    engine.analyzer.set_full(&track, peaks.clone());
+                    (engine.events)(Event::Waveform { track: track.clone(), peaks });
                 }
                 Err(e) => log::debug!("couldn't measure the waveform of {track}: {e:#}"),
             }
-            measuring.lock().remove(&track);
+            engine.measuring.lock().remove(&track);
         });
     }
 
     /// On to the next song, playing or waiting at its start.
     fn advance(&self, auto: bool, play: bool) {
-        let next = self.queue.lock().next(auto);
-        match next {
-            Some(item) => self.load(&item, play, 0),
-            None => self.stop(),
+        {
+            let mut flow = self.flow.lock();
+            let next = self.queue.lock().next(auto);
+            match next {
+                Some(item) => self.start_song(&mut flow, &item, play, 0),
+                None => self.stop(&mut flow),
+            }
         }
         self.emit_queue();
         self.emit_state();
     }
 
     /// Nothing more to play. The last song stays where it is, for Play to start again.
-    fn stop(&self) {
+    fn stop(&self, flow: &mut Flow) {
         self.analyzer.flush();
-        self.player.stop();
-        self.stopped.store(true, Ordering::Relaxed);
-        self.set_clock(false, false, 0);
+        self.output.play(false);
+        self.output.cut(Place { load: flow.asked.load + 1, seek: 0 });
+        self.ask(|player| player.stop());
+        *flow = Flow { asked: flow.asked, now: flow.now, stopped: true, ..Flow::default() };
     }
 
-    fn set_clock(&self, playing: bool, buffering: bool, position_ms: u32) {
-        *self.clock.lock() = Clock { playing, buffering, position_ms, at: Instant::now() };
-    }
-
-    /// Sets the clock to what is heard now.
-    fn follow_sound(&self, playing: bool, buffering: bool) {
-        let (position_ms, ahead) = self.analyzer.position();
-        *self.clock.lock() = Clock { playing, buffering, position_ms, at: Instant::now() + ahead };
-    }
-
-    fn flags(&self) -> (bool, bool) {
-        let clock = self.clock.lock();
-        (clock.playing, clock.buffering)
-    }
-
-    fn position(&self) -> (bool, u32) {
-        let clock = self.clock.lock();
-        (clock.playing, clock.position(Instant::now()).0)
+    /// Where the song is, in ms, and how long until it goes on from there.
+    fn position(&self, flow: &Flow) -> (u32, Duration) {
+        if let Some(ms) = flow.waits {
+            return (ms, SOON);
+        }
+        match self.output.heard() {
+            Some(Now { place, at, lead }) if place.load == flow.now => ((at * 1000 / SAMPLE_RATE as u64) as u32, lead.unwrap_or(SOON)),
+            // The next one has just begun, but that hasn't been said yet.
+            Some(_) => (self.queue.lock().current().map_or(0, |i| i.duration_ms), Duration::ZERO),
+            None => (0, Duration::ZERO),
+        }
     }
 
     pub fn is_playing(&self) -> bool {
-        self.clock.lock().playing
+        self.flow.lock().playing
     }
 
     pub fn state(&self) -> PlayerState {
-        let (playing, buffering, (position_ms, lead_ms)) = {
-            let clock = self.clock.lock();
-            (clock.playing, clock.buffering, clock.position(Instant::now()))
-        };
+        self.say(&mut self.flow.lock())
+    }
+
+    fn say(&self, flow: &mut Flow) -> PlayerState {
+        let (position_ms, lead) = self.position(flow);
+        let buffering = flow.playing && flow.late;
+        flow.said = (flow.playing && !buffering).then(|| (position_ms, Instant::now() + lead));
         let queue = self.queue.lock();
         PlayerState {
             ready: true,
-            playing,
+            playing: flow.playing,
             buffering,
             position_ms,
-            lead_ms,
+            lead_ms: lead.as_millis() as u32,
             item: queue.current().cloned(),
-            volume: f64::from_bits(self.volume.load(Ordering::Relaxed)),
+            volume: *self.volume.lock(),
             shuffle: queue.shuffle,
             repeat: queue.repeat,
-            bitrate: self.bitrate,
+            bitrate: self.options.lock().kbps,
         }
     }
 
     pub fn emit_state(&self) {
-        (self.events)(Event::PlayerState(self.state()));
+        // One at a time, so that the last word is the right one.
+        let mut flow = self.flow.lock();
+        let state = self.say(&mut flow);
+        (self.events)(Event::PlayerState(state));
     }
 
     pub fn emit_queue(&self) {
+        self.check_next();
         let snapshot = self.queue.lock().snapshot();
         (self.events)(Event::Queue(snapshot));
     }
@@ -413,7 +639,7 @@ impl Engine {
             return Ok(()); // someone else just did it
         }
         let session = connect(&self.grant, &self.cache_dir).await?;
-        self.player.set_session(session.clone());
+        self.ask(|player| player.set_session(session.clone()));
         *self.session.lock() = session;
         Ok(())
     }
@@ -422,35 +648,40 @@ impl Engine {
         self.session.lock().clone()
     }
 
-    fn load(&self, item: &Item, play: bool, position_ms: u32) {
-        match SpotifyUri::from_uri(&item.uri) {
-            Ok(uri) => {
-                self.analyzer.set_position(item.track_id(), position_ms);
-                // Playing as far as the button goes, but the clock waits for
-                // the player's Playing event: loading can take a while, or fail.
-                self.set_clock(play, play, position_ms);
-                self.stopped.store(false, Ordering::Relaxed);
-                self.player.load(uri, play, position_ms);
-            }
-            Err(_) => {
-                (self.events)(Event::PlayerError(format!("Can't play {}", item.uri)));
-            }
-        }
+    /// Plays a song from `position_ms` on as soon as possible, instead of
+    /// what's heard now. Or only gets it ready.
+    fn start_song(&self, flow: &mut Flow, item: &Item, play: bool, position_ms: u32) {
+        let Ok(uri) = SpotifyUri::from_uri(&item.uri) else {
+            return (self.events)(Event::PlayerError(format!("Can't play {}", item.uri)));
+        };
+        let position_ms = within(item, position_ms);
+        let place = Place { load: flow.asked.load + 1, seek: 0 };
+        *flow = Flow { playing: play, asked: place, now: place.load, waits: Some(position_ms), ..Flow::default() };
+        self.analyzer.show(item.track_id());
+        self.output.cut(place);
+        self.output.play(play);
+        self.load(uri, position_ms);
     }
 
     pub fn play_context(&self, items: Vec<Item>, start: usize, name: Option<String>, uri: Option<String>, position_ms: u32) {
-        let first = self.queue.lock().play_context(items, start, name, uri);
-        if let Some(item) = first {
-            self.load(&item, true, position_ms);
+        {
+            let mut flow = self.flow.lock();
+            let first = self.queue.lock().play_context(items, start, name, uri);
+            if let Some(item) = first {
+                self.start_song(&mut flow, &item, true, position_ms);
+            }
         }
         self.emit_queue();
         self.emit_state();
     }
 
     pub fn jump(&self, list: List, index: usize) {
-        let item = self.queue.lock().jump(list, index);
-        if let Some(item) = item {
-            self.load(&item, true, 0);
+        {
+            let mut flow = self.flow.lock();
+            let item = self.queue.lock().jump(list, index);
+            if let Some(item) = item {
+                self.start_song(&mut flow, &item, true, 0);
+            }
         }
         self.emit_queue();
         self.emit_state();
@@ -465,17 +696,26 @@ impl Engine {
     }
 
     pub fn play(&self) {
-        let Some(item) = self.queue.lock().current().cloned() else { return };
-        if self.stopped.load(Ordering::Relaxed) {
-            self.load(&item, true, 0);
-            self.emit_state();
-        } else {
-            self.player.play();
+        {
+            let mut flow = self.flow.lock();
+            let Some(item) = self.queue.lock().current().cloned() else { return };
+            if flow.stopped {
+                self.start_song(&mut flow, &item, true, 0);
+            } else {
+                (flow.playing, flow.late) = (true, false);
+                self.output.play(true);
+            }
         }
+        self.emit_state();
     }
 
     pub fn pause(&self) {
-        self.player.pause();
+        {
+            let mut flow = self.flow.lock();
+            flow.playing = false;
+            self.output.play(false);
+        }
+        self.emit_state();
     }
 
     pub fn next(&self) {
@@ -485,18 +725,21 @@ impl Engine {
     /// Pause when the song playing has ended (or don't).
     pub fn pause_after_song(&self, on: bool) {
         self.pause_after.store(on, Ordering::Relaxed);
+        self.output.hold(on);
     }
 
     pub fn previous(&self) {
-        let (_, position) = self.position();
+        let (position, _) = self.position(&self.flow.lock());
         if position > 3000 {
             self.seek(0);
             return;
         }
-        let item = self.queue.lock().previous();
-        if let Some(item) = item {
-            self.load(&item, true, 0);
-        } else {
+        let started = {
+            let mut flow = self.flow.lock();
+            let item = self.queue.lock().previous();
+            item.map(|item| self.start_song(&mut flow, &item, true, 0)).is_some()
+        };
+        if !started {
             self.seek(0);
         }
         self.emit_queue();
@@ -504,15 +747,51 @@ impl Engine {
     }
 
     pub fn seek(&self, ms: u32) {
-        let ended = self.queue.lock().current().filter(|_| self.stopped.load(Ordering::Relaxed)).cloned();
-        match ended {
-            Some(item) => self.load(&item, false, ms),
-            None => self.player.seek(ms),
+        {
+            let mut flow = self.flow.lock();
+            let Some(item) = self.queue.lock().current().cloned() else { return };
+            if flow.stopped || flow.done || flow.asked.load != flow.now {
+                // The player has let go of this song, or is at the next one already.
+                let playing = flow.playing;
+                self.start_song(&mut flow, &item, playing, ms);
+            } else {
+                let ms = within(&item, ms);
+                flow.asked.seek += 1;
+                (flow.waits, flow.late) = (Some(ms), false);
+                self.output.cut(flow.asked);
+                self.ask(|player| player.seek(ms));
+            }
         }
+        self.emit_state();
     }
 
     pub fn set_volume(&self, volume: f64) {
-        self.volume.store(volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        let volume = volume.clamp(0.0, 1.0);
+        *self.volume.lock() = volume;
+        self.output.set_volume(loudness(volume));
+        self.emit_state();
+    }
+
+    /// Plays on this device, by its id, or on the computer's default one.
+    pub fn set_device(&self, id: Option<String>) {
+        self.output.set_device(id);
+    }
+
+    /// Other options. The song playing goes on, with a short break if the
+    /// player has to be made again.
+    pub fn set_options(&self, options: Options) {
+        let old = std::mem::replace(&mut *self.options.lock(), options);
+        self.output.set_blend(options.crossfade);
+        if (old.kbps, old.levelling) != (options.kbps, options.levelling) {
+            let mut flow = self.flow.lock();
+            let (position_ms, _) = self.position(&flow);
+            self.make_player(flow.asked.load);
+            let current = self.queue.lock().current().cloned();
+            if let Some(item) = current.filter(|_| !flow.stopped) {
+                let playing = flow.playing;
+                self.start_song(&mut flow, &item, playing, position_ms);
+            }
+        }
         self.emit_state();
     }
 
@@ -528,11 +807,20 @@ impl Engine {
         self.emit_state();
     }
 
+    /// Playback ends for good.
     pub fn shutdown(&self) {
         self.open.store(false, Ordering::Relaxed);
         self.analyzer.flush();
-        self.player.stop();
+        self.output.close();
+        self.ask(|player| player.stop());
         self.session.lock().shutdown();
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        // The player's own thread may be waiting for room there.
+        self.output.close();
     }
 }
 
@@ -540,23 +828,241 @@ fn uri_id(uri: &SpotifyUri) -> String {
     uri.to_uri().map(|u| crate::web::id_of(&u).to_string()).unwrap_or_default()
 }
 
+/// These use librespot's own player, which plays songs from a folder.
 #[cfg(test)]
 mod tests {
-    use super::Clock;
-    use std::time::{Duration, Instant};
+    use super::*;
+    use crate::auth::Kind;
+    use crate::output::bench::{flac, frame, Speakers, BUSY};
+    use crate::output::Frame;
+    use crate::queue::Named;
 
-    #[test]
-    fn the_position_waits_for_the_audio() {
-        let now = Instant::now();
-        let half = Duration::from_millis(500);
-        let clock = |playing, buffering, at| Clock { playing, buffering, position_ms: 1000, at }.position(now);
-        // Asked to play, still loading: no time passes.
-        assert_eq!(clock(true, true, now - half), (1000, 0));
-        // Paused: no time passes.
-        assert_eq!(clock(false, false, now - half), (1000, 0));
-        // Playing: half a second has passed.
-        assert_eq!(clock(true, false, now - half), (1500, 0));
-        // Just sought: what was playing is heard for another half a second.
-        assert_eq!(clock(true, false, now + half), (1000, 500));
+    /// Song `n` lasts a little over `n` seconds.
+    fn blocks(n: u64) -> u8 {
+        (n * 44_100).div_ceil(4096) as u8
+    }
+
+    fn frames(n: u64) -> usize {
+        blocks(n) as usize * 4096
+    }
+
+    fn song(n: u64, album: &str) -> Item {
+        let named = Named { id: album.into(), name: album.into() };
+        Item { uri: format!("spotify:local:nobody:{album}:song:{n}"), name: format!("Song {n}"), album: Some(named), duration_ms: (frames(n) * 10 / 441) as u32, ..Item::default() }
+    }
+
+    struct Bench {
+        engine: Arc<Engine>,
+        speakers: Speakers,
+        said: Arc<Mutex<Vec<(Event, Instant)>>>,
+    }
+
+    impl Bench {
+        /// The folder has the songs 1 to 3: two of the album "ab", and one of "c".
+        fn new(name: &str, crossfade: f32) -> Self {
+            let dir = std::env::temp_dir().join(format!("spotidwid-engine-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            for (n, album) in [(1, "ab"), (2, "ab"), (3, "c")] {
+                std::fs::write(dir.join(format!("{n}.flac")), flac("song", album, blocks(n), |i| frame(n, i))).unwrap();
+            }
+            let said = Arc::<Mutex<Vec<_>>>::default();
+            let list = said.clone();
+            let events: Events = Arc::new(move |event| list.lock().push((event, Instant::now())));
+            let speakers = Speakers::default();
+            let session = Session::new(SessionConfig::default(), None);
+            let config = PlayerConfig { local_file_directories: vec![dir.clone()], ..PlayerConfig::default() };
+            let grant = Arc::new(Grant::new(Kind::Playback, "test", reqwest::Client::new()));
+            let options = Options { kbps: 320, levelling: false, crossfade };
+            let engine = Engine::new(session, config, events, grant, Analyzer::new(dir.join("waves")), dir, options, 1.0, |tell| speakers.output(tell));
+            Self { engine, speakers, said }
+        }
+
+        fn play(&self, songs: &[(u64, &str)]) {
+            self.engine.play_context(songs.iter().map(|(n, album)| song(*n, album)).collect(), 0, None, None, 0);
+        }
+
+        /// Waits until something is said that's true for this, and returns when.
+        async fn until(&self, what: &str, is: impl Fn(&Event) -> bool) -> Instant {
+            let start = Instant::now();
+            loop {
+                {
+                    let mut said = self.said.lock();
+                    if let Some(i) = said.iter().position(|(event, _)| is(event)) {
+                        return said.drain(..=i).next_back().unwrap().1;
+                    }
+                }
+                assert!(start.elapsed() < Duration::from_secs(10), "{what} never came: {:?}", self.engine.state());
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+
+        /// Waits until song `n` is heard.
+        async fn until_heard(&self, n: u64) -> Instant {
+            let name = format!("Song {n}");
+            self.until(&name, |event| matches!(event, Event::PlayerState(s) if s.playing && !s.buffering && s.lead_ms < 50 && s.item.as_ref().is_some_and(|i| i.name == name))).await
+        }
+
+        fn position(&self) -> f64 {
+            f64::from(self.engine.state().position_ms) / 1000.0
+        }
+    }
+
+    async fn wait(seconds: f64) {
+        tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
+    }
+
+    /// Some of song `n`.
+    fn part(n: u64, frames: std::ops::Range<usize>) -> Vec<Frame> {
+        frames.map(|i| frame(n, i)).collect()
+    }
+
+    /// The first frame of `heard` that isn't as in `written`.
+    fn differs(heard: &[Frame], written: &[Frame]) -> Option<usize> {
+        heard.iter().zip(written).position(|(h, w)| (h[0] - w[0]).abs() > 1e-3 || (h[1] - w[1]).abs() > 1e-3)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_list_plays_to_its_end_without_a_gap() {
+        let bench = Bench::new("list", 0.5);
+        bench.play(&[(1, "ab"), (2, "ab"), (3, "c")]);
+        let started = bench.until_heard(1).await;
+        // Two songs of an album follow each other as they are, and the queue goes by the ear.
+        let second = bench.until_heard(2).await;
+        let off = (second - started).as_secs_f64() - frames(1) as f64 / 44_100.0;
+        assert!(off.abs() < BUSY, "{off}");
+        assert_eq!(bench.engine.snapshot().upcoming.len(), 1);
+        let third = bench.until_heard(3).await;
+        let off = (third - second).as_secs_f64() - (frames(2) as f64 / 44_100.0 - 0.5);
+        assert!(off.abs() < BUSY, "{off}");
+        bench.until("the end", |event| matches!(event, Event::PlayerState(s) if !s.playing && s.position_ms == 0)).await;
+        let heard = bench.speakers.heard();
+        let (one, two, three, blend) = (frames(1), frames(2), frames(3), 22_050);
+        assert_eq!(heard.len(), one + two + three - blend);
+        assert_eq!(differs(&heard[1000..one], &part(1, 1000..one)), None);
+        assert_eq!(differs(&heard[one..one + two - blend], &part(2, 0..two - blend)), None);
+        assert_eq!(differs(&heard[one + two..], &part(3, blend..three)), None);
+        // Its waveform was measured on the way.
+        assert_eq!(bench.engine.analyzer.waveform("2").len(), two / 4410);
+        // Play starts the last one again.
+        bench.engine.play();
+        bench.until_heard(3).await;
+        assert!(bench.position() < 0.5);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_song_repeats_without_a_gap() {
+        let bench = Bench::new("repeat", 0.0);
+        bench.engine.queue.lock().repeat = Repeat::Track;
+        bench.play(&[(1, "ab"), (2, "ab")]);
+        for _ in 0..3 {
+            bench.until_heard(1).await;
+            bench.until("its queue", |event| matches!(event, Event::Queue(_))).await;
+        }
+        let heard = bench.speakers.heard();
+        let twice = [part(1, 0..frames(1)), part(1, 0..frames(1))].concat();
+        assert_eq!(differs(&heard[1000..], &twice[1000..]), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn it_goes_where_it_is_asked_to() {
+        let bench = Bench::new("seek", 0.0);
+        bench.play(&[(3, "c"), (1, "ab")]);
+        bench.until_heard(3).await;
+        // The player is still busy with the song.
+        let asked = Instant::now();
+        bench.engine.seek(800);
+        assert_eq!(bench.engine.state().position_ms, 800);
+        let there = bench.until_heard(3).await;
+        assert!((there - asked).as_secs_f64() < 0.1 + BUSY, "{:?}", there - asked);
+        wait(0.5).await;
+        let at = bench.position() - 0.8 - there.elapsed().as_secs_f64();
+        assert!(at.abs() < BUSY, "{at}");
+        // Now it's done with it, and at the next one.
+        wait(0.5).await;
+        bench.engine.seek(1_500);
+        let there = bench.until_heard(3).await;
+        let at = bench.position() - 1.5 - there.elapsed().as_secs_f64();
+        assert!(at.abs() < BUSY, "{at}");
+        // Paused, it only goes there.
+        bench.engine.pause();
+        wait(0.3).await;
+        let paused = bench.engine.state();
+        wait(0.1).await;
+        assert_eq!(bench.engine.state(), PlayerState { lead_ms: paused.lead_ms, ..paused });
+        let played = bench.speakers.played.lock().len();
+        bench.engine.seek(500);
+        wait(0.2).await;
+        assert!(!bench.engine.is_playing() && bench.engine.state().position_ms == 500);
+        assert!(bench.speakers.played.lock()[played..].iter().all(|f| *f == [0.0; 2]));
+        bench.said.lock().clear();
+        bench.engine.play();
+        bench.until_heard(3).await;
+        // Past the end of a song there's nothing, so it stays within.
+        bench.engine.seek(99_999);
+        bench.until_heard(3).await;
+        assert!((2.0..2.4).contains(&bench.position()), "{}", bench.position());
+        bench.until_heard(1).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_next_song_can_change_until_it_is_heard() {
+        let bench = Bench::new("change", 0.0);
+        bench.play(&[(1, "ab"), (2, "ab")]);
+        bench.until_heard(1).await;
+        wait(0.4).await;
+        // The second one waits on its deck by now.
+        assert!(bench.engine.flow.lock().next.as_ref().is_some_and(|next| next.item.name == "Song 2"));
+        bench.engine.queue.lock().play_next(vec![song(3, "c")]);
+        bench.engine.emit_queue();
+        bench.until_heard(3).await;
+        let heard = bench.speakers.heard();
+        assert_eq!(differs(&heard[1000..], &[part(1, 1000..frames(1)), part(3, 0..frames(3))].concat()), None);
+        // Skipping goes on with the list, and back in it.
+        bench.engine.next();
+        bench.until_heard(2).await;
+        bench.engine.previous();
+        bench.until_heard(1).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_song_that_is_missing_is_skipped() {
+        let bench = Bench::new("missing", 0.0);
+        bench.play(&[(1, "ab"), (7, "none"), (2, "ab")]);
+        let started = bench.until_heard(1).await;
+        let said = bench.until("the reason", |event| matches!(event, Event::PlayerError(e) if e == "Song 7 isn't available to play")).await;
+        // The one before it played to its end.
+        assert!((said - started).as_secs_f64() > 0.95);
+        bench.until_heard(2).await;
+        let heard = bench.speakers.heard();
+        assert_eq!(differs(&heard[1000..frames(1)], &part(1, 1000..frames(1))), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn it_pauses_after_the_song_when_asked() {
+        let bench = Bench::new("sleep", 0.5);
+        bench.play(&[(1, "ab"), (3, "c")]);
+        bench.until_heard(1).await;
+        bench.engine.pause_after_song(true);
+        bench.until("the pause", |event| matches!(event, Event::PausedAfterSong)).await;
+        let state = bench.engine.state();
+        assert!(!state.playing && state.position_ms == 0 && state.item.unwrap().name == "Song 3");
+        assert_eq!(bench.speakers.heard().len(), frames(1));
+        bench.engine.play();
+        bench.until_heard(3).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn other_options_go_on_where_it_was() {
+        let bench = Bench::new("options", 0.0);
+        bench.play(&[(3, "c")]);
+        bench.until_heard(3).await;
+        wait(0.6).await;
+        let before = bench.position();
+        bench.engine.set_options(Options { kbps: 160, levelling: true, crossfade: 0.0 });
+        let there = bench.until_heard(3).await;
+        let off = bench.position() - before - there.elapsed().as_secs_f64();
+        assert!(off.abs() < BUSY, "{off}");
+        assert_eq!(bench.engine.state().bitrate, 160);
     }
 }

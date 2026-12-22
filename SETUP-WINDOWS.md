@@ -94,7 +94,8 @@ Nothing there helps? [Write to us](https://github.com/mdwidaar06/spotidwust/issu
 
 [Soloist](https://developer.spotify.com/documentation/soloist) is Spotify's own player without a window. Spotidwid can
 play through it instead of its built-in player. Then it also shows up in your phone's list of devices. What doesn't work
-with it yet: the waveform, the visualisers, the equalizer, and moving songs in the queue.
+with it: the live waveform, the visualisers, MilkDrop, the equalizer, and moving songs in the queue. Spotify's rules
+don't let other apps listen to its sound.
 
 1. In *Settings → Sound → Playback engine*, set **Engine** to **Spotify Soloist**.
 2. **Open page** takes you to Spotify. Download Soloist for your computer there and make a **Soloist API key**.
