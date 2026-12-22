@@ -14,6 +14,11 @@ const PEAK_FALL: f32 = 5.8;
 const BASS: usize = 10;
 /// Below this nothing can be seen any more.
 const REST: f32 = 0.002;
+/// How far behind the two trails are, in seconds.
+const TRAIL: [f32; 2] = [0.09, 0.24];
+/// The slow clock starts anew after an hour of loud music, where everything
+/// that turns with it has come round.
+pub const FLOW_ROUND: f32 = 3600.0;
 
 pub struct Meters {
     /// How loud each pitch is, 0..1.
@@ -30,6 +35,16 @@ pub struct Meters {
     pub beat: f32,
     /// Bass, middle and treble against what's usual in the song (1).
     pub energy: [f32; 3],
+    /// The levels as they were a moment ago, and a moment before that: what
+    /// trails behind a liquid's surface.
+    pub trail: [[f32; BANDS]; 2],
+    /// Whether the song leans to the treble (up to 1) or the bass (down to -1)
+    /// against what's usual in it, over a second or two.
+    pub tilt: f32,
+    /// A clock that only runs with the music, faster when it's loud: seconds
+    /// of full level, up to [`FLOW_ROUND`]. Slow drifts follow it, so they
+    /// stand still in silence.
+    pub flow: f32,
     /// Something still moves. After the music has stopped, until all has settled.
     pub active: bool,
     speed: [f32; BANDS],
@@ -47,6 +62,9 @@ impl Default for Meters {
             bass: 0.0,
             beat: 0.0,
             energy: [0.0; 3],
+            trail: [[0.0; BANDS]; 2],
+            tilt: 0.0,
+            flow: 0.0,
             active: false,
             speed: [0.0; BANDS],
             held: [0.0; BANDS],
@@ -87,6 +105,10 @@ impl Meters {
                 self.peaks[i] = (self.peaks[i] - (self.fall[i] + 0.5 * PEAK_FALL * falling) * falling).max(self.levels[i]);
                 self.fall[i] += PEAK_FALL * falling;
             }
+            // Towards where the level was on the way, so that it's the same at any frame rate.
+            for (trail, time) in self.trail.iter_mut().zip(TRAIL) {
+                near(&mut trail[i], (x + self.levels[i]) / 2.0, dt, time);
+            }
         }
         for (i, p) in self.scope.iter_mut().enumerate() {
             match heard {
@@ -106,10 +128,15 @@ impl Meters {
             Some(h) => self.beat = h.beat,
             None => near(&mut self.beat, 0.0, dt, 0.19),
         }
+        let lean = heard.map_or(0.0, |h| ((h.energy_att[2] - h.energy_att[0]) * 0.8).clamp(-1.0, 1.0));
+        near(&mut self.tilt, lean, dt, 1.4);
+        self.flow = (self.flow + dt * self.level) % FLOW_ROUND;
         let moving = |v: &f32| v.abs() > REST;
-        self.active = self.levels.iter().chain(&self.peaks).chain(&self.scope).chain([&self.level, &self.bass, &self.beat]).any(moving);
+        let trails = self.trail.iter().flatten();
+        self.active = self.levels.iter().chain(&self.peaks).chain(trails).chain(&self.scope).chain([&self.level, &self.bass, &self.beat]).any(moving);
         if !self.active {
-            *self = Self::default();
+            // The slow clock stays, so nothing jumps when the music comes back.
+            *self = Self { flow: self.flow, ..Self::default() };
         }
     }
 }
@@ -143,6 +170,7 @@ mod tests {
             assert!(!far(slow.peaks[3], fast.peaks[3]), "{after} s: peak {} {}", slow.peaks[3], fast.peaks[3]);
             assert!(!far(slow.bass, fast.bass), "{after} s: bass {} {}", slow.bass, fast.bass);
             assert!(!far(slow.level, fast.level) && !far(slow.scope[9], fast.scope[9]), "{after} s");
+            assert!(!far(slow.trail[0][3], fast.trail[0][3]) && !far(slow.trail[1][3], fast.trail[1][3]) && !far(slow.flow, fast.flow), "{after} s: trails");
         }
     }
 
@@ -155,6 +183,9 @@ mod tests {
         let m = run(60, 0.2);
         assert!(m.levels[0] < 0.4 && m.peaks[0] > 0.79, "{} {}", m.levels[0], m.peaks[0]);
         assert!(run(60, 0.6).peaks[0] < 0.6);
+        // What trails comes after, the second later than the first.
+        let m = run(60, 0.3);
+        assert!(m.levels[0] < m.trail[0][0] && m.trail[0][0] < m.trail[1][0], "{} {} {}", m.levels[0], m.trail[0][0], m.trail[1][0]);
         // A hit while they still sink: up again at once.
         let mut m = run(60, 0.1);
         let low = m.levels[0];
@@ -166,7 +197,9 @@ mod tests {
     fn after_the_music_everything_comes_to_rest() {
         assert!(run(60, 0.5).active);
         let m = run(60, 2.0);
-        assert!(!m.active && m.levels == [0.0; BANDS] && m.peaks == [0.0; BANDS] && m.beat == 0.0);
+        assert!(!m.active && m.levels == [0.0; BANDS] && m.peaks == [0.0; BANDS] && m.beat == 0.0 && m.trail == [[0.0; BANDS]; 2]);
+        // The slow clock stands where the music left it.
+        assert!(m.flow > 0.3 && m.flow == run(60, 3.0).flow, "{}", m.flow);
         // However long the last frame took.
         let mut m = run(60, 0.0);
         m.step(None, 100.0);
