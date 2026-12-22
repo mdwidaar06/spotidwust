@@ -129,7 +129,6 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Picker<'_,
     fn update(&mut self, tree: &mut Tree, event: &Event, layout: Layout<'_>, cursor: mouse::Cursor, _: &iced::Renderer, _: &mut dyn Clipboard, shell: &mut Shell<'_, Message>, _: &Rectangle) {
         let held = tree.state.downcast_mut::<Held>();
         let b = layout.bounds();
-        crate::ui::touch::claim(crate::ui::touch::Zone::Direct, cursor, b);
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) | Event::Touch(touch::Event::FingerPressed { .. }) => {
                 let Some(p) = cursor.position() else { return };

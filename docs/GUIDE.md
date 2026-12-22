@@ -113,9 +113,8 @@ On a Mac, Ctrl is ⌘ and Alt is ⌥.
   them to new apps. Where something is missing, Spotidwid finds another way or leaves the section out.
 - **Change the queue of another device.** Spotify only lets other players add songs to it.
 - **Show up in your phone's list of devices,** unless you play through
-  [Spotify Soloist](../SETUP-WINDOWS.md#spotify-soloist-optional). With Soloist, the live waveform, the
-  visualisers, MilkDrop, the equalizer and moving songs in the queue don't work: Spotify's rules don't let other apps
-  listen to its sound.
+  [Spotify Soloist](../SETUP-WINDOWS.md#spotify-soloist-optional). With Soloist, the waveform, the visualisers, the
+  equalizer and moving songs in the queue don't work yet.
 
 ## If something isn't right
 

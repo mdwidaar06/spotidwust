@@ -375,7 +375,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
                 .on_press(Message::Drag),
             nav,
             drag(),
-            mouse_area(middle).on_press(Message::Drag).on_double_click(Message::ToggleMaximize),
+            middle,
             drag(),
             account::top_bar(app),
             controls
@@ -385,8 +385,8 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     )
     .padding(Padding { top: 0.0, right: 0.0, bottom: 0.0, left: theme::S4 })
     .height(TITLE_BAR);
-    // Nothing scrolls up here: a finger drags the window by its empty space.
-    crate::ui::touch::zone(bar, crate::ui::touch::Zone::Handle { menu: false })
+    // Nothing scrolls up here: a finger presses at once, and drags the window by its empty space.
+    crate::ui::touch::direct(bar)
 }
 
 /// Home and the folded search pill.

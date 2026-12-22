@@ -11,10 +11,8 @@ pub struct Settings {
     pub client_id: String,
     /// 96, 160 or 320 kbps. 320 is the highest librespot can stream.
     pub bitrate: u16,
-    /// Volume levelling: every song about as loud as the others.
     pub normalisation: bool,
-    /// For how many seconds one song runs into the next, 0 for not at all.
-    pub crossfade: f32,
+    pub gapless: bool,
     /// "glass" (Liquid Glass) or "classic" (Spotify-style layout).
     pub layout: String,
     /// "dark", "light" or "system".
@@ -43,10 +41,6 @@ pub struct Settings {
     /// "auto" (Spotify, then LRCLIB), "spotify", "lrclib" or "off".
     pub lyrics_source: String,
     pub equalizer: crate::eq::EqSettings,
-    /// The same for every output device it has played on, by the device's id.
-    pub equalizers: std::collections::BTreeMap<String, crate::eq::EqSettings>,
-    /// The speakers or headphones to play on. None: the computer's default.
-    pub output: Option<crate::output::Device>,
     /// Interface preferences only the interface reads (theme details, fonts,
     /// density, custom CSS...). Kept as free-form JSON so the interface can
     /// add options without a core change.
@@ -59,7 +53,7 @@ impl Default for Settings {
             client_id: String::new(),
             bitrate: 320,
             normalisation: false,
-            crossfade: 0.0,
+            gapless: true,
             layout: "glass".into(),
             appearance: "dark".into(),
             accent: "#fa2d48".into(),
@@ -75,8 +69,6 @@ impl Default for Settings {
             last_route: None,
             lyrics_source: "auto".into(),
             equalizer: crate::eq::EqSettings::default(),
-            equalizers: Default::default(),
-            output: None,
             ui: serde_json::Value::Object(Default::default()),
         }
     }

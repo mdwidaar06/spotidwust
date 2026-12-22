@@ -370,7 +370,6 @@ impl canvas::Program<Message> for Graph {
         if !self.live {
             return None;
         }
-        crate::ui::touch::claim(crate::ui::touch::Zone::Direct, cursor, bounds);
         let plot = Plot::new(bounds.size());
         let publish = |band: usize, db: f64, done: bool| canvas::Action::publish(Message::Ctl(Ctl::EqBand { band, db, done })).and_capture();
         match event {
