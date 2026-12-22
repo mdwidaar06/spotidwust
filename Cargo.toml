@@ -29,7 +29,9 @@ strip = true
 [profile.dev.package."*"]
 opt-level = 2
 
-# iced's renderer with one change: the window's frame can be copied, which the
-# glass needs to show what is under it. See vendor/iced_wgpu/README.md.
+# iced's renderer and its text drawing with a few changes of ours: the glass
+# can see what is under it, icons are sharp at any scaling, and light text has
+# its proper weight. See the README.md in each folder.
 [patch.crates-io]
 iced_wgpu = { path = "vendor/iced_wgpu" }
+cryoglyph = { path = "vendor/cryoglyph" }

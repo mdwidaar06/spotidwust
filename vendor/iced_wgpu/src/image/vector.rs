@@ -51,21 +51,28 @@ impl Cache {
             return self.svgs.get(&handle.id()).unwrap();
         }
 
-        // TODO: Reuse `cosmic-text` font database
-        if self.fontdb.is_none() {
+        // Reading every font on the system takes a while and a few megabytes,
+        // and only drawings with text in them need any.
+        let has_text = match handle.data() {
+            svg::Data::Path(_) => true,
+            svg::Data::Bytes(bytes) => {
+                bytes.windows(5).any(|part| part == b"<text")
+            }
+        };
+
+        if has_text && self.fontdb.is_none() {
             let mut fontdb = usvg::fontdb::Database::new();
             fontdb.load_system_fonts();
 
             self.fontdb = Some(Arc::new(fontdb));
         }
 
-        let options = usvg::Options {
-            fontdb: self
-                .fontdb
-                .as_ref()
-                .expect("fontdb must be initialized")
-                .clone(),
-            ..usvg::Options::default()
+        let options = match &self.fontdb {
+            Some(fontdb) => usvg::Options {
+                fontdb: fontdb.clone(),
+                ..usvg::Options::default()
+            },
+            None => usvg::Options::default(),
         };
 
         let svg = match handle.data() {
@@ -104,9 +111,10 @@ impl Cache {
     ) -> Option<&atlas::Entry> {
         let id = handle.id();
 
+        // Exactly as many pixels as it takes up on the screen (see `prepare`).
         let (width, height) = (
-            (scale * size.width).ceil() as u32,
-            (scale * size.height).ceil() as u32,
+            (scale * size.width).round() as u32,
+            (scale * size.height).round() as u32,
         );
 
         let color = color.map(Color::into_rgba8);
@@ -129,11 +137,20 @@ impl Cache {
                     return None;
                 }
 
+                let fitted = color
+                    .is_some()
+                    .then(|| super::fit::draw(tree, width, height))
+                    .flatten();
+                let is_fitted = fitted.is_some();
+
                 // TODO: Optimize!
                 // We currently rerasterize the SVG when its size changes. This is slow
                 // as heck. A GPU rasterizer like `pathfinder` may perform better.
                 // It would be cool to be able to smooth resize the `svg` example.
-                let mut img = tiny_skia::Pixmap::new(width, height)?;
+                let mut img = match fitted {
+                    Some(img) => img,
+                    None => tiny_skia::Pixmap::new(width, height)?,
+                };
 
                 let tree_size = tree.size().to_int_size();
 
@@ -159,7 +176,9 @@ impl Cache {
                 // We catch panics to prevent crashes and continue gracefully.
                 let render =
                     panic::catch_unwind(panic::AssertUnwindSafe(|| {
-                        resvg::render(tree, transform, &mut img.as_mut());
+                        if !is_fitted {
+                            resvg::render(tree, transform, &mut img.as_mut());
+                        }
                     }));
 
                 if let Err(error) = render {
@@ -176,6 +195,19 @@ impl Cache {
                             rgba[0] = color[0];
                             rgba[1] = color[1];
                             rgba[2] = color[2];
+                        }
+                    });
+                } else {
+                    // The shader expects colours that haven't been multiplied
+                    // by their alpha yet; otherwise edges come out dark.
+                    rgba.chunks_exact_mut(4).for_each(|rgba| {
+                        let alpha = u16::from(rgba[3]);
+                        if alpha > 0 && alpha < 255 {
+                            for channel in &mut rgba[..3] {
+                                *channel = (u16::from(*channel) * 255 / alpha)
+                                    .min(255)
+                                    as u8;
+                            }
                         }
                     });
                 }

@@ -7,6 +7,8 @@ mod atlas;
 mod raster;
 
 #[cfg(feature = "svg")]
+mod fit;
+#[cfg(feature = "svg")]
 mod vector;
 
 use crate::Buffer;
@@ -313,6 +315,14 @@ impl State {
                     bounds,
                     clip_bounds,
                 } => {
+                    // On whole pixels, and drawn at exactly that size.
+                    let upright = svg.rotation.0 == 0.0;
+                    let bounds = &if upright {
+                        on_pixels(*bounds, scale)
+                    } else {
+                        *bounds
+                    };
+
                     if let Some((atlas_entry, bind_group)) = cache
                         .upload_vector(
                             device,
@@ -346,9 +356,13 @@ impl State {
                             border::radius(0),
                             f32::from(svg.rotation),
                             svg.opacity,
-                            true,
+                            upright,
                             atlas_entry,
-                            &mut self.nearest_instances,
+                            if upright {
+                                &mut self.nearest_instances
+                            } else {
+                                &mut self.linear_instances
+                            },
                         );
                     }
                 }
@@ -642,6 +656,19 @@ struct Uniforms {
     // Uniforms must be aligned to their largest member,
     // this uses a mat4x4<f32> which aligns to 16, so align to that
     _padding: [f32; 3],
+}
+
+/// The nearest place with whole pixels on all sides, never empty.
+#[cfg(feature = "svg")]
+fn on_pixels(bounds: Rectangle, scale: f32) -> Rectangle {
+    let size = |v: f32| (v * scale).round().max(1.0) / scale;
+
+    Rectangle {
+        x: (bounds.x * scale).round() / scale,
+        y: (bounds.y * scale).round() / scale,
+        width: size(bounds.width),
+        height: size(bounds.height),
+    }
 }
 
 fn add_instances(

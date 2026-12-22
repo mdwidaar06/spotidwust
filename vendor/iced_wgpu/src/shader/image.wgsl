@@ -90,7 +90,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
         out.position = round(out.position);
         out.clip_bounds = vec4(
             round(out.clip_bounds.xy),
-            round(out.clip_bounds.xy + out.clip_bounds.zw) - out.clip_bounds.xy,
+            round(out.clip_bounds.xy + out.clip_bounds.zw) - round(out.clip_bounds.xy),
         );
     }
 

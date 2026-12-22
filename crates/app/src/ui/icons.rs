@@ -94,6 +94,11 @@ pub enum Icon {
     CircleUserRound,
     ExternalLink,
     LogOut,
+    // The window's own buttons (drawn for Spotidwid: one size, one line width).
+    WindowMinimize,
+    WindowMaximize,
+    WindowRestore,
+    WindowClose,
 }
 
 impl Icon {
@@ -185,6 +190,10 @@ impl Icon {
             Icon::CircleUserRound => include_str!("../../assets/icons/circle-user-round.svg"),
             Icon::ExternalLink => include_str!("../../assets/icons/external-link.svg"),
             Icon::LogOut => include_str!("../../assets/icons/log-out.svg"),
+            Icon::WindowMinimize => include_str!("../../assets/icons/window-minimize.svg"),
+            Icon::WindowMaximize => include_str!("../../assets/icons/window-maximize.svg"),
+            Icon::WindowRestore => include_str!("../../assets/icons/window-restore.svg"),
+            Icon::WindowClose => include_str!("../../assets/icons/window-close.svg"),
         }
     }
 }

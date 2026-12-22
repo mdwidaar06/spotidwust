@@ -358,9 +358,9 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     };
     let middle = container(row![home, search].spacing(theme::S2).align_y(Alignment::Center)).center_x(Length::FillPortion(3)).max_width(470);
     let controls = row![
-        window_button(Icon::Minus, Message::Minimize, false),
-        window_button(if app.maximized { Icon::Copy } else { Icon::Square }, Message::ToggleMaximize, false),
-        window_button(Icon::X, Message::Close, true),
+        window_button(Icon::WindowMinimize, Message::Minimize, false),
+        window_button(if app.maximized { Icon::WindowRestore } else { Icon::WindowMaximize }, Message::ToggleMaximize, false),
+        window_button(Icon::WindowClose, Message::Close, true),
     ]
     .spacing(2);
     let bar = container(
@@ -394,8 +394,7 @@ fn search_width(window: f32) -> f32 {
 }
 
 fn window_button(i: Icon, message: Message, close: bool) -> Element<'static, Message> {
-    let size = if i == Icon::Square || i == Icon::Copy { 12.0 } else { theme::ICON_ROW };
-    button(container(icon(i, size, theme::DIM)).center(Length::Fill))
+    button(container(icon(i, theme::ICON_ROW, theme::DIM)).center(Length::Fill))
         .width(44)
         .height(TITLE_BAR)
         .padding(0)

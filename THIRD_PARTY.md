@@ -2,7 +2,7 @@
 
 - **Spotifast** (MIT) by Carmine Paolino (crmne) — the idea and the feature list Spotidwid follows: an editable queue, librespot playback, Winamp skins. No Spotifast code is copied.
 - **librespot** (MIT) — Spotify Connect and audio streaming in Rust.
-- **iced** (MIT) by Héctor Ramón and contributors — the interface. `vendor/iced_wgpu` is its renderer with one change, described there.
+- **iced** (MIT) by Héctor Ramón and contributors — the interface. `vendor/iced_wgpu` is its renderer and `vendor/cryoglyph` (MIT, Apache 2.0 or Zlib) its text drawing, each with small changes described there.
 - **rustfft**, **keyring**, **souvlaki**, **tray-icon** and the other libraries in `Cargo.lock` come under their own licences.
 - **LRCLIB** — free synced lyrics, used when Spotify has none.
 - Winamp `.wsz` skins belong to their authors. Spotidwid ships none; its built-in mini player look is original.
