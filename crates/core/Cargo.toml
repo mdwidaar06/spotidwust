@@ -30,3 +30,6 @@ librespot-metadata = "0.8"
 librespot-audio = "0.8"
 # Only for the decoder hint; librespot-playback picks the codecs.
 symphonia = { version = "0.5", default-features = false }
+# Hears from Spotify Soloist how good what it plays is, with what librespot uses for its own.
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }

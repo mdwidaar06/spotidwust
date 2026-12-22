@@ -5568,6 +5568,7 @@ dependencies = [
  "base64 0.22.1",
  "dirs",
  "dotenvy",
+ "futures-util",
  "keyring",
  "librespot-audio",
  "librespot-core",
@@ -5583,6 +5584,7 @@ dependencies = [
  "sha2",
  "symphonia",
  "tokio",
+ "tokio-tungstenite",
  "urlencoding",
 ]
 

@@ -39,6 +39,8 @@ pub struct PlayerState {
     pub volume: f64,
     pub shuffle: bool,
     pub repeat: Repeat,
+    /// What the song's file is ("Ogg Vorbis") and its kbps. Empty and 0 until it's open.
+    pub codec: &'static str,
     pub bitrate: u16,
 }
 
@@ -100,7 +102,9 @@ pub struct Engine {
     analyzer: Arc<Analyzer>,
     grant: Arc<Grant>,
     cache_dir: PathBuf,
+    /// The kbps asked for, and what the song's file is. That stays until the next one is open.
     bitrate: u16,
+    file: Mutex<(&'static str, u16)>,
     /// The player let go of the current song (the list ended), so Play has to
     /// load it again.
     stopped: AtomicBool,
@@ -195,6 +199,7 @@ impl Engine {
             grant,
             cache_dir,
             bitrate: kbps,
+            file: Mutex::default(),
             stopped: AtomicBool::new(false),
             failures: AtomicU32::new(0),
             pause_after: AtomicBool::new(false),
@@ -216,6 +221,11 @@ impl Engine {
 
     fn handle(self: &Arc<Self>, event: PlayerEvent) {
         match event {
+            // Which of its files that is: not every song comes in the quality asked for.
+            PlayerEvent::TrackChanged { audio_item } => {
+                *self.file.lock() = crate::fullwave::played_as(&audio_item.files, self.bitrate).unwrap_or_default();
+                self.emit_state();
+            }
             PlayerEvent::Playing { track_id, position_ms, .. } => {
                 self.failures.store(0, Ordering::Relaxed);
                 self.analyzer.check_position(&uri_id(&track_id), position_ms);
@@ -375,6 +385,7 @@ impl Engine {
             let clock = self.clock.lock();
             (clock.playing, clock.buffering, clock.position(Instant::now()))
         };
+        let (codec, bitrate) = *self.file.lock();
         let queue = self.queue.lock();
         PlayerState {
             ready: true,
@@ -386,7 +397,8 @@ impl Engine {
             volume: f64::from_bits(self.volume.load(Ordering::Relaxed)),
             shuffle: queue.shuffle,
             repeat: queue.repeat,
-            bitrate: self.bitrate,
+            codec,
+            bitrate,
         }
     }
 

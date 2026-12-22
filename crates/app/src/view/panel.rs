@@ -1,6 +1,7 @@
 //! The panel on the right (queue, lyrics, the song playing) and the
 //! full-screen Now Playing view.
 use super::{icon, icon_button, time, tip_for, BOLD, SEMIBOLD};
+use crate::app::engine::quality_line;
 use crate::app::mini::artists;
 use crate::app::library::{Lib, Payload, Target};
 use crate::app::menu::{Mnu, On};
@@ -501,9 +502,13 @@ fn now_playing(app: &App) -> Element<'_, Message> {
     // Room above the cover for its soft shadow, which the list would otherwise cut off flat.
     let mut body = column![big_cover(app, inner, 12.0, f32::INFINITY), meta].spacing(theme::S4).padding(Padding { top: theme::S4, ..Padding::from([0.0, theme::S2]) });
     let quality = match app.ctl.devices.elsewhere() {
-        Some(d) => Some(text(format!("Plays on {}", d.name)).size(theme::T_CAPTION).color(theme::accent())),
-        None => (!app.panel.quality.is_empty() && !app.demo).then(|| text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::DIM)),
+        // Soloist counts as another device, but it plays here.
+        Some(_) if app.on_soloist() => Some((quality_line(true, app.engine.quality, "", 0), theme::DIM)),
+        Some(d) => Some((format!("Plays on {}", d.name), theme::accent())),
+        None if app.demo => None,
+        None => Some((quality_line(false, None, app.player.codec, app.player.bitrate), theme::DIM)),
     };
+    let quality = quality.map(|(line, color)| text(line).size(theme::T_CAPTION).color(color));
     // Another device's audio never reaches the spectrum.
     if app.panel_spectrum() && app.ctl.devices.elsewhere().is_none() {
         let spectrum = container(viz::spectrum(viz::Place::Strip, app.prefs.viz_style, theme::accent())).height(60).width(Length::Fill);

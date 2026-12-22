@@ -4,6 +4,20 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.5] - 2026-12-22
+
+See how good what you hear is. For Windows and Linux; the Mac version follows
+later.
+
+### New
+- **The real quality of each song**, in the Now Playing panel under the cover.
+  With Spotify Soloist it says for example "Lossless, 24-bit". This needs
+  Soloist 2.1 or newer.
+
+### Fixed
+- With the built-in player that line always said 320 kbps, even for the few
+  songs Spotify only has in a lower quality. So did the Winamp-style player.
+
 ## [0.7.4] - 2026-12-22
 
 The visualisers are full and clear again, as in 0.7.0, and you choose how high

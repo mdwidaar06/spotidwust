@@ -68,7 +68,8 @@ sleep timer, media keys, and playing on your other devices. [Everything it can d
 ## Good to know
 
 - It's light: about 30 MB on disk, and next to no processor time while it's paused or in the background.
-- Music plays at up to 320 kbps. Spotify keeps lossless for its own apps.
+- Music plays at up to 320 kbps. Spotify keeps lossless for its own players, such as Spotify Soloist, which Spotidwid can
+  use too.
 - Spotify's own playlists (Discover Weekly, Daily Mix) and its recommendations aren't open to other players.
 - Your sign-in and your keys stay on your computer.
 

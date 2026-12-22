@@ -18,6 +18,8 @@ pub enum Event {
     PlayerError(String),
     /// A song's whole waveform, measured from its file: peaks 0..1 per 100 ms.
     Waveform { track: String, peaks: Vec<f32> },
+    /// How good what Spotify Soloist plays is, or that it isn't known.
+    SoloistQuality(Option<crate::soloist::Quality>),
     /// A line from Spotify Soloist's output (secrets already redacted).
     SoloistLog(String),
 }

@@ -172,8 +172,6 @@ pub struct PanelState {
     pub drop_row: Option<(List, usize)>,
     /// "Save as playlist": spinner, then a tick or a cross.
     pub save: Progress,
-    /// "Ogg Vorbis · 320 kbps", for the Now Playing panel.
-    pub quality: String,
     /// Demo mode keeps a real queue here and edits it in place.
     pub demo_queue: Option<Queue>,
     pub tab: Tab,
@@ -191,7 +189,6 @@ impl Default for PanelState {
             hovered: None,
             drop_row: None,
             save: Progress::Idle,
-            quality: String::new(),
             demo_queue: None,
             tab: Tab::Lyrics,
             milk: None,
@@ -582,7 +579,6 @@ impl App {
     /// audio line, for whatever is on screen.
     pub(super) fn panel_follow_song(&mut self) -> Task<Message> {
         let settings = self.core.settings();
-        self.panel.quality = if settings.engine == "soloist" { "Soloist · plays on this computer".into() } else { format!("Ogg Vorbis · {} kbps · plays on this computer", settings.bitrate) };
         self.panel.lyrics.off = settings.lyrics_source == "off";
         Task::batch([self.want_lyrics(), self.want_art(), self.queue_covers(), self.widget_art()])
     }

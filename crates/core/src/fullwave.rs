@@ -10,7 +10,7 @@ use crate::listen::SAMPLE_RATE;
 use anyhow::{anyhow, Context, Result};
 use librespot_audio::AudioDecrypt;
 use librespot_core::audio_key::AudioKey;
-use librespot_core::{Session, SpotifyId, SpotifyUri};
+use librespot_core::{FileId, Session, SpotifyId, SpotifyUri};
 use librespot_metadata::audio::{AudioFileFormat, AudioFiles, AudioItem};
 use librespot_playback::decoder::{AudioDecoder, AudioPacket, SymphoniaDecoder};
 use std::io::{Cursor, Read};
@@ -33,16 +33,31 @@ fn formats(kbps: u16) -> [AudioFileFormat; 7] {
     }
 }
 
+/// The file librespot plays of those a song comes in.
+fn chosen(files: &AudioFiles, kbps: u16) -> Option<(AudioFileFormat, FileId)> {
+    formats(kbps).into_iter().find_map(|format| files.get(&format).map(|id| (format, *id)))
+}
+
+/// What a song that comes in these files is played as: its kind, and its kbps.
+pub fn played_as(files: &AudioFiles, kbps: u16) -> Option<(&'static str, u16)> {
+    use AudioFileFormat::*;
+    let (format, _) = chosen(files, kbps)?;
+    let kbps = match format {
+        OGG_VORBIS_96 | MP3_96 => 96,
+        OGG_VORBIS_160 | MP3_160 => 160,
+        MP3_256 => 256,
+        _ => 320,
+    };
+    Some((if AudioFiles::is_ogg_vorbis(format) { "Ogg Vorbis" } else { "MP3" }, kbps))
+}
+
 /// The song's loudness, 0..1 per 100 ms, once its file is in the cache.
 pub async fn measure(session: Session, uri: &str, kbps: u16) -> Result<Vec<f32>> {
     let uri = SpotifyUri::from_uri(uri).map_err(|e| anyhow!("{uri}: {e}"))?;
     let id: SpotifyId = (&uri).try_into().map_err(|_| anyhow!("no track id"))?;
     let item = AudioItem::get_file(&session, uri).await.map_err(|e| anyhow!("{e}"))?;
     let duration_ms = item.duration_ms;
-    let (format, file_id) = formats(kbps)
-        .into_iter()
-        .find_map(|format| item.files.get(&format).map(|id| (format, *id)))
-        .context("no playable file")?;
+    let (format, file_id) = chosen(&item.files, kbps).context("no playable file")?;
     let cache = session.cache().cloned().context("no audio cache")?;
 
     // librespot writes the file in place once it's complete, so wait until
@@ -174,6 +189,23 @@ mod tests {
         let quiet = wave[12..18].iter().sum::<f32>() / 6.0;
         assert!((loud - rms(0.9)).abs() < rms(0.9) * 0.05, "loud {loud}");
         assert!((quiet - rms(0.1)).abs() < rms(0.1) * 0.1, "quiet {quiet}");
+    }
+
+    #[test]
+    fn the_file_that_plays_is_named() {
+        use AudioFileFormat::*;
+        let files = |all: &[AudioFileFormat]| {
+            let mut files = AudioFiles::default();
+            for format in all {
+                files.insert(*format, FileId([0; 20]));
+            }
+            files
+        };
+        assert_eq!(played_as(&files(&[OGG_VORBIS_96, OGG_VORBIS_160, OGG_VORBIS_320]), 320), Some(("Ogg Vorbis", 320)));
+        // Not there in the quality asked for.
+        assert_eq!(played_as(&files(&[OGG_VORBIS_96, OGG_VORBIS_160]), 320), Some(("Ogg Vorbis", 160)));
+        assert_eq!(played_as(&files(&[MP3_96]), 320), Some(("MP3", 96)));
+        assert_eq!(played_as(&files(&[FLAC_FLAC]), 320), None);
     }
 
     #[test]

@@ -31,7 +31,7 @@ use iced::{event, mouse, time, Event, Subscription, Task};
 use serde_json::Value;
 use spotidwid_core::config::Settings;
 use spotidwid_core::secrets::{self, Secret, Source};
-use spotidwid_core::soloist::{self, Status};
+use spotidwid_core::soloist::{self, Quality, Status};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -207,6 +207,8 @@ pub struct EngineState {
     /// Once Soloist shows up, play there (started from Settings), rather
     /// than only drive it (started at launch).
     take_over: bool,
+    /// How good what Soloist plays is, once it has said so.
+    pub quality: Option<Quality>,
     /// Why the last start failed.
     pub error: Option<String>,
     /// Soloist has been started once at launch.
@@ -233,6 +235,7 @@ impl EngineState {
             looking: false,
             look_run: 0,
             take_over: false,
+            quality: None,
             error: None,
             autostarted: false,
             store: if demo { KeyStore::Demo { saved: false } } else { KeyStore::System },
@@ -338,6 +341,21 @@ pub fn key_note(source: Option<Source>) -> &'static str {
         Some(Source::Env) => "Read from your .env file (SOLOIST_API_KEY). A key saved here takes its place.",
         None => "Not set. Create one in Spotify for Developers (needs Premium).",
     }
+}
+
+/// The line under the cover: what plays the song, and how good it is.
+pub fn quality_line(soloist: bool, quality: Option<Quality>, codec: &str, kbps: u16) -> String {
+    let how = match quality {
+        _ if !soloist => (kbps > 0).then(|| format!("{codec} · {kbps} kbps")),
+        None => Some("Soloist".into()),
+        Some(Quality::Low) => Some("Soloist · Low quality".into()),
+        Some(Quality::Normal) => Some("Soloist · Normal quality".into()),
+        Some(Quality::High) => Some("Soloist · High quality".into()),
+        Some(Quality::VeryHigh) => Some("Soloist · Very high quality".into()),
+        Some(Quality::Lossless(None)) => Some("Soloist · Lossless".into()),
+        Some(Quality::Lossless(Some(bits))) => Some(format!("Soloist · Lossless, {bits}-bit")),
+    };
+    how.map_or_else(|| "Plays on this computer".into(), |how| format!("{how} · plays on this computer"))
 }
 
 /// How to pair Soloist with your account the first time.
@@ -494,7 +512,7 @@ impl App {
     }
 
     /// The device in use is Soloist.
-    fn on_soloist(&self) -> bool {
+    pub fn on_soloist(&self) -> bool {
         let names = [self.engine.status.device_name.as_str(), self.engine.device_saved.as_str()];
         self.ctl.devices.remote.as_ref().is_some_and(|r| names.contains(&r.name.as_str()))
     }
@@ -608,6 +626,7 @@ impl App {
         } else {
             self.core.soloist_stop();
         }
+        self.engine.quality = None;
         self.engine.error = None;
         self.read_soloist();
         back
@@ -617,6 +636,14 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quality_is_said_in_words() {
+        assert_eq!(quality_line(false, None, "Ogg Vorbis", 160), "Ogg Vorbis · 160 kbps · plays on this computer");
+        assert_eq!(quality_line(false, Some(Quality::High), "", 0), "Plays on this computer", "no song is open yet");
+        assert_eq!(quality_line(true, Some(Quality::Lossless(Some(24))), "", 0), "Soloist · Lossless, 24-bit · plays on this computer");
+        assert_eq!(quality_line(true, None, "Ogg Vorbis", 320), "Soloist · plays on this computer");
+    }
 
     fn state() -> EngineState {
         let settings = Settings { engine: "soloist".into(), soloist_device_name: "Desk".into(), ..Settings::default() };

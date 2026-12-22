@@ -5,7 +5,7 @@ inside the app: right-click almost anything, press **?** for the shortcuts, or t
 
 ## Playing music
 
-- Plays on this computer at up to 320 kbps.
+- Plays on this computer at up to 320 kbps. *Now Playing* shows the quality of each song under its cover.
 - Shows and controls your other devices too: phone, speakers, the Spotify app. The devices button in the player bar
   moves the music between them.
 - **Queue:** drag songs to where you want them, remove them, clear it, or save it as a playlist.
@@ -108,7 +108,8 @@ On a Mac, Ctrl is ⌘ and Alt is ⌥.
 ## What it can't do
 
 - **Play without Premium.** Browsing works, playing doesn't: that's Spotify's rule for every other player.
-- **Lossless.** Spotify only sends it to its own apps. 320 kbps is the most any other player gets.
+- **Lossless with the built-in player.** Spotify only sends it to its own players; 320 kbps is the most any other gets.
+  Spotidwid can play through [Spotify Soloist](../SETUP-WINDOWS.md#spotify-soloist-optional), which can do lossless.
 - **Spotify's own playlists** such as Discover Weekly and Daily Mix, recommendations and related artists. Spotify closed
   them to new apps. Where something is missing, Spotidwid finds another way or leaves the section out.
 - **Change the queue of another device.** Spotify only lets other players add songs to it.

@@ -1709,6 +1709,7 @@ impl App {
                         self.waveform_full = true;
                     }
                 }
+                CoreEvent::SoloistQuality(quality) => self.engine.quality = quality,
                 CoreEvent::SoloistLog(line) => log::info!("soloist: {line}"),
             },
             Ext::Show => {

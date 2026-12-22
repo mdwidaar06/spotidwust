@@ -913,6 +913,7 @@ pub fn remote_state(playback: &Value, shown: &PlayerState) -> Option<PlayerState
             _ => Repeat::Off,
         },
         // The quality on another device isn't reported.
+        codec: "",
         bitrate: 0,
         item,
     })

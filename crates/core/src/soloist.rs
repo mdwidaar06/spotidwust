@@ -7,6 +7,10 @@
 //! just like any other device. Spotidwid does not bundle Soloist: download it
 //! from Spotify for Developers and point Settings at soloist.exe (or put it
 //! next to Spotidwid.exe or on PATH).
+mod quality;
+
+pub use quality::Quality;
+
 use crate::secrets::{self, Secret};
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::Mutex;
@@ -40,6 +44,9 @@ pub struct Status {
 #[derive(Default)]
 pub struct Soloist {
     child: Mutex<Option<Child>>,
+    /// The port it was told to speak on, until somebody listens there.
+    port: Mutex<Option<u16>>,
+    listener: Mutex<Option<quality::Listener>>,
     log: Arc<Mutex<VecDeque<String>>>,
     device_name: Mutex<String>,
     error: Mutex<Option<String>>,
@@ -136,6 +143,10 @@ impl Soloist {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let port = quality::free_port();
+        if let Some(port) = port {
+            command.arg("--ws").arg(format!("127.0.0.1:{port}"));
+        }
         if let Some(dir) = binary.parent() {
             command.current_dir(dir);
         }
@@ -182,6 +193,7 @@ impl Soloist {
             });
         }
         *self.child.lock() = Some(child);
+        *self.port.lock() = port;
         // Notice quickly when it exits straight away (bad key, wrong file).
         std::thread::sleep(std::time::Duration::from_millis(400));
         if !self.is_running() {
@@ -199,7 +211,15 @@ impl Soloist {
         Ok(())
     }
 
+    /// Listens to the Soloist that was just started. Needs a tokio runtime.
+    pub fn listen(&self, events: &Events) {
+        if let Some(port) = self.port.lock().take() {
+            *self.listener.lock() = Some(quality::Listener::open(port, events.clone()));
+        }
+    }
+
     pub fn stop(&self) {
+        *self.listener.lock() = None;
         if let Some(mut child) = self.child.lock().take() {
             let _ = child.kill();
             let _ = child.wait();

@@ -374,6 +374,7 @@ impl Core {
         let events = self.events.clone();
         let worker_path = path.clone();
         tokio::task::spawn_blocking(move || soloist.start(&events, &worker_path, &name)).await??;
+        self.soloist.listen(&self.events);
         Ok(self.soloist.status(&path))
     }
 
