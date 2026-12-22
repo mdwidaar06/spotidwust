@@ -14,7 +14,7 @@ use super::library::{Crossing, Lib, Payload, Target};
 use super::panel::LyricsGeom;
 use super::{App, Message};
 use crate::platform::Ext;
-use crate::prefs::{DrawerTab, Prefs, WidgetPrefs};
+use crate::prefs::{DrawerTab, InterfaceSize, Prefs, WidgetPrefs};
 use crate::ui::probe::{self, Area};
 use crate::ui::spring::Spring;
 use iced::keyboard::{key::Named, Key, Modifiers};
@@ -62,15 +62,28 @@ pub fn lyrics_geom(prefs: &Prefs) -> LyricsGeom {
     LyricsGeom::new(prefs, LYRICS_SIZE, WIDTH - 2.0 * MARGIN - 2.0 * DRAWER_PAD, DRAWER - 2.0 * DRAWER_PAD - DRAWER_FOOT)
 }
 
+/// The top right of the screen the main window is on. The window's size comes
+/// in its own pixels, which the interface size makes larger or smaller.
+fn corner(size: InterfaceSize) -> window::Position {
+    fn at<const PERCENT: u16>(window: Size, screen: Size) -> Point {
+        Point::new((screen.width - window.width * f32::from(PERCENT) / 100.0 - 24.0).max(0.0), 64.0)
+    }
+    window::Position::SpecificWith(match size {
+        InterfaceSize::Small => at::<90>,
+        InterfaceSize::Standard => at::<100>,
+        InterfaceSize::Large => at::<110>,
+        InterfaceSize::Larger => at::<125>,
+    })
+}
+
 /// The window, sized for the drawer in or out.
-pub fn settings(prefs: &WidgetPrefs, height: f32) -> window::Settings {
+pub fn settings(prefs: &WidgetPrefs, size: InterfaceSize, height: f32) -> window::Settings {
     #[allow(unused_mut)]
     let mut settings = window::Settings {
         size: Size::new(WIDTH, height),
         position: match prefs.position {
-            Some((x, y)) if crate::platform::on_a_screen(x, y, WIDTH) => window::Position::Specific(Point::new(x, y)),
-            // The top right of the screen the main window is on.
-            _ => window::Position::SpecificWith(|window, screen| Point::new((screen.width - window.width - 24.0).max(0.0), 64.0)),
+            Some((x, y)) if crate::platform::on_a_screen(x, y, WIDTH * size.scale()) => window::Position::Specific(Point::new(x, y)),
+            _ => corner(size),
         },
         resizable: false,
         minimizable: false,
@@ -495,7 +508,7 @@ impl App {
 
     fn open_widget(&mut self) -> Task<Message> {
         let mut widget = Widget::new(&self.prefs.widget);
-        let (id, open) = window::open(settings(&self.prefs.widget, widget.drawer.window_height()));
+        let (id, open) = window::open(settings(&self.prefs.widget, self.prefs.interface_size, widget.drawer.window_height()));
         widget.id = Some(id);
         self.widget = widget;
         // Changes of its scale are reported, the one it starts with isn't.
@@ -950,19 +963,25 @@ mod tests {
     fn the_window_opens_where_it_was() {
         // A place that even a small screen has, as on GitHub's Windows machines.
         let prefs = WidgetPrefs { position: Some((120.0, 40.0)), pinned: false, ..WidgetPrefs::default() };
-        let s = settings(&prefs, collapsed());
+        let s = settings(&prefs, InterfaceSize::Standard, collapsed());
         assert!(matches!(s.position, window::Position::Specific(p) if p == Point::new(120.0, 40.0)));
         assert_eq!(s.level, window::Level::Normal);
         assert_eq!(s.size, Size::new(WIDTH, collapsed()));
         assert!(!s.resizable && !s.decorations && s.transparent && !s.exit_on_close_request);
-        let s = settings(&WidgetPrefs::default(), EXPANDED);
+        let s = settings(&WidgetPrefs::default(), InterfaceSize::Standard, EXPANDED);
         assert_eq!(s.level, window::Level::AlwaysOnTop);
         assert!(matches!(s.position, window::Position::SpecificWith(_)));
+        // It is on the screen whatever the interface size: 24 px from its right edge.
+        for size in InterfaceSize::ALL {
+            let window::Position::SpecificWith(place) = corner(size) else { panic!("{size:?}") };
+            let at = place(Size::new(WIDTH, EXPANDED), Size::new(1600.0, 1000.0));
+            assert!((at.x + WIDTH * size.scale() - 1576.0).abs() < 0.01, "{size:?}: {at:?}");
+        }
         // Only Windows says which screens there are.
         #[cfg(windows)]
         {
             let gone = WidgetPrefs { position: Some((90_000.0, 40.0)), ..WidgetPrefs::default() };
-            assert!(matches!(settings(&gone, collapsed()).position, window::Position::SpecificWith(_)), "that screen is gone");
+            assert!(matches!(settings(&gone, InterfaceSize::Standard, collapsed()).position, window::Position::SpecificWith(_)), "that screen is gone");
         }
     }
 }

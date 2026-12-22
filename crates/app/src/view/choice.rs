@@ -3,6 +3,7 @@
 use super::SEMIBOLD;
 use crate::app::Message;
 use crate::ui::glide::glide;
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Tree, Widget};
@@ -59,7 +60,7 @@ const PICTURE: f32 = 40.0;
 pub fn tiles<'a>(width: f32, tiles: Vec<Tile<'a>>) -> Element<'a, Message> {
     let per_row = even_rows(tiles.len(), width, TILE, theme::S2);
     let tiles = tiles.into_iter().map(|t| {
-        let label = text(t.label).size(theme::T_SMALL).font(if t.on { SEMIBOLD } else { Font::DEFAULT }).color(if t.on { theme::TEXT } else { theme::DIM }).wrapping(text::Wrapping::None);
+        let label = one_line(t.label).size(theme::T_SMALL).font(if t.on { SEMIBOLD } else { Font::DEFAULT }).color(if t.on { theme::TEXT } else { theme::DIM });
         let picture = container(still(t.picture)).width(Length::Fill).height(PICTURE).center_y(PICTURE).clip(true);
         // A long name is cut off at the tile's edge rather than drawn over the next one.
         let label = container(label).max_width(f32::INFINITY).clip(true);

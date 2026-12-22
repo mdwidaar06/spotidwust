@@ -16,6 +16,7 @@ use crate::ui::icons::Icon;
 use crate::ui::pull::pull;
 use crate::ui::slide::slide;
 use crate::ui::slider::slider;
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, row, text, tooltip, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
@@ -81,8 +82,8 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
         })
         .unwrap_or_else(|| if app.auth.engine_ready || app.demo { "Pick something to play".into() } else { "Playback isn't set up yet".into() });
     let names = column![
-        text(title).size(theme::T_LABEL).font(SEMIBOLD).wrapping(text::Wrapping::None),
-        text(subtitle).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None),
+        one_line(title).size(theme::T_LABEL).font(SEMIBOLD),
+        one_line(subtitle).size(theme::T_SMALL).color(theme::DIM),
     ]
     .spacing(2)
     .width(Length::Fill)

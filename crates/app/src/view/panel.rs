@@ -11,6 +11,7 @@ use crate::ui::rise::rise;
 use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
 use crate::ui::lyric;
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, text, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
@@ -66,7 +67,7 @@ pub fn right(app: &App) -> Option<Element<'_, Message>> {
 }
 
 pub(super) fn header<'a>(title: impl text::IntoFragment<'a>, extra: Option<Element<'a, Message>>) -> Element<'a, Message> {
-    let mut r = row![text(title).size(theme::T_HEADING).font(BOLD).wrapping(text::Wrapping::None).width(Length::Fill)].spacing(theme::S2).align_y(Alignment::Center);
+    let mut r = row![one_line(title).size(theme::T_HEADING).font(BOLD).width(Length::Fill)].spacing(theme::S2).align_y(Alignment::Center);
     if let Some(e) = extra {
         r = r.push(e);
     }
@@ -236,7 +237,7 @@ pub fn queue_body(app: &App, surface: Surface) -> Element<'_, Message> {
 fn queue_part<'a>(app: &'a App, part: &Part<'a>, surface: Surface) -> Element<'a, Message> {
     match part {
         Part::Heading(t, clear) => {
-            let mut r = row![text(t.clone()).size(theme::T_LABEL).font(BOLD).wrapping(text::Wrapping::None).width(Length::Fill)].align_y(Alignment::Center);
+            let mut r = row![one_line(t.clone()).size(theme::T_LABEL).font(BOLD).width(Length::Fill)].align_y(Alignment::Center);
             if *clear {
                 r = r.push(button(text("Clear queue").size(theme::T_SMALL).color(theme::DIM)).padding([5.0, theme::S2 + 2.0]).style(theme::ghost).on_press(m(Pnl::Clear)));
             }
@@ -245,13 +246,13 @@ fn queue_part<'a>(app: &'a App, part: &Part<'a>, surface: Surface) -> Element<'a
         }
         Part::Current(item) => {
             let playing = app.player.playing;
-            let mut title = row![text(item.name.as_str()).size(theme::T_LABEL).font(SEMIBOLD).color(theme::accent()).wrapping(text::Wrapping::None)].spacing(theme::S2).align_y(Alignment::Center);
+            let mut title = row![one_line(item.name.as_str()).size(theme::T_LABEL).font(SEMIBOLD).color(theme::accent()).spare(if playing { 14.0 + theme::S2 } else { 0.0 })].spacing(theme::S2).align_y(Alignment::Center);
             if playing {
                 title = title.push(icon(Icon::AudioLines, 14.0, theme::accent()));
             }
             let r = row![
                 thumb(app, item, 40.0),
-                column![title, text(artists(item)).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)].spacing(1).width(Length::Fill).clip(true),
+                column![title, one_line(artists(item)).size(theme::T_SMALL).color(theme::DIM)].spacing(1).width(Length::Fill).clip(true),
                 text(time(item.duration_ms)).size(theme::T_SMALL).color(theme::DIM),
                 // Lines the time up with the rows below (they keep room for remove).
                 Space::new().width(26),
@@ -324,8 +325,8 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
         grip,
         cover,
         column![
-            text(item.name.as_str()).size(theme::T_LABEL).color(theme::with_alpha(theme::TEXT, fade)).wrapping(text::Wrapping::None),
-            text(artists(item)).size(theme::T_SMALL).color(theme::with_alpha(theme::DIM, theme::DIM.a * fade)).wrapping(text::Wrapping::None)
+            one_line(item.name.as_str()).size(theme::T_LABEL).color(theme::with_alpha(theme::TEXT, fade)),
+            one_line(artists(item)).size(theme::T_SMALL).color(theme::with_alpha(theme::DIM, theme::DIM.a * fade))
         ]
         .spacing(1)
         .width(Length::Fill)
@@ -528,7 +529,7 @@ fn now_playing(app: &App) -> Element<'_, Message> {
             row![text("Next in queue").size(theme::T_LABEL).font(BOLD).width(Length::Fill), button(text("Open queue").size(theme::T_SMALL).color(theme::DIM)).padding([5.0, theme::S2]).style(theme::ghost).on_press(m(Pnl::Toggle(Panel::Queue)))].align_y(Alignment::Center),
             row![
                 thumb(app, next, 40.0),
-                column![text(next.name.as_str()).size(theme::T_LABEL).wrapping(text::Wrapping::None), text(artists(next)).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)].spacing(1).width(Length::Fill).clip(true)
+                column![one_line(next.name.as_str()).size(theme::T_LABEL), one_line(artists(next)).size(theme::T_SMALL).color(theme::DIM)].spacing(1).width(Length::Fill).clip(true)
             ]
             .spacing(theme::S3 - 2.0)
             .align_y(Alignment::Center),

@@ -5,6 +5,7 @@ use crate::app::library::{Collection, Entry, EntryKind, Lib, LibSort, LibTab, Pa
 use crate::app::{App, Message, Page, Sid};
 use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, pick_list, row, scrollable, text, text_input, Space};
 use iced::{gradient, Alignment, Background, Border, Color, Element, Length, Padding, Point, Radians};
@@ -99,8 +100,8 @@ fn entry_row<'a>(app: &'a App, e: &'a Entry, active: bool) -> Element<'a, Messag
     let content = row![
         cover(app, e.thumb(), 40.0, round, placeholder_icon(e.kind)),
         column![
-            text(e.name.as_str()).size(theme::T_LABEL).color(if active { theme::accent() } else { theme::TEXT }).font(SEMIBOLD).wrapping(text::Wrapping::None),
-            text(e.sub.as_str()).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)
+            one_line(e.name.as_str()).size(theme::T_LABEL).color(if active { theme::accent() } else { theme::TEXT }).font(SEMIBOLD),
+            one_line(e.sub.as_str()).size(theme::T_SMALL).color(theme::DIM)
         ]
         .spacing(1)
         .width(Length::Fill)
@@ -121,8 +122,8 @@ fn card<'a>(app: &'a App, e: &'a Entry) -> Element<'a, Message> {
     let round = e.kind == EntryKind::Artist;
     let body = column![
         cover(app, e.thumb(), CARD - 16.0, round, placeholder_icon(e.kind)),
-        text(e.name.as_str()).size(theme::T_LABEL).font(SEMIBOLD).wrapping(text::Wrapping::None),
-        text(e.sub.as_str()).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None),
+        one_line(e.name.as_str()).size(theme::T_LABEL).font(SEMIBOLD),
+        one_line(e.sub.as_str()).size(theme::T_SMALL).color(theme::DIM),
     ]
     .spacing(theme::S1 + 2.0)
     .width(CARD - 16.0)
@@ -359,7 +360,7 @@ fn search_all(app: &App) -> Element<'_, Message> {
 
 #[allow(clippy::too_many_arguments)]
 fn top_result<'a>(app: &'a App, image: Option<String>, round: bool, name: String, sub: String, open: Message, play: Option<Message>, payload: Option<Payload>) -> Element<'a, Message> {
-    let body = column![cover(app, image, 92.0, round, if round { Icon::User } else { Icon::Music }), text(name).size(theme::T_TITLE).font(BOLD).wrapping(text::Wrapping::None), text(sub).size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None)]
+    let body = column![cover(app, image, 92.0, round, if round { Icon::User } else { Icon::Music }), one_line(name).size(theme::T_TITLE).font(BOLD), one_line(sub).size(theme::T_BODY).color(theme::DIM)]
         .spacing(theme::S2)
         .clip(true);
     let b = button(container(body).padding(theme::S4).width(Length::Fill)).padding(0).width(Length::Fill).style(theme::well_button);
@@ -482,7 +483,7 @@ fn finder<'a>(app: &'a App, page: Page, f: &'a crate::app::library::Finder) -> E
         let artists = t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
         row![
             cover(app, t.image.as_deref().map(crate::covers::thumb_url), 36.0, false, Icon::Music),
-            column![text(t.name.as_str()).size(theme::T_LABEL).font(SEMIBOLD).wrapping(text::Wrapping::None), text(artists).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)].width(Length::Fill).clip(true),
+            column![one_line(t.name.as_str()).size(theme::T_LABEL).font(SEMIBOLD), one_line(artists).size(theme::T_SMALL).color(theme::DIM)].width(Length::Fill).clip(true),
             text(time(t.duration_ms)).size(theme::T_BODY).color(theme::DIM),
             button(text("Add").size(theme::T_BODY).font(SEMIBOLD)).padding([5.0, theme::S3 + 2.0]).style(theme::ghost).on_press(m(Lib::FinderAdd(page, i))),
         ]
@@ -602,11 +603,11 @@ fn ghost_in(app: &App, window: iced::Size, at: Point) -> Option<Element<'_, Mess
         // Nothing under the pointer yet: say where songs can go.
         None => matches!(d.payload, Payload::Tracks { .. } | Payload::Queue { .. }).then(|| "Drop on a playlist".to_string()),
     };
-    let mut body = row![icon(Icon::Music, 14.0, theme::accent()), text(d.payload.label()).size(theme::T_BODY).font(SEMIBOLD).wrapping(text::Wrapping::None)].spacing(theme::S2).align_y(Alignment::Center);
+    let mut body = row![icon(Icon::Music, 14.0, theme::accent()), one_line(d.payload.label()).size(theme::T_BODY).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center);
     let mut hint_w = 0.0;
     if let Some(h) = hint {
         hint_w = theme::S2 + line_width(&h, theme::T_SMALL, iced::Font::default());
-        body = body.push(text(h).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None));
+        body = body.push(one_line(h).size(theme::T_SMALL).color(theme::DIM));
     }
     // Keep the pill inside the window: near the right or bottom edge it slides back under the cursor.
     let width = (theme::S3 * 2.0 + 14.0 + theme::S2 + line_width(&d.payload.label(), theme::T_BODY, SEMIBOLD) + hint_w).min(320.0);

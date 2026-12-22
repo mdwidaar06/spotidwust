@@ -5,6 +5,7 @@ use crate::app::settings::{Fold, Set};
 use crate::app::{App, Message};
 use crate::gfx::glass::{self, Mode, Scene};
 use crate::prefs::{Background, Corners, Look, Prefs, Styles, PRESETS};
+use crate::ui::line::one_line;
 use crate::ui::icons::Icon;
 use crate::ui::{theme, typeface};
 use crate::view::choice::{even_rows, grid};
@@ -92,8 +93,8 @@ fn card<'a>(app: &'a App, styles: Option<Styles>, name: &'a str, note: &'a str, 
     // A theme goes by its own typeface.
     let named = styles.map_or(SEMIBOLD, |s| typeface::sample(s.typeface, Weight::Semibold));
     let names = column![
-        text(name).size(theme::T_BODY).font(named).wrapping(text::Wrapping::None),
-        text(note).size(theme::T_CAPTION).color(theme::DIM).wrapping(text::Wrapping::None),
+        one_line(name).size(theme::T_BODY).font(named),
+        one_line(note).size(theme::T_CAPTION).color(theme::DIM),
     ]
     .spacing(1)
     .width(Length::Fill)

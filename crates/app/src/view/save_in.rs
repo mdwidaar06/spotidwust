@@ -5,6 +5,7 @@ use crate::app::saving::Save;
 use crate::app::{App, Message};
 use crate::ui::grab::grab;
 use crate::ui::icons::{self, Icon};
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, mouse_area, row, scrollable, stack, svg, text, text_input, Space};
 use iced::{Alignment, Background, Color, Element, Length, Padding};
@@ -81,9 +82,9 @@ fn tick_box<'a>(on: bool, reading: bool) -> Element<'a, Message> {
 }
 
 fn picker_row<'a>(art: Element<'a, Message>, name: &'a str, sub: Option<String>, tick: Element<'a, Message>, on_press: Option<Message>) -> Element<'a, Message> {
-    let mut label = column![text(name).size(theme::T_BODY).wrapping(text::Wrapping::None)].spacing(1).width(Length::Fill).clip(true);
+    let mut label = column![one_line(name).size(theme::T_BODY)].spacing(1).width(Length::Fill).clip(true);
     if let Some(sub) = sub {
-        label = label.push(text(sub).size(theme::T_CAPTION).color(theme::DIM).wrapping(text::Wrapping::None));
+        label = label.push(one_line(sub).size(theme::T_CAPTION).color(theme::DIM));
     }
     button(row![art, label, tick].spacing(theme::S3).align_y(Alignment::Center).height(PICKER_ROW))
         .width(Length::Fill)
@@ -106,7 +107,7 @@ pub fn picker(app: &App) -> Option<Element<'_, Message>> {
         many => format!("{} songs", many.len()),
     };
     let head = row![
-        column![text("Save in").size(theme::T_LABEL).font(SEMIBOLD), text(what).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)]
+        column![text("Save in").size(theme::T_LABEL).font(SEMIBOLD), one_line(what).size(theme::T_SMALL).color(theme::DIM)]
             .spacing(1)
             .width(Length::Fill)
             .clip(true),

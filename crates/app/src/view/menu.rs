@@ -7,9 +7,10 @@ use crate::app::library::{Entry, EntryKind};
 use crate::app::menu::{leads_to, Act, Menu, Mnu, On};
 use crate::app::{App, Message, Page};
 use crate::ui::icons::Icon;
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use crate::ui::trail::trail;
-use iced::widget::{button, column, container, mouse_area, opaque, row, stack, text, Space};
+use iced::widget::{button, column, container, mouse_area, opaque, row, stack, Space};
 use iced::{Alignment, Element, Length, Padding};
 use spotidwid_core::queue::Item;
 
@@ -150,8 +151,8 @@ impl<'a> Card<'a> {
 
     fn view(self, motion: bool) -> Element<'a, Message> {
         let names = column![
-            text(self.name).size(theme::T_LABEL).font(BOLD).wrapping(text::Wrapping::None),
-            text(self.sub).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None),
+            one_line(self.name).size(theme::T_LABEL).font(BOLD),
+            one_line(self.sub).size(theme::T_SMALL).color(theme::DIM),
         ]
         .spacing(2)
         .width(Length::Fill)
@@ -163,7 +164,7 @@ impl<'a> Card<'a> {
         }
         let lines = column(self.lines.into_iter().map(|l| match l {
             Line::Row { icon: i, label, act, opens } => {
-                let mut content = row![icon(i, theme::ICON_ROW, theme::DIM), text(label).size(theme::T_BODY).wrapping(text::Wrapping::None).width(Length::Fill)].spacing(theme::S3).align_y(Alignment::Center);
+                let mut content = row![icon(i, theme::ICON_ROW, theme::DIM), one_line(label).size(theme::T_BODY).width(Length::Fill)].spacing(theme::S3).align_y(Alignment::Center);
                 if opens {
                     content = content.push(icon(Icon::ChevronRight, 14.0, theme::FAINT));
                 }
@@ -182,7 +183,7 @@ fn tile<'a>(t: Tile) -> Element<'a, Message> {
     let color = if t.lit { theme::accent() } else { theme::on_tile(main) };
     let filled = t.lit && t.icon == Icon::Heart || main;
     let glyph = if filled { icon_filled(t.icon, theme::ICON_PLAYER, color) } else { icon(t.icon, theme::ICON_PLAYER, color) };
-    let label = text(t.label).size(theme::T_CAPTION).font(SEMIBOLD).color(if t.lit || main { color } else { theme::tile_label() }).wrapping(text::Wrapping::None);
+    let label = one_line(t.label).size(theme::T_CAPTION).font(SEMIBOLD).color(if t.lit || main { color } else { theme::tile_label() });
     button(container(column![glyph, label].spacing(theme::S1 + 1.0).align_x(Alignment::Center)).center(Length::Fill))
         .width(Length::Fill)
         .height(TILE)

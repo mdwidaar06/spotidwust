@@ -5,6 +5,7 @@ use super::{icon, icon_button, tip_for, SEMIBOLD};
 use crate::app::friends::{item_of, page_of, Fr};
 use crate::app::{App, Message};
 use crate::ui::icons::Icon;
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, row, scrollable, stack, text, Space};
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding};
@@ -108,7 +109,7 @@ fn list(app: &App) -> Element<'_, Message> {
 
 /// Text that does something when clicked: brighter under the pointer.
 fn link<'a>(label: &'a str, size: f32, font: Font, color: Color, on_press: Option<Message>, tip: &'a str) -> Element<'a, Message> {
-    let t = text(label).size(size).font(font).wrapping(text::Wrapping::None);
+    let t = one_line(label).size(size).font(font);
     match on_press {
         Some(msg) => tip_for(
             button(t)

@@ -9,6 +9,7 @@ use crate::app::menu::{Mnu, On};
 use crate::app::{App, Message, Page, Sid};
 use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::text::LineHeight;
 use iced::widget::{button, column, container, image, mouse_area, responsive, row, scrollable, sensor, text, Space};
@@ -179,8 +180,8 @@ fn card<'a>(app: &'a App, e: Entry, name: String) -> Element<'a, Message> {
     };
     let body = column![
         art,
-        text(name).size(theme::T_LABEL).font(SEMIBOLD).wrapping(text::Wrapping::None),
-        text(e.sub.clone()).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None),
+        one_line(name).size(theme::T_LABEL).font(SEMIBOLD),
+        one_line(e.sub.clone()).size(theme::T_SMALL).color(theme::DIM),
     ]
     .spacing(theme::S1 + 2.0)
     .width(CARD - 16.0)
@@ -463,7 +464,7 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
     let current = app.player.item.as_ref().is_some_and(|i| i.uri == item.uri);
     let playing = current && app.player.playing;
 
-    let mut body = column![text(item.name.as_str()).size(theme::T_LABEL + 1.0).font(SEMIBOLD).color(if current { theme::accent() } else { theme::TEXT }).wrapping(text::Wrapping::None)]
+    let mut body = column![one_line(item.name.as_str()).size(theme::T_LABEL + 1.0).font(SEMIBOLD).color(if current { theme::accent() } else { theme::TEXT })]
         .spacing(theme::S1)
         .width(Length::Fill)
         .clip(true);
@@ -494,12 +495,12 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
     }
     let when = state::episode_date(&info.date, this_year);
     let length = long_duration(item.duration_ms as u64);
-    foot = foot.push(text(if when.is_empty() { length } else { format!("{when} · {length}") }).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None));
+    foot = foot.push(one_line(if when.is_empty() { length } else { format!("{when} · {length}") }).size(theme::T_SMALL).color(theme::DIM));
     if info.played {
         foot = foot.push(row![icon(Icon::CircleCheck, 14.0, theme::accent()), text("Played").size(theme::T_SMALL).color(theme::accent()).font(SEMIBOLD)].spacing(theme::S1).align_y(Alignment::Center));
     } else if let Some(p) = info.progress(item.duration_ms) {
         foot = foot.push(progress(p));
-        foot = foot.push(text(state::time_left(item.duration_ms, info.resume_ms)).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None));
+        foot = foot.push(one_line(state::time_left(item.duration_ms, info.resume_ms)).size(theme::T_SMALL).color(theme::DIM));
     }
     foot = foot.push(Space::new().width(Length::Fill));
     let saved = info.saved.unwrap_or(page == Page::Episodes);
@@ -624,18 +625,32 @@ pub fn episodes_art<'a>(size: f32) -> Element<'a, Message> {
     art(Icon::Podcast, size, 0.8)
 }
 
-/// Shortcuts to Liked Songs, Your top music and Your Episodes, under Home's greeting.
+/// Shortcuts to Liked Songs, Your top music and Your Episodes, under Home's
+/// greeting. In a narrow window they are their pictures alone.
 pub fn home_tiles<'a>() -> Element<'a, Message> {
-    let tile = |art: Element<'a, Message>, label: &'a str, to: Page| -> Element<'a, Message> {
-        let content = container(row![art, text(label).size(theme::T_LABEL).font(SEMIBOLD).wrapping(text::Wrapping::None)].spacing(theme::S3).align_y(Alignment::Center)).clip(true);
-        button(content).padding(theme::S2).width(Length::Fill).height(TILE).style(theme::well_button).on_press(Message::Go(to)).into()
-    };
-    row![
-        tile(liked_art(40.0), "Liked Songs", Page::Liked),
-        tile(top_art(40.0), "Your top music", Page::Top),
-        tile(episodes_art(40.0), "Your Episodes", Page::Episodes),
-    ]
-    .spacing(theme::S2)
+    responsive(|size| {
+        let width = (size.width - 2.0 * theme::S2) / 3.0;
+        // Room for the longest name beside a picture this large, in type this large.
+        let (size, gap, type_size) = if width >= 180.0 { (40.0, theme::S3, theme::T_LABEL) } else { (32.0, theme::S2, theme::T_BODY) };
+        let tile = |art: fn(f32) -> Element<'static, Message>, label: &'static str, to: Page| -> Element<'static, Message> {
+            let named = width >= 128.0;
+            let content = if named {
+                container(row![art(size), one_line(label).size(type_size).font(SEMIBOLD)].spacing(gap).align_y(Alignment::Center)).center_y(Length::Fill)
+            } else {
+                container(art(40.0)).center(Length::Fill)
+            };
+            let tile = button(content).padding(theme::S2).width(Length::Fill).height(TILE).style(theme::well_button).on_press(Message::Go(to));
+            if named { tile.into() } else { super::tip_for(tile, label) }
+        };
+        row![
+            tile(liked_art, "Liked Songs", Page::Liked),
+            tile(top_art, "Your top music", Page::Top),
+            tile(episodes_art, "Your Episodes", Page::Episodes),
+        ]
+        .spacing(theme::S2)
+        .into()
+    })
+    .height(TILE)
     .into()
 }
 

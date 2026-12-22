@@ -32,6 +32,7 @@ use crate::app::{nav_index, App, Message, Page};
 use crate::gfx::glass::{self, Mode};
 use crate::prefs::Look;
 use crate::ui::icons::{self, Icon};
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, mouse_area, row, space, stack, svg, text, text_input, tooltip, Space};
 use iced::{window, Alignment, Element, Font, Length, Padding, Point, Rectangle, Size};
@@ -332,7 +333,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     } else {
         let pill = button(
             container(
-                row![icon(Icon::Search, theme::ICON_ROW, theme::DIM), text("Search").size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None)]
+                row![icon(Icon::Search, theme::ICON_ROW, theme::DIM), one_line("Search").size(theme::T_BODY).color(theme::DIM)]
                     .spacing(theme::S2)
                     .align_y(Alignment::Center),
             )
@@ -416,7 +417,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
             container(icon(i, 18.0, accent)).center(Length::Fill).into()
         } else {
             container(
-                row![icon(i, theme::ICON_ROW, accent), text(label).size(theme::T_LABEL).color(color).font(if selected { SEMIBOLD } else { Font::DEFAULT }).wrapping(text::Wrapping::None)]
+                row![icon(i, theme::ICON_ROW, accent), one_line(label).size(theme::T_LABEL).color(color).font(if selected { SEMIBOLD } else { Font::DEFAULT })]
                     .spacing(theme::S3)
                     .align_y(Alignment::Center),
             )
@@ -487,7 +488,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     let head: Element<'_, Message> = if narrow {
         container(tip_side(toggle, hint)).center_x(Length::Fill).into()
     } else {
-        row![text("Browse").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD).wrapping(text::Wrapping::None), space::horizontal(), tip_for(toggle, hint)]
+        row![one_line("Browse").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD), space::horizontal(), tip_for(toggle, hint)]
             .align_y(Alignment::Center)
             .padding(Padding { top: 0.0, right: theme::S1, bottom: 0.0, left: theme::S3 })
             .into()
@@ -524,7 +525,7 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
     let head: Element<'_, Message> = if narrow {
         container(tip_side(new, "New playlist")).center_x(Length::Fill).into()
     } else {
-        row![text("Your playlists").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD).wrapping(text::Wrapping::None), space::horizontal(), tip_for(new, "New playlist")]
+        row![one_line("Your playlists").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD), space::horizontal(), tip_for(new, "New playlist")]
             .align_y(Alignment::Center)
             .padding(Padding { top: 0.0, right: theme::S1, bottom: 0.0, left: theme::S3 })
             .into()
@@ -552,8 +553,8 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
             tip_side(b, p.name.as_str())
         } else {
             let label = column![
-                text(p.name.as_str()).size(theme::T_BODY).color(if active { theme::accent() } else { theme::TEXT }).wrapping(text::Wrapping::None),
-                text(p.creator.as_str()).size(theme::T_CAPTION).color(theme::DIM).wrapping(text::Wrapping::None),
+                one_line(p.name.as_str()).size(theme::T_BODY).color(if active { theme::accent() } else { theme::TEXT }),
+                one_line(p.creator.as_str()).size(theme::T_CAPTION).color(theme::DIM),
             ]
             .width(Length::Fill)
             .clip(true);
@@ -597,8 +598,8 @@ fn sidebar_liked(app: &App, narrow: bool, row_h: f32) -> Element<'_, Message> {
         let count = app.liked_count();
         let sub = if count == 1 { "Playlist · 1 song".to_string() } else { format!("Playlist · {count} songs") };
         let label = column![
-            text("Liked Songs").size(theme::T_BODY).color(if active { theme::accent() } else { theme::TEXT }).wrapping(text::Wrapping::None),
-            row![icon_filled(Icon::Pin, 10.0, theme::accent()), text(sub).size(theme::T_CAPTION).color(theme::DIM).wrapping(text::Wrapping::None)].spacing(theme::S1).align_y(Alignment::Center),
+            one_line("Liked Songs").size(theme::T_BODY).color(if active { theme::accent() } else { theme::TEXT }),
+            row![icon_filled(Icon::Pin, 10.0, theme::accent()), one_line(sub).size(theme::T_CAPTION).color(theme::DIM)].spacing(theme::S1).align_y(Alignment::Center),
         ]
         .width(Length::Fill)
         .clip(true);

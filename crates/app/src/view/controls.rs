@@ -4,6 +4,7 @@ use super::{icon, BAR_ROOM, GAP, SEMIBOLD};
 use crate::app::controls::{Ctl, Device, Output, Popover, PopoverKind, Sleep, SleepChoice, SLEEP_MINUTES};
 use crate::app::{App, Message};
 use crate::ui::icons::Icon;
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use crate::ui::trail::trail;
 use iced::advanced::layout::{self, Layout};
@@ -58,7 +59,7 @@ pub fn playing_on(app: &App) -> Option<Element<'_, Message>> {
     Some(
         row![
             icon(device_icon(&d.kind), 12.0, accent),
-            text(format!("Playing on {}", d.name)).size(theme::T_CAPTION).color(accent).wrapping(text::Wrapping::None)
+            one_line(format!("Playing on {}", d.name)).size(theme::T_CAPTION).color(accent)
         ]
         .spacing(theme::S1)
         .align_y(Alignment::Center)
@@ -166,8 +167,8 @@ fn device_row<'a>(i: Icon, name: String, sub: String, status: Option<&'static st
     let active = status.is_some();
     let accent = theme::accent();
     let label = column![
-        text(name).size(theme::T_BODY).font(if active { SEMIBOLD } else { Font::DEFAULT }).color(if active { accent } else { theme::TEXT }).wrapping(text::Wrapping::None),
-        text(sub).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None),
+        one_line(name).size(theme::T_BODY).font(if active { SEMIBOLD } else { Font::DEFAULT }).color(if active { accent } else { theme::TEXT }),
+        one_line(sub).size(theme::T_SMALL).color(theme::DIM),
     ]
     .spacing(1)
     .width(Length::Fill)

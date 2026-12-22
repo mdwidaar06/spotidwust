@@ -7,12 +7,15 @@ use crate::app::menu::{Mnu, On};
 use crate::app::{App, Message, Page, Sid, TrackList, ROW_HEIGHT};
 use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, scrollable, stack, text, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 /// Cover thumbnails in rows (Spotify-like density).
 const THUMB: f32 = 36.0;
+/// The "E" after an explicit song's name, with the gap before it.
+const BADGE: f32 = 21.0;
 
 pub fn list<'a>(app: &'a App, page: Page, list: &'a TrackList) -> Element<'a, Message> {
     if list.loading && list.items.is_empty() {
@@ -78,13 +81,13 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
         None => {
             for (i, a) in item.artists.iter().enumerate() {
                 if i > 0 {
-                    artists = artists.push(text(", ").size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None));
+                    artists = artists.push(one_line(", ").size(theme::T_SMALL).color(theme::DIM));
                 }
                 artists = artists.push(link(a.name.as_str(), Sid::new(&a.id).map(Page::Artist)));
             }
         }
     }
-    let mut title_row = iced::widget::row![text(item.name.as_str()).size(theme::T_LABEL).color(accent).font(SEMIBOLD).wrapping(text::Wrapping::None)].spacing(theme::S2 - 2.0).align_y(Alignment::Center);
+    let mut title_row = iced::widget::row![one_line(item.name.as_str()).size(theme::T_LABEL).color(accent).font(SEMIBOLD).spare(if item.explicit { BADGE } else { 0.0 })].spacing(theme::S2 - 2.0).align_y(Alignment::Center);
     if item.explicit {
         title_row = title_row.push(container(text("E").size(9).color(Color::BLACK)).padding([1, 4]).style(theme::rounded(3.0, theme::DIM)));
     }
@@ -147,7 +150,7 @@ pub fn link<'a>(name: &'a str, page: Option<Page>) -> Element<'a, Message> {
 
 /// [`link`] at another text size.
 pub fn link_sized<'a>(name: &'a str, page: Option<Page>, size: f32) -> Element<'a, Message> {
-    let label = text(name).size(size).wrapping(text::Wrapping::None);
+    let label = one_line(name).size(size);
     match page {
         Some(p) => button(label)
             .padding(0)

@@ -6,6 +6,7 @@ use super::STACKED;
 use crate::app::settings::{font_list_id, Fonts, Set};
 use crate::app::{App, Message};
 use crate::prefs::{InterfaceSize, OwnFont, Prefs, TextWeight, Typeface};
+use crate::ui::line::one_line;
 use crate::ui::icons::Icon;
 use crate::ui::{theme, typeface};
 use crate::view::choice::segmented_in;
@@ -129,7 +130,7 @@ fn list<'a>(p: &'a Prefs, fonts: &'a Fonts) -> Element<'a, Message> {
 /// own would have to be read from its file first.
 fn font_row<'a>(name: String, note: &'a str, on: bool, own: OwnFont) -> Element<'a, Message> {
     let mark: Element<'a, Message> = if on { icon(Icon::Check, 14.0, theme::accent()) } else { Space::new().width(14).into() };
-    let mut line = row![mark, text(name).size(theme::T_BODY).font(if on { SEMIBOLD } else { Font::DEFAULT }).wrapping(text::Wrapping::None)].spacing(theme::S2).align_y(Alignment::Center);
+    let mut line = row![mark, one_line(name).size(theme::T_BODY).font(if on { SEMIBOLD } else { Font::DEFAULT })].spacing(theme::S2).align_y(Alignment::Center);
     if !note.is_empty() {
         line = line.push(space::horizontal()).push(text(note).size(theme::T_SMALL).color(theme::DIM));
     }

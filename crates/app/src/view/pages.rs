@@ -2,19 +2,21 @@
 use super::{icon, icon_filled, tracklist, BOLD, SEMIBOLD};
 use crate::app::{App, Message, Page};
 use crate::ui::icons::Icon;
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, row, scrollable, text, text_input};
-use iced::{Alignment, Background, Border, Color, Element, Length};
+use iced::{Alignment, Background, Border, Element, Length};
 use spotidwid_core::auth::Kind;
 
 /// Page padding: Spotify-like, a little tighter at the top.
 const HEADER: iced::Padding = iced::Padding { top: 20.0, right: 24.0, bottom: 16.0, left: 24.0 };
 
-fn header<'a>(eyebrow: &'a str, title: String, subtitle: String) -> Element<'a, Message> {
+/// `short` is what the title comes down to where there is no room for all of it.
+fn header<'a>(eyebrow: &'a str, title: String, short: &'a str, subtitle: String) -> Element<'a, Message> {
     column![
         text(eyebrow).size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD),
-        text(title).size(theme::T_TITLE).font(BOLD).wrapping(text::Wrapping::None),
-        text(subtitle).size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None)
+        one_line(title).size(theme::T_TITLE).font(BOLD).or(short),
+        one_line(subtitle).size(theme::T_BODY).color(theme::DIM)
     ]
     .spacing(2)
     // In a narrow page the words are cut short, not the button beside them.
@@ -24,7 +26,7 @@ fn header<'a>(eyebrow: &'a str, title: String, subtitle: String) -> Element<'a, 
 }
 
 fn play_pill<'a>(label: &'a str, message: Option<Message>) -> Element<'a, Message> {
-    let mut b = button(row![icon_filled(Icon::Play, 14.0, Color::WHITE), text(label).size(theme::T_LABEL).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
+    let mut b = button(row![icon_filled(Icon::Play, 14.0, theme::on(theme::accent())), text(label).size(theme::T_LABEL).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
         .padding([theme::S2, theme::S4 + 2.0])
         .style(theme::pill(theme::accent()));
     if let Some(m) = message {
@@ -45,7 +47,7 @@ pub fn home(app: &App) -> Element<'_, Message> {
         None => greeting.to_string(),
     };
     let top = row![
-        header("HOME", title, "Jump back in: what you played recently.".into()),
+        header("HOME", title, greeting, "Jump back in: what you played recently.".into()),
         play_pill("Play", (!app.home.items.is_empty()).then_some(Message::PlayRow(Page::Home, 0))),
     ]
     .spacing(theme::S3)
@@ -55,7 +57,7 @@ pub fn home(app: &App) -> Element<'_, Message> {
 }
 
 fn step<'a>(n: u32, done: bool, title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
-    let badge = container(if done { icon(Icon::Check, 14.0, Color::WHITE) } else { text(n).size(13).font(BOLD).into() })
+    let badge = container(if done { icon(Icon::Check, 14.0, theme::on(theme::accent())) } else { text(n).size(13).font(BOLD).into() })
         .center(28)
         .style(move |_| container::Style {
             background: Some(Background::Color(if done { theme::accent() } else { theme::active() })),

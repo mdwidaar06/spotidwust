@@ -79,7 +79,11 @@ fn collect(
                     matches!(paint, usvg::Paint::Color(_)).then_some(())
                 };
 
+                // A plain line has no inside.
+                let bounds = path.data().bounds();
+                let flat = bounds.width() == 0.0 || bounds.height() == 0.0;
                 let fill = match path.fill() {
+                    Some(_) if flat => None,
                     Some(fill) => {
                         solid(fill.paint())?;
                         let rule = match fill.rule() {

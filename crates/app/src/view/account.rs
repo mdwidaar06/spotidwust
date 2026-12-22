@@ -6,6 +6,7 @@ use crate::app::account::{initial, Acc};
 use crate::app::{App, Message, Pnl};
 use crate::prefs::Panel;
 use crate::ui::icons::Icon;
+use crate::ui::line::one_line;
 use crate::ui::theme;
 use crate::ui::trail::trail;
 use iced::advanced::layout::{self, Layout};
@@ -91,9 +92,9 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
         Some("Sign in from the start page".to_string())
     };
     let pic: Element<'_, Message> = if signed_in(app) { avatar(app, app.account.image.as_deref(), name, 40.0) } else { container(icon(Icon::CircleUserRound, 28.0, theme::DIM)).center(40).into() };
-    let mut who = column![text(name).size(theme::T_LABEL).font(SEMIBOLD).wrapping(text::Wrapping::None)].spacing(1).width(Length::Fill).clip(true);
+    let mut who = column![one_line(name).size(theme::T_LABEL).font(SEMIBOLD)].spacing(1).width(Length::Fill).clip(true);
     if let Some(d) = detail {
-        who = who.push(text(d).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None));
+        who = who.push(one_line(d).size(theme::T_SMALL).color(theme::DIM));
     }
     let head = row![pic, who].spacing(theme::S3).align_y(Alignment::Center).padding(Padding { top: theme::S1, right: theme::S2, bottom: theme::S2, left: theme::S2 });
 

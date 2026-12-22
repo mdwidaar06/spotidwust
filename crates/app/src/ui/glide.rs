@@ -138,11 +138,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glide<'_, Message
     ) {
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
             let state = tree.state.downcast_mut::<State>();
-            if state.moving() {
+            // A change of layout has iced send the same event again: one step a frame is enough.
+            let stepped = state.last == Some(*now);
+            if state.moving() && !stepped {
                 let dt = state.last.map_or(1.0 / 60.0, |l| now.saturating_duration_since(l).as_secs_f32());
                 state.step(dt);
                 state.last = Some(*now);
                 shell.invalidate_layout();
+            }
+            if state.moving() || stepped {
                 shell.request_redraw();
             } else {
                 state.last = None;
