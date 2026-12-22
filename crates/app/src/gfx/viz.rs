@@ -24,7 +24,7 @@ use spotidwid_core::listen::{BANDS, SCOPE};
 use spotidwid_core::meters::Meters;
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{PI, TAU};
 
 /// What the shader can draw, by the number it knows each by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -352,9 +352,9 @@ impl Lay {
         // How wide a bar and its gap are, how much of the height full level
         // takes, how solid and how bright, and how far the sides fade out.
         let (mut each, mut reach, mut lift, mut strength, mut ink, mut glow, fade, mut taper, span) = match place {
-            Place::Strip => (9.5, h * 0.9, 2.0, 1.0, 1.0, 1.0, 0.0, 0.0, Span::Whole),
-            Place::Full => ((w / 56.0).clamp(11.0, 22.0), h * 0.66, 3.0, 1.0, 1.0, 1.0, w * 0.07, 0.0, Span::Whole),
-            Place::Tile => (7.0, h * 0.92, 1.5, 1.0, 1.0, 0.7, 0.0, 0.0, Span::Whole),
+            Place::Strip => (9.5, h * 0.8, 2.0, 1.0, 1.0, 1.0, 0.0, 0.0, Span::Whole),
+            Place::Full => ((w / 46.0).clamp(11.0, 24.0), h * 0.66, 3.0, 1.0, 1.0, 1.0, w * 0.07, 0.0, Span::Whole),
+            Place::Tile => (7.0, h * 0.84, 1.5, 1.0, 1.0, 0.7, 0.0, 0.0, Span::Whole),
             Place::Front { radius, strength } => {
                 // Between the rounded corners.
                 stage.x += radius;
@@ -371,10 +371,10 @@ impl Lay {
             Kind::Beams => each *= 1.9,
             Kind::Needles => {
                 each *= 0.6;
-                (reach, lift) = (h * 0.46, 1.0);
+                (reach, lift) = (h * 0.4, 1.0);
             }
             Kind::Scope => (reach, lift) = (h * 0.44, 0.0),
-            Kind::Mirror => reach = h * 0.6,
+            Kind::Mirror => reach = reach.min(h * 0.6),
             Kind::Blocks => {
                 // Whole blocks only.
                 let block = match place {
@@ -389,11 +389,24 @@ impl Lay {
             Kind::Line if matches!(place, Place::Front { .. }) => taper *= 3.0,
             Kind::Radial => {
                 // A whole ring where there's room for one, half a ring over the floor of a wide strip.
-                let half = w > h * 2.2;
-                let (angle, outer, centre) = if half { (FRAC_PI_2, (h - 3.0).min(w / 2.0), [w / 2.0, h]) } else { (PI, w.min(h) / 2.0 - 4.0, [w / 2.0, h / 2.0]) };
-                let inner = outer * if half { 0.3 } else { 0.4 };
-                (reach, lift) = ((outer - inner) * 0.88, 1.5);
-                more = [angle, inner, centre[0], centre[1]];
+                if w > h * 2.2 {
+                    // A wide strip: the top of a large ring whose middle lies
+                    // under the floor, like a sun coming up, its bars a fan
+                    // as wide as the strip allows.
+                    let under = h * 2.2;
+                    let outer = h + under - 3.0;
+                    let inner = under + h * 0.14;
+                    // As far round as a full bar still shows above the floor and inside the sides.
+                    let angle = (under / outer).acos().min((w / 2.0 / outer).min(1.0).asin()) * 0.96;
+                    (reach, lift) = ((outer - inner) * 0.9, 1.5);
+                    more = [angle, inner, w / 2.0, h + under];
+                } else {
+                    let outer = w.min(h) / 2.0 - 4.0;
+                    let inner = outer * 0.4;
+                    (reach, lift) = ((outer - inner) * 0.88, 1.5);
+                    more = [PI, inner, w / 2.0, h / 2.0];
+                }
+                let [angle, inner, ..] = more;
                 // A bar for about every 5 px along the ring, on each side.
                 let count = ((angle * inner / 5.5).round() as usize).clamp(10, 64);
                 return Self { stage, count, reach, lift, strength: strength.clamp(0.0, 1.0), ink, glow, fade: 0.0, taper, span, more };
@@ -799,7 +812,9 @@ mod tests {
                     if kind == Kind::Radial {
                         let [_, inner, cx, cy] = block.more;
                         let outer = inner + block.opts[2] + block.opts[3];
-                        assert!(cx - outer >= -0.01 && cx + outer <= block.stage[2] + 0.01 && cy - outer >= -0.01, "{place:?} {w}x{h}: the ring fits");
+                        let [angle, ..] = block.more;
+                        let wide = outer * angle.min(std::f32::consts::FRAC_PI_2).sin();
+                        assert!(cx - wide >= -0.01 && cx + wide <= block.stage[2] + 0.01 && cy - outer >= -0.01, "{place:?} {w}x{h}: the ring fits");
                     }
                 }
             }

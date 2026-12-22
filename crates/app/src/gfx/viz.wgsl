@@ -243,12 +243,12 @@ fn vz_bars(at_in: VzAt, mirrored: bool) -> vec4<f32> {
     var at = at_in;
     var faint = 1.0;
     if mirrored {
-        // The floor lies a third up; under it everything is seen again, half
+        // The floor lies a quarter up; under it everything is seen again, half
         // as high and fading with the depth.
-        let floor_up = at.height * 0.34;
+        let floor_up = at.height * 0.26;
         if at.up < floor_up {
             let depth = floor_up - at.up;
-            faint = 0.34 * exp(-depth / (at.height * 0.11));
+            faint = 0.4 * exp(-depth / (at.height * 0.1));
             at.up = depth * 2.0;
         } else {
             at.up = at.up - floor_up;
@@ -279,14 +279,14 @@ fn vz_bars(at_in: VzAt, mirrored: bool) -> vec4<f32> {
         near = min(near, max(sd, 0.0) + max(h - at.up, 0.0) * 0.35);
     }
     let c = vz_tone(vz_pitch((i + 0.5) / at.count));
-    let body = vz_hot(c * mix(0.4, 1.0, rel * sqrt(rel)), tip * (0.22 + 0.45 * at.beat));
-    var out = vec4<f32>(body, 1.0) * cover * mix(0.6, 0.95, rel) * at.ink;
+    let body = vz_hot(c * mix(0.5, 1.0, rel), tip * (0.22 + 0.45 * at.beat));
+    var out = vec4<f32>(body, 1.0) * cover * mix(0.72, 0.96, rel) * at.ink;
     vz_spark = vec4<f32>(vz_hot(c, 0.25 + 0.4 * at.beat), 1.0) * cover * (0.12 + 0.6 * tip) * faint;
     let reach = max(slot * 0.55, 4.0) * (1.0 + 0.6 * at.beat);
     out += vec4<f32>(c * exp(-near / reach) * (1.0 - cover) * at.glow * (0.2 + 0.2 * at.beat), 0.0);
     if mirrored {
         // The floor itself catches a little light.
-        let line = clamp((0.6 - abs(at_in.up - at.height * 0.34)) * u.viz.shape.w + 0.5, 0.0, 1.0);
+        let line = clamp((0.6 - abs(at_in.up - at.height * 0.26)) * u.viz.shape.w + 0.5, 0.0, 1.0);
         out = out * faint + vec4<f32>(c * line * 0.16 * select(0.0, 1.0, faint > 0.99), 0.0);
     }
     return out;
@@ -360,9 +360,14 @@ fn vz_steps(at: VzAt) -> vec4<f32> {
     d = min(d, vz_segment(p, vec2<f32>(x1, right), vec2<f32>(x1 + slot, right)));
     let c = vz_tone(vz_pitch(at.x / at.width));
     let inside = clamp((here - at.up) * u.viz.shape.w + 0.5, 0.0, 1.0);
-    let rel = clamp(at.up / max(here, 1.0), 0.0, 1.0);
+    // The wide glow follows a line from step to step: the steps beside this
+    // one are the only ones known here, and a glow measured from them alone
+    // would end at this step's sides.
+    let t = at.x / slot - i - 0.5;
+    let soft = mix(here, select(right, left, t < 0.0), abs(t));
+    let rel = clamp(at.up / max(soft, 1.0), 0.0, 1.0);
     var out = vec4<f32>(c, 1.0) * inside * mix(0.05, 0.36, rel * rel) * at.ink;
-    let glow = exp(-d / (3.0 + 3.0 * at.beat)) * 0.3 + exp(-d / (at.reach * 0.12 + 5.0)) * (0.1 + 0.1 * at.beat) * (1.0 - inside);
+    let glow = exp(-d / (3.0 + 3.0 * at.beat)) * 0.3 + exp(-max(at.up - soft, 0.0) / (at.reach * 0.1 + 5.0)) * (0.1 + 0.1 * at.beat) * (1.0 - inside);
     out += vec4<f32>(c * glow * at.glow, 0.0);
     let line = clamp((0.9 - d) * u.viz.shape.w + 0.5, 0.0, 1.0);
     vz_spark = vec4<f32>(vz_hot(c, 0.4 + 0.35 * at.beat), 1.0) * line * 0.95;
@@ -499,7 +504,10 @@ fn vz_scope(at: VzAt) -> vec4<f32> {
         last = next;
     }
     let c = vz_tone(at.x / at.width);
-    let glow = exp(-d / (3.5 + 3.0 * at.beat)) * 0.4 + exp(-d / (at.reach * 0.1 + 8.0)) * (0.12 + 0.1 * at.beat);
+    // The wide glow is measured straight up and down: the few pieces of the
+    // line known here would leave it in stripes.
+    let here = mix(vz(0, i), vz(0, i + 1), at.x / step - f32(i)) * at.reach;
+    let glow = exp(-d / (3.5 + 3.0 * at.beat)) * 0.4 + exp(-abs(p.y - here) / (at.reach * 0.1 + 8.0)) * (0.12 + 0.1 * at.beat);
     var out = vec4<f32>(c * glow * at.glow, 0.0);
     // The line it rests on in silence.
     out += vec4<f32>(c * clamp((0.5 - abs(p.y)) * u.viz.shape.w + 0.5, 0.0, 1.0) * 0.1, 0.0);
@@ -549,9 +557,15 @@ fn viz_light(p: vec2<f32>) -> vec4<f32> {
         default { out = vz_scope(at); }
     }
     let fade = u.viz.opts.x;
-    var sides = 1.0;
+    // A glow that reaches the top of the stage thins out there rather than ending in a line.
+    let edge = min(12.0, at.height * 0.15);
+    var sides = smoothstep(0.0, edge, at.height - at.up);
+    if u.viz.shape.x > 8.5 && u.viz.shape.x < 9.5 || u.viz.shape.x > 10.5 {
+        // What grows both ways from the middle comes as near the floor.
+        sides *= smoothstep(0.0, edge, at.up);
+    }
     if fade > 0.0 {
-        sides = smoothstep(0.0, fade, at.x) * smoothstep(0.0, fade, at.width - at.x);
+        sides *= smoothstep(0.0, fade, at.x) * smoothstep(0.0, fade, at.width - at.x);
     }
     vz_spark *= strength * sides;
     return out * strength * sides;
