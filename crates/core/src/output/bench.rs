@@ -1,0 +1,122 @@
+//! What the tests play on, and what they play.
+use super::ring::Outlet;
+use super::{Broken, Equalizer, Frame, Open, Output, Told};
+use parking_lot::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// How late something may be on a busy computer, in seconds.
+pub const BUSY: f64 = 0.1;
+
+/// Speakers that play 10 ms every 10 ms, 30 ms after they got them.
+#[derive(Clone, Default)]
+pub struct Speakers {
+    pub played: Arc<Mutex<Vec<Frame>>>,
+    /// How often they were opened, and how often they can't be.
+    pub opened: Arc<AtomicUsize>,
+    pub missing: Arc<AtomicUsize>,
+    pub broken: Arc<Mutex<Option<Broken>>>,
+}
+
+struct On(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
+
+impl Drop for On {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+        self.1.take().unwrap().join().unwrap();
+    }
+}
+
+impl Speakers {
+    /// An output that plays on these.
+    pub fn output(&self, tell: impl Fn(Told) + Send + 'static) -> Output {
+        Output::on(self.clone().open(), Arc::<Equalizer>::default(), tell)
+    }
+
+    fn open(self) -> Open {
+        Box::new(move |ring, broken| {
+            if self.missing.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+                anyhow::bail!("nothing plugged in");
+            }
+            self.opened.fetch_add(1, Ordering::Relaxed);
+            *self.broken.lock() = Some(broken);
+            let on = Arc::new(AtomicBool::new(true));
+            let (alive, played, mut outlet) = (on.clone(), self.played.clone(), Outlet::new(ring.clone()));
+            let thread = std::thread::spawn(move || {
+                let mut next = Instant::now();
+                while alive.load(Ordering::Relaxed) {
+                    let mut out = [[9.0; 2]; 441];
+                    outlet.fill(&mut out, next + Duration::from_millis(30));
+                    played.lock().extend(out);
+                    next += Duration::from_millis(10);
+                    std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                }
+            });
+            Ok(Box::new(On(on, Some(thread))))
+        })
+    }
+
+    /// What was played, without the silence around it.
+    pub fn heard(&self) -> Vec<Frame> {
+        let played = self.played.lock();
+        let sound = |f: &Frame| f[0] != 0.0;
+        let (from, to) = (played.iter().position(sound).unwrap_or(0), played.iter().rposition(sound).map_or(0, |i| i + 1));
+        played[from..to].to_vec()
+    }
+}
+
+/// Frame `i` of song `n`: a slow wave whose right side tells which song it is.
+pub fn frame(n: u64, i: usize) -> Frame {
+    [0.4 + 0.2 * (i as f32 * 0.005).sin(), n as f32 / 10.0]
+}
+
+/// A song's file, as librespot finds it: a FLAC with every sample as it is.
+/// It has `blocks` times 4096 frames.
+pub fn flac(title: &str, album: &str, blocks: u8, frame: impl Fn(usize) -> Frame) -> Vec<u8> {
+    const BLOCK: usize = 4096;
+    /// The checksum of `bytes` with this polynomial, `bits` wide.
+    fn check(bytes: &[u8], bits: u32, polynomial: u32) -> u32 {
+        let top = 1 << (bits - 1);
+        bytes.iter().fold(0, |sum, byte| {
+            (0..8).fold(sum ^ u32::from(*byte) << (bits - 8), |sum, _| if sum & top == 0 { sum << 1 } else { sum << 1 ^ polynomial }) & ((1 << bits) - 1)
+        })
+    }
+    let mut out = b"fLaC".to_vec();
+    // About the stream: 44.1 kHz, two channels, 16 bits.
+    out.extend([0, 0, 0, 34]);
+    out.extend([(BLOCK as u16).to_be_bytes(); 2].concat());
+    out.extend([0; 6]);
+    out.extend((44_100 << 44 | 1 << 41 | 15 << 36 | (u64::from(blocks) * BLOCK as u64)).to_be_bytes());
+    out.extend([0; 16]);
+    // Its tags.
+    let mut tags = Vec::new();
+    let mut text = |text: &str| {
+        tags.extend((text.len() as u32).to_le_bytes());
+        tags.extend(text.bytes());
+    };
+    text("test");
+    text(&format!("TITLE={title}"));
+    text("ARTIST=nobody");
+    text(&format!("ALBUM={album}"));
+    // The number of tags comes after the first text.
+    tags.splice(8..8, 3u32.to_le_bytes());
+    out.push(0x84);
+    out.extend(&(tags.len() as u32).to_be_bytes()[1..]);
+    out.extend(tags);
+    for block in 0..blocks {
+        let mut bytes = vec![0xff, 0xf8, 0xc9, 0x18, block];
+        bytes.push(check(&bytes, 8, 0x07) as u8);
+        for side in 0..2 {
+            bytes.push(0x02);
+            for i in 0..BLOCK {
+                let sample = frame(block as usize * BLOCK + i)[side];
+                bytes.extend(((sample * 32768.0).round() as i16).to_be_bytes());
+            }
+        }
+        let sum = check(&bytes, 16, 0x8005) as u16;
+        bytes.extend(sum.to_be_bytes());
+        out.extend(bytes);
+    }
+    out
+}
