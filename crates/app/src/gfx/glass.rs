@@ -17,6 +17,7 @@ use iced::advanced::graphics::Viewport;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::widget::{tree, Operation, Tree, Widget};
+use futures::FutureExt;
 use iced::advanced::{mouse, overlay, Clipboard, Shell};
 use iced::wgpu;
 use iced::widget::shader::{self, Primitive};
@@ -138,7 +139,8 @@ fn blur_passes(spread: f32) -> (usize, f32) {
     if spread < 0.5 {
         return (0, 0.0);
     }
-    let halvings = (spread / 1.55).log2().ceil().clamp(1.0, 5.0);
+    // Seven are enough for 200 px: the widest blur on a screen at 200 %.
+    let halvings = (spread / 1.55).log2().ceil().clamp(1.0, 7.0);
     let reach = (spread / (0.96 * halvings.exp2())).powf(1.0 / 0.72).clamp(0.5, 2.0);
     (halvings as usize, reach)
 }
@@ -241,7 +243,7 @@ impl GlassPrimitive {
             album: [s.album[0], s.album[1], s.album[2], s.hue],
             tint: [tint[0], tint[1], tint[2], refraction * scale],
             base: s.base,
-            extra: [self.shadow * scale, if self.shadow < 12.0 { 0.55 } else { 1.0 }, 1.0, s.level],
+            extra: [self.shadow * scale, if self.shadow < 12.0 { 0.55 } else { 1.0 }, viewport.scale_factor() * if picture { rect.width / PICTURED } else { 1.0 }, s.level],
             palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], s.bass],
             palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], if s.bass_left { 1.0 } else { 0.0 }],
             style: [
@@ -349,9 +351,16 @@ impl shader::Pipeline for Pipeline {
             })
         };
         let plain = pipeline("spotidwid backdrop", "fs_main", &[&uniforms], format, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
+        // An old OpenGL driver may not draw into the blur's format. Then
+        // surfaces go without a copy of what is under them.
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
         let slab = pipeline("spotidwid glass", "fs_slab", &[&uniforms, &two], format, None);
         let down = pipeline("spotidwid blur down", "fs_down", &[&uniforms, &one], BLUR_FORMAT, None);
         let up = pipeline("spotidwid blur up", "fs_up", &[&uniforms, &one], BLUR_FORMAT, None);
+        if let Some(e) = device.pop_error_scope().now_or_never().flatten() {
+            log::warn!("no blur on this graphics card: glass shows the backdrop only ({e})");
+            COPIES.store(false, Ordering::Relaxed);
+        }
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("spotidwid glass"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -375,7 +384,7 @@ impl Pipeline {
     /// from the last frame if they are still the right size.
     fn copied(&self, device: &wgpu::Device, last: Option<Copied>, region: Rectangle<u32>, halvings: usize, reach: f32) -> Copied {
         // In steps, so a surface that grows open doesn't need new textures
-        // every frame. A multiple of 64 halves evenly as often as it has to.
+        // every frame. A multiple of 128 halves evenly as often as it has to.
         let most = device.limits().max_texture_dimension_2d;
         let size = Size::new(region.width.next_multiple_of(128).min(most), region.height.next_multiple_of(128).min(most));
         if let Some(last) = last {
@@ -812,10 +821,10 @@ mod tests {
     fn the_blur_reaches_as_far_as_asked() {
         assert_eq!(blur_passes(0.0), (0, 0.0));
         let mut last = 0;
-        for i in 1..=100 {
+        for i in 1..=400 {
             let spread = i as f32 * 0.5;
             let (halvings, reach) = blur_passes(spread);
-            assert!((1..=5).contains(&halvings) && halvings >= last, "{spread} px");
+            assert!((1..=7).contains(&halvings) && halvings >= last, "{spread} px");
             last = halvings;
             // Within the reach that looks smooth, and as wide as asked.
             assert!((0.5..=2.0).contains(&reach), "{spread} px reaches {reach}");

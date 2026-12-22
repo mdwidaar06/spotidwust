@@ -1089,7 +1089,7 @@ impl App {
         }
     }
 
-    fn play_items(&self, items: Vec<Item>, index: usize, name: Option<String>, uri: Option<String>) -> Task<Message> {
+    pub(super) fn play_items(&self, items: Vec<Item>, index: usize, name: Option<String>, uri: Option<String>) -> Task<Message> {
         if self.demo || items.is_empty() {
             return Task::none();
         }

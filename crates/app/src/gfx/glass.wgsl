@@ -25,7 +25,8 @@ struct Uniforms {
     tint: vec4<f32>,
     // Base background colour; alpha < 1 lets Mica/Acrylic show through.
     base: vec4<f32>,
-    // Shadow reach in px, shadow strength, opacity (fade-in), level (0..1).
+    // Shadow reach in px, shadow strength, how many pixels one px of what is
+    // drawn takes (fewer in a picture than the scale factor), level (0..1).
     extra: vec4<f32>,
     // Second gradient colour (rgb) and the smoothed bass for the pulse (a).
     palette_a: vec4<f32>,
@@ -35,8 +36,7 @@ struct Uniforms {
     style: vec4<f32>,
     // The copied part of the frame, in pixels: x, y, width, height.
     region: vec4<f32>,
-    // The copy's texture size in pixels, the blur's reach per pass, and 1
-    // when there is a blurred copy.
+    // The copy's texture size in pixels, and the blur's reach per pass.
     capture: vec4<f32>,
     // 64 spectrum bands, 0..1.
     spectrum: array<vec4<f32>, 16>,
@@ -169,8 +169,10 @@ fn spotlight(q: vec2<f32>, size: vec2<f32>, t: f32) -> vec4<f32> {
     let aspect = size.x / max(size.y, 1.0);
     let at = vec2<f32>((q.x - 0.5 - sin(t * 0.11) * 0.08) * aspect * 0.62, q.y - 1.08);
     let r = length(at);
-    let core = exp(-pow(r / (0.62 + bass * 0.12), 2.0));
-    let ring = exp(-pow((r - 0.62 - bass * 0.1) / 0.3, 2.0)) * 0.6;
+    let within = r / (0.62 + bass * 0.12);
+    let off = (r - 0.62 - bass * 0.1) / 0.3;
+    let core = exp(-within * within);
+    let ring = exp(-off * off) * 0.6;
     let colour = (u.album.rgb * core + mix(u.palette_a.rgb, u.palette_b.rgb, q.x) * ring) / max(core + ring, 1e-4);
     return vec4<f32>(colour, clamp(core + ring, 0.0, 1.0));
 }
@@ -258,7 +260,7 @@ fn viz_bars(below: vec3<f32>, p: vec2<f32>, s: Stage, lift: f32, strength: f32, 
     let half_w = max(slot - gap, 1.0) * 0.5;
     let x = p.x - s.left;
     let i = clamp(floor(x / slot), 0.0, n - 1.0);
-    let px = u.viewport.z;
+    let px = u.extra.z;
 
     if style > 2 {
         let h = (lift + bands_at((i + 0.5) / n) * s.reach) * strength;
@@ -269,13 +271,15 @@ fn viz_bars(below: vec3<f32>, p: vec2<f32>, s: Stage, lift: f32, strength: f32, 
             let tone = u.album.rgb * mix(0.55, 1.15, clamp(up / s.reach, 0.0, 1.0));
             return mix(below, tone, cover * 0.72 * strength);
         }
-        // Blocks light up whole, lighter towards the top.
+        // Blocks light up whole, lighter towards the top. The unlit ones go
+        // as high as a bar can.
         let block = max(s.reach / 14.0, 4.0);
         let row = floor(up / block);
         let within = clamp((block * 0.5 - 0.9 - abs(up - (row + 0.5) * block)) * px + 0.5, 0.0, 1.0);
         let lit = step(row * block + block * 0.5, h);
+        let unlit = 0.09 * step((row + 1.0) * block, s.reach * 1.3 * strength);
         let tone = mix(u.album.rgb * 0.6, mix(u.album.rgb, vec3<f32>(1.0), 0.35), clamp(up / s.reach, 0.0, 1.0));
-        return mix(below, tone, across * within * (0.09 + 0.68 * lit) * strength);
+        return mix(below, tone, across * within * (unlit + 0.68 * lit) * strength);
     }
 
     var cover = 0.0;
@@ -319,7 +323,7 @@ fn viz_line(below: vec3<f32>, p: vec2<f32>, s: Stage, lift: f32, strength: f32) 
     let x = (p.x - s.left) / s.width;
     let y = s.bottom - (lift + bands_at(x) * s.reach) * strength;
     let d = line_distance(p, y, x, s, s.reach * strength);
-    let px = u.viewport.z;
+    let px = u.extra.z;
     let line = clamp((0.8 - abs(d)) * px + 0.5, 0.0, 1.0);
     let glow = exp(-abs(d) / 5.0) * 0.32 + exp(-abs(d) / 26.0) * 0.14;
     // The fill: under the line, fading towards the bottom.
@@ -339,7 +343,7 @@ fn viz_ribbon(below: vec3<f32>, p: vec2<f32>, s: Stage, strength: f32) -> vec3<f
     // Thins out towards the ends.
     let ends = smoothstep(0.0, 0.06, x) * smoothstep(0.0, 0.06, 1.0 - x);
     let d = abs(p.y - middle) - half_h * ends;
-    let px = u.viewport.z;
+    let px = u.extra.z;
     let inside = clamp(0.5 - d * px, 0.0, 1.0);
     let tone = mix(u.album.rgb, u.palette_a.rgb, x);
     var col = mix(below, tone * 1.05, inside * 0.55 * strength);
@@ -415,15 +419,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let half_size = u.rect.zw * 0.5;
     let local = p - u.rect.xy - half_size;
     let sd = sd_round_rect(local, half_size, u.params.x);
-    let opacity = u.extra.z;
+    let cover = clamp(0.5 - sd * u.viewport.z, 0.0, 1.0);
     if u.params.y > 1.5 {
         // A picture of a whole window: `viewport` is that window's size.
         let at = (p - u.rect.xy) * u.viewport.x / max(u.rect.z, 1.0);
-        let inside = clamp(0.5 - sd * u.viewport.z, 0.0, 1.0) * opacity;
-        return vec4<f32>((visualiser(ground(at), at, window_stage()) + dither(p)) * inside, inside);
+        return vec4<f32>((visualiser(ground(at), at, window_stage()) + dither(p)) * cover, cover);
     }
-    if sd > 0.5 {
-        return vec4<f32>(0.0, 0.0, 0.0, shadow(local, half_size, u.params.x) * opacity);
+    let dark = shadow(local, half_size, u.params.x) * (1.0 - cover);
+    if cover <= 0.0 {
+        return vec4<f32>(0.0, 0.0, 0.0, dark);
     }
     var col = visualiser(ground(p), p, surface_stage()) + dither(p);
     col = mix(col, u.tint.rgb, u.params.w) * 1.04 + vec3<f32>(0.015);
@@ -432,8 +436,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     } else {
         col += vec3<f32>(rim_light(outward(local, half_size, u.params.x), -sd) * 0.6);
     }
-    let alpha = clamp(0.5 - sd * u.viewport.z, 0.0, 1.0) * opacity;
-    return vec4<f32>(col * alpha, alpha);
+    return vec4<f32>(col * cover, cover + dark);
 }
 
 // Where the window pixel `at` is in the copy, kept inside the part in use.
@@ -454,9 +457,8 @@ fn fs_slab(in: VsOut) -> @location(0) vec4<f32> {
     let radius = u.params.x;
     let local = p - u.rect.xy - half_size;
     let sd = sd_round_rect(local, half_size, radius);
-    let opacity = u.extra.z;
     let cover = clamp(0.5 - sd * scale, 0.0, 1.0);
-    let dark = shadow(local, half_size, radius) * opacity;
+    let dark = shadow(local, half_size, radius);
     let outside = vec4<f32>(under.rgb * (1.0 - dark), under.a + dark * (1.0 - under.a));
     if cover <= 0.0 {
         return outside;
@@ -512,7 +514,7 @@ fn fs_slab(in: VsOut) -> @location(0) vec4<f32> {
     }
     // Over a see-through window the surface itself is mostly solid.
     let solid = vec4<f32>(col, max(under.a, 0.86));
-    return mix(outside, solid, cover * opacity);
+    return mix(outside, solid, cover);
 }
 
 // The blur (dual Kawase): each pass down halves the size, each pass up

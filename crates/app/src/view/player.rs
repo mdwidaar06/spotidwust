@@ -143,7 +143,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     // --- Right: panels and volume ---------------------------------------------
     let volume = app.volume();
     let vol_icon = if volume < 0.001 { Icon::VolumeX } else if volume < 0.5 { Icon::Volume1 } else { Icon::Volume2 };
-    let fit = Fit::of(app.window_size.width);
+    let fit = Fit::of(super::bar_rect(app.window_size).width);
     let mute = mouse_area(super::bead("mute", 16.0, false, button(container(icon(vol_icon, theme::ICON_PLAYER, theme::DIM)).center(Length::Fill)).width(32).height(32).padding(0).style(|_, _| button::Style::default()).on_press(Message::ToggleMute)))
         .on_middle_press(Message::ToggleMute);
     let mute = match fit.slider {
@@ -177,7 +177,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
             full,
         ));
     }
-    let right = right.spacing(theme::S1).align_y(Alignment::Center);
+    let right = right.spacing(fit.gap).align_y(Alignment::Center);
     // Pinned to the right edge, as in Spotify.
     let right = container(right).align_right(Length::FillPortion(3)).align_y(Alignment::Center);
 
@@ -301,25 +301,27 @@ pub(super) fn volume_tip(volume: f32) -> String {
 
 /// What the right part of the player bar holds in its room, three tenths of
 /// the bar: the Now playing view and full-screen buttons only when wide, and
-/// a volume slider as wide as fits (none: the wheel over the volume icon).
+/// a volume slider as wide as fits (none: the wheel over the volume icon, and
+/// the buttons closer together).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Fit {
     extras: bool,
     slider: Option<f32>,
+    gap: f32,
 }
 
 impl Fit {
-    fn of(window_width: f32) -> Self {
-        use super::GAP;
-        let room = (window_width - 2.0 * GAP - 2.0 * theme::S3 - 2.0 * theme::S4) * 0.3;
+    fn of(bar: f32) -> Self {
+        let room = (bar - 2.0 * theme::S3 - 2.0 * theme::S4) * 0.3;
         // `n` buttons 32 wide and a slider `w` wide, a small step apart.
-        let need = |n: f32, w: f32| n * 32.0 + w + n * theme::S1;
+        let gap = theme::S1;
+        let need = |n: f32, w: f32| n * 32.0 + w + n * gap;
         if room >= need(8.0, 64.0) {
-            Fit { extras: true, slider: Some((room - need(8.0, 0.0)).min(96.0)) }
+            Fit { extras: true, slider: Some((room - need(8.0, 0.0)).min(96.0)), gap }
         } else if room >= need(6.0, 48.0) {
-            Fit { extras: false, slider: Some((room - need(6.0, 0.0)).min(72.0)) }
+            Fit { extras: false, slider: Some((room - need(6.0, 0.0)).min(72.0)), gap }
         } else {
-            Fit { extras: false, slider: None }
+            Fit { extras: false, slider: None, gap: gap / 2.0 }
         }
     }
 }
@@ -327,25 +329,29 @@ impl Fit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::Size;
 
     #[test]
     fn the_right_of_the_bar_fits_its_room() {
-        // The default window: everything, with a slightly narrower slider.
-        let f = Fit::of(1280.0);
-        assert!(f.extras && f.slider.is_some_and(|w| (64.0..96.0).contains(&w)), "{f:?}");
-        assert_eq!(Fit::of(1600.0), Fit { extras: true, slider: Some(96.0) });
-        assert_eq!(Fit::of(1100.0), Fit { extras: false, slider: Some(72.0) });
-        // The narrowest window: the wheel over the volume icon instead of a slider.
-        assert_eq!(Fit::of(760.0), Fit { extras: false, slider: None });
-        for width in (760..2400).step_by(5) {
-            let width = width as f32;
-            let f = Fit::of(width);
-            let room = (width - 72.0) * 0.3;
-            let buttons = if f.extras { 8.0 } else { 6.0 };
-            let items = buttons + if f.slider.is_some() { 1.0 } else { 0.0 };
-            let need = buttons * 32.0 + f.slider.unwrap_or(0.0) + (items - 1.0) * theme::S1;
-            // At most a few pixels into the bar's padding.
-            assert!(need <= room + theme::S2, "{width}: needs {need}, has {room}");
+        // What Liquid Glass and the other looks leave at the sides.
+        for look in [Look::Glass, Look::Clean] {
+            theme::set_look(look);
+            let bar = |window: f32| super::super::bar_rect(Size::new(window, 800.0)).width;
+            // The default window: everything, with a slightly narrower slider.
+            let f = Fit::of(bar(1280.0));
+            assert!(f.extras && f.slider.is_some_and(|w| (64.0..96.0).contains(&w)), "{f:?}");
+            assert_eq!(Fit::of(bar(1600.0)), Fit { extras: true, slider: Some(96.0), gap: theme::S1 });
+            assert_eq!(Fit::of(bar(1100.0)), Fit { extras: false, slider: Some(72.0), gap: theme::S1 });
+            // The narrowest window: the wheel over the volume icon instead of a slider.
+            assert_eq!(Fit::of(bar(760.0)).slider, None);
+            for window in 760..2400 {
+                let f = Fit::of(bar(window as f32));
+                let room = (bar(window as f32) - 56.0) * 0.3;
+                let buttons = if f.extras { 8.0 } else { 6.0 };
+                let items = buttons + if f.slider.is_some() { 1.0 } else { 0.0 };
+                let need = buttons * 32.0 + f.slider.unwrap_or(0.0) + (items - 1.0) * f.gap;
+                assert!(need <= room + 0.5, "{window}: needs {need}, has {room}");
+            }
         }
     }
 }

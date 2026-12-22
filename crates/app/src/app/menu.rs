@@ -122,7 +122,11 @@ impl App {
         };
         match act {
             Act::Play => match (on, in_queue) {
-                (On::Row(page, index), _) => self.play_list(page, index),
+                // New search results may have moved it, or taken it away.
+                (On::Row(page, index), _) => match self.list(page).and_then(|l| find(&l.items, index, &item)) {
+                    Some(index) => self.play_list(page, index),
+                    None => self.play_items(vec![item], 0, None, None),
+                },
                 (_, Some((list, index))) => self.update(Pnl::Jump(list, index).into()),
                 (On::Playing, _) => self.update(Message::Transport(Transport::Toggle)),
                 _ => Task::none(),
@@ -231,8 +235,8 @@ impl App {
 
 }
 
-/// Where `item` is in the queue now: it was at `index` when the menu opened,
-/// and the queue may have moved on since.
+/// Where `item` is in `list` now: it was at `index` when the menu opened, and
+/// the list may have changed since.
 fn find(list: &[Item], index: usize, item: &Item) -> Option<usize> {
     let same = |i: &Item| i.uid == item.uid && i.uri == item.uri;
     if list.get(index).is_some_and(same) {
