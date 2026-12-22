@@ -1881,7 +1881,8 @@ impl App {
 
 pub fn window_settings(prefs: &Prefs) -> window::Settings {
     let g = prefs.window;
-    window::Settings {
+    #[allow(unused_mut)]
+    let mut settings = window::Settings {
         size: g.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0)),
         position: g.map(|g| window::Position::Specific(Point::new(g.x, g.y))).unwrap_or(window::Position::Centered),
         maximized: g.map(|g| g.maximized).unwrap_or(false),
@@ -1891,7 +1892,13 @@ pub fn window_settings(prefs: &Prefs) -> window::Settings {
         exit_on_close_request: false,
         icon: window::icon::from_file_data(include_bytes!("../assets/icon-256.png"), None).ok(),
         ..window::Settings::default()
+    };
+    // Windows 11 rounds a window without a title bar only when asked to.
+    #[cfg(target_os = "windows")]
+    {
+        settings.platform_specific.corner_preference = window::settings::platform::CornerPreference::Round;
     }
+    settings
 }
 
 pub fn nav_index(page: Page) -> f32 {

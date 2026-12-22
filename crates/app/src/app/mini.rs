@@ -784,7 +784,7 @@ fn title_scrolls(letters: usize, skin_letters: bool) -> bool {
 }
 
 /// Windows 11 rounds a window's corners, which would cut a skin's off: square
-/// while it's the mini player, the system's look again after.
+/// while it's the mini player, round again after.
 #[cfg(windows)]
 fn square_corners(id: window::Id, square: bool) -> Task<Message> {
     window::run(id, move |w| corners::set(w, square)).discard()
