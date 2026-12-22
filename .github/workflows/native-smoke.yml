@@ -13,7 +13,7 @@ name: Native smoke
 on:
   push:
     branches: [native-iced]
-    paths: ['crates/**', 'vendor/**', 'Cargo.lock', '.github/workflows/native-smoke.yml']
+    paths: ['crates/**', 'vendor/**', 'Cargo.lock', '.github/workflows/native-smoke.yml', '.github/scripts/**']
   workflow_dispatch:
     inputs:
       ref:
@@ -473,6 +473,11 @@ jobs:
           $failed = @($results | Where-Object { $_.Hard -and $_.Result -ne 'PASS' })
           if ($failed.Count -gt 0) { Write-Host "Hard checks failed: $($failed.Count)"; exit 1 }
           exit 0
+
+      - name: Display scaling and the Winamp player's size (Windows)
+        if: runner.os == 'Windows' && !cancelled()
+        shell: powershell
+        run: .github/scripts/windows-scaling.ps1 -Exe (Resolve-Path target/debug/spotidwid.exe).Path
 
       - name: Run and check (macOS)
         if: runner.os == 'macOS'
