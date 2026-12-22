@@ -150,8 +150,8 @@ your phone or another device (the devices button in the player bar).
 Spotidwid never stores secrets in the repository or in `settings.json`. Sign-ins
 are kept in Windows Credential Manager. For the two optional secrets, use a
 `.env` file (the Soloist API key can also be saved in
-[Settings → Playback engine](#spotify-soloist-optional-playback-engine)): copy [`.env.example`](.env.example) to `.env` and fill in what you
-need. Spotidwid looks for `.env` next to `spotidwid.exe`, then in
+[Settings → Sound](#spotify-soloist-optional-playback-engine)): copy
+[`.env.example`](.env.example) to `.env` and fill in what you need. Spotidwid looks for `.env` next to `spotidwid.exe`, then in
 `%APPDATA%\com.dwidar.spotidwid\`, then in the current folder (the repo folder
 when you run from source). `.env` is in `.gitignore`, so it won't be committed.
 
@@ -168,7 +168,8 @@ Credential Manager.
 
 [Spotify Soloist](https://developer.spotify.com/documentation/soloist) is
 Spotify's own Spotify Connect player for desktop computers. Spotidwid can use it
-instead of its built-in player. Set it up in **Settings → Playback engine**:
+instead of its built-in player. Set it up in **Settings → Sound → Playback
+engine**:
 
 1. Set **Engine** to **Spotify Soloist**. The rows to set it up appear below.
 2. **Get Soloist → Open page** takes you to Spotify for Developers. Download
@@ -204,15 +205,21 @@ stops and the built-in player takes over.
 
 ## Everyday tips
 
-- **Tray:** turn on *Settings → Window → Close to the tray*. Left-click the tray
+- **Make it yours:** *Settings → Look* has seven themes, each one click, and
+  **Surprise me**, which mixes one. Your own mix is kept. The styles of the
+  player bar and of the lyrics are under *Player* and *Lyrics*.
+- **Right-click** a song, playlist, album, artist or podcast for everything you
+  can do with it.
+- **Tray:** turn on *Settings → App → Close to the tray*. Left-click the tray
   icon to bring the window back; right-click for play/pause, next, previous, the
-  mini player, the pop-out player and quit.
+  Winamp player, the pop-out player and quit.
 - **Media keys and the Windows media overlay** work out of the box, including
   headset buttons and the lock screen.
 - **Pop-out player** (Ctrl Shift P): a small always-on-top window with the
   controls and waveform. The queue and lyrics pull down from it, and you can
   drag songs between it and the main window.
-- **Winamp mini player** (Ctrl M), with classic `.wsz` skins.
+- **Winamp player** (Ctrl M), with classic `.wsz` skins (*Settings → App →
+  Winamp skin*).
 - **Paste a Spotify link** (open.spotify.com/...) into the search box to open it.
 - **Sleep timer:** the moon button in the player bar.
 - **Shortcuts:** press **?** anywhere to see them all.
@@ -229,14 +236,16 @@ stops and the built-in player takes over.
 | A section such as *New releases* or *Popular* is empty | Spotify closed some Web API features to new developer apps in 2026. Spotidwid hides or works around them (Popular songs come from search instead). |
 | Soloist doesn't appear as a device | Pair it once from the Spotify app on your phone (step 7 above). |
 | Settings says Soloist is *Not found* | Press **Browse…** next to **soloist.exe location** and choose `soloist.exe`. |
+| Spotidwid closes while it starts | Start it again. That start draws without the graphics card, once, and says so. If it keeps happening, update your graphics driver; `spotidwid.old.log` in `%LOCALAPPDATA%\com.dwidar.spotidwid\` holds what the run before logged. |
+| It feels slow, or the fan speeds up | *Settings → App → Performance → Low* stops the blur and the moving colours. |
 | *Windows protected your PC* | See [Windows warnings](#windows-warnings). |
 | The installer says *Spotidwid is running! Click OK to kill it* | Press **OK** and it closes Spotidwid for you, or press **Cancel**, quit Spotidwid from its tray icon (**Quit Spotidwid**) and run the installer again. |
 
 ## Starting over
 
-- Sign out: *Settings → Account → Sign out* (hold the button).
+- Sign out: *Settings → App → Sign out*, near the bottom (hold the button).
 - Remove saved sign-ins and secrets: in Windows **Credential Manager → Windows
   Credentials**, delete the entries with *Spotidwid* in their name.
 - Settings file: `%APPDATA%\com.dwidar.spotidwid\settings.json`
-- Audio cache and waveforms: `%LOCALAPPDATA%\com.dwidar.spotidwid\`
+- Audio cache, waveforms and the log: `%LOCALAPPDATA%\com.dwidar.spotidwid\`
 - The uninstaller can delete both folders for you.
