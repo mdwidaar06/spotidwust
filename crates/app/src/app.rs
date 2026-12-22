@@ -1204,9 +1204,7 @@ impl App {
             }
             Message::ClientId(s) => self.client_id_input = s,
             Message::SaveClientId => {
-                let mut settings = self.core.settings();
-                settings.client_id = self.client_id_input.trim().to_string();
-                if let Err(e) = self.core.save_settings(settings) {
+                if let Err(e) = self.core.set_client_id(&self.client_id_input) {
                     self.toast(e.to_string());
                 }
                 let core = self.core.clone();

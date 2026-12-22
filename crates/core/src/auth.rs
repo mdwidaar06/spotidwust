@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 use rand::RngCore;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -82,10 +82,26 @@ struct TokenResponse {
     expires_in: Option<u64>,
 }
 
+/// Why Spotify wouldn't renew a sign-in.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RefusedToken {
+    error: String,
+}
+
+impl RefusedToken {
+    /// The sign-in is over: revoked, or replaced by a newer one. Anything else
+    /// (a wrong Client Secret, say) can be put right without signing in again.
+    fn ends_the_sign_in(&self) -> bool {
+        self.error == "invalid_grant"
+    }
+}
+
 #[derive(Clone)]
 struct Access {
     token: String,
-    expires: Instant,
+    /// By the clock on the wall: `Instant` stands still while a computer sleeps.
+    expires: SystemTime,
 }
 
 /// One grant: its client id, the access token in memory, the refresh token in
@@ -94,6 +110,8 @@ pub struct Grant {
     kind: Kind,
     client_id: Mutex<String>,
     access: Mutex<Option<Access>>,
+    /// Held while refreshing, so it happens once however many ask for it.
+    refreshing: tokio::sync::Mutex<()>,
     http: reqwest::Client,
 }
 
@@ -113,6 +131,7 @@ impl Grant {
             kind,
             client_id: Mutex::new(client_id.to_string()),
             access: Mutex::new(None),
+            refreshing: tokio::sync::Mutex::new(()),
             http,
         }
     }
@@ -122,7 +141,7 @@ impl Grant {
     #[cfg(test)]
     pub(crate) fn with_token(token: &str, http: reqwest::Client) -> Self {
         let grant = Self::new(Kind::Web, "test", http);
-        *grant.access.lock() = Some(Access { token: token.into(), expires: Instant::now() + std::time::Duration::from_secs(3600) });
+        *grant.access.lock() = Some(Access { token: token.into(), expires: SystemTime::now() + Duration::from_secs(3600) });
         grant
     }
 
@@ -135,10 +154,18 @@ impl Grant {
         }
     }
 
-    /// Drops the access token in memory so the next request refreshes it
-    /// (after Spotify answered 401 to a token that looked valid).
+    /// Drops the access token in memory so the next request gets a new one.
     pub fn invalidate(&self) {
         *self.access.lock() = None;
+    }
+
+    /// Drops this access token, which Spotify just refused, unless another
+    /// request has replaced it already.
+    pub fn refused(&self, token: &str) {
+        let mut access = self.access.lock();
+        if access.as_ref().is_some_and(|a| a.token == token) {
+            *access = None;
+        }
     }
 
     pub fn client_id(&self) -> String {
@@ -219,17 +246,26 @@ impl Grant {
         if let Some(refresh) = &response.refresh_token {
             keyring_entry(self.kind)?.set_password(refresh)?;
         }
-        let expires = Instant::now() + Duration::from_secs(response.expires_in.unwrap_or(3600).saturating_sub(90));
+        let expires = SystemTime::now() + Duration::from_secs(response.expires_in.unwrap_or(3600).saturating_sub(90));
         *self.access.lock() = Some(Access { token: response.access_token.clone(), expires });
         Ok(response.access_token)
     }
 
+    /// The access token in memory, while it's good.
+    fn current_token(&self) -> Option<String> {
+        self.access.lock().as_ref().filter(|a| a.expires > SystemTime::now()).map(|a| a.token.clone())
+    }
+
     /// A valid access token, refreshed when it is about to expire.
     pub async fn token(&self) -> Result<String> {
-        if let Some(access) = self.access.lock().clone() {
-            if access.expires > Instant::now() {
-                return Ok(access.token);
-            }
+        if let Some(token) = self.current_token() {
+            return Ok(token);
+        }
+        // One at a time: Spotify may replace the refresh token with each use,
+        // and an old one would end the sign-in.
+        let _turn = self.refreshing.lock().await;
+        if let Some(token) = self.current_token() {
+            return Ok(token);
         }
         let refresh = keyring_entry(self.kind)?
             .get_password()
@@ -245,6 +281,10 @@ impl Grant {
             .send()
             .await?;
         if response.status() == reqwest::StatusCode::BAD_REQUEST {
+            let reason: RefusedToken = response.json().await.unwrap_or_default();
+            if !reason.ends_the_sign_in() {
+                bail!("Spotify refused to renew the sign-in: {}", reason.error);
+            }
             self.forget()?;
             bail!("Spotify ended this sign-in; please sign in again");
         }
@@ -298,5 +338,38 @@ async fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String> {
         if ok {
             return Ok(code.unwrap());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused(body: &str) -> bool {
+        serde_json::from_str::<RefusedToken>(body).unwrap_or_default().ends_the_sign_in()
+    }
+
+    #[test]
+    fn only_a_revoked_token_ends_the_sign_in() {
+        assert!(refused(r#"{"error":"invalid_grant","error_description":"Refresh token revoked"}"#));
+        assert!(!refused(r#"{"error":"invalid_client","error_description":"Invalid client secret"}"#));
+        assert!(!refused("<html>Bad gateway</html>"));
+    }
+
+    #[test]
+    fn a_refused_token_is_dropped_but_not_its_replacement() {
+        let grant = Grant::with_token("new", reqwest::Client::new());
+        // An older request comes back late, after another one renewed the token.
+        grant.refused("old");
+        assert_eq!(grant.current_token().as_deref(), Some("new"));
+        grant.refused("new");
+        assert_eq!(grant.current_token(), None);
+    }
+
+    #[test]
+    fn a_token_is_only_good_until_it_expires() {
+        let grant = Grant::with_token("t", reqwest::Client::new());
+        grant.access.lock().as_mut().unwrap().expires = SystemTime::now() - Duration::from_secs(1);
+        assert_eq!(grant.current_token(), None);
     }
 }

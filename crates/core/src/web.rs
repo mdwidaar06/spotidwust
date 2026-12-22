@@ -128,12 +128,10 @@ impl WebApi {
     /// One request, with a token refresh on 401 and waiting out 429s.
     pub async fn call(&self, method: Method, path: &str, query: Query<'_>, body: Option<&Body>) -> ApiResult<Value> {
         let url = if path.starts_with("http") { path.to_string() } else { format!("{}{path}", self.base) };
-        for attempt in 0..3 {
-            if attempt > 0 {
-                self.grant.invalidate();
-            }
+        let mut renewed = false;
+        for left in (0..3).rev() {
             let token = self.grant.token().await.map_err(ApiError::net)?;
-            let mut request = self.http.request(method.clone(), &url).bearer_auth(token);
+            let mut request = self.http.request(method.clone(), &url).bearer_auth(&token);
             if !query.is_empty() {
                 request = request.query(query);
             }
@@ -144,10 +142,15 @@ impl WebApi {
             };
             let response = request.send().await.map_err(ApiError::net)?;
             let status = response.status();
-            if status == StatusCode::UNAUTHORIZED && attempt == 0 {
+            if status == StatusCode::UNAUTHORIZED && !renewed && left > 0 {
+                renewed = true;
+                self.grant.refused(&token);
                 continue;
             }
             if status == StatusCode::TOO_MANY_REQUESTS {
+                if left == 0 {
+                    break;
+                }
                 let wait = response
                     .headers()
                     .get("Retry-After")
@@ -871,6 +874,15 @@ mod against_a_server {
         let items = api.playlist_items("P", 100).await.unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(calls(&log), ["GET /playlists/P/items?limit=50&additional_types=track,episode", "GET /playlists/P/tracks?limit=50&additional_types=track,episode"]);
+    }
+
+    #[tokio::test]
+    async fn a_busy_server_is_asked_again_with_the_same_token() {
+        static ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let (api, log) = serve(|_| if ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 { (429, String::new()) } else { (200, r#"{"total":7}"#.into()) }).await;
+        // Renewing the token would need a sign-in, which this stand-in doesn't have.
+        assert_eq!(api.liked_total().await.unwrap(), 7);
+        assert_eq!(calls(&log).len(), 2);
     }
 
     #[tokio::test]

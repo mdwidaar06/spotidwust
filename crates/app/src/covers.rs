@@ -3,12 +3,16 @@
 use iced::widget::image;
 use spotidwid_core::color::{pick_color, pick_colors, Rgb};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 pub enum Entry {
     Loading,
     Ready(image::Handle),
-    Failed,
+    Failed(Instant),
 }
+
+/// How long to leave a cover alone after its download failed.
+const RETRY: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 pub struct Covers {
@@ -49,8 +53,10 @@ impl Covers {
 
     /// True when the caller should start a download for `url`.
     pub fn want(&mut self, url: &str) -> bool {
-        if self.map.contains_key(url) {
-            return false;
+        match self.map.get(url) {
+            Some(Entry::Failed(at)) if at.elapsed() >= RETRY => {}
+            Some(_) => return false,
+            None => {}
         }
         if self.map.len() >= MAX {
             // Simple and bounded: start over rather than track recency.
@@ -66,7 +72,7 @@ impl Covers {
     }
 
     pub fn put(&mut self, url: String, loaded: Option<Loaded>) {
-        self.map.insert(url, loaded.map(|l| Entry::Ready(l.handle)).unwrap_or(Entry::Failed));
+        self.map.insert(url, loaded.map(|l| Entry::Ready(l.handle)).unwrap_or_else(|| Entry::Failed(Instant::now())));
     }
 }
 

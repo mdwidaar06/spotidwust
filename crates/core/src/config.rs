@@ -80,16 +80,36 @@ impl Settings {
     }
 
     pub fn load(dir: &Path) -> Self {
-        let mut settings: Settings = std::fs::read_to_string(Self::path(dir))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let path = Self::path(dir);
+        let mut settings = match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
+                log::warn!("settings.json has a mistake in it ({e}); the original is kept as settings.json.bak");
+                let _ = std::fs::copy(&path, dir.join("settings.json.bak"));
+                Self::salvage(&text)
+            }),
+            Err(_) => Self::default(),
+        };
         if let Ok(id) = std::env::var("SPOTIDWID_CLIENT_ID") {
             if settings.client_id.trim().is_empty() && !id.trim().is_empty() {
                 settings.client_id = id.trim().to_string();
             }
         }
         settings
+    }
+
+    /// What can be read of a file with a mistake in it: a value that doesn't
+    /// fit goes back to its default, the others stay.
+    fn salvage(text: &str) -> Self {
+        let mut good = Self::default();
+        let Ok(serde_json::Value::Object(saved)) = serde_json::from_str(text) else { return good };
+        for (key, value) in saved {
+            let Ok(serde_json::Value::Object(mut whole)) = serde_json::to_value(&good) else { continue };
+            whole.insert(key, value);
+            if let Ok(better) = serde_json::from_value(serde_json::Value::Object(whole)) {
+                good = better;
+            }
+        }
+        good
     }
 
     pub fn save(&self, dir: &Path) -> anyhow::Result<()> {
@@ -104,4 +124,29 @@ impl Settings {
 pub fn looks_like_client_id(id: &str) -> bool {
     let id = id.trim();
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mistake_in_the_file_costs_only_that_setting() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let s = Settings::salvage(&format!(r#"{{"client_id":"{id}","volume":"loud","start_page":"last","ui":{{"native":{{"look":"clean"}}}}}}"#));
+        assert_eq!((s.client_id.as_str(), s.start_page.as_str(), s.volume), (id, "last", Settings::default().volume));
+        assert_eq!(s.ui["native"]["look"], "clean");
+        // Half a file: nothing to go by.
+        assert_eq!(Settings::salvage(r#"{"client_id":"01"#).client_id, "");
+    }
+
+    #[test]
+    fn a_broken_file_is_kept_beside_the_new_one() {
+        let dir = std::env::temp_dir().join(format!("spotidwid-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(Settings::path(&dir), "{oops").unwrap();
+        assert_eq!(Settings::load(&dir).bitrate, 320);
+        assert_eq!(std::fs::read_to_string(dir.join("settings.json.bak")).unwrap(), "{oops");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

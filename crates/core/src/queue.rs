@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_UID: AtomicU64 = AtomicU64::new(1);
 
+/// How many songs played before this one are kept, for Previous.
+const HISTORY: usize = 200;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
@@ -42,7 +45,7 @@ impl Item {
         self
     }
     pub fn track_id(&self) -> &str {
-        self.uri.rsplit(':').next().unwrap_or("")
+        crate::web::id_of(&self.uri)
     }
 }
 
@@ -132,18 +135,32 @@ impl Queue {
             return None;
         }
         let start = start.min(items.len() - 1);
-        if let Some(current) = self.current.take() {
-            self.history.push(current);
-        }
+        self.leave_current();
         self.original = items.clone();
         self.context = items;
         self.context_name = name;
         self.context_uri = uri;
         self.position = Some(start);
         if self.shuffle {
+            // This moves the chosen song to the front, and `position` with it.
             self.shuffle_upcoming(true);
         }
-        self.current = self.context.get(start).cloned();
+        self.play_position()
+    }
+
+    /// The song playing now becomes the past.
+    fn leave_current(&mut self) {
+        if let Some(current) = self.current.take() {
+            self.history.push(current);
+            if self.history.len() > HISTORY {
+                self.history.remove(0);
+            }
+        }
+    }
+
+    /// Makes the song at `position` the current one.
+    fn play_position(&mut self) -> Option<Item> {
+        self.current = self.position.and_then(|p| self.context.get(p)).cloned();
         self.current.clone()
     }
 
@@ -166,11 +183,12 @@ impl Queue {
         self.shuffle = on;
         if on {
             self.shuffle_upcoming(true);
-        } else if let Some(current) = &self.current {
-            // Back to the original order, continuing after the current song.
-            let index = self.original.iter().position(|i| i.uid == current.uid);
+        } else {
+            // Back to the original order, continuing after the last song played
+            // from it (one you queued may be playing now).
+            let last = self.position.and_then(|p| self.context.get(p)).map(|i| i.uid);
             self.context = self.original.clone();
-            self.position = index.or(self.position.map(|_| 0));
+            self.position = last.map(|uid| self.original.iter().position(|i| i.uid == uid).unwrap_or(0));
         }
     }
 
@@ -255,20 +273,15 @@ impl Queue {
                 if at >= self.context.len() {
                     return None;
                 }
-                if let Some(current) = self.current.take() {
-                    self.history.push(current);
-                }
+                self.leave_current();
                 self.position = Some(at);
-                self.current = self.context.get(at).cloned();
-                self.current.clone()
+                self.play_position()
             }
         }
     }
 
     fn advance_to(&mut self, item: Item) -> Option<Item> {
-        if let Some(current) = self.current.take() {
-            self.history.push(current);
-        }
+        self.leave_current();
         self.current = Some(item);
         self.current.clone()
     }
@@ -285,23 +298,17 @@ impl Queue {
         }
         let next = self.upcoming_start();
         if next < self.context.len() {
-            if let Some(current) = self.current.take() {
-                self.history.push(current);
-            }
+            self.leave_current();
             self.position = Some(next);
-            self.current = self.context.get(next).cloned();
-            return self.current.clone();
+            return self.play_position();
         }
         if self.repeat != Repeat::Off && !self.context.is_empty() {
             if self.shuffle {
                 self.context.shuffle(&mut rand::thread_rng());
             }
-            if let Some(current) = self.current.take() {
-                self.history.push(current);
-            }
+            self.leave_current();
             self.position = Some(0);
-            self.current = self.context.first().cloned();
-            return self.current.clone();
+            return self.play_position();
         }
         None
     }
@@ -331,8 +338,7 @@ impl Queue {
                         self.user.insert(0, current);
                     }
                 }
-                self.current = self.context.get(target).cloned();
-                return self.current.clone();
+                return self.play_position();
             }
         }
         let previous = self.history.pop()?;
@@ -389,5 +395,41 @@ mod tests {
         assert_eq!(q.snapshot().upcoming.len(), 19);
         q.set_shuffle(false);
         assert_eq!(q.snapshot().upcoming.first().unwrap().name, "6");
+    }
+
+    #[test]
+    fn a_song_you_choose_plays_first_with_shuffle_on() {
+        for _ in 0..8 {
+            let mut q = Queue { shuffle: true, ..Queue::default() };
+            let items: Vec<Item> = (0..20).map(|i| item(&i.to_string())).collect();
+            assert_eq!(q.play_context(items, 5, None, None).unwrap().name, "5");
+            assert_eq!(q.current().unwrap().name, "5");
+            let upcoming = q.snapshot().upcoming;
+            assert_eq!(upcoming.len(), 19);
+            assert!(upcoming.iter().all(|i| i.name != "5"));
+        }
+    }
+
+    #[test]
+    fn turning_shuffle_off_during_a_queued_song_keeps_your_place() {
+        let mut q = Queue::default();
+        q.play_context(vec![item("a"), item("b"), item("c"), item("d")], 1, None, None);
+        q.add(vec![item("x")]);
+        assert_eq!(q.next(true).unwrap().name, "x");
+        q.set_shuffle(true);
+        q.set_shuffle(false);
+        assert_eq!(q.current().unwrap().name, "x");
+        let upcoming: Vec<String> = q.snapshot().upcoming.into_iter().map(|i| i.name).collect();
+        assert_eq!(upcoming, ["c", "d"]);
+    }
+
+    #[test]
+    fn the_past_is_bounded() {
+        let mut q = Queue::default();
+        for i in 0..HISTORY + 30 {
+            q.play_context(vec![item(&i.to_string())], 0, None, None);
+        }
+        assert_eq!(q.history.len(), HISTORY);
+        assert_eq!(q.previous().unwrap().name, (HISTORY + 28).to_string());
     }
 }

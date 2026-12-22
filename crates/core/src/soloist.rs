@@ -130,9 +130,9 @@ impl Soloist {
         command
             .arg("--device-name")
             .arg(&name)
+            // The only way Soloist takes its key: it reads no file and no variable.
             .arg("--api-key")
             .arg(&key)
-            .env("SOLOIST_API_KEY", &key)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -172,8 +172,10 @@ impl Soloist {
             let events = events.clone();
             let key = key.clone();
             std::thread::spawn(move || {
-                for line in BufReader::new(stream).lines().map_while(Result::ok) {
-                    let line = secrets::redact(&line, Some(&key));
+                // By bytes: Windows programs don't always write UTF-8, and a
+                // reader that gave up would leave Soloist writing to nobody.
+                for line in BufReader::new(stream).split(b'\n').map_while(Result::ok) {
+                    let line = secrets::redact(String::from_utf8_lossy(&line).trim_end(), Some(&key));
                     Self::push_log(&log, line.clone());
                     events(Event::SoloistLog(line));
                 }

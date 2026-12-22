@@ -17,7 +17,7 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use crate::events::{Event, Events};
@@ -73,8 +73,14 @@ impl Clock {
     }
 }
 
+/// After this many songs in a row that won't play, playback stops instead of
+/// racing through the rest of the list.
+const GIVE_UP: u32 = 10;
+
 pub struct Engine {
     session: Mutex<Session>,
+    /// Held while reconnecting, so it happens once however many ask for it.
+    reconnecting: tokio::sync::Mutex<()>,
     player: Arc<Player>,
     volume: Arc<AtomicU64>,
     pub queue: Mutex<Queue>,
@@ -84,6 +90,11 @@ pub struct Engine {
     grant: Arc<Grant>,
     cache_dir: PathBuf,
     bitrate: u16,
+    /// The player let go of the current song (the list ended), so Play has to
+    /// load it again.
+    stopped: AtomicBool,
+    /// Songs in a row that wouldn't play.
+    failures: AtomicU32,
     /// Songs whose whole-file waveform is being measured.
     measuring: Arc<Mutex<HashSet<String>>>,
 }
@@ -101,10 +112,11 @@ async fn connect(grant: &Grant, cache_dir: &Path) -> Result<Session> {
     let cache = Cache::new(None::<PathBuf>, None, Some(cache_dir.join("audio")), Some(2 * 1024 * 1024 * 1024)).ok();
     let config = SessionConfig { device_id: device_id(cache_dir), ..SessionConfig::default() };
     let session = Session::new(config, cache);
-    session
-        .connect(Credentials::with_access_token(token), false)
-        .await
-        .map_err(|e| anyhow!("Spotify refused the playback session: {e}"))?;
+    if let Err(e) = session.connect(Credentials::with_access_token(token), false).await {
+        // It may be the token: the next try gets a new one.
+        grant.invalidate();
+        return Err(anyhow!("Spotify refused the playback session: {e}"));
+    }
     Ok(session)
 }
 
@@ -149,6 +161,7 @@ impl Engine {
         });
         let engine = Arc::new(Self {
             session: Mutex::new(session),
+            reconnecting: tokio::sync::Mutex::new(()),
             player,
             volume: volume_bits,
             queue: Mutex::new(Queue::default()),
@@ -158,6 +171,8 @@ impl Engine {
             grant,
             cache_dir,
             bitrate: kbps,
+            stopped: AtomicBool::new(false),
+            failures: AtomicU32::new(0),
             measuring: Arc::default(),
         });
         engine.clone().spawn_events();
@@ -173,9 +188,10 @@ impl Engine {
         });
     }
 
-    fn handle(&self, event: PlayerEvent) {
+    fn handle(self: &Arc<Self>, event: PlayerEvent) {
         match event {
             PlayerEvent::Playing { track_id, position_ms, .. } => {
+                self.failures.store(0, Ordering::Relaxed);
                 self.set_clock(true, false, position_ms);
                 self.analyzer.set_position(&uri_id(&track_id), position_ms);
                 self.emit_state();
@@ -210,15 +226,45 @@ impl Engine {
                 }
             }
             PlayerEvent::EndOfTrack { .. } => self.advance(true),
-            PlayerEvent::Unavailable { track_id, .. } => {
-                (self.events)(Event::PlayerError(format!("{} isn't available to play", uri_id(&track_id))));
-                self.advance(false);
-            }
+            PlayerEvent::Unavailable { track_id, .. } => self.unavailable(&uri_id(&track_id)),
             PlayerEvent::Stopped { .. } => {
                 self.set_clock(false, false, 0);
                 self.emit_state();
             }
             _ => {}
+        }
+    }
+
+    /// A song wouldn't load. The player also says so about the next song when
+    /// it fetches that ahead of time: it's skipped when its turn comes, and the
+    /// one playing goes on.
+    fn unavailable(self: &Arc<Self>, id: &str) {
+        let Some(item) = self.queue.lock().current().filter(|i| i.track_id() == id).cloned() else { return };
+        if self.failures.fetch_add(1, Ordering::Relaxed) + 1 >= GIVE_UP {
+            (self.events)(Event::PlayerError("Too many songs in a row wouldn't play, so playback stopped".into()));
+            self.stop();
+            self.emit_state();
+        } else if self.session().is_invalid() {
+            // Not the song's fault: the connection is gone. Reconnect and load it again.
+            let engine = self.clone();
+            let (_, position_ms) = self.position();
+            tokio::spawn(async move {
+                let result = engine.ensure_session().await;
+                if engine.queue.lock().current().map(|i| i.uid) != Some(item.uid) {
+                    return; // something else was chosen meanwhile
+                }
+                match result {
+                    Ok(()) => engine.load(&item, true, position_ms),
+                    Err(e) => {
+                        (engine.events)(Event::PlayerError(format!("Lost the connection to Spotify: {e:#}")));
+                        engine.stop();
+                    }
+                }
+                engine.emit_state();
+            });
+        } else {
+            (self.events)(Event::PlayerError(format!("{} isn't available to play", item.name)));
+            self.advance(false);
         }
     }
 
@@ -248,14 +294,18 @@ impl Engine {
         let next = self.queue.lock().next(auto);
         match next {
             Some(item) => self.load(&item, true, 0),
-            None => {
-                self.analyzer.flush();
-                self.player.stop();
-                self.set_clock(false, false, 0);
-            }
+            None => self.stop(),
         }
         self.emit_queue();
         self.emit_state();
+    }
+
+    /// Nothing more to play. The last song stays where it is, for Play to start again.
+    fn stop(&self) {
+        self.analyzer.flush();
+        self.player.stop();
+        self.stopped.store(true, Ordering::Relaxed);
+        self.set_clock(false, false, 0);
     }
 
     fn set_clock(&self, playing: bool, buffering: bool, position_ms: u32) {
@@ -308,8 +358,12 @@ impl Engine {
 
     /// Reconnects with a fresh token when Spotify has closed the session.
     pub async fn ensure_session(&self) -> Result<()> {
-        if !self.session.lock().is_invalid() {
+        if !self.session().is_invalid() {
             return Ok(());
+        }
+        let _turn = self.reconnecting.lock().await;
+        if !self.session().is_invalid() {
+            return Ok(()); // someone else just did it
         }
         let session = connect(&self.grant, &self.cache_dir).await?;
         self.player.set_session(session.clone());
@@ -328,6 +382,7 @@ impl Engine {
                 // Playing as far as the button goes, but the clock waits for
                 // the player's Playing event: loading can take a while, or fail.
                 self.set_clock(play, play, position_ms);
+                self.stopped.store(false, Ordering::Relaxed);
                 self.player.load(uri, play, position_ms);
             }
             Err(_) => {
@@ -363,8 +418,11 @@ impl Engine {
     }
 
     pub fn play(&self) {
-        let has_current = self.queue.lock().current().is_some();
-        if has_current {
+        let Some(item) = self.queue.lock().current().cloned() else { return };
+        if self.stopped.load(Ordering::Relaxed) {
+            self.load(&item, true, 0);
+            self.emit_state();
+        } else {
             self.player.play();
         }
     }
@@ -394,7 +452,11 @@ impl Engine {
     }
 
     pub fn seek(&self, ms: u32) {
-        self.player.seek(ms);
+        let ended = self.queue.lock().current().filter(|_| self.stopped.load(Ordering::Relaxed)).cloned();
+        match ended {
+            Some(item) => self.load(&item, false, ms),
+            None => self.player.seek(ms),
+        }
     }
 
     pub fn set_volume(&self, volume: f64) {
@@ -422,7 +484,7 @@ impl Engine {
 }
 
 fn uri_id(uri: &SpotifyUri) -> String {
-    uri.to_uri().ok().and_then(|u| u.rsplit(':').next().map(str::to_string)).unwrap_or_default()
+    uri.to_uri().map(|u| crate::web::id_of(&u).to_string()).unwrap_or_default()
 }
 
 #[cfg(test)]

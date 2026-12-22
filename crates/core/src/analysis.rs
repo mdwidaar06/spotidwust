@@ -10,7 +10,7 @@ use parking_lot::Mutex;
 use rustfft::{num_complex::Complex, Fft, FftPlanner};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const SAMPLE_RATE: usize = 44_100;
@@ -27,6 +27,18 @@ pub struct Frame {
     pub track: String,
     pub bucket_start: usize,
     pub buckets: Vec<f32>,
+}
+
+/// Waveforms kept in memory besides the current song's.
+const KEPT: usize = 50;
+
+/// Saves a waveform in one go: a crash leaves the old file or the new one,
+/// never half of one.
+fn write_wave(path: &Path, wave: &[f32]) {
+    // Three decimals are plenty for bars a few pixels high, and a third of the size.
+    let short: Vec<f32> = wave.iter().map(|v| (v * 1000.0).round() / 1000.0).collect();
+    let part = path.with_extension("part");
+    let _ = serde_json::to_vec(&short).map_err(std::io::Error::from).and_then(|bytes| std::fs::write(&part, bytes)).and_then(|()| std::fs::rename(&part, path));
 }
 
 struct State {
@@ -76,15 +88,19 @@ impl Analyzer {
         })
     }
 
-    fn cache_file(&self, track: &str) -> PathBuf {
+    /// v2: loudness rather than peaks, so older peak files are left alone.
+    fn file(&self, track: &str, kind: &str) -> PathBuf {
         let safe: String = track.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-        // v2: loudness rather than peaks, so older peak files are left alone.
-        self.cache_dir.join(format!("{safe}.v2.json"))
+        self.cache_dir.join(format!("{safe}.{kind}.json"))
+    }
+
+    /// What playback has measured so far.
+    fn cache_file(&self, track: &str) -> PathBuf {
+        self.file(track, "v2")
     }
 
     fn full_file(&self, track: &str) -> PathBuf {
-        let safe: String = track.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-        self.cache_dir.join(format!("{safe}.full.v2.json"))
+        self.file(track, "full.v2")
     }
 
     /// Whether the whole song has been measured.
@@ -98,7 +114,7 @@ impl Analyzer {
         if track.is_empty() || wave.is_empty() {
             return;
         }
-        let _ = std::fs::write(self.full_file(track), serde_json::to_vec(&wave).unwrap_or_default());
+        write_wave(&self.full_file(track), &wave);
         {
             let mut state = self.state.lock();
             if state.track == track {
@@ -107,7 +123,16 @@ impl Analyzer {
                 state.emitted_upto = 0;
             }
         }
-        self.loaded.lock().insert(track.to_string(), wave);
+        self.keep(track, wave);
+    }
+
+    /// Keeps a waveform at hand, for songs heard lately.
+    fn keep(&self, track: &str, wave: Vec<f32>) {
+        let mut loaded = self.loaded.lock();
+        if loaded.len() >= KEPT {
+            loaded.clear(); // they're on disk too
+        }
+        loaded.insert(track.to_string(), wave);
     }
 
     /// The saved waveform of a track: loudness 0..1 per 100 ms.
@@ -135,27 +160,34 @@ impl Analyzer {
         for (i, v) in wave.iter().enumerate() {
             merged[i] = merged[i].max(*v);
         }
-        let _ = std::fs::write(self.cache_file(track), serde_json::to_vec(&merged).unwrap_or_default());
-        self.loaded.lock().insert(track.to_string(), merged);
+        write_wave(&self.cache_file(track), &merged);
+        self.keep(track, merged);
     }
 
     fn waveform_on_disk(&self, track: &str) -> Vec<f32> {
         let read = |path: PathBuf| -> Option<Vec<f32>> {
-            serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+            let wave = serde_json::from_slice(&std::fs::read(&path).ok()?).ok();
+            if wave.is_none() {
+                // Half a file, from a crash: without it the song is measured again.
+                let _ = std::fs::remove_file(path);
+            }
+            wave
         };
         read(self.full_file(track)).or_else(|| read(self.cache_file(track))).unwrap_or_default()
     }
 
     /// Called when a new track starts or a seek lands.
     pub fn set_position(&self, track: &str, position_ms: u32) {
+        // Read before taking the lock: the audio waits for it, not for a disk.
+        let new = self.state.lock().track != track;
+        let mut saved = new.then(|| (self.waveform_on_disk(track), self.has_full(track)));
         let mut previous = None;
         {
             let mut state = self.state.lock();
-            if state.track != track {
-                previous = Some((state.track.clone(), std::mem::take(&mut state.wave)));
+            if let Some((wave, full)) = saved.take().filter(|_| state.track != track) {
+                previous = Some((state.track.clone(), std::mem::replace(&mut state.wave, wave)));
                 state.track = track.to_string();
-                state.wave = self.waveform_on_disk(track);
-                state.full = self.has_full(track);
+                state.full = full;
                 state.emitted_upto = 0;
             }
             state.frames = position_ms as usize * SAMPLE_RATE / 1000;
@@ -298,5 +330,16 @@ mod tests {
         a.set_position("other", 0);
         a.set_position("song", 0);
         assert_eq!(a.waveform("song"), vec![0.7, 0.3, 0.6]);
+    }
+
+    #[test]
+    fn a_damaged_file_is_measured_again() {
+        let a = analyzer("damaged");
+        std::fs::write(a.full_file("song"), "[0.7,0.").unwrap();
+        assert!(a.has_full("song"));
+        a.set_position("song", 0);
+        assert!(!a.has_full("song"));
+        a.push(&tenth(0.2, 1.0), 1.0);
+        assert_eq!(a.waveform("song").len(), 1);
     }
 }

@@ -120,24 +120,26 @@ impl Core {
         self.settings.lock().clone()
     }
 
-    /// Saves settings. The equalizer has its own method; an older copy never
-    /// overwrites it.
-    pub fn save_settings(&self, mut settings: Settings) -> Result<()> {
-        settings.equalizer = self.settings.lock().equalizer.clone();
-        if !settings.client_id.is_empty() && !config::looks_like_client_id(&settings.client_id) {
+    /// Saves the Client ID of your developer app. A different one signs the
+    /// library out: its sign-in belongs to the old app.
+    pub fn set_client_id(&self, id: &str) -> Result<()> {
+        let id = id.trim();
+        if !id.is_empty() && !config::looks_like_client_id(id) {
             bail!("A Client ID is 32 letters and numbers, from your app in the Spotify developer dashboard.");
         }
-        self.web_grant.set_client_id(settings.client_id.trim());
-        settings.save(&self.config_dir)?;
-        *self.settings.lock() = settings;
+        self.update_settings(|s| s.client_id = id.to_string())?;
+        self.web_grant.set_client_id(id);
         Ok(())
     }
 
-    /// Changes settings in place and saves them.
+    /// Changes settings and saves them; if that fails, nothing has changed.
     pub fn update_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<()> {
         let mut settings = self.settings.lock();
-        change(&mut settings);
-        settings.save(&self.config_dir)
+        let mut changed = settings.clone();
+        change(&mut changed);
+        changed.save(&self.config_dir)?;
+        *settings = changed;
+        Ok(())
     }
 
     pub async fn auth_status(&self) -> AuthStatus {
@@ -196,9 +198,15 @@ impl Core {
         self.engine_start().await
     }
 
-    async fn engine(&self) -> Result<Arc<Engine>> {
+    /// The built-in player as it is, connected or not.
+    async fn player(&self) -> Result<Arc<Engine>> {
         let engine = self.engine.lock().await.clone();
-        let engine = engine.ok_or_else(|| anyhow!("The built-in player isn't set up yet. Choose \"Set up playback here\"."))?;
+        engine.ok_or_else(|| anyhow!("The built-in player isn't set up yet. Choose \"Set up playback here\"."))
+    }
+
+    /// The built-in player with its connection to Spotify, for loading songs.
+    async fn engine(&self) -> Result<Arc<Engine>> {
+        let engine = self.player().await?;
         engine.ensure_session().await?;
         Ok(engine)
     }
@@ -227,11 +235,10 @@ impl Core {
     }
 
     pub async fn queue_add(&self, items: Vec<Item>, next: bool) -> Result<()> {
-        let engine = self.engine().await?;
+        let engine = self.player().await?;
         let start_now = engine.queue.lock().current().is_none();
         if start_now {
-            engine.play_context(items, 0, None, None, 0);
-            return Ok(());
+            return self.play_context(items, 0, None, None, 0).await;
         }
         if next {
             engine.queue.lock().play_next(items);
@@ -243,21 +250,21 @@ impl Core {
     }
 
     pub async fn queue_move(&self, from_list: List, from: usize, to_list: List, to: usize) -> Result<()> {
-        let engine = self.engine().await?;
+        let engine = self.player().await?;
         engine.queue.lock().move_item(from_list, from, to_list, to);
         engine.emit_queue();
         Ok(())
     }
 
     pub async fn queue_remove(&self, list: List, index: usize) -> Result<()> {
-        let engine = self.engine().await?;
+        let engine = self.player().await?;
         engine.queue.lock().remove(list, index);
         engine.emit_queue();
         Ok(())
     }
 
     pub async fn queue_clear(&self) -> Result<()> {
-        let engine = self.engine().await?;
+        let engine = self.player().await?;
         engine.queue.lock().clear_queue();
         engine.emit_queue();
         Ok(())
@@ -269,7 +276,23 @@ impl Core {
     }
 
     pub async fn transport(&self, action: Transport) -> Result<()> {
-        let engine = self.engine().await?;
+        if let Transport::Volume(v) = action {
+            // Kept for the next start even if there's no player yet.
+            self.update_settings(|s| s.volume = v.clamp(0.0, 1.0))?;
+        }
+        let engine = match self.player().await {
+            Err(_) if matches!(action, Transport::Volume(_)) => return Ok(()),
+            engine => engine?,
+        };
+        let needs_spotify = match action {
+            Transport::Toggle => !engine.is_playing(),
+            Transport::Play | Transport::Next | Transport::Previous => true,
+            // These have to work without a connection, pausing above all.
+            _ => false,
+        };
+        if needs_spotify {
+            engine.ensure_session().await?;
+        }
         match action {
             Transport::Toggle => engine.toggle(),
             Transport::Play => engine.play(),
@@ -277,10 +300,7 @@ impl Core {
             Transport::Next => engine.next(),
             Transport::Previous => engine.previous(),
             Transport::Seek(ms) => engine.seek(ms),
-            Transport::Volume(v) => {
-                engine.set_volume(v);
-                self.update_settings(|s| s.volume = v.clamp(0.0, 1.0))?;
-            }
+            Transport::Volume(v) => engine.set_volume(v),
             Transport::Shuffle(on) => engine.set_shuffle(on),
             Transport::Repeat(r) => engine.set_repeat(r),
         }
@@ -360,9 +380,7 @@ impl Core {
         secrets::set(secret, value)?;
         if secret == secrets::Secret::ClientSecret {
             // The library sign-in has to be redone with (or without) the secret.
-            let id = self.settings.lock().client_id.clone();
-            self.web_grant.set_client_id("");
-            self.web_grant.set_client_id(id.trim());
+            self.web_grant.forget()?;
         }
         Ok(secrets::status())
     }
@@ -437,7 +455,29 @@ mod tests {
         let core = Core::new(dir.join("config"), dir.join("cache"), crate::events::ignore()).unwrap();
         core.update_settings(|s| s.volume = 0.25).unwrap();
         assert_eq!(Settings::load(&dir.join("config")).volume, 0.25);
-        assert!(core.save_settings(Settings { client_id: "nope".into(), ..Settings::default() }).is_err());
+        assert!(core.set_client_id("nope").is_err());
+        assert_eq!(core.settings().client_id, Settings::load(&dir.join("config")).client_id);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn settings_that_cannot_be_saved_stay_as_they_were() {
+        let dir = std::env::temp_dir().join(format!("spotidwid-test-{}", rand::random::<u32>()));
+        let core = Core::new(dir.join("config"), dir.join("cache"), crate::events::ignore()).unwrap();
+        // A folder where the file should go.
+        std::fs::create_dir_all(Settings::path(&dir.join("config")).join("in the way")).unwrap();
+        assert!(core.update_settings(|s| s.engine = "soloist".into()).is_err());
+        assert_eq!(core.settings().engine, "librespot");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_volume_is_kept_before_the_player_is_set_up() {
+        let dir = std::env::temp_dir().join(format!("spotidwid-test-{}", rand::random::<u32>()));
+        let core = Core::new(dir.join("config"), dir.join("cache"), crate::events::ignore()).unwrap();
+        core.transport(Transport::Volume(0.4)).await.unwrap();
+        assert!(core.transport(Transport::Play).await.is_err());
+        assert_eq!(Settings::load(&dir.join("config")).volume, 0.4);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
