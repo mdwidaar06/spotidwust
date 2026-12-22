@@ -59,7 +59,7 @@ public static class Desk {
     // Steps above or below the scale Windows recommends for this screen (what Settings > Display > Scale does).
     public static bool SetScale(int steps) { return SystemParametersInfo(0x009F, steps, IntPtr.Zero, 1); }
 
-    public static IntPtr Main(uint pid) {
+    public static IntPtr MainWindow(uint pid) {
         IntPtr found = IntPtr.Zero;
         EnumWindows(delegate(IntPtr h, IntPtr l) {
             uint p; GetWindowThreadProcessId(h, out p);
@@ -132,9 +132,9 @@ function Start-App($scale, $open) {
   $p = Start-Process -FilePath $Exe -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $Out 'scaling-stdout.log') -RedirectStandardError (Join-Path $Out 'scaling-stderr.log')
   $null = $p.Handle
   $until = (Get-Date).AddSeconds(90)
-  do { Start-Sleep -Milliseconds 500; $h = [Desk]::Main([uint32]$p.Id) } until ($h -ne [IntPtr]::Zero -or $p.HasExited -or (Get-Date) -gt $until)
+  do { Start-Sleep -Milliseconds 500; $h = [Desk]::MainWindow([uint32]$p.Id) } until ($h -ne [IntPtr]::Zero -or $p.HasExited -or (Get-Date) -gt $until)
   Start-Sleep -Seconds 6
-  return @{ Process = $p; Window = [Desk]::Main([uint32]$p.Id) }
+  return @{ Process = $p; Window = [Desk]::MainWindow([uint32]$p.Id) }
 }
 # The Winamp player's size, in Winamp's own pixels: 275 wide, a whole number of the screen's pixels each.
 function Check-Mini($h, $what, $want) {
