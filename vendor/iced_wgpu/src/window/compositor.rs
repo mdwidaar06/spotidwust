@@ -17,6 +17,19 @@ pub struct Compositor {
     settings: Settings,
 }
 
+/// What a window is drawn on.
+///
+/// Spotidwid: a window's own surface, or on Windows a picture of its own for a
+/// window to see through.
+#[allow(missing_debug_implementations)]
+pub enum Surface {
+    /// The window's own surface.
+    Window(wgpu::Surface<'static>),
+    /// A small window to see through.
+    #[cfg(windows)]
+    SeeThrough(super::see_through::SeeThrough),
+}
+
 /// A compositor error.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
@@ -259,7 +272,7 @@ pub fn present(
 
 impl graphics::Compositor for Compositor {
     type Renderer = Renderer;
-    type Surface = wgpu::Surface<'static>;
+    type Surface = Surface;
 
     async fn with_backend(
         settings: graphics::Settings,
@@ -305,10 +318,20 @@ impl graphics::Compositor for Compositor {
         width: u32,
         height: u32,
     ) -> Self::Surface {
-        let mut surface = self
-            .instance
-            .create_surface(window)
-            .expect("Create surface");
+        #[cfg(windows)]
+        let see_through =
+            super::see_through::SeeThrough::new(&window, self.format)
+                .map(Surface::SeeThrough);
+        #[cfg(not(windows))]
+        let see_through = None;
+
+        let mut surface = see_through.unwrap_or_else(|| {
+            Surface::Window(
+                self.instance
+                    .create_surface(window)
+                    .expect("Create surface"),
+            )
+        });
 
         if width > 0 && height > 0 {
             self.configure_surface(&mut surface, width, height);
@@ -323,6 +346,20 @@ impl graphics::Compositor for Compositor {
         width: u32,
         height: u32,
     ) {
+        let surface = match surface {
+            Surface::Window(surface) => surface,
+            #[cfg(windows)]
+            Surface::SeeThrough(window) => {
+                window.configure(
+                    &self.engine.device,
+                    self.format,
+                    width,
+                    height,
+                );
+                return;
+            }
+        };
+
         // Spotidwid: ask to copy from the frame as well, where the system
         // allows it, so floating glass can show what is under it.
         let copy = surface.get_capabilities(&self.adapter).usages
@@ -360,6 +397,29 @@ impl graphics::Compositor for Compositor {
         background_color: Color,
         on_pre_present: impl FnOnce(),
     ) -> Result<(), compositor::SurfaceError> {
+        let surface = match surface {
+            Surface::Window(surface) => surface,
+            #[cfg(windows)]
+            Surface::SeeThrough(window) => {
+                if let Some(frame) = window.frame() {
+                    let _submission = renderer.present(
+                        Some(background_color),
+                        self.format,
+                        frame,
+                        viewport,
+                    );
+                    on_pre_present();
+                    window.show(
+                        &self.engine.device,
+                        &self.engine.queue,
+                        self.settings.present_mode
+                            != wgpu::PresentMode::AutoNoVsync,
+                    );
+                }
+                return Ok(());
+            }
+        };
+
         present(
             renderer,
             surface,

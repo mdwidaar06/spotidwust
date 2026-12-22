@@ -2498,10 +2498,12 @@ dependencies = [
  "iced_graphics",
  "log",
  "lyon",
+ "raw-window-handle",
  "resvg",
  "rustc-hash 2.1.5",
  "thiserror 2.0.21",
  "wgpu",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -335,8 +335,23 @@ jobs:
           }
 
           $form = $null
+          $behind = $null
           $shot = $null
           try {
+            # A bright window right behind the pop-out player, to see it through.
+            if ($pop) {
+              $behind = New-Object System.Windows.Forms.Form
+              $behind.Text = 'Behind the pop-out player'
+              $behind.FormBorderStyle = 'None'
+              $behind.ShowInTaskbar = $false
+              $behind.BackColor = [System.Drawing.Color]::FromArgb(0, 255, 0)
+              $behind.StartPosition = 'Manual'
+              $behind.Location = New-Object System.Drawing.Point ($pop.Rect.Left - 20), ($pop.Rect.Top - 20)
+              $behind.Size = New-Object System.Drawing.Size ($pop.Rect.Right - $pop.Rect.Left + 40), ($pop.Rect.Bottom - $pop.Rect.Top + 40)
+              $behind.TopMost = $true
+              $behind.Show()
+              $behind.TopMost = $false
+            }
             $form = New-Object System.Windows.Forms.Form
             $form.Text = 'Corner control'
             $form.BackColor = [System.Drawing.Color]::FromArgb(0, 255, 0)
@@ -359,6 +374,17 @@ jobs:
             $shot = [SmokeWin]::Capture($vs.Left, $vs.Top, $vs.Width, $vs.Height)
             $shot.Save((Join-Path $out 'windows-screen.png'), [System.Drawing.Imaging.ImageFormat]::Png)
             Write-Host "Screenshot saved: windows-screen.png"
+            if ($pop) {
+              $r = $pop.Rect
+              $around = Px ($r.Left - 5) ($r.Top - 5)
+              $edges = @((Px ($r.Left + 1) ($r.Top + 1)), (Px ($r.Right - 2) ($r.Top + 1)), (Px ($r.Left + 1) ($r.Bottom - 2)), (Px ($r.Right - 2) ($r.Bottom - 2)))
+              $card = Px ([int](($r.Left + $r.Right) / 2)) ($r.Top + 20)
+              $green = { param($c) $c -and $c.G -gt 120 -and $c.R -lt 90 -and $c.B -lt 90 }
+              $through = @($edges | Where-Object { & $green $_ }).Count
+              $seen = "behind it $(Hex $around), its corners $(($edges | ForEach-Object { Hex $_ }) -join ', '), its card $(Hex $card)"
+              $ok = (& $green $around) -and $through -eq 4 -and -not (& $green $card)
+              Report 'Pop-out player see-through' $(if ($ok) { 'PASS' } else { 'FAIL' }) $true $seen
+            }
             if ($build -lt 22000) {
               Report 'Mini player square corners' 'N/A' $false "build $build is older than Windows 11 (22000), which doesn't round corners"
             } elseif (-not $main) {
@@ -379,6 +405,7 @@ jobs:
             Report 'Mini player square corners' 'N/A' $false "screenshot or pixel check failed: $($_.Exception.Message)"
           } finally {
             if ($form) { $form.Close() }
+            if ($behind) { $behind.Close() }
           }
 
           # --- Taskbar play buttons ---------------------------------------------------

@@ -15,6 +15,8 @@ later.
   Soloist 2.1 or newer.
 
 ### Fixed
+- **The pop-out player had a black box around it on Windows.** The space around
+  it is see-through now, with soft edges and shadows.
 - With the built-in player that line always said 320 kbps, even for the few
   songs Spotify only has in a lower quality. So did the Winamp-style player.
 

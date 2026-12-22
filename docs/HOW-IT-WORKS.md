@@ -104,7 +104,9 @@ look thin.
   knows: a tap, a scroll that glides on, a hold, a swipe.
 - **The Winamp player** (`app/mini.rs`, `skin.rs`) is the main window in another shape. It takes its letters from the
   skin, or from an 8-bit font of its own (`pixelfont.rs`).
-- **The pop-out player** (`app/widget.rs`) is a second window.
+- **The pop-out player** (`app/widget.rs`) is a second window. On Windows, graphics drivers don't let a window be seen
+  through, so this one is drawn into a picture that Windows gets with its transparency
+  (`vendor/iced_wgpu/src/window/see_through.rs`).
 - **Starting** (`start.rs`): if the graphics driver ended the program while it started, the next start draws without the
   graphics card, once. The log is `spotidwid.log` in the cache folder.
 - **Updating** (`update.rs`): it asks GitHub for the list of versions, at most once a day and only if you agreed. The
