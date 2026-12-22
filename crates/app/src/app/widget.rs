@@ -930,14 +930,21 @@ mod tests {
 
     #[test]
     fn the_window_opens_where_it_was() {
-        let prefs = WidgetPrefs { position: Some((1200.0, 40.0)), pinned: false, ..WidgetPrefs::default() };
+        // A place that even a small screen has, as on GitHub's Windows machines.
+        let prefs = WidgetPrefs { position: Some((120.0, 40.0)), pinned: false, ..WidgetPrefs::default() };
         let s = settings(&prefs, collapsed());
-        assert!(matches!(s.position, window::Position::Specific(p) if p == Point::new(1200.0, 40.0)));
+        assert!(matches!(s.position, window::Position::Specific(p) if p == Point::new(120.0, 40.0)));
         assert_eq!(s.level, window::Level::Normal);
         assert_eq!(s.size, Size::new(WIDTH, collapsed()));
         assert!(!s.resizable && !s.decorations && s.transparent && !s.exit_on_close_request);
         let s = settings(&WidgetPrefs::default(), EXPANDED);
         assert_eq!(s.level, window::Level::AlwaysOnTop);
         assert!(matches!(s.position, window::Position::SpecificWith(_)));
+        // Only Windows says which screens there are.
+        #[cfg(windows)]
+        {
+            let gone = WidgetPrefs { position: Some((90_000.0, 40.0)), ..WidgetPrefs::default() };
+            assert!(matches!(settings(&gone, collapsed()).position, window::Position::SpecificWith(_)), "that screen is gone");
+        }
     }
 }
