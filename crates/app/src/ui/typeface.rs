@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn every_typeface_has_its_three_weights() {
-        apply(Typeface::System);
+        // Nothing is applied here: the other test runs at the same time, on the same fonts.
         let mut fonts = font_system().write().unwrap();
         for face in [Typeface::Google, Typeface::Rounded, Typeface::Pixel] {
             let name = family(face, &mut fonts);
