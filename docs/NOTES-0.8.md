@@ -28,6 +28,14 @@ What librespot and cpal do that is easy to trip over:
 The Mac comes in a later version: its build is commented out in `release.yml`, and the README's Mac link stays at 0.7.0.
 `windows-measure.ps1` doesn't recognise the drawn window any more, so its start times read 120 s: mend it.
 
+## To look into: a lost click on the maximise button
+
+Seen once on GitHub's Windows machine (run 51032865043, first attempt, 150 %): the first click on the maximise button did
+nothing for 10 seconds. The same code passed at 100, 125 and 150 % an hour before. The log shows that the press
+(0x00a1) and the release (0x0202) reached `platform/frame.rs`, and that all "left the window" messages after them were
+rightly swallowed. What the interface made of them isn't logged: add that to `windows-scaling.ps1`'s run first, and click
+twenty times in a row there. The second failure of that run, a maximised window after the Winamp player, follows from it.
+
 ## Spotify Soloist
 
 Read from Spotify's documentation on 2026-12-22, not tried with a real key.
