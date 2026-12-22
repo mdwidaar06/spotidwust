@@ -6,22 +6,39 @@ use crate::prefs::{VisualiserStyle, VizStyle};
 use iced::widget::canvas::{self, gradient, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
 use iced::{border, mouse, Color, Element, Length, Point, Radians, Rectangle, Renderer, Size, Theme};
 use std::cell::Cell;
+use std::sync::LazyLock;
 
 /// The spectrum in `style`, all of it in shades of `color` (the accent):
 /// bars with peak caps (over a faded reflection for Mirrored and Glow, with a
-/// halo for Glow), an LED meter, a filled wave, or bars round a ring.
+/// halo for Glow), square bars, a stepped line, needles, an LED meter, a
+/// filled wave, or bars round a ring.
 pub fn spectrum<'a>(levels: &'a [f32], peaks: &'a [f32], bars: usize, style: VizStyle, color: Color) -> Element<'a, Message> {
     canvas::Canvas::new(Spectrum { levels, peaks, bars: bars.max(1), style, color }).width(Length::Fill).height(Length::Fill).into()
 }
 
-/// The visualiser drawn over the player bar, in the chosen style: a liquid
-/// surface (the spectrum mirrored so the bass sits in the middle, see-through,
-/// fading upwards, with a bright line along its top), rounded bars, or a
-/// glowing spectrum line. `strength` fades it in and out with playback. It
-/// never takes the pointer, so everything under it stays clickable.
+/// The visualiser drawn over the player bar, in the chosen style, see-through
+/// and fading upwards so the bar stays readable. `strength` fades it in and
+/// out with playback. It never takes the pointer, so everything under it
+/// stays clickable.
 pub fn front<'a>(spectrum: &'a [f32], color: Color, strength: f32, radius: f32, style: VisualiserStyle, bass_left: bool) -> Element<'a, Message> {
-    canvas::Canvas::new(Front { spectrum, color, strength, radius, style, bass_left }).width(Length::Fill).height(Length::Fill).into()
+    canvas::Canvas::new(Front { spectrum, color, strength, radius, style, bass_left, reach: 0.5 }).width(Length::Fill).height(Length::Fill).into()
 }
+
+/// The same with a spectrum that stands still and the whole height to
+/// itself: its picture in Settings.
+pub fn picture<'a>(color: Color, style: VisualiserStyle, bass_left: bool) -> Element<'a, Message> {
+    canvas::Canvas::new(Front { spectrum: SAMPLE.as_slice(), color, strength: 1.0, radius: 0.0, style, bass_left, reach: 0.92 }).width(Length::Fill).height(Length::Fill).into()
+}
+
+/// A moment of some song, for pictures in Settings.
+pub static SAMPLE: LazyLock<[f32; 64]> = LazyLock::new(|| {
+    std::array::from_fn(|i| {
+        let x = i as f32;
+        // Loudest at the bass, with a few bumps on the way down.
+        let bumps = 0.5 + 0.5 * (x * 0.83 + (x * 0.31).sin() * 1.7).sin();
+        ((-x / 34.0).exp() * (0.5 + 0.5 * bumps)).clamp(0.06, 1.0)
+    })
+});
 
 struct Front<'a> {
     spectrum: &'a [f32],
@@ -31,6 +48,8 @@ struct Front<'a> {
     style: VisualiserStyle,
     /// From the bass on the left; else mirrored with the bass in the middle.
     bass_left: bool,
+    /// How much of the height full level takes (0..1).
+    reach: f32,
 }
 
 /// Catmull-Rom through the bands at fractional band `f`: a soft, rounded line.
@@ -71,9 +90,9 @@ pub fn front_height(level: f32, height: f32, strength: f32) -> f32 {
     (0.06 + level.clamp(0.0, 1.0) * 0.94) * height * 0.5 * strength.clamp(0.0, 1.0)
 }
 
-/// The Bars style's layout across a span of px: one bar per ~20 px (24 to
-/// 64 of them), each centred in an equal slot with a small gap. The shader
-/// behind the bar lays its bars out the same way across the window.
+/// The bars' layout across a span of px: one bar per ~20 px (24 to 64 of
+/// them), each centred in an equal slot with a small gap (a sliver for the
+/// square styles). The shader lays its bars out the same way across the window.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BarLayout {
     pub count: usize,
@@ -82,11 +101,11 @@ pub struct BarLayout {
 }
 
 impl BarLayout {
-    pub fn across(span: f32) -> Self {
+    pub fn across(span: f32, square: bool) -> Self {
         let span = span.max(1.0);
         let count = ((span / 20.0).round() as usize).clamp(24, 64);
         let slot = span / count as f32;
-        let gap = (slot * 0.35).clamp(2.0, 8.0);
+        let gap = if square { (slot * 0.14).clamp(1.5, 4.0) } else { (slot * 0.35).clamp(2.0, 8.0) };
         Self { count, slot, width: (slot - gap).max(1.0) }
     }
 
@@ -110,6 +129,16 @@ impl Front<'_> {
             surface_at(self.spectrum, u)
         }
     }
+
+    /// How high `level` reaches in a box `height` px tall, at strength `s`.
+    fn rise(&self, level: f32, height: f32, s: f32) -> f32 {
+        front_height(level, height, s) * self.reach / 0.5
+    }
+
+    /// From where full level reaches down to the bottom edge, for shading.
+    fn shade(&self, height: f32) -> gradient::Linear {
+        gradient::Linear::new(Point::new(0.0, height * (1.0 - self.reach)), Point::new(0.0, height))
+    }
 }
 
 impl canvas::Program<Message> for Front<'_> {
@@ -123,8 +152,10 @@ impl canvas::Program<Message> for Front<'_> {
         }
         match self.style {
             VisualiserStyle::Liquid => self.liquid(&mut frame, s),
-            VisualiserStyle::Bars => self.bars(&mut frame, s),
+            VisualiserStyle::Bars | VisualiserStyle::Flat => self.bars(&mut frame, s),
+            VisualiserStyle::Blocks => self.blocks(&mut frame, s),
             VisualiserStyle::Spectrum => self.analyser(&mut frame, s),
+            VisualiserStyle::Ribbon => self.ribbon(&mut frame, s),
         }
         vec![frame.into_geometry()]
     }
@@ -139,7 +170,7 @@ impl Front<'_> {
         let ramp = ramp.max(1.0);
         let taper = (u * span / ramp).min((1.0 - u) * span / ramp).clamp(0.0, 1.0);
         let taper = taper * taper * (3.0 - 2.0 * taper);
-        Point::new(r + u * span, size.height - front_height(level, size.height, s) * taper)
+        Point::new(r + u * span, size.height - self.rise(level, size.height, s) * taper)
     }
 
     /// A line across the bar through `steps` points of `level` (0..1 along
@@ -173,24 +204,26 @@ impl Front<'_> {
         let h = frame.height();
         let (body, line) = self.outline(frame.size(), s, 96, self.radius, |u| self.at(u));
         // Light where it crosses the time and the seek bar, so they stay legible.
-        let fill = gradient::Linear::new(Point::new(0.0, h * 0.5), Point::new(0.0, h))
+        let fill = self.shade(h)
             .add_stop(0.0, alpha(self.color, 0.04 * s))
             .add_stop(1.0, alpha(self.color, 0.3 * s));
         frame.fill(&body, fill);
         frame.stroke(&line, Stroke::default().with_width(1.5).with_color(alpha(self.color, 0.55 * s)).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round));
     }
 
-    /// Rounded bars along the bottom edge, between the rounded corners, each
-    /// bright at its top and fading down to the edge.
+    /// Bars along the bottom edge, between the rounded corners, each bright
+    /// at its top and fading down to the edge: rounded, or square and wider.
     fn bars(&self, frame: &mut Frame, s: f32) {
         let (w, h) = (frame.width(), frame.height());
         let r = self.radius;
-        let layout = BarLayout::across((w - 2.0 * r).max(1.0));
+        let square = self.style == VisualiserStyle::Flat;
+        let layout = BarLayout::across((w - 2.0 * r).max(1.0), square);
+        let round = if square { 0.0 } else { layout.width / 2.0 };
         let top_color = lighten(self.color, 0.25);
         for i in 0..layout.count {
-            let bh = front_height(self.at(layout.centre(i)), h, s).max(2.0);
+            let bh = self.rise(self.at(layout.centre(i)), h, s).max(2.0);
             let (x, top) = (r + layout.left(i), h - bh);
-            let bar = Path::rounded_rectangle(Point::new(x, top), Size::new(layout.width, bh), border::Radius::from(layout.width / 2.0).bottom(0.0));
+            let bar = Path::rounded_rectangle(Point::new(x, top), Size::new(layout.width, bh), border::Radius::from(round).bottom(0.0));
             let fill = gradient::Linear::new(Point::new(0.0, top), Point::new(0.0, h))
                 .add_stop(0.0, alpha(top_color, 0.42 * s))
                 .add_stop(0.4, alpha(self.color, 0.24 * s))
@@ -199,13 +232,64 @@ impl Front<'_> {
         }
     }
 
+    /// Stacked blocks along the bottom edge: a block lights up whole.
+    fn blocks(&self, frame: &mut Frame, s: f32) {
+        let (w, h) = (frame.width(), frame.height());
+        let r = self.radius;
+        let layout = BarLayout::across((w - 2.0 * r).max(1.0), true);
+        const BLOCK: f32 = 5.0;
+        let lit = Path::new(|p| {
+            for i in 0..layout.count {
+                let rows = (self.rise(self.at(layout.centre(i)), h, s) / BLOCK).round().max(1.0) as usize;
+                for row in 0..rows {
+                    p.rectangle(Point::new(r + layout.left(i), h - (row + 1) as f32 * BLOCK + 1.5), Size::new(layout.width, BLOCK - 1.5));
+                }
+            }
+        });
+        let fill = self.shade(h)
+            .add_stop(0.0, alpha(lighten(self.color, 0.4), 0.5 * s))
+            .add_stop(1.0, alpha(self.color, 0.2 * s));
+        frame.fill(&lit, fill);
+    }
+
+    /// A ribbon low in the bar that swells up and down round its middle.
+    fn ribbon(&self, frame: &mut Frame, s: f32) {
+        let (h, middle) = (frame.height(), frame.height() * (1.0 - self.reach * 0.56));
+        let size = frame.size();
+        let points = |side: f32| {
+            (0..=120).map(move |k| {
+                let u = k as f32 / 120.0;
+                // As far from the middle as the liquid's line is from the edge, and a bit.
+                let p = self.tapered(size, u, self.at(u), s, self.radius);
+                Point::new(p.x, middle + side * ((h - p.y) * 0.5 + 0.4))
+            })
+        };
+        let line = |side: f32| {
+            Path::new(|p| {
+                for (k, point) in points(side).enumerate() {
+                    if k == 0 { p.move_to(point) } else { p.line_to(point) }
+                }
+            })
+        };
+        let body = Path::new(|p| {
+            for (k, point) in points(-1.0).chain(points(1.0).collect::<Vec<_>>().into_iter().rev()).enumerate() {
+                if k == 0 { p.move_to(point) } else { p.line_to(point) }
+            }
+            p.close();
+        });
+        frame.fill(&body, alpha(self.color, 0.2 * s));
+        let stroke = Stroke::default().with_width(1.2).with_color(alpha(lighten(self.color, 0.35), 0.6 * s)).with_line_join(LineJoin::Round);
+        frame.stroke(&line(-1.0), stroke);
+        frame.stroke(&line(1.0), stroke);
+    }
+
     /// The spectrum as a bright thin line, with a soft glow and a faint fill
     /// under it.
     fn analyser(&self, frame: &mut Frame, s: f32) {
         let h = frame.height();
         // Loud bass at an end: a gentler rise from the corners there.
         let (body, line) = self.outline(frame.size(), s, 160, self.radius * 3.0, |u| self.at(u));
-        let fill = gradient::Linear::new(Point::new(0.0, h * 0.5), Point::new(0.0, h))
+        let fill = self.shade(h)
             .add_stop(0.0, alpha(self.color, 0.2 * s))
             .add_stop(1.0, alpha(self.color, 0.04 * s));
         frame.fill(&body, fill);
@@ -292,6 +376,9 @@ impl canvas::Program<Message> for Spectrum<'_> {
     fn draw(&self, state: &SpectrumState, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
         match self.style {
             VizStyle::Bars | VizStyle::Mirror | VizStyle::Glow => vec![self.bars(renderer, bounds)],
+            VizStyle::Flat => vec![self.flat(renderer, bounds.size())],
+            VizStyle::Steps => vec![self.steps(renderer, bounds.size())],
+            VizStyle::Needles => vec![self.needles(renderer, bounds.size())],
             VizStyle::Dots => self.dots(state, renderer, bounds.size()),
             VizStyle::Wave => vec![self.wave(renderer, bounds.size())],
             VizStyle::Radial => self.radial(state, renderer, bounds.size()),
@@ -378,6 +465,88 @@ impl Spectrum<'_> {
             });
             frame.fill(&reflection, fade);
         }
+        frame.into_geometry()
+    }
+
+    /// Square bars side by side, darker at the foot: no caps, no reflection.
+    fn flat(&self, renderer: &Renderer, size: Size) -> Geometry {
+        let mut frame = Frame::new(renderer, size);
+        // Fewer and wider than the round bars.
+        let n = (self.bars * 2 / 3).max(8);
+        let slot = size.width / n as f32;
+        let gap = (slot * 0.12).max(1.0);
+        let bars = Path::new(|p| {
+            for (i, level) in resample(self.levels, n).iter().enumerate() {
+                let h = (level.clamp(0.0, 1.0) * size.height).max(2.0);
+                p.rectangle(Point::new(i as f32 * slot + gap / 2.0, size.height - h), Size::new(slot - gap, h));
+            }
+        });
+        let shade = gradient::Linear::new(Point::new(0.0, size.height), Point::ORIGIN)
+            .add_stop(0.0, deepen(self.color, 0.35))
+            .add_stop(0.7, self.color)
+            .add_stop(1.0, lighten(self.color, 0.2));
+        frame.fill(&bars, shade);
+        frame.into_geometry()
+    }
+
+    /// The bars' tops as one stepped line, with a faint fill under it and
+    /// short marks where the peaks hold.
+    fn steps(&self, renderer: &Renderer, size: Size) -> Geometry {
+        let mut frame = Frame::new(renderer, size);
+        let (w, h) = (size.width, size.height);
+        let n = (self.bars * 2 / 3).max(8);
+        let slot = w / n as f32;
+        let room = (h - 3.0).max(1.0);
+        let y = |level: f32| h - 1.0 - level.clamp(0.0, 1.0) * room;
+        let levels = resample(self.levels, n);
+        let along = |p: &mut canvas::path::Builder| {
+            for (i, level) in levels.iter().enumerate() {
+                p.line_to(Point::new(i as f32 * slot, y(*level)));
+                p.line_to(Point::new((i + 1) as f32 * slot, y(*level)));
+            }
+        };
+        let body = Path::new(|p| {
+            p.move_to(Point::new(0.0, h));
+            along(p);
+            p.line_to(Point::new(w, h));
+            p.close();
+        });
+        let fill = gradient::Linear::new(Point::ORIGIN, Point::new(0.0, h)).add_stop(0.0, alpha(self.color, 0.42)).add_stop(1.0, alpha(self.color, 0.06));
+        frame.fill(&body, fill);
+        let line = Path::new(|p| {
+            p.move_to(Point::new(0.0, y(levels[0])));
+            along(p);
+        });
+        frame.stroke(&line, Stroke::default().with_width(2.0).with_color(lighten(self.color, 0.25)));
+        let marks = Path::new(|p| {
+            for (i, peak) in resample(self.peaks, n).iter().enumerate() {
+                if *peak >= 0.01 {
+                    p.rectangle(Point::new((i as f32 + 0.2) * slot, y(*peak) - 1.0), Size::new(slot * 0.6, 1.5));
+                }
+            }
+        });
+        frame.fill(&marks, alpha(lighten(self.color, 0.5), 0.6));
+        frame.into_geometry()
+    }
+
+    /// Thin lines that grow both ways from the middle, fading at their ends.
+    fn needles(&self, renderer: &Renderer, size: Size) -> Geometry {
+        let mut frame = Frame::new(renderer, size);
+        let n = ((size.width / 7.0) as usize).clamp(8, self.bars * 2);
+        let (slot, middle) = (size.width / n as f32, size.height / 2.0);
+        let width = (slot * 0.34).clamp(1.5, 3.0);
+        let needles = Path::new(|p| {
+            for (i, level) in resample(self.levels, n).iter().enumerate() {
+                let half = (level.clamp(0.0, 1.0) * middle).max(1.0);
+                p.rounded_rectangle(Point::new((i as f32 + 0.5) * slot - width / 2.0, middle - half), Size::new(width, half * 2.0), (width / 2.0).into());
+            }
+        });
+        let faint = alpha(self.color, 0.35);
+        let shade = gradient::Linear::new(Point::ORIGIN, Point::new(0.0, size.height))
+            .add_stop(0.0, faint)
+            .add_stop(0.5, lighten(self.color, 0.25))
+            .add_stop(1.0, faint);
+        frame.fill(&needles, shade);
         frame.into_geometry()
     }
 
@@ -748,8 +917,8 @@ mod front_tests {
 
     #[test]
     fn bars_fill_the_span_evenly() {
-        for span in [200.0, 600.0, 1228.0, 1400.0, 3000.0] {
-            let bars = BarLayout::across(span);
+        for (span, square) in [200.0, 600.0, 1228.0, 1400.0, 3000.0].into_iter().flat_map(|w| [(w, false), (w, true)]) {
+            let bars = BarLayout::across(span, square);
             assert!((24..=64).contains(&bars.count), "{span}: {} bars", bars.count);
             assert!((bars.slot * bars.count as f32 - span).abs() < 1e-2, "slots cover the span");
             assert!(bars.width > 0.0 && bars.width < bars.slot, "a gap between bars");
@@ -759,10 +928,12 @@ mod front_tests {
             assert!(bars.left(0) >= 0.0 && bars.left(last) + bars.width <= span + 1e-3);
             // Mirrored pairs read mirrored places of the spectrum.
             assert!((bars.centre(0) + bars.centre(last) - 1.0).abs() < 1e-6);
+            // Square bars sit closer together.
+            assert!(BarLayout::across(span, true).width > BarLayout::across(span, false).width);
         }
         // A desktop-wide bar gets around 48 to 64 bars.
-        assert!((48..=64).contains(&BarLayout::across(1228.0).count));
-        assert_eq!(BarLayout::across(0.0).count, 24, "a zero-width span still lays out");
+        assert!((48..=64).contains(&BarLayout::across(1228.0, false).count));
+        assert_eq!(BarLayout::across(0.0, false).count, 24, "a zero-width span still lays out");
     }
 }
 

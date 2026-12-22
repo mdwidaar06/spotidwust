@@ -2,11 +2,13 @@
 //! player bar, toasts and the invisible resize edges of the frameless window.
 mod account;
 mod browse;
+mod choice;
 mod controls;
 mod engine;
 mod eq;
 mod friends;
 mod library;
+mod menu;
 mod mini;
 mod pages;
 mod help;
@@ -14,14 +16,17 @@ mod panel;
 mod viz;
 mod player;
 mod save_in;
+mod settings;
 mod tracklist;
 mod widget;
 
 pub use panel::queue_drop_at;
 
-use crate::app::library::{Lib, Target};
+use crate::app::library::{Entry, Lib, Target};
+use crate::app::menu::{Mnu, On};
 use crate::app::{nav_index, App, Message, Page};
-use crate::gfx::glass;
+use crate::gfx::glass::{self, Mode};
+use crate::prefs::Look;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use iced::widget::{button, column, container, mouse_area, row, space, stack, svg, text, text_input, tooltip, Space};
@@ -39,6 +44,33 @@ pub const TITLE_BAR: f32 = 38.0;
 /// Gap between the panels and around the window edge (Spotify-like).
 pub const GAP: f32 = theme::S2;
 pub const PLAYER_HEIGHT: f32 = 76.0;
+/// The room at the bottom of the window that the player bar stands in.
+pub const BAR_ROOM: f32 = PLAYER_HEIGHT + GAP * 2.0;
+
+/// The player bar's place in a window of this size.
+pub fn bar_rect(window: Size) -> Rectangle {
+    // Liquid Glass stands clear of the panels it floats over.
+    let side = if theme::look() == Look::Glass { GAP * 2.0 } else { GAP };
+    Rectangle::new(Point::new(side, window.height - GAP - PLAYER_HEIGHT), Size::new((window.width - side * 2.0).max(0.0), PLAYER_HEIGHT))
+}
+
+/// Puts `content` where the player bar is, in a layer over the window.
+fn in_bar_place<'a>(app: &App, content: Element<'a, Message>) -> Element<'a, Message> {
+    let side = bar_rect(app.window_size).x;
+    let padding = Padding { top: 0.0, right: side, bottom: GAP, left: side };
+    column![space::vertical(), container(container(content).height(PLAYER_HEIGHT)).padding(padding)].into()
+}
+
+/// The space under the last row of a list. Where the panels run on under the
+/// player bar, it is enough to scroll that row clear of it.
+pub fn foot() -> f32 {
+    if theme::look().floats() { BAR_ROOM + theme::S1 } else { theme::S3 }
+}
+
+/// The same, for what must stay clear of the bar without scrolling.
+pub fn under_bar() -> f32 {
+    if theme::look().floats() { BAR_ROOM } else { 0.0 }
+}
 
 /// A Lucide icon, snapped to whole pixels, one stroke width everywhere.
 pub fn icon<'a>(i: Icon, size: f32, color: iced::Color) -> Element<'a, Message> {
@@ -84,13 +116,33 @@ pub fn key_of(value: &(impl std::hash::Hash + ?Sized)) -> u64 {
     h.finish() | 1 << 63
 }
 
-/// The bead mode: a quiet frosted fill, gently tinted with the album colour
-/// while `active`.
-pub fn bead_mode(radius: f32, active: bool) -> glass::Mode {
-    let s = scene();
+/// The bead mode: a quiet fill, gently tinted with the album colour while `active`.
+pub fn bead_mode(radius: f32, active: bool) -> Mode {
     // In Clean the album colour stays on the play button, seek fill and visualiser.
-    let (tint, tint_amount) = if active && !s.clean { (s.album, 0.22) } else if active { ([1.0, 1.0, 1.0], 0.12) } else { ([1.0, 1.0, 1.0], 0.0) };
-    glass::Mode::Bead { radius, tint, tint_amount }
+    let (tint, tint_amount) = match (active, theme::look()) {
+        (false, _) => ([1.0; 3], 0.0),
+        (true, Look::Clean) => ([1.0; 3], 0.12),
+        (true, _) => (scene().album, 0.22),
+    };
+    Mode::Bead { radius, tint, tint_amount }
+}
+
+/// Right-clicking a playlist, an album, an artist or a podcast opens its menu.
+fn on_entry(e: &Entry) -> impl Fn(Point) -> Message + 'static {
+    let entry = e.clone();
+    move |at| Mnu::Open(On::Entry(entry.clone()), at).into()
+}
+
+/// Floats a menu, a popover or a dialog over everything: on glass that shows
+/// what is under it, or on a raised card in the looks without glass.
+/// `key` must be unique among the glass on screen at once.
+pub fn floating<'a>(key: &str, radius: f32, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    // Dark enough that rows of text read easily over whatever is under them.
+    let mode = match theme::look() {
+        Look::Acrylic => Mode::Glass { radius, tint: [0.165, 0.165, 0.17], tint_amount: 0.76, refraction: 0.0, blur: 24.0 },
+        _ => Mode::Glass { radius, tint: [0.055, 0.055, 0.07], tint_amount: 0.58, refraction: 22.0, blur: 14.0 },
+    };
+    glass::glass(key_of(key), mode, scene(), content).into()
 }
 
 /// A subtle bead: fades in under the pointer, and stays while `active`.
@@ -128,16 +180,16 @@ fn full_sheet(app: &App, sides: Padding) -> Element<'_, Message> {
         return Space::new().into();
     }
     let (w, h) = (app.window_size.width, app.window_size.height);
-    let bar = Rectangle::new(Point::new(GAP, h - GAP - PLAYER_HEIGHT), Size::new((w - GAP * 2.0).max(0.0), PLAYER_HEIGHT));
-    let body = Rectangle::new(Point::new(0.0, TITLE_BAR), Size::new(w, (h - TITLE_BAR - PLAYER_HEIGHT - GAP * 2.0).max(0.0)));
+    let bar = bar_rect(app.window_size);
+    let body = Rectangle::new(Point::new(0.0, TITLE_BAR), Size::new(w, (h - TITLE_BAR - BAR_ROOM + under_bar()).max(0.0)));
     let gradient = glass::glass(key_of("full-sheet"), glass::Mode::Backdrop, app.scene, Space::new().width(Length::Fill).height(Length::Fill)).shadow(0.0);
     let content = column![
         Space::new().height(TITLE_BAR),
         container(panel::full(app)).padding(sides).height(Length::Fill),
-        Space::new().height(PLAYER_HEIGHT + GAP * 2.0)
+        Space::new().height(BAR_ROOM)
     ];
     let covering = app.panel.full && app.motion.full.settled();
-    crate::ui::sheet::sheet(gradient, content, bar, body, progress).radius(theme::RADIUS).covering(covering).into()
+    crate::ui::sheet::sheet(gradient, content, bar, body, progress).radius(theme::radius()).covering(covering).into()
 }
 
 pub fn time(ms: u32) -> String {
@@ -179,18 +231,19 @@ pub fn view(app: &App) -> Element<'_, Message> {
         }
         body.padding(sides).height(Length::Fill).into()
     };
-    let layout = column![title_bar(app), body, Space::new().height(PLAYER_HEIGHT + GAP * 2.0)];
+    let layout = column![title_bar(app), body, Space::new().height(if theme::look().floats() { GAP } else { BAR_ROOM })];
 
-    let player = column![space::vertical(), container(player::bar(app)).padding(GAP)];
+    // Opaque: what is under the bar must not feel the pointer through it.
+    let player = in_bar_place(app, iced::widget::opaque(player::bar(app)));
 
     let mut layers = stack![layout, full_sheet(app, sides), player].width(Length::Fill).height(Length::Fill);
     // The visualiser in front of the bar, over it exactly; it never takes the pointer.
     let strength = app.motion.viz.value;
     if app.prefs.visualiser.front() && strength > 0.01 && app.ctl.devices.elsewhere().is_none() {
-        let surface = viz::front(&app.scene.spectrum, theme::rgb(app.scene.album), strength, theme::RADIUS + 2.0, app.prefs.visualiser_style, app.scene.bass_left);
-        layers = layers.push(column![space::vertical(), container(container(surface).height(PLAYER_HEIGHT)).padding(GAP)]);
+        let surface = viz::front(&app.scene.spectrum, theme::key(app.scene.album), strength, theme::radius_bar(), app.prefs.visualiser_style, app.scene.bass_left);
+        layers = layers.push(in_bar_place(app, surface));
     }
-    if let Some(menu) = library::menu(app) {
+    if let Some(menu) = menu::menu(app) {
         layers = layers.push(menu);
     }
     if let Some(picker) = save_in::picker(app) {
@@ -345,7 +398,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     let nav_button = |page: Page, i: Icon, label: &'static str| -> Element<'_, Message> {
         let selected = app.page == page;
         let color = if selected { theme::TEXT } else { theme::DIM };
-        let accent = if selected && !theme::clean() { theme::accent() } else { color };
+        let accent = if selected && theme::look() != Look::Clean { theme::accent() } else { color };
         let content: Element<'_, Message> = if narrow {
             container(icon(i, 18.0, accent)).center(Length::Fill).into()
         } else {
@@ -364,7 +417,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
             .padding(if narrow { Padding::ZERO } else { Padding::from([0.0, theme::S3]) })
             .style(move |_, status| iced::widget::button::Style {
                 background: matches!(status, iced::widget::button::Status::Hovered).then_some(iced::Background::Color(theme::fade(theme::hover(), 0.75))),
-                border: iced::Border { radius: theme::RADIUS_SM.into(), ..Default::default() },
+                border: iced::Border { radius: theme::radius_sm().into(), ..Default::default() },
                 text_color: color,
                 ..Default::default()
             })
@@ -413,7 +466,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     let head: Element<'_, Message> = if narrow {
         container(tip_side(toggle, hint)).center_x(Length::Fill).into()
     } else {
-        row![text("Browse").size(theme::T_CAPTION).color(theme::FAINT).font(SEMIBOLD).wrapping(text::Wrapping::None), space::horizontal(), tip_for(toggle, hint)]
+        row![text("Browse").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD).wrapping(text::Wrapping::None), space::horizontal(), tip_for(toggle, hint)]
             .align_y(Alignment::Center)
             .padding(Padding { top: 0.0, right: theme::S1, bottom: 0.0, left: theme::S3 })
             .into()
@@ -421,7 +474,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
 
     // Who is signed in shows at the top right of the title bar (`account.rs`).
     container(column![head, nav, sidebar_playlists(app, narrow), settings_selected].spacing(theme::S2))
-        .padding(theme::S2)
+        .padding(Padding { bottom: theme::S2.max(under_bar() - GAP), ..Padding::from(theme::S2) })
         .width(width)
         .height(Length::Fill)
         .style(theme::panel)
@@ -439,7 +492,7 @@ fn tip_side<'a>(content: impl Into<Element<'a, Message>>, tip: &'a str) -> Eleme
 
 fn drop_style(target: bool) -> iced::widget::container::Style {
     iced::widget::container::Style {
-        border: iced::Border { color: if target { theme::accent() } else { iced::Color::TRANSPARENT }, width: if target { 1.5 } else { 0.0 }, radius: theme::RADIUS_SM.into() },
+        border: iced::Border { color: if target { theme::accent() } else { iced::Color::TRANSPARENT }, width: if target { 1.5 } else { 0.0 }, radius: theme::radius_sm().into() },
         background: target.then(|| iced::Background::Color(theme::with_alpha(theme::accent(), 0.12))),
         ..Default::default()
     }
@@ -453,7 +506,7 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
     let head: Element<'_, Message> = if narrow {
         container(tip_side(new, "New playlist")).center_x(Length::Fill).into()
     } else {
-        row![text("Your playlists").size(theme::T_CAPTION).color(theme::FAINT).font(SEMIBOLD).wrapping(text::Wrapping::None), space::horizontal(), tip_for(new, "New playlist")]
+        row![text("Your playlists").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD).wrapping(text::Wrapping::None), space::horizontal(), tip_for(new, "New playlist")]
             .align_y(Alignment::Center)
             .padding(Padding { top: 0.0, right: theme::S1, bottom: 0.0, left: theme::S3 })
             .into()
@@ -497,12 +550,13 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
         let t = Target::Playlist(p.id.clone());
         let area = mouse_area(b).on_enter(Message::Lib(Lib::DropEnter(t.clone()))).on_exit(Message::Lib(Lib::DropLeave(t)));
         let payload = p.payload();
-        let mut g = crate::ui::grab::grab(area);
+        let mut g = crate::ui::grab::grab(area).on_context(on_entry(p));
         if let Some(payload) = payload {
             g = g.on_drag(move |pt| Message::Lib(Lib::DragBegin(payload.clone(), pt)));
         }
         rows.push(g.into());
     }
+    // The Settings button under the list keeps clear of the player bar, so the list does too.
     rows.push(Space::new().height((total - w.end) as f32 * row_h).into());
     let mut scroll = iced::widget::scrollable(column(rows)).id(crate::app::panel::sidebar_id()).on_scroll(|v| Message::Lib(Lib::SidebarScrolled(v))).style(theme::scroll).height(Length::Fill);
     if narrow {
@@ -543,19 +597,28 @@ fn sidebar_liked(app: &App, narrow: bool, row_h: f32) -> Element<'_, Message> {
 
 /// The sidebar selector: a quiet frosted pill that glides between items.
 fn nav_glass<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    glass::glass(2, bead_mode(theme::RADIUS_SM, false), scene(), content).shadow(0.0).into()
+    let content = content.into();
+    // In Acrylic the chosen page also has Windows' accent bar at its left.
+    let content: Element<'a, Message> = match theme::marker() {
+        Some((length, thick, color)) => {
+            let bar = container(Space::new().width(thick).height(length)).style(theme::rounded(thick / 2.0, color));
+            stack![content, container(bar).center_y(NAV_ITEM)].into()
+        }
+        None => content,
+    };
+    glass::glass(2, bead_mode(theme::radius_sm(), false), scene(), content).shadow(0.0).into()
 }
 
 fn main_panel(app: &App) -> Element<'_, Message> {
     // Spotify Soloist needs no sign-in of its own for playback, only the built-in player does.
     let playback_ready = app.auth.playback || app.engine.engine == crate::app::engine::Engine::Soloist;
     let content = if !app.auth.web || !playback_ready {
-        if app.page == Page::Settings { pages::settings(app) } else { pages::onboarding(app) }
+        if app.page == Page::Settings { settings::settings(app) } else { pages::onboarding(app) }
     } else {
         match app.page {
             Page::Home => pages::home(app),
             Page::Liked => library::collection(app, Page::Liked),
-            Page::Settings => pages::settings(app),
+            Page::Settings => settings::settings(app),
             Page::Search => library::search(app),
             Page::Library => library::library(app),
             Page::Playlist(_) | Page::Album(_) => library::collection(app, app.page),
@@ -584,7 +647,7 @@ fn toasts(app: &App) -> Element<'_, Message> {
     container(mouse_area(list).on_press(Message::DismissToast))
         .align_right(Length::Fill)
         .align_bottom(Length::Fill)
-        .padding(Padding { top: 0.0, right: theme::S5, bottom: PLAYER_HEIGHT + GAP * 2.0 + theme::S4, left: 0.0 })
+        .padding(Padding { top: 0.0, right: theme::S5, bottom: BAR_ROOM + theme::S4, left: 0.0 })
         .into()
 }
 

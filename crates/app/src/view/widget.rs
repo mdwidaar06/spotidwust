@@ -9,16 +9,16 @@ use super::{bead, icon, icon_filled, key_of, time, tip_for, SCENE, SEMIBOLD};
 use crate::app::panel::{self as p, Surface};
 use crate::app::saving::Save;
 use crate::app::widget::{self as w, Phase};
-use crate::app::{App, Message, Wgt};
+use crate::app::{App, Message, Set, Wgt};
 use crate::gfx::glass::{self, Mode, Scene};
-use crate::prefs::DrawerTab;
+use crate::prefs::{DrawerTab, Look};
 use crate::ui::icons::Icon;
 use crate::ui::pull::pull;
 use crate::ui::slide::slide;
 use crate::ui::slider::slider;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, row, text, tooltip, Space};
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Vector};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use spotidwid_core::queue::Repeat;
 use spotidwid_core::Transport;
 
@@ -28,7 +28,6 @@ fn m(message: Wgt) -> Message {
 
 /// The cover on the card.
 const COVER: f32 = 72.0;
-const CARD_RADIUS: f32 = theme::RADIUS + 2.0;
 const PLAY: f32 = 34.0;
 
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -61,7 +60,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 // --- The card ------------------------------------------------------------------------
 
 fn card(app: &App, scene: Scene) -> Element<'_, Message> {
-    let album = theme::rgb(app.scene.album);
+    let album = theme::key(app.scene.album);
     let item = app.player.item.as_ref();
 
     // The bigger cover once it has loaded, the bar's small one until then.
@@ -70,8 +69,8 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
         .and_then(|u| app.covers.get(&spotidwid_core::web::thumb(u, 300)).or_else(|| app.covers.get(&crate::covers::thumb_url(u))))
         .cloned();
     let cover: Element<'_, Message> = match handle {
-        Some(h) => image(h).width(COVER).height(COVER).border_radius(10).into(),
-        None => container(icon(Icon::Music, 24.0, theme::FAINT)).center(COVER).style(theme::rounded(10.0, theme::well())).into(),
+        Some(h) => image(h).width(COVER).height(COVER).border_radius(theme::radius_cover()).into(),
+        None => container(icon(Icon::Music, 24.0, theme::FAINT)).center(COVER).style(theme::rounded(theme::radius_cover(), theme::well())).into(),
     };
 
     let title = item.map(|i| i.name.as_str()).unwrap_or("Nothing playing");
@@ -133,12 +132,12 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
     let seek = slider(fraction, Message::SeekPreview)
         .on_release(Message::SeekCommit)
         .step(step)
-        .height(if app.waveform.is_empty() || app.prefs.seek_style == crate::prefs::SeekStyle::Line { 12.0 } else { 18.0 })
+        .height(app.prefs.seek_style.height(!app.waveform.is_empty()))
         .color(album)
         .wave(&app.waveform, duration as usize / 100)
-        .wave_style(app.prefs.seek_style);
+        .wave_style(app.prefs.seek_style, app.player.playing, app.motion_on());
     // Right-click it to change its look, as in the bar.
-    let seek = mouse_area(seek).on_right_press(Message::SetSeekStyle(app.prefs.seek_style.next()));
+    let seek = mouse_area(seek).on_right_press(Set::SeekStyle(app.prefs.seek_style.next()).into());
     let remaining = if duration > 0 { format!("-{}", time(duration.saturating_sub(pos))) } else { time(0) };
     let seek_row = row![
         text(time(pos)).size(theme::T_CAPTION).color(theme::DIM).width(36).align_x(iced::alignment::Horizontal::Right),
@@ -152,9 +151,8 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
     // Pressed anywhere else on the card, the window moves.
     let body = mouse_area(container(content).width(Length::Fill).height(Length::Fill)).on_press(m(Wgt::Drag));
 
-    let tint = [app.scene.album[0] * 0.5 + 0.5, app.scene.album[1] * 0.5 + 0.5, app.scene.album[2] * 0.5 + 0.5];
-    let mode = Mode::Glass { radius: CARD_RADIUS, tint, tint_amount: 0.09, refraction: 22.0, blur: 16.0 };
-    glass::glass(key_of("widget-card"), mode, scene, body).shadow(w::MARGIN).into()
+    let mode = super::player::bar_mode(app, theme::radius());
+    glass::glass(key_of("widget-card"), mode, scene, body).shadow(w::MARGIN).painted().into()
 }
 
 /// The plain play button: it squashes when pressed and doesn't lean toward the pointer.
@@ -163,13 +161,7 @@ fn play_button(app: &App, album: Color) -> Element<'_, Message> {
     let d = (PLAY * scale).round();
     let glyph_size = theme::ICON_PLAYER * scale;
     let glyph = if app.player.playing { icon_filled(Icon::Pause, glyph_size, theme::on(album)) } else { icon_filled(Icon::Play, glyph_size, theme::on(album)) };
-    let clean = theme::clean();
-    let ball = container(glyph).center(d).style(move |_| container::Style {
-        background: Some(Background::Color(album)),
-        border: Border { radius: (d / 2.0).into(), ..Border::default() },
-        shadow: if clean { Shadow::default() } else { Shadow { color: theme::with_alpha(album, 0.4), offset: Vector::new(0.0, 3.0), blur_radius: 10.0 } },
-        ..container::Style::default()
-    });
+    let ball = container(glyph).center(d).style(theme::play_ball(album, d, app.motion.play_shape.value));
     // A fixed slot, so the squash doesn't move its neighbours.
     let slot = container(ball).center(PLAY + 6.0);
     tip_for(
@@ -272,6 +264,7 @@ fn drawer(app: &App, scene: Scene) -> Element<'_, Message> {
     };
     let content = container(body).padding(w::DRAWER_PAD).width(Length::Fill).height(w::DRAWER);
     // Darker than the card, so many lines of text read easily over the gradient.
-    let mode = Mode::Glass { radius: theme::RADIUS, tint: [0.06, 0.06, 0.075], tint_amount: 0.45, refraction: 14.0, blur: 18.0 };
-    glass::glass(key_of("widget-drawer"), mode, scene, content).shadow(w::MARGIN).into()
+    let tint = if theme::look() == Look::Acrylic { [0.165, 0.165, 0.17] } else { [0.06, 0.06, 0.075] };
+    let mode = Mode::Glass { radius: theme::radius(), tint, tint_amount: 0.45, refraction: 0.0, blur: 0.0 };
+    glass::glass(key_of("widget-drawer"), mode, scene, content).shadow(w::MARGIN).painted().into()
 }

@@ -4,11 +4,15 @@
 //! While dragging, `on_change` reports the value under the pointer and
 //! `on_release` fires once when the button comes up (seek on release, save on
 //! release). A wheel notch changes the value by `step` and fires both.
+use crate::prefs::SeekStyle;
+use crate::ui::spring::Spring;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::{tree, Tree, Widget};
 use iced::advanced::{mouse, Clipboard, Shell};
-use iced::{Background, Border, Color, Element, Event, Length, Point, Rectangle, Size};
+use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
+use iced::{Background, Border, Color, Element, Event, Length, Point, Rectangle, Size, Vector};
+use std::time::{Duration, Instant};
 
 pub struct Slider<'a, Message> {
     value: f32,
@@ -24,16 +28,33 @@ pub struct Slider<'a, Message> {
     /// How many 100 ms slots the song has, so a partly measured wave lines
     /// up with the playhead instead of being stretched across the bar.
     wave_len: usize,
-    wave_style: crate::prefs::SeekStyle,
-    /// Where the song is buffered/played up to on a waveform (for dimming).
+    wave_style: SeekStyle,
+    /// The song plays: the Wavy style's line swells and runs along.
+    running: bool,
+    /// Animation allowed.
+    motion: bool,
+    /// Values run from the middle.
     centered: bool,
 }
 
-#[derive(Default)]
 struct State {
     dragging: bool,
     hovered: bool,
+    /// The Wavy style's line: how far it has run (radians), and how high it
+    /// swings (0 flat while paused, 1 while the song plays).
+    run: f32,
+    swing: Spring,
+    last: Option<Instant>,
 }
+
+/// One wave of the Wavy style, in px, how far it swings to each side, and how
+/// fast it runs (radians a second).
+const WAVE_LENGTH: f32 = 26.0;
+const WAVE_SWING: f32 = 3.0;
+const WAVE_SPEED: f32 = 3.2;
+/// Between its frames. Longer than a visualiser frame, so while one runs the
+/// wave moves along with it and asks for no frames of its own.
+const WAVE_FRAME: Duration = Duration::from_millis(40);
 
 pub fn slider<'a, Message>(value: f32, on_change: impl Fn(f32) -> Message + 'a) -> Slider<'a, Message> {
     Slider {
@@ -48,8 +69,61 @@ pub fn slider<'a, Message>(value: f32, on_change: impl Fn(f32) -> Message + 'a) 
         track: Color::from_rgba(1.0, 1.0, 1.0, 0.18),
         wave: None,
         wave_len: 0,
-        wave_style: crate::prefs::SeekStyle::Wave,
+        wave_style: SeekStyle::Wave,
+        running: false,
+        motion: false,
         centered: false,
+    }
+}
+
+/// A block of the Blocks style and the gap above it, in px.
+const BLOCK: f32 = 4.5;
+
+impl<Message> Slider<'_, Message> {
+    /// The part played as a wave that runs along, the rest a plain line, and
+    /// an upright handle between them.
+    fn draw_wavy(&self, state: &State, renderer: &mut iced::Renderer, b: Rectangle, active: bool) {
+        use iced::advanced::graphics::geometry::Renderer as _;
+        use iced::advanced::Renderer as _;
+        const LINE: f32 = 4.0;
+        // The handle stands clear of the lines on both sides.
+        const CLEAR: f32 = 5.0;
+        let at = self.value * b.width;
+        let middle = b.height / 2.0;
+        let rest = Rectangle::new(Point::new(b.x + at + CLEAR, b.y + middle - LINE / 2.0), Size::new((b.width - at - CLEAR).max(0.0), LINE));
+        let round = Border { radius: (LINE / 2.0).into(), ..Border::default() };
+        if rest.width > 0.0 {
+            renderer.fill_quad(Quad { bounds: rest, border: round, ..Quad::default() }, Background::Color(self.track));
+        }
+        let end = at - CLEAR - LINE / 2.0;
+        if end > LINE / 2.0 {
+            let swing = state.swing.value.clamp(0.0, 1.2) * WAVE_SWING.min(middle - LINE / 2.0);
+            let y = |x: f32| {
+                // Flat at both ends, so it starts and ends on the middle line.
+                let calm = (x / 10.0).min((end - x) / 10.0).clamp(0.0, 1.0);
+                middle + (x / WAVE_LENGTH * std::f32::consts::TAU - state.run).sin() * swing * calm
+            };
+            let line = Path::new(|p| {
+                let steps = (end / 2.5).ceil().max(1.0);
+                for k in 0..=steps as usize {
+                    let x = LINE / 2.0 + (end - LINE / 2.0) * k as f32 / steps;
+                    if k == 0 { p.move_to(Point::new(x, y(x))) } else { p.line_to(Point::new(x, y(x))) }
+                }
+            });
+            let mut frame = Frame::new(renderer, b.size());
+            frame.stroke(&line, Stroke::default().with_width(LINE).with_color(self.color).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round));
+            let geometry = frame.into_geometry();
+            renderer.with_translation(Vector::new(b.x, b.y), |renderer| renderer.draw_geometry(geometry));
+        }
+        let (w, h) = if active { (3.0, b.height) } else { (4.0, (b.height - 2.0).min(16.0)) };
+        renderer.fill_quad(
+            Quad {
+                bounds: Rectangle::new(Point::new(b.x + at - w / 2.0, b.y + middle - h / 2.0), Size::new(w, h)),
+                border: Border { radius: (w / 2.0).into(), ..Border::default() },
+                ..Quad::default()
+            },
+            Background::Color(self.color),
+        );
     }
 }
 
@@ -88,9 +162,13 @@ impl<'a, Message> Slider<'a, Message> {
         }
         self
     }
-    pub fn wave_style(mut self, style: crate::prefs::SeekStyle) -> Self {
+    /// `running`: the song plays. The Wavy style's line moves only then, and
+    /// only with `motion` allowed.
+    pub fn wave_style(mut self, style: SeekStyle, running: bool, motion: bool) -> Self {
         self.wave_style = style;
-        if style == crate::prefs::SeekStyle::Line {
+        self.running = running;
+        self.motion = motion;
+        if matches!(style, SeekStyle::Line | SeekStyle::Wavy) {
             self.wave = None;
         }
         self
@@ -99,6 +177,11 @@ impl<'a, Message> Slider<'a, Message> {
     pub fn centered(mut self) -> Self {
         self.centered = true;
         self
+    }
+
+    /// Whether the Wavy style's line is drawn.
+    fn wavy(&self) -> bool {
+        self.wave_style == SeekStyle::Wavy && !self.vertical && !self.centered
     }
 
     fn value_at(&self, bounds: Rectangle, p: Point) -> f32 {
@@ -116,7 +199,9 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State::default())
+        // Starts as it should be: only a change of heart is animated.
+        let swing = Spring::with(if self.running { 1.0 } else { 0.0 }, 120.0, 20.0);
+        tree::State::new(State { dragging: false, hovered: false, run: 0.0, swing, last: None })
     }
 
     fn size(&self) -> Size<Length> {
@@ -195,6 +280,23 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
                     shell.capture_event();
                 }
             }
+            Event::Window(iced::window::Event::RedrawRequested(now)) if self.wavy() => {
+                let target = if self.running { 1.0 } else { 0.0 };
+                if !self.motion {
+                    state.swing.snap(target);
+                    return;
+                }
+                state.swing.set(target);
+                if state.swing.settled() && !self.running {
+                    state.last = None;
+                    return;
+                }
+                let dt = state.last.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32()).min(0.1);
+                state.last = Some(*now);
+                state.swing.step(dt);
+                state.run = (state.run + dt * WAVE_SPEED) % std::f32::consts::TAU;
+                shell.request_redraw_at(*now + WAVE_FRAME);
+            }
             _ => {}
         }
     }
@@ -215,12 +317,20 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
         let b = layout.bounds();
         let v = self.value;
 
+        if self.wavy() {
+            self.draw_wavy(state, renderer, b, active);
+            return;
+        }
+
         if let Some(values) = self.wave {
-            // Waveform: one rounded bar (or dot) per slice of time, played part
-            // in colour, scaled to the song's loudest moment.
-            use crate::prefs::SeekStyle;
+            // Waveform: one bar, dot or stack of blocks per slice of time,
+            // played part in colour, scaled to the song's loudest moment.
             let style = self.wave_style;
-            let (bar_w, gap) = if style == SeekStyle::Dots { (3.0, 2.5) } else { (2.0, 1.5) };
+            let (bar_w, gap) = match style {
+                SeekStyle::Dots => (3.0, 2.5),
+                SeekStyle::Blocks => (4.0, 1.5),
+                _ => (2.0, 1.5),
+            };
             let n = ((b.width + gap) / (bar_w + gap)).floor().max(1.0) as usize;
             let max_h = b.height;
             let len = self.wave_len.max(values.len());
@@ -233,6 +343,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
                 let x = b.x + i as f32 * (bar_w + gap);
                 let played = (i as f32 + 0.5) / n as f32 <= v;
                 let color = if played { self.color } else { Color::from_rgba(1.0, 1.0, 1.0, if active { 0.34 } else { 0.24 }) };
+                if style == SeekStyle::Blocks {
+                    // Whole blocks, stacked from the bottom.
+                    let rows = ((b.height + 1.5) / BLOCK).floor().max(1.0);
+                    for row in 0..(peak * rows).round().max(1.0) as usize {
+                        let top = b.y + b.height - (row + 1) as f32 * BLOCK + 1.5;
+                        renderer.fill_quad(Quad { bounds: Rectangle::new(Point::new(x, top), Size::new(bar_w, BLOCK - 1.5)), ..Quad::default() }, Background::Color(color));
+                    }
+                    continue;
+                }
                 let (rect, radius) = match style {
                     SeekStyle::Peaks => (Rectangle::new(Point::new(x, b.y + b.height - h), Size::new(bar_w, h)), 1.0),
                     SeekStyle::Dots => {

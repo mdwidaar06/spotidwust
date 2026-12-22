@@ -103,7 +103,7 @@ fn list(app: &App) -> Element<'_, Message> {
     for (i, f) in app.friends.list.iter().enumerate() {
         col = col.push(friend_row(app, i, f, now));
     }
-    scrollable(col.push(Space::new().height(theme::S3))).style(theme::scroll).height(Length::Fill).into()
+    scrollable(col.push(Space::new().height(super::foot()))).style(theme::scroll).height(Length::Fill).into()
 }
 
 /// Text that does something when clicked: brighter under the pointer.
@@ -153,7 +153,7 @@ fn friend_row<'a>(app: &'a App, index: usize, f: &'a Friend, now: u64) -> Elemen
     let pic = avatar(app, f.image.as_deref(), &f.name, AVATAR);
     let pic: Element<'a, Message> = if live {
         // A green dot on the picture while they're listening.
-        let ring = if theme::clean() { theme::CLEAN_PANEL } else { Color::from_rgb(0.09, 0.09, 0.11) };
+        let ring = Color { a: 1.0, ..theme::surface() };
         let dot = container(Space::new().width(12).height(12)).style(move |_| container::Style {
             background: Some(Background::Color(LIVE)),
             border: Border { color: ring, width: 2.0, radius: 6.0.into() },

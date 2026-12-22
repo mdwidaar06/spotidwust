@@ -18,3 +18,5 @@ pub mod stagger;
 pub mod switch;
 pub mod theme;
 pub mod touch;
+pub mod trail;
+pub mod typeface;

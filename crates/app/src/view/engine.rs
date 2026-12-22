@@ -1,7 +1,8 @@
 //! Settings → Playback engine (the state and the switching are in
 //! `app::engine`). With the built-in player it's one row; with Spotify
 //! Soloist, the rows to set it up and start it.
-use super::pages::{segmented, setting};
+use super::choice::segmented;
+use super::settings::setting;
 use crate::app::engine::{self, Eng, Engine, KeyDraft};
 use crate::app::{App, Message};
 use crate::ui::icons::Icon;

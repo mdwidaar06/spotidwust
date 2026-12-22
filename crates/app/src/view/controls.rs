@@ -1,11 +1,11 @@
 //! The sleep timer and devices buttons of the player bar, the popovers they
 //! open, and the "Playing on" line under the song's title.
-use super::{icon, key_of, scene, GAP, PLAYER_HEIGHT, SEMIBOLD};
+use super::{icon, BAR_ROOM, GAP, SEMIBOLD};
 use crate::app::controls::{Ctl, Device, Output, Popover, PopoverKind, Sleep, SleepChoice, SLEEP_MINUTES};
 use crate::app::{App, Message};
-use crate::gfx::glass::{self, Mode};
 use crate::ui::icons::Icon;
 use crate::ui::theme;
+use crate::ui::trail::trail;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{tree, Operation, Tree, Widget};
 use iced::advanced::{mouse, overlay, renderer, Clipboard, Shell};
@@ -15,11 +15,6 @@ use std::time::{Duration, Instant};
 
 const DEVICES_WIDTH: f32 = 320.0;
 const SLEEP_WIDTH: f32 = 220.0;
-/// From the window's bottom edge to a popover's: clear of the player bar,
-/// with the same gap as between the bar and the panels above it.
-const ABOVE_BAR: f32 = PLAYER_HEIGHT + GAP * 2.0;
-/// Floating glass, darker than the player bar so rows of text read well.
-pub(super) const POPOVER_GLASS: Mode = Mode::Glass { radius: theme::RADIUS, tint: [0.06, 0.06, 0.075], tint_amount: 0.55, refraction: 14.0, blur: 18.0 };
 
 /// The moon: sets the sleep timer, and lights up while it runs.
 pub fn sleep_button(app: &App) -> Element<'_, Message> {
@@ -83,31 +78,17 @@ pub fn popover(app: &App) -> Option<Element<'_, Message>> {
         PopoverKind::Sleep => (sleep_card(app), SLEEP_WIDTH, "popover-sleep"),
     };
     let card = container(content).padding(theme::S2).width(width);
-    let card: Element<'_, Message> = if theme::clean() { card.style(theme::popup).into() } else { glass::glass(key_of(key), POPOVER_GLASS, scene(), card).into() };
+    let card = super::floating(key, theme::radius(), card);
     // It opens out of the top of its button.
     let origin = iced::Point::new(app.window_size.width - p.right, app.window_size.height - p.bottom);
     let card = crate::ui::grow::grow(opaque(card), origin, app.motion_on());
     let placed = container(card)
         .align_right(Length::Fill)
         .align_bottom(Length::Fill)
-        .padding(Padding { top: 0.0, right: (p.right - width / 2.0).max(GAP), bottom: (p.bottom + theme::S2).max(ABOVE_BAR), left: 0.0 });
+        .padding(Padding { top: 0.0, right: (p.right - width / 2.0).max(GAP), bottom: (p.bottom + theme::S2).max(BAR_ROOM), left: 0.0 });
     let close = Message::Ctl(Ctl::Close);
     let scrim = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(close.clone()).on_right_press(close).interaction(mouse::Interaction::Idle);
     Some(stack![scrim, placed].into())
-}
-
-/// A row in a popover. In Clean the popover is itself a raised surface, so
-/// hover and selection step up one more.
-pub(super) fn menu_row(selected: bool) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
-    let row = theme::row_button(selected);
-    move |t, status| {
-        let mut style = row(t, status);
-        if theme::clean() {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            style.background = (hovered || selected).then_some(Background::Color(theme::CLEAN_BEAD));
-        }
-        style
-    }
 }
 
 fn heading<'a>(title: &'a str) -> Element<'a, Message> {
@@ -128,7 +109,7 @@ fn devices_card(app: &App) -> Element<'_, Message> {
             .width(28)
             .height(28)
             .padding(0)
-            .style(menu_row(false))
+            .style(theme::row_button(false))
             .on_press_maybe((!d.loading).then_some(Message::Ctl(Ctl::RefreshDevices))),
         "Refresh".to_string(),
     );
@@ -136,22 +117,24 @@ fn devices_card(app: &App) -> Element<'_, Message> {
 
     let here_status = remote.is_none().then_some(if app.player.playing { "Playing" } else { "Active" });
     let here_sub = if d.switching == Some(Output::Here) { "Connecting…".to_string() } else { "This computer".to_string() };
-    let mut col = column![head, device_row(Icon::Laptop, "Spotidwid".to_string(), here_sub, here_status, pick(Output::Here)), divider()].spacing(2);
+    let mut rows = column![device_row(Icon::Laptop, "Spotidwid".to_string(), here_sub, here_status, pick(Output::Here)), divider()].spacing(2);
 
     let soloist = soloist_name(app);
+    let mut note: Option<Element<'_, Message>> = None;
     if let Some(e) = &d.error {
-        col = col.push(
+        note = Some(
             column![
                 row![icon(Icon::CircleAlert, theme::ICON_ROW, theme::accent()), text("Couldn't load your devices").size(theme::T_BODY)].spacing(theme::S2).align_y(Alignment::Center),
                 text(e.as_str()).size(theme::T_SMALL).color(theme::DIM),
                 button(text("Try again").size(theme::T_BODY)).padding([5.0, theme::S3]).style(theme::ghost).on_press(Message::Ctl(Ctl::RefreshDevices)),
             ]
             .spacing(theme::S2)
-            .padding([theme::S2, theme::S2]),
+            .padding([theme::S2, theme::S2])
+            .into(),
         );
     } else if d.list.is_empty() {
-        let note = if d.loading { "Looking for devices…" } else { "Open Spotify on another device to see it here" };
-        col = col.push(container(text(note).size(theme::T_SMALL).color(theme::DIM)).padding([theme::S2, theme::S2]));
+        let line = if d.loading { "Looking for devices…" } else { "Open Spotify on another device to see it here" };
+        note = Some(container(text(line).size(theme::T_SMALL).color(theme::DIM)).padding([theme::S2, theme::S2]).into());
     } else {
         for dev in &d.list {
             let active = remote.is_some_and(|r| r.id == dev.id);
@@ -159,10 +142,10 @@ fn devices_card(app: &App) -> Element<'_, Message> {
             let target = Output::Device(dev.id.clone());
             let sub = if d.switching.as_ref() == Some(&target) { "Connecting…".to_string() } else { device_sub(dev) };
             let name = if soloist.as_deref() == Some(dev.name.as_str()) { "This computer · Spotify Soloist".to_string() } else { dev.name.clone() };
-            col = col.push(device_row(device_icon(&dev.kind), name, sub, status, pick(target)));
+            rows = rows.push(device_row(device_icon(&dev.kind), name, sub, status, pick(target)));
         }
     }
-    col.into()
+    column![head, trail(rows, app.motion_on())].push(note).spacing(2).into()
 }
 
 /// "Speaker · 35%", or just the type when Spotify doesn't know the volume.
@@ -196,7 +179,7 @@ fn device_row<'a>(i: Icon, name: String, sub: String, status: Option<&'static st
     if let Some(s) = status {
         line = line.push(text(s).size(theme::T_CAPTION).font(SEMIBOLD).color(accent));
     }
-    button(line).width(Length::Fill).padding([theme::S2, theme::S2]).style(menu_row(active)).on_press_maybe(on_press).into()
+    button(line).width(Length::Fill).padding([theme::S2, theme::S2]).style(theme::bare).on_press_maybe(on_press).into()
 }
 
 fn sleep_card(app: &App) -> Element<'_, Message> {
@@ -219,16 +202,16 @@ fn sleep_card(app: &App) -> Element<'_, Message> {
         if on {
             line = line.push(icon(Icon::Check, 14.0, theme::accent()));
         }
-        button(line).width(Length::Fill).padding([7.0, theme::S2]).style(menu_row(false)).on_press_maybe(enabled.then_some(Message::Ctl(Ctl::Sleep(choice)))).into()
+        button(line).width(Length::Fill).padding([7.0, theme::S2]).style(theme::bare).on_press_maybe(enabled.then_some(Message::Ctl(Ctl::Sleep(choice)))).into()
     };
-    col = col.push(option("Off".to_string(), SleepChoice::Off, true));
+    let mut rows = column![option("Off".to_string(), SleepChoice::Off, true)].spacing(2);
     for m in SLEEP_MINUTES {
-        col = col.push(option(format!("{m} minutes"), SleepChoice::Minutes(m), true));
+        rows = rows.push(option(format!("{m} minutes"), SleepChoice::Minutes(m), true));
     }
     // The end of a song is only seen here, on the built-in player.
     let here = app.player.item.is_some() && app.ctl.devices.elsewhere().is_none();
-    col = col.push(option("End of song".to_string(), SleepChoice::EndOfSong, here));
-    col.into()
+    rows = rows.push(option("End of song".to_string(), SleepChoice::EndOfSong, here));
+    col.push(trail(rows, app.motion_on())).into()
 }
 
 /// The icon for one of Spotify's device types.

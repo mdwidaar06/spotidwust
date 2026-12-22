@@ -1,9 +1,18 @@
-//! The window backdrop and the liquid glass, as one wgpu pipeline drawn
-//! through iced's custom primitives (see `glass.wgsl`).
+//! The window's backdrop and its floating surfaces, drawn with wgpu through
+//! iced's custom primitives (see `glass.wgsl`).
 //!
-//! `Glass` wraps any element: it draws the backdrop or a glass slab in the
+//! `Glass` wraps any element: it draws the backdrop or a surface in the
 //! current layer and the content in a new layer above it (iced draws custom
 //! primitives after quads within a layer, so the content needs its own).
+//!
+//! In the Glass and Acrylic looks a surface shows what really lies under it:
+//! it ends iced's render pass, copies its part of the frame, blurs the copy
+//! and draws itself from that. The window's texture has to allow copying,
+//! which stock iced doesn't ask for (`vendor/iced_wgpu` does, where the system
+//! supports it); elsewhere a surface is a plain piece of the backdrop.
+use crate::prefs::{Background, Look, VisualiserStyle};
+use crate::ui::spring::Spring;
+use crate::ui::theme;
 use iced::advanced::graphics::Viewport;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
@@ -12,44 +21,41 @@ use iced::advanced::{mouse, overlay, Clipboard, Shell};
 use iced::wgpu;
 use iced::widget::shader::{self, Primitive};
 use iced::{Element, Event, Length, Rectangle, Size, Vector};
-use crate::prefs::VisualiserStyle;
-use crate::ui::spring::Spring;
-use crate::ui::theme;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 /// Everything behind the glass that changes over time. Copied into every
 /// glass element each frame it is drawn.
 #[derive(Debug, Clone, Copy)]
 pub struct Scene {
-    /// Seconds, for the slow hue drift. Advances only while motion is on.
+    /// Seconds, for the slow drift. Advances only while motion is on.
     pub time: f32,
     pub album: [f32; 3],
-    /// How visible the album hue is (0..1).
+    /// How strongly the cover's colours show (0..1).
     pub hue: f32,
     pub base: [f32; 4],
-    pub dark: bool,
-    /// 0 hides the liquid visualiser.
+    /// How the backdrop moves.
+    pub background: Background,
+    /// 0 hides the visualiser behind the player bar.
     pub viz: f32,
-    /// How the visualiser behind the bar is drawn.
     pub viz_style: VisualiserStyle,
     /// The visualiser runs from the bass on the left (else mirrored, bass in the middle).
     pub bass_left: bool,
     pub level: f32,
     pub spectrum: [f32; 64],
-    /// Blur taps per sample (Performance setting): 0 makes the glass plain frosted tint.
-    pub taps: u32,
+    /// Surfaces show what is under them, blurred (off: Low performance).
+    pub blur: bool,
     /// The blur setting: 1 is the standard frost, 0 clear glass, 2 twice as soft.
     pub blur_scale: f32,
-    /// The two other colours of the album gradient.
+    /// The two other colours of the backdrop.
     pub palette: [[f32; 3]; 2],
     /// Smoothed bass (0..1) for the pulse; 0 when the pulse is off.
     pub bass: f32,
-    /// The Clean look: no glass, flat surfaces.
-    pub clean: bool,
+    pub look: Look,
     /// Animation allowed (beads fade in with a spring rather than appearing).
     pub motion: bool,
-    /// The size the gradient is laid out for, in logical px (none: the
+    /// The size the backdrop is laid out for, in logical px (none: the
     /// window's). A window that grows and shrinks keeps its colours in place.
     pub canvas: Option<[f32; 2]>,
 }
@@ -61,17 +67,17 @@ impl Default for Scene {
             album: [0.98, 0.18, 0.28],
             hue: 0.35,
             base: [0.055, 0.055, 0.07, 1.0],
-            dark: true,
+            background: Background::Flow,
             viz: 0.0,
             viz_style: VisualiserStyle::Liquid,
             bass_left: false,
             level: 0.0,
             spectrum: [0.0; 64],
-            taps: 12,
+            blur: true,
             blur_scale: 1.0,
             palette: [[0.55, 0.2, 0.75], [0.95, 0.45, 0.3]],
             bass: 0.0,
-            clean: false,
+            look: Look::Glass,
             motion: true,
             canvas: None,
         }
@@ -80,17 +86,19 @@ impl Default for Scene {
 
 #[derive(Debug, Clone, Copy)]
 pub enum Mode {
+    /// The window's background.
     Backdrop,
+    /// A floating surface: `refraction` is how far its rim bends what is
+    /// under it, `blur` how soft that is (both in px).
     Glass { radius: f32, tint: [f32; 3], tint_amount: f32, refraction: f32, blur: f32 },
-    /// A small, quiet frosted disc behind an icon button: no refraction, no shadow.
+    /// A small, quiet disc behind an icon button, or behind a chosen option.
     Bead { radius: f32, tint: [f32; 3], tint_amount: f32 },
+    /// The backdrop of a whole window in small, visualiser and all.
+    Picture { radius: f32 },
 }
 
-impl Mode {
-    pub fn glass(radius: f32) -> Self {
-        Mode::Glass { radius, tint: [1.0, 1.0, 1.0], tint_amount: 0.07, refraction: 22.0, blur: 16.0 }
-    }
-}
+/// How wide the window in a picture is, in its own px.
+const PICTURED: f32 = 640.0;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -101,13 +109,14 @@ struct Uniforms {
     album: [f32; 4],
     tint: [f32; 4],
     base: [f32; 4],
-    blur: [f32; 4],
     extra: [f32; 4],
     palette_a: [f32; 4],
     palette_b: [f32; 4],
+    style: [f32; 4],
+    region: [f32; 4],
+    capture: [f32; 4],
     spectrum: [[f32; 4]; 16],
     centres: [[f32; 4]; 2],
-    disc: [[f32; 4]; 16],
 }
 
 /// Where the gradient's four colour fields are at time `t`, in a square the
@@ -122,18 +131,33 @@ fn centres(t: f32, aspect: [f32; 2]) -> [[f32; 4]; 2] {
     [[c1[0], c1[1], c2[0], c2[1]], [c3[0], c3[1], c4[0], c4[1]]]
 }
 
-/// `taps` points spread evenly over a unit disc (a Vogel spiral), two to a row.
-fn disc(taps: usize) -> [[f32; 4]; 16] {
-    const GOLDEN: f32 = 2.399_963_2;
-    let mut out = [[0.0; 4]; 16];
-    let n = taps.clamp(1, 32);
-    for i in 0..n {
-        let fi = i as f32 + 0.5;
-        let (r, a) = ((fi / n as f32).sqrt(), fi * GOLDEN);
-        out[i / 2][(i % 2) * 2] = a.cos() * r;
-        out[i / 2][(i % 2) * 2 + 1] = a.sin() * r;
+/// How to blur by about `spread` px (the standard deviation, as in a Gaussian
+/// blur): how many times the copy is halved, and how far each pass reaches.
+/// Measured: `spread` is 0.96 · 2ⁿ · reach^0.72.
+fn blur_passes(spread: f32) -> (usize, f32) {
+    if spread < 0.5 {
+        return (0, 0.0);
     }
-    out
+    let halvings = (spread / 1.55).log2().ceil().clamp(1.0, 5.0);
+    let reach = (spread / (0.96 * halvings.exp2())).powf(1.0 / 0.72).clamp(0.5, 2.0);
+    (halvings as usize, reach)
+}
+
+/// The part of a `frame` px frame that a surface needs to see: `area` (in
+/// px) with `margin` around it, on whole pixels. None when it is off screen.
+fn seen(area: Rectangle, margin: f32, frame: Size<u32>) -> Option<Rectangle<u32>> {
+    let (w, h) = (frame.width as f32, frame.height as f32);
+    let left = (area.x - margin).floor().clamp(0.0, w);
+    let top = (area.y - margin).floor().clamp(0.0, h);
+    let right = (area.x + area.width + margin).ceil().clamp(0.0, w);
+    let bottom = (area.y + area.height + margin).ceil().clamp(0.0, h);
+    let on_screen = area.x < w && area.y < h && area.x + area.width > 0.0 && area.y + area.height > 0.0;
+    (on_screen && right - left >= 1.0 && bottom - top >= 1.0).then_some(Rectangle {
+        x: left as u32,
+        y: top as u32,
+        width: (right - left) as u32,
+        height: (bottom - top) as u32,
+    })
 }
 
 /// Space around a glass element for its shadow.
@@ -145,11 +169,14 @@ pub struct GlassPrimitive {
     shadow: f32,
     scene: Scene,
     mode: Mode,
-    /// The slab, as laid out.
+    /// The surface, as laid out.
     rect: Rectangle,
-    /// The area handed to the renderer, as laid out (the slab and its shadow).
+    /// The area handed to the renderer, as laid out (the surface and its shadow).
     area: Rectangle,
-    opacity: f32,
+    /// The visualiser runs inside this surface.
+    visualiser: bool,
+    /// There is nothing of ours under it: it is a piece of the backdrop.
+    painted: bool,
 }
 
 /// Where a slab laid out at `rect` lands on screen, given that the area
@@ -168,68 +195,120 @@ fn place(rect: Rectangle, drawn: Rectangle, placed: Rectangle) -> (Rectangle, f3
 }
 
 impl GlassPrimitive {
-    fn uniforms(&self, viewport: &Viewport, placed: &Rectangle) -> Uniforms {
+    /// Whether the surface is drawn from a copy of what is under it.
+    fn sees(&self) -> bool {
+        matches!(self.mode, Mode::Glass { .. }) && self.scene.blur && !self.painted && COPIES.load(Ordering::Relaxed)
+    }
+
+    /// The blur's spread, in the window's px.
+    fn spread(&self, scale_factor: f32) -> f32 {
+        match self.mode {
+            Mode::Glass { blur, .. } => blur * self.scene.blur_scale.clamp(0.0, 2.0) * scale_factor,
+            _ => 0.0,
+        }
+    }
+
+    fn uniforms(&self, viewport: &Viewport, placed: &Rectangle, copy: Option<&Copied>) -> Uniforms {
         let (rect, scale) = place(self.rect, self.area, *placed);
         let s = &self.scene;
-        let size = s.canvas.map_or_else(|| viewport.logical_size(), |[width, height]| Size::new(width, height));
+        let picture = matches!(self.mode, Mode::Picture { .. });
+        let size = match s.canvas {
+            _ if picture => Size::new(PICTURED, PICTURED * rect.height / rect.width.max(1.0)),
+            Some([width, height]) => Size::new(width, height),
+            None => viewport.logical_size(),
+        };
         let mut spectrum = [[0.0; 4]; 16];
         for (i, v) in s.spectrum.iter().enumerate() {
             spectrum[i / 4][i % 4] = *v;
         }
-        let (radius, mode, tint, tint_amount, refraction, blur) = match self.mode {
-            Mode::Backdrop => (0.0, 0.0, [0.0; 3], 0.0, 0.0, 0.0),
-            Mode::Glass { radius, tint, tint_amount, refraction, blur } => (radius, 1.0, tint, tint_amount, refraction, blur),
-            Mode::Bead { radius, tint, tint_amount } => (radius, 2.0, tint, tint_amount, 0.0, 10.0),
+        let (radius, mode, tint, tint_amount, refraction) = match self.mode {
+            Mode::Glass { radius, tint, tint_amount, refraction, .. } => (radius, 1.0, tint, tint_amount, refraction),
+            Mode::Picture { radius } => (radius, 2.0, [0.0; 3], 0.0, 0.0),
+            _ => (0.0, 0.0, [0.0; 3], 0.0, 0.0),
         };
-        let radius = radius * scale;
-        let viz_style = match s.viz_style {
-            VisualiserStyle::Liquid => 0.0,
-            VisualiserStyle::Bars => 1.0,
-            VisualiserStyle::Spectrum => 2.0,
-        };
-        // No blur taps (Low performance): one sample, plain tint. A softer
-        // blur reaches further, so it takes more taps to stay smooth.
-        let scale = s.blur_scale.clamp(0.0, 2.0);
-        let taps = if s.taps == 0 { 1.0 } else { (s.taps as f32 * scale.max(1.0)).round().min(32.0) };
-        let blur = if s.taps == 0 { 0.0 } else { blur * scale };
-        // A bead blurs with half the taps (see the shader).
-        let disc_taps = if matches!(self.mode, Mode::Bead { .. }) { (taps as usize / 2).max(1) } else { taps as usize };
+        // Where surfaces show what is under them, the visualiser is drawn in
+        // the player bar itself rather than on the backdrop, behind the lists.
+        let viz = if self.visualiser || picture || (mode < 0.5 && !s.look.floats()) { s.viz } else { 0.0 };
         let long = size.width.max(size.height).max(1.0);
+        let (region, capture) = copy.map_or(([0.0; 4], [1.0, 1.0, 0.0, 0.0]), |c| {
+            let r = c.region;
+            ([r.x as f32, r.y as f32, r.width as f32, r.height as f32], [c.size.width as f32, c.size.height as f32, c.reach, 0.0])
+        });
         Uniforms {
             viewport: [size.width, size.height, viewport.scale_factor(), s.time],
             rect: [rect.x, rect.y, rect.width, rect.height],
-            params: [radius, mode, s.viz, tint_amount],
+            params: [radius * scale, mode, viz, tint_amount],
             album: [s.album[0], s.album[1], s.album[2], s.hue],
-            tint: [tint[0], tint[1], tint[2], refraction],
+            tint: [tint[0], tint[1], tint[2], refraction * scale],
             base: s.base,
-            blur: [blur, taps, if s.dark { 1.0 } else { 0.35 }, s.level],
-            extra: [self.shadow * scale, if self.shadow < 12.0 { 0.55 } else { 1.0 }, self.opacity, viz_style],
+            extra: [self.shadow * scale, if self.shadow < 12.0 { 0.55 } else { 1.0 }, 1.0, s.level],
             palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], s.bass],
             palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], if s.bass_left { 1.0 } else { 0.0 }],
+            style: [
+                // The shader knows them by their number.
+                s.viz_style as u8 as f32,
+                s.background as u8 as f32,
+                if s.look == Look::Acrylic { 1.0 } else { 0.0 },
+                0.0,
+            ],
+            region,
+            capture,
             spectrum,
             centres: centres(s.time, [size.width / long, size.height / long]),
-            disc: disc(disc_taps),
         }
     }
+}
+
+/// Whether the window's frame can be copied. Cleared for good the first time
+/// it turns out not to be (OpenGL, some drivers).
+static COPIES: AtomicBool = AtomicBool::new(true);
+
+/// A surface's copy of what is under it, and the textures that blur it.
+struct Copied {
+    texture: wgpu::Texture,
+    /// The textures' size; the copy fills their top left corner.
+    size: Size<u32>,
+    /// The part of the frame that is copied, in px.
+    region: Rectangle<u32>,
+    /// How far each blur pass reaches, in texels.
+    reach: f32,
+    /// Each step's texture, from the copy itself down to the smallest: what
+    /// the blur draws into, and what the next pass reads.
+    steps: Vec<(wgpu::TextureView, wgpu::BindGroup)>,
+    /// The copy and its blur, for the surface to draw from.
+    both: wgpu::BindGroup,
 }
 
 struct Slot {
     buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    copied: Option<Copied>,
     /// Frames drawn since this element was last in one.
     idle: u8,
 }
 
 /// How many frames a glass element's buffer outlives its last draw. Every
 /// window draws through this one pipeline, so while the pop-out player is
-/// open the main window's slabs sit out its frames, and the other way round.
+/// open the main window's surfaces sit out its frames, and the other way round.
 const KEEP_FRAMES: u8 = 8;
 
 pub struct Pipeline {
-    pipeline: wgpu::RenderPipeline,
-    layout: wgpu::BindGroupLayout,
+    /// The backdrop, and surfaces that don't see what is under them.
+    plain: wgpu::RenderPipeline,
+    slab: wgpu::RenderPipeline,
+    down: wgpu::RenderPipeline,
+    up: wgpu::RenderPipeline,
+    uniforms: wgpu::BindGroupLayout,
+    /// One texture for a blur pass; two for a surface.
+    one: wgpu::BindGroupLayout,
+    two: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    format: wgpu::TextureFormat,
     slots: HashMap<u64, Slot>,
 }
+
+/// The blurred steps keep more than 8 bits a channel, so soft dark gradients don't band.
+const BLUR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 impl shader::Pipeline for Pipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
@@ -237,50 +316,49 @@ impl shader::Pipeline for Pipeline {
             label: Some("spotidwid glass"),
             source: wgpu::ShaderSource::Wgsl(include_str!("glass.wgsl").into()),
         });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("spotidwid glass uniforms"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
+        let texture = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+        let uniform = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
+        let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries });
+        let uniforms = layout("spotidwid glass uniforms", &[entry(0, uniform)]);
+        let one = layout("spotidwid glass blur", &[entry(0, texture), entry(1, sampler)]);
+        let two = layout("spotidwid glass surface", &[entry(0, texture), entry(1, sampler), entry(2, texture)]);
+
+        let pipeline = |label, fragment, groups: &[&wgpu::BindGroupLayout], format, blend| {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: groups, push_constant_ranges: &[] });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fragment),
+                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let plain = pipeline("spotidwid backdrop", "fs_main", &[&uniforms], format, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
+        let slab = pipeline("spotidwid glass", "fs_slab", &[&uniforms, &two], format, None);
+        let down = pipeline("spotidwid blur down", "fs_down", &[&uniforms, &one], BLUR_FORMAT, None);
+        let up = pipeline("spotidwid blur up", "fs_up", &[&uniforms, &one], BLUR_FORMAT, None);
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("spotidwid glass"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("spotidwid glass layout"),
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("spotidwid glass pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
-        Self { pipeline, layout, slots: HashMap::new() }
+        Self { plain, slab, down, up, uniforms, one, two, sampler, format, slots: HashMap::new() }
     }
 
     fn trim(&mut self) {
@@ -289,6 +367,98 @@ impl shader::Pipeline for Pipeline {
             slot.idle = slot.idle.saturating_add(1);
             slot.idle <= KEEP_FRAMES
         });
+    }
+}
+
+impl Pipeline {
+    /// Textures for a copy of `region`, blurred in `halvings` steps: the ones
+    /// from the last frame if they are still the right size.
+    fn copied(&self, device: &wgpu::Device, last: Option<Copied>, region: Rectangle<u32>, halvings: usize, reach: f32) -> Copied {
+        // In steps, so a surface that grows open doesn't need new textures
+        // every frame. A multiple of 64 halves evenly as often as it has to.
+        let most = device.limits().max_texture_dimension_2d;
+        let size = Size::new(region.width.next_multiple_of(128).min(most), region.height.next_multiple_of(128).min(most));
+        if let Some(last) = last {
+            if last.size == size && last.steps.len() == halvings + 1 {
+                return Copied { region, reach, ..last };
+            }
+        }
+        let texture = |label, size: Size<u32>, format, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: size.width.max(1), height: size.height.max(1), depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let step = |texture: &wgpu::Texture| {
+            let view = texture.create_view(&Default::default());
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("spotidwid glass blur"),
+                layout: &self.one,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                ],
+            });
+            (view, bind_group)
+        };
+        let copy = texture("spotidwid glass copy", size, self.format, wgpu::TextureUsages::COPY_DST);
+        let mut steps = vec![step(&copy)];
+        for i in 1..=halvings {
+            let size = Size::new(size.width >> i, size.height >> i);
+            steps.push(step(&texture("spotidwid glass blur", size, BLUR_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT)));
+        }
+        let both = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("spotidwid glass surface"),
+            layout: &self.two,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&steps[0].0) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                // The last pass leaves the blur at half size. Without a blur: the copy itself.
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&steps[halvings.min(1)].0) },
+            ],
+        });
+        Copied { texture: copy, size, region, reach, steps, both }
+    }
+
+    /// One pass over the top left `width` × `height` px of `target`, or over `clip` of it.
+    fn pass(&self, encoder: &mut wgpu::CommandEncoder, pipeline: &wgpu::RenderPipeline, groups: &[&wgpu::BindGroup], target: &wgpu::TextureView, clip: Rectangle<u32>, keep: bool) {
+        let load = if keep { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("spotidwid glass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(pipeline);
+        for (i, group) in groups.iter().enumerate() {
+            pass.set_bind_group(i as u32, *group, &[]);
+        }
+        pass.set_scissor_rect(clip.x, clip.y, clip.width, clip.height);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+impl Copied {
+    /// The part of step `i`'s texture in use.
+    fn used(&self, i: usize) -> Rectangle<u32> {
+        let part = |used: u32, size: u32| (used.div_ceil(1 << i) + 1).min((size >> i).max(1));
+        Rectangle { x: 0, y: 0, width: part(self.region.width, self.size.width), height: part(self.region.height, self.size.height) }
+    }
+
+    fn fits(&self, frame: &wgpu::Texture) -> bool {
+        self.region.x + self.region.width <= frame.width() && self.region.y + self.region.height <= frame.height()
     }
 }
 
@@ -303,36 +473,76 @@ impl Primitive for GlassPrimitive {
         bounds: &Rectangle,
         viewport: &Viewport,
     ) {
-        let uniforms = self.uniforms(viewport, bounds);
-        let layout = &pipeline.layout;
-        let slot = pipeline.slots.entry(self.key).or_insert_with(|| {
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("spotidwid glass uniforms"),
-                size: std::mem::size_of::<Uniforms>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("spotidwid glass bind group"),
-                layout,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
-            });
-            Slot { buffer, bind_group, idle: 0 }
+        let (buffer, bind_group, last) = match pipeline.slots.remove(&self.key) {
+            Some(slot) => (slot.buffer, slot.bind_group, slot.copied),
+            None => {
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("spotidwid glass uniforms"),
+                    size: std::mem::size_of::<Uniforms>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("spotidwid glass bind group"),
+                    layout: &pipeline.uniforms,
+                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+                });
+                (buffer, bind_group, None)
+            }
+        };
+        let scale = viewport.scale_factor();
+        let spread = self.spread(scale);
+        // Room for the blur to draw on beyond the surface's edges.
+        let region = if self.sees() { seen(*bounds * scale, (spread * 2.0).ceil() + 2.0, viewport.physical_size()) } else { None };
+        let copied = region.map(|region| {
+            let (halvings, reach) = blur_passes(spread);
+            pipeline.copied(device, last, region, halvings, reach)
         });
-        slot.idle = 0;
-        queue.write_buffer(&slot.buffer, 0, bytemuck::bytes_of(&uniforms));
+        queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&self.uniforms(viewport, bounds, copied.as_ref())));
+        pipeline.slots.insert(self.key, Slot { buffer, bind_group, copied, idle: 0 });
     }
 
     fn draw(&self, pipeline: &Pipeline, render_pass: &mut wgpu::RenderPass<'_>) -> bool {
         let Some(slot) = pipeline.slots.get(&self.key) else { return true };
-        render_pass.set_pipeline(&pipeline.pipeline);
+        if slot.copied.is_some() {
+            // It needs what has been drawn so far: see `render`.
+            return false;
+        }
+        render_pass.set_pipeline(&pipeline.plain);
         render_pass.set_bind_group(0, &slot.bind_group, &[]);
         render_pass.draw(0..3, 0..1);
         true
     }
+
+    fn render(&self, pipeline: &Pipeline, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, clip: &Rectangle<u32>) {
+        let Some(Slot { bind_group, copied: Some(copied), .. }) = pipeline.slots.get(&self.key) else { return };
+        let frame = target.texture();
+        if !frame.usage().contains(wgpu::TextureUsages::COPY_SRC) || !copied.fits(frame) {
+            if !frame.usage().contains(wgpu::TextureUsages::COPY_SRC) && COPIES.swap(false, Ordering::Relaxed) {
+                log::info!("this window's frame can't be copied: glass shows the backdrop only");
+            }
+            pipeline.pass(encoder, &pipeline.plain, &[bind_group], target, *clip, true);
+            return;
+        }
+        let from = copied.region;
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo { texture: frame, mip_level: 0, origin: wgpu::Origin3d { x: from.x, y: from.y, z: 0 }, aspect: wgpu::TextureAspect::All },
+            copied.texture.as_image_copy(),
+            wgpu::Extent3d { width: from.width, height: from.height, depth_or_array_layers: 1 },
+        );
+        // Down to the smallest step, then back up to the half-size one.
+        let steps = &copied.steps;
+        for i in 1..steps.len() {
+            pipeline.pass(encoder, &pipeline.down, &[bind_group, &steps[i - 1].1], &steps[i].0, copied.used(i), false);
+        }
+        for i in (1..steps.len().saturating_sub(1)).rev() {
+            pipeline.pass(encoder, &pipeline.up, &[bind_group, &steps[i + 1].1], &steps[i].0, copied.used(i), false);
+        }
+        pipeline.pass(encoder, &pipeline.slab, &[bind_group, &copied.both], target, *clip, true);
+    }
 }
 
-/// A backdrop or glass slab behind `content`.
+/// The backdrop or a surface behind `content`.
 pub struct Glass<'a, Message> {
     key: u64,
     mode: Mode,
@@ -340,9 +550,11 @@ pub struct Glass<'a, Message> {
     content: Element<'a, Message>,
     show: Show,
     shadow: f32,
+    visualiser: bool,
+    painted: bool,
 }
 
-/// When a glass slab is drawn.
+/// When it is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Show {
     Always,
@@ -365,12 +577,12 @@ impl Default for HoverState {
 }
 
 pub fn backdrop<'a, Message>(scene: Scene, content: impl Into<Element<'a, Message>>) -> Glass<'a, Message> {
-    Glass { key: 0, mode: Mode::Backdrop, scene, content: content.into(), show: Show::Always, shadow: 0.0 }
+    Glass { key: 0, mode: Mode::Backdrop, scene, content: content.into(), show: Show::Always, shadow: 0.0, visualiser: false, painted: false }
 }
 
 /// `key` must be unique among the glass elements on screen at once.
 pub fn glass<'a, Message>(key: u64, mode: Mode, scene: Scene, content: impl Into<Element<'a, Message>>) -> Glass<'a, Message> {
-    Glass { key, mode, scene, content: content.into(), show: Show::Always, shadow: SHADOW }
+    Glass { key, mode, scene, content: content.into(), show: Show::Always, shadow: SHADOW, visualiser: false, painted: false }
 }
 
 impl<Message> Glass<'_, Message> {
@@ -381,6 +593,17 @@ impl<Message> Glass<'_, Message> {
     /// Room around the slab for its shadow, in px.
     pub fn shadow(mut self, px: f32) -> Self {
         self.shadow = px;
+        self
+    }
+    /// The visualiser runs inside this surface (the player bar).
+    pub fn visualiser(mut self) -> Self {
+        self.visualiser = true;
+        self
+    }
+    /// Nothing of ours lies under it (the pop-out player's see-through
+    /// window): it shows its piece of the backdrop instead.
+    pub fn painted(mut self) -> Self {
+        self.painted = true;
         self
     }
 }
@@ -441,58 +664,36 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
             content(renderer);
             return;
         }
-        let quad = |renderer: &mut iced::Renderer, radius: f32, fill: iced::Color, border: iced::Color| {
+        let quad = |renderer: &mut iced::Renderer, style: iced::widget::container::Style| {
             renderer.fill_quad(
-                renderer::Quad {
-                    bounds,
-                    border: iced::Border { radius: radius.into(), width: if border.a > 0.0 { 1.0 } else { 0.0 }, color: border },
-                    ..Default::default()
-                },
-                fill,
+                renderer::Quad { bounds, border: style.border, shadow: style.shadow, ..Default::default() },
+                style.background.unwrap_or(iced::Color::TRANSPARENT.into()),
             );
         };
-        let base = iced::Color::from_rgba(self.scene.base[0], self.scene.base[1], self.scene.base[2], self.scene.base[3]);
-        if self.scene.clean {
-            // Clean: flat, opaque surfaces and 1 px dividers. No shader at all.
-            match self.mode {
-                Mode::Backdrop => quad(renderer, 0.0, base, iced::Color::TRANSPARENT),
-                Mode::Glass { radius, .. } => quad(renderer, radius, theme::CLEAN_PANEL, theme::CLEAN_DIVIDER),
-                Mode::Bead { radius, tint, tint_amount } => {
-                    let t = (tint_amount * 2.0).min(1.0);
-                    let r = theme::CLEAN_BEAD;
-                    let fill = iced::Color::from_rgba(
-                        r.r + (tint[0] * 0.5 - r.r) * t * 0.35,
-                        r.g + (tint[1] * 0.5 - r.g) * t * 0.35,
-                        r.b + (tint[2] * 0.5 - r.b) * t * 0.35,
-                        opacity,
-                    );
-                    quad(renderer, radius, fill, iced::Color::TRANSPARENT);
-                }
+        // The software renderer (no GPU) can't draw the primitive.
+        let software = matches!(renderer, iced::Renderer::Secondary(_));
+        let flat = match self.mode {
+            Mode::Bead { radius, tint, tint_amount } => Some(theme::bead(radius, theme::rgb(tint), tint_amount, opacity)),
+            Mode::Glass { radius, tint, tint_amount, .. } if !self.scene.look.floats() || software => {
+                // The player bar shows the visualiser behind it.
+                Some(theme::raised(radius, theme::rgb(tint), tint_amount, self.visualiser && !software, self.shadow))
             }
-            content(renderer);
-            return;
-        }
-        let area = match self.mode {
-            Mode::Backdrop => bounds,
-            Mode::Glass { .. } => bounds.expand(self.shadow),
-            Mode::Bead { .. } => bounds,
+            Mode::Backdrop | Mode::Picture { .. } if software => {
+                let [r, g, b, a] = self.scene.base;
+                let radius = if let Mode::Picture { radius } = self.mode { radius } else { 0.0 };
+                Some(theme::rounded(radius, iced::Color::from_rgba(r, g, b, a))(theme))
+            }
+            _ => None,
         };
-        // The software renderer (no GPU) can't draw the primitive: give it a
-        // plain fill instead.
-        if matches!(renderer, iced::Renderer::Secondary(_)) {
-            match self.mode {
-                Mode::Backdrop => quad(renderer, 0.0, base, iced::Color::TRANSPARENT),
-                Mode::Glass { radius, .. } => quad(renderer, radius, iced::Color::from_rgba(0.16, 0.16, 0.19, 0.92), theme::border()),
-                Mode::Bead { radius, .. } => {
-                    quad(renderer, radius, iced::Color::from_rgba(1.0, 1.0, 1.0, 0.08 * opacity), iced::Color::from_rgba(1.0, 1.0, 1.0, 0.1 * opacity))
-                }
-            }
+        if let Some(style) = flat {
+            quad(renderer, style);
             content(renderer);
             return;
         }
+        let area = if matches!(self.mode, Mode::Glass { .. }) { bounds.expand(self.shadow) } else { bounds };
         renderer.draw_primitive(
             area,
-            GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, mode: self.mode, rect: bounds, area, opacity },
+            GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, mode: self.mode, rect: bounds, area, visualiser: self.visualiser, painted: self.painted },
         );
         renderer.with_layer(*viewport, content);
     }
@@ -608,20 +809,45 @@ mod tests {
     }
 
     #[test]
-    fn the_blur_taps_spread_over_the_unit_disc() {
-        for taps in [1usize, 6, 12, 24, 32] {
-            let d = disc(taps);
-            let points: Vec<[f32; 2]> = (0..32).map(|i| [d[i / 2][(i % 2) * 2], d[i / 2][(i % 2) * 2 + 1]]).collect();
-            for (i, p) in points.iter().enumerate() {
-                let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
-                if i < taps {
-                    // The spiral steps outward: tap i sits at radius sqrt((i + 0.5) / taps).
-                    assert!((r - ((i as f32 + 0.5) / taps as f32).sqrt()).abs() < 1e-5, "{taps} taps, tap {i}");
-                } else {
-                    assert_eq!(r, 0.0, "unused taps stay empty");
-                }
-            }
+    fn the_blur_reaches_as_far_as_asked() {
+        assert_eq!(blur_passes(0.0), (0, 0.0));
+        let mut last = 0;
+        for i in 1..=100 {
+            let spread = i as f32 * 0.5;
+            let (halvings, reach) = blur_passes(spread);
+            assert!((1..=5).contains(&halvings) && halvings >= last, "{spread} px");
+            last = halvings;
+            // Within the reach that looks smooth, and as wide as asked.
+            assert!((0.5..=2.0).contains(&reach), "{spread} px reaches {reach}");
+            let made = 0.96 * (halvings as f32).exp2() * reach.powf(0.72);
+            assert!(spread < 1.5 || (made - spread).abs() < spread * 0.05, "{spread} px came out as {made}");
         }
+    }
+
+    #[test]
+    fn a_surface_sees_the_frame_around_it_and_no_further() {
+        let frame = Size::new(1000, 600);
+        let at = |x, y, width, height| Rectangle { x, y, width, height };
+        assert_eq!(seen(at(100.4, 50.0, 200.0, 40.0), 10.0, frame), Some(Rectangle { x: 90, y: 40, width: 221, height: 60 }));
+        // Cut off at the window's edges.
+        assert_eq!(seen(at(-20.0, 560.0, 1100.0, 60.0), 10.0, frame), Some(Rectangle { x: 0, y: 550, width: 1000, height: 50 }));
+        // Off screen, or scrolled away: nothing to see.
+        assert_eq!(seen(at(1200.0, 0.0, 50.0, 50.0), 10.0, frame), None);
+        assert_eq!(seen(at(0.0, -90.0, 50.0, 50.0), 60.0, frame), None);
+    }
+
+    /// The shader and its uniforms can only be checked by a compiler: here,
+    /// by the one wgpu uses.
+    #[test]
+    fn the_shader_compiles_and_matches_the_uniforms() {
+        use iced::wgpu::naga;
+        let module = naga::front::wgsl::parse_str(include_str!("glass.wgsl")).unwrap_or_else(|e| panic!("{}", e.emit_to_string(include_str!("glass.wgsl"))));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default()).validate(&module).expect("valid WGSL");
+        let size = module.types.iter().find_map(|(_, t)| match (&t.name, &t.inner) {
+            (Some(name), naga::TypeInner::Struct { span, .. }) if name == "Uniforms" => Some(*span as usize),
+            _ => None,
+        });
+        assert_eq!(size, Some(std::mem::size_of::<Uniforms>()));
     }
 
     #[test]

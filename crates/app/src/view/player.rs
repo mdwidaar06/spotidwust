@@ -1,28 +1,28 @@
-//! The floating player bar: the one piece with strong liquid glass (a solid
-//! bar in the Clean look). Album colour tints only this bar and the
-//! visualiser behind it; in Clean only the play button and the seek fill.
+//! The floating player bar. Album colour tints only this bar and the
+//! visualiser in or behind it; in Clean only the play button and the seek fill.
 use super::{icon, icon_button, icon_filled, time, tip_for, PLAYER_HEIGHT};
-use crate::app::{App, Message, Page, Pnl, Sid, Wgt};
-use crate::prefs::Panel;
+use crate::app::menu::{Mnu, On};
+use crate::app::{App, Message, Page, Pnl, Set, Sid, Wgt};
 use crate::gfx::glass::{self, Mode};
+use crate::prefs::{Look, Panel};
 use crate::ui::icons::Icon;
 use crate::ui::slider::slider;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, rich_text, row, span, stack, text};
-use iced::{Alignment, Background, Border, Color, Element, Length, Shadow, Vector};
+use iced::{Alignment, Color, Element, Length};
 use spotidwid_core::queue::Repeat;
 use spotidwid_core::Transport;
 
 pub fn bar(app: &App) -> Element<'_, Message> {
-    let album = theme::rgb(app.scene.album);
+    let album = theme::key(app.scene.album);
     let item = app.player.item.as_ref();
 
     // --- Left: cover, title, artist, heart -----------------------------------
     let cover: Element<'_, Message> = match app.covers.thumb(item.and_then(|i| i.image.as_deref())) {
-        Some(handle) => image(handle).width(48).height(48).border_radius(8).into(),
+        Some(handle) => image(handle).width(48).height(48).border_radius(theme::radius_cover()).into(),
         None => container(icon(Icon::Music, theme::ICON_PLAYER, theme::FAINT))
             .center(48)
-            .style(theme::rounded(8.0, theme::well()))
+            .style(theme::rounded(theme::radius_cover(), theme::well()))
             .into(),
     };
     // Click the cover for the Now Playing view, as in Spotify.
@@ -38,6 +38,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     .spacing(theme::S3)
     .align_y(Alignment::Center)
     .width(Length::Fill);
+    let details = crate::ui::grab::grab(details).on_context(|at| Mnu::Open(On::Playing, at).into());
     // The next song's cover and name roll up into place.
     let song = super::key_of(item.map_or("", |i| i.uri.as_str()));
     // Swipe the song sideways to skip it: to the left for the next, to the right for the one before.
@@ -75,19 +76,13 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     let d = (BALL * scale).round();
     let glyph_size = theme::ICON_PLAYER * scale;
     let glyph = if app.player.playing { icon_filled(Icon::Pause, glyph_size, theme::on(album)) } else { icon_filled(Icon::Play, glyph_size, theme::on(album)) };
-    let clean = theme::clean();
     // While the audio is on its way, a ring turns inside the button's rim.
     let face: Element<'_, Message> = if app.player.playing && app.player.buffering {
         stack![container(glyph).center(d), crate::ui::progress::waiting(theme::on(album), app.motion_on(), d)].into()
     } else {
         container(glyph).center(d).into()
     };
-    let ball = container(face).center(d).style(move |_| container::Style {
-        background: Some(Background::Color(album)),
-        border: Border { radius: (d / 2.0).into(), ..Border::default() },
-        shadow: if clean { Shadow::default() } else { Shadow { color: theme::with_alpha(album, 0.4), offset: Vector::new(0.0, 3.0), blur_radius: 12.0 } },
-        ..container::Style::default()
-    });
+    let ball = container(face).center(d).style(theme::play_ball(album, d, app.motion.play_shape.value));
     // Whole-pixel offsets keep the glyph crisp while it leans.
     let (ox, oy) = (app.motion.play_x.value.round(), app.motion.play_y.value.round());
     let grow = ((d - BALL) / 2.0).round();
@@ -119,12 +114,12 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     let seek = slider(fraction, Message::SeekPreview)
         .on_release(Message::SeekCommit)
         .step(step)
-        .height(if app.waveform.is_empty() || app.prefs.seek_style == crate::prefs::SeekStyle::Line { 12.0 } else { 18.0 })
+        .height(app.prefs.seek_style.height(!app.waveform.is_empty()))
         .color(album)
         .wave(&app.waveform, duration as usize / 100)
-        .wave_style(app.prefs.seek_style);
+        .wave_style(app.prefs.seek_style, app.player.playing, app.motion_on());
     // Right-click the seek bar to change its look.
-    let seek = mouse_area(seek).on_right_press(Message::SetSeekStyle(app.prefs.seek_style.next()));
+    let seek = mouse_area(seek).on_right_press(Set::SeekStyle(app.prefs.seek_style.next()).into());
     // Click the length to see the time left instead, as in Spotify.
     let left_time = app.prefs.remaining_time && duration > 0;
     // A touch brighter than other secondary text: it sits on the album colour.
@@ -192,19 +187,25 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         .width(Length::Fill)
         .align_y(Alignment::Center);
 
-    let tint = [app.scene.album[0] * 0.5 + 0.5, app.scene.album[1] * 0.5 + 0.5, app.scene.album[2] * 0.5 + 0.5];
-    let mode = match Mode::glass(theme::RADIUS + 2.0) {
-        Mode::Glass { radius, refraction, blur, .. } => Mode::Glass { radius, tint, tint_amount: 0.09, refraction, blur },
-        m => m,
-    };
     // No list scrolls in the bar: touches go straight to its buttons and sliders.
-    crate::ui::touch::direct(glass::glass(1, mode, app.scene, content))
+    crate::ui::touch::direct(glass::glass(1, bar_mode(app, theme::radius_bar()), app.scene, content).visualiser())
+}
+
+/// What the player bar and the pop-out player's card are made of.
+pub fn bar_mode(app: &App, radius: f32) -> Mode {
+    let [r, g, b] = app.scene.album;
+    match theme::look() {
+        // Grey, with a breath of the cover's colour.
+        Look::Acrylic => Mode::Glass { radius, tint: [0.15 + r * 0.05, 0.15 + g * 0.05, 0.155 + b * 0.05], tint_amount: 0.56, refraction: 0.0, blur: 30.0 },
+        _ => Mode::Glass { radius, tint: [r * 0.5 + 0.5, g * 0.5 + 0.5, b * 0.5 + 0.5], tint_amount: 0.08, refraction: 26.0, blur: 11.0 },
+    }
 }
 
 /// The add button for the song playing: saves it to Liked Songs, and once it
-/// is saved opens the Save in picker. In Glass the tick takes the album's colour.
+/// is saved opens the Save in picker. The tick takes the album's colour,
+/// except in Clean.
 pub fn save_button(app: &App) -> Element<'_, Message> {
-    let color = if theme::clean() { theme::accent() } else { theme::rgb(app.scene.album) };
+    let color = if theme::look() == Look::Clean { theme::accent() } else { theme::key(app.scene.album) };
     super::save_in::current_button(app, theme::ICON_PLAYER, color)
 }
 

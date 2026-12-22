@@ -1,7 +1,7 @@
-//! Your Library, Search, playlist and album pages, the playlist editor, the
-//! row menu and the drag ghost.
+//! Your Library, Search, playlist and album pages, the playlist editor and
+//! the drag ghost.
 use super::{icon, icon_button, icon_filled, time, tip_for, tracklist, BOLD, SEMIBOLD};
-use crate::app::library::{Collection, Entry, EntryKind, Lib, LibSort, LibTab, MenuAction, Payload, SearchTab, Target, TrackSort, ENTRY_HEIGHT};
+use crate::app::library::{Collection, Entry, EntryKind, Lib, LibSort, LibTab, Payload, SearchTab, Target, TrackSort, ENTRY_HEIGHT};
 use crate::app::{App, Message, Page, Sid};
 use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
@@ -30,7 +30,7 @@ pub(super) fn cover<'a>(app: &'a App, url: Option<String>, size: f32, round: boo
     }
 }
 
-fn placeholder_icon(kind: EntryKind) -> Icon {
+pub(super) fn placeholder_icon(kind: EntryKind) -> Icon {
     match kind {
         EntryKind::Playlist => Icon::ListMusic,
         EntryKind::Album => Icon::Disc3,
@@ -42,7 +42,7 @@ fn placeholder_icon(kind: EntryKind) -> Icon {
 /// The Liked Songs art: Spotify's violet gradient with a heart.
 pub fn liked_art<'a>(size: f32) -> Element<'a, Message> {
     let radius = if size > 100.0 {
-        theme::RADIUS_SM
+        theme::radius_sm()
     } else if size >= 48.0 {
         6.0
     } else {
@@ -113,7 +113,7 @@ fn entry_row<'a>(app: &'a App, e: &'a Entry, active: bool) -> Element<'a, Messag
         None => Message::NotYet(if round { "Artist pages" } else { "Podcast pages" }),
     };
     let b = button(container(content).height(ENTRY_HEIGHT).align_y(Alignment::Center)).width(Length::Fill).padding([0.0, theme::S2]).style(theme::row_button(active)).on_press(open);
-    let mut g = grab(b);
+    let mut g = grab(b).on_context(super::on_entry(e));
     if let Some(payload) = e.payload() {
         g = g.on_drag(move |p| m(Lib::DragBegin(payload.clone(), p)));
     }
@@ -138,9 +138,9 @@ fn card<'a>(app: &'a App, e: &'a Entry) -> Element<'a, Message> {
     let b = button(body).padding(theme::S2).width(CARD).style(theme::row_button(false)).on_press(open);
     let mut area = mouse_area(b);
     if matches!(e.kind, EntryKind::Album | EntryKind::Playlist) {
-        area = area.on_double_click(m(Lib::PlayCollection(e.kind, e.id.clone())));
+        area = area.on_double_click(m(Lib::PlayCollection(e.kind, e.id.clone(), false)));
     }
-    let mut g = grab(area);
+    let mut g = grab(area).on_context(super::on_entry(e));
     if let Some(payload) = e.payload() {
         g = g.on_drag(move |p| m(Lib::DragBegin(payload.clone(), p)));
     }
@@ -170,7 +170,7 @@ fn entry_list<'a>(app: &'a App, entries: Vec<&'a Entry>, rows: crate::app::libra
         let active = e.page() == Some(current);
         col.push(entry_row(app, e, active));
     }
-    col.push(Space::new().height((entries.len() - w.end) as f32 * ENTRY_HEIGHT).into());
+    col.push(Space::new().height((entries.len() - w.end) as f32 * ENTRY_HEIGHT + super::foot()).into());
     // Thumbnails line up with the page title; the hover fill reaches 8 px past.
     let list = scrollable(column(col).padding([0.0, theme::S4]))
         .id(page.scroll_id())
@@ -201,7 +201,7 @@ pub fn library(app: &App) -> Element<'_, Message> {
             .size(theme::T_BODY)
             .width(if wide { Length::Fixed(180.0) } else { Length::Fill })
             .style(theme::input);
-        let sort = super::pages::segmented("seg-lib-sort", LibSort::ALL.iter().map(|s| (s.label(), m(Lib::Sort(*s)))).collect(), LibSort::ALL.iter().position(|s| *s == lib.sort).unwrap_or(0));
+        let sort = super::choice::segmented("seg-lib-sort", LibSort::ALL.iter().map(|s| (s.label(), m(Lib::Sort(*s)))).collect(), LibSort::ALL.iter().position(|s| *s == lib.sort).unwrap_or(0));
         let tabs = chips(&LibTab::ALL, lib.tab, LibTab::label, |t| m(Lib::Tab(t)));
         if wide {
             row![tabs, Space::new().width(Length::Fill), filter, sort].spacing(theme::S2).align_y(Alignment::Center).into()
@@ -253,7 +253,7 @@ fn liked_row(app: &App) -> Element<'_, Message> {
 fn drop_zone<'a>(app: &App, content: impl Into<Element<'a, Message>>, target: Target) -> Element<'a, Message> {
     let over = app.drag.as_ref().is_some_and(|d| d.target.as_ref() == Some(&target));
     let body = container(content).style(move |_| container::Style {
-        border: Border { color: if over { theme::accent() } else { Color::TRANSPARENT }, width: if over { 1.5 } else { 0.0 }, radius: theme::RADIUS_SM.into() },
+        border: Border { color: if over { theme::accent() } else { Color::TRANSPARENT }, width: if over { 1.5 } else { 0.0 }, radius: theme::radius_sm().into() },
         background: over.then(|| Background::Color(theme::with_alpha(theme::accent(), 0.12))),
         ..Default::default()
     });
@@ -273,7 +273,7 @@ pub fn search(app: &App) -> Element<'_, Message> {
     let head = container(head).padding(PAGE);
 
     if app.query_is_empty() {
-        let home = scrollable(container(search_home(app)).padding(Padding { top: 0.0, ..PAGE })).style(theme::scroll).height(Length::Fill);
+        let home = scrollable(container(search_home(app)).padding(Padding { top: 0.0, bottom: super::foot(), ..PAGE })).style(theme::scroll).height(Length::Fill);
         return column![head, crate::ui::bounce::bounce(home, app.motion_on())].into();
     }
     if let Some(e) = &s.error {
@@ -286,7 +286,7 @@ pub fn search(app: &App) -> Element<'_, Message> {
     let body: Element<'_, Message> = match s.tab {
         SearchTab::All if nothing => empty(Icon::Search, "No results", format!("Nothing for “{}”. Check the spelling, or try fewer words.", s.shown_query)),
         SearchTab::All => crate::ui::bounce::bounce(
-            scrollable(container(search_all(app)).padding(Padding { top: 0.0, ..PAGE })).id(Page::Search.scroll_id()).style(theme::scroll).height(Length::Fill),
+            scrollable(container(search_all(app)).padding(Padding { top: 0.0, bottom: super::foot(), ..PAGE })).id(Page::Search.scroll_id()).style(theme::scroll).height(Length::Fill),
             app.motion_on(),
         )
         .into(),
@@ -343,7 +343,7 @@ fn search_all(app: &App) -> Element<'_, Message> {
     let best: Option<Element<'_, Message>> = if let Some(a) = s.artists.first().filter(|a| a.name.to_lowercase() == q || Some(a.id.as_str()) == first_song_artist) {
         Some(top_result(app, a.thumb(), true, a.name.clone(), "Artist".into(), a.page().map(|p| m(Lib::Open(p))).unwrap_or(Message::NotYet("Artist pages")), None, None))
     } else if let Some(al) = s.albums.first().filter(|a| a.name.to_lowercase() == q) {
-        Some(top_result(app, al.thumb(), false, al.name.clone(), al.sub.clone(), al.page().map(|p| m(Lib::Open(p))).unwrap_or(Message::Back), Some(m(Lib::PlayCollection(EntryKind::Album, al.id.clone()))), al.payload()))
+        Some(top_result(app, al.thumb(), false, al.name.clone(), al.sub.clone(), al.page().map(|p| m(Lib::Open(p))).unwrap_or(Message::Back), Some(m(Lib::PlayCollection(EntryKind::Album, al.id.clone(), false))), al.payload()))
     } else if let Some(t) = s.songs.items.first() {
         let open = t.album.as_ref().and_then(|a| Sid::new(&a.id)).map(|id| m(Lib::Open(Page::Album(id)))).unwrap_or(Message::PlayRow(Page::Search, 0));
         let artists = t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
@@ -374,12 +374,7 @@ fn top_result<'a>(app: &'a App, image: Option<String>, round: bool, name: String
     let body = column![cover(app, image, 92.0, round, if round { Icon::User } else { Icon::Music }), text(name).size(theme::T_TITLE).font(BOLD).wrapping(text::Wrapping::None), text(sub).size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None)]
         .spacing(theme::S2)
         .clip(true);
-    let b = button(container(body).padding(theme::S4).width(Length::Fill)).padding(0).width(Length::Fill).style(|_, st| button::Style {
-        background: Some(Background::Color(if matches!(st, button::Status::Hovered) { theme::active() } else { theme::well() })),
-        border: Border { radius: theme::RADIUS_SM.into(), width: if theme::clean() { 1.0 } else { 0.0 }, color: theme::border() },
-        text_color: theme::TEXT,
-        ..Default::default()
-    });
+    let b = button(container(body).padding(theme::S4).width(Length::Fill)).padding(0).width(Length::Fill).style(theme::well_button);
     let mut area = mouse_area(b.on_press(open));
     if let Some(p) = play {
         area = area.on_double_click(p);
@@ -510,7 +505,7 @@ fn finder<'a>(app: &'a App, page: Page, f: &'a crate::app::library::Finder) -> E
     }));
     container(column![text("Let's find something for your playlist").size(theme::T_HEADING).font(SEMIBOLD), input, results].spacing(theme::S2).max_width(640))
         .padding(theme::S4)
-        .style(|_| container::Style { background: Some(Background::Color(theme::well())), border: Border { radius: theme::RADIUS_SM.into(), width: if theme::clean() { 1.0 } else { 0.0 }, color: theme::border() }, ..Default::default() })
+        .style(theme::well_box)
         .into()
 }
 
@@ -570,73 +565,6 @@ pub fn editor(app: &App) -> Option<Element<'_, Message>> {
     // clicks on its empty parts from reaching the scrim below.
     let dialog = mouse_area(dialog).interaction(iced::mouse::Interaction::Idle);
     Some(iced::widget::stack![mouse_area(container(Space::new()).width(Length::Fill).height(Length::Fill).style(theme::scrim)).on_press(m(Lib::CancelEdit)), container(dialog).center(Length::Fill)].into())
-}
-
-// --- Row menu -----------------------------------------------------------------------
-
-pub fn menu(app: &App) -> Option<Element<'_, Message>> {
-    let menu = app.menu.as_ref()?;
-    let item = app.list(menu.page)?.items.get(menu.index)?;
-    let me = app.me();
-    let entry = |i: Icon, label: String, msg: Message| -> Element<'_, Message> {
-        button(row![icon(i, theme::ICON_ROW, theme::DIM), text(label).size(theme::T_BODY)].spacing(theme::S3).align_y(Alignment::Center))
-            .width(Length::Fill)
-            .padding([7.0, theme::S3])
-            .style(theme::row_button(false))
-            .on_press(msg)
-            .into()
-    };
-    let divider = || container(Space::new().height(1)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::border())), ..Default::default() });
-    let act = |a: MenuAction| m(Lib::MenuAction(a));
-    let episode = item.uri.starts_with("spotify:episode:");
-    // Pages the row leads to, except the one it is on.
-    let artists: Vec<_> = item.artists.iter().filter(|a| Sid::new(&a.id).is_some_and(|id| menu.page != Page::Artist(id))).take(3).collect();
-    let show = item.show.as_ref().filter(|s| Sid::new(&s.id).is_some_and(|id| menu.page != Page::Show(id)));
-    let content: Element<'_, Message> = {
-        let liked = app.is_liked(&item.uri) == Some(true) || menu.page == Page::Liked;
-        let mut col = column![
-            entry(Icon::Play, "Play".into(), act(MenuAction::Play)),
-            entry(Icon::ListMusic, "Play next".into(), act(MenuAction::PlayNext)),
-            entry(Icon::ListPlus, "Add to queue".into(), act(MenuAction::AddToQueue)),
-            divider(),
-            entry(Icon::CirclePlus, "Add to playlist…".into(), act(MenuAction::SaveIn)),
-        ]
-        .spacing(2);
-        if app.collection(menu.page).is_some_and(|c| c.editable(me) && !c.liked) {
-            col = col.push(entry(Icon::Trash2, "Remove from this playlist".into(), act(MenuAction::RemoveFromPlaylist)));
-        }
-        if item.uri.starts_with("spotify:track:") {
-            col = col.push(entry(if liked { Icon::CircleCheck } else { Icon::Heart }, if liked { "Remove from Liked Songs".into() } else { "Save to Liked Songs".into() }, act(MenuAction::Like(!liked))));
-        }
-        if episode {
-            let saved = app.episode_saved(&item.uri).unwrap_or(false);
-            col = col.push(entry(if saved { Icon::CircleCheck } else { Icon::Plus }, if saved { "Remove from Your Episodes".into() } else { "Save to Your Episodes".into() }, act(MenuAction::SaveEpisode(!saved))));
-        }
-        col = col.push(divider());
-        for a in &artists {
-            let label = if item.artists.len() == 1 { "Go to artist".to_string() } else { format!("Go to {}", a.name) };
-            col = col.push(entry(Icon::User, label, act(MenuAction::GoToArtist(a.id.clone()))));
-        }
-        if let Some(s) = show {
-            col = col.push(entry(Icon::Podcast, "Go to podcast".into(), act(MenuAction::GoToShow(s.id.clone()))));
-        }
-        if item.album.is_some() && !matches!(menu.page, Page::Album(_)) {
-            col = col.push(entry(Icon::Disc3, "Go to album".into(), act(MenuAction::GoToAlbum)));
-        }
-        col = col.push(entry(Icon::Link, if episode { "Copy episode link".into() } else { "Copy song link".into() }, act(MenuAction::CopyLink)));
-        col.into()
-    };
-    const W: f32 = 248.0;
-    let est_h = 330.0 + 34.0 * (artists.len() + usize::from(show.is_some()) + usize::from(episode)) as f32;
-    let x = menu.at.x.min(app.window_size.width - W - 12.0).max(8.0);
-    let y = menu.at.y.min(app.window_size.height - est_h - 12.0).max(8.0);
-    let card = container(content).padding(theme::S1 + 2.0).width(W).max_height(420).style(theme::popup);
-    let card = mouse_area(card).interaction(iced::mouse::Interaction::Idle);
-    // It opens out of the point that was right-clicked.
-    let card = crate::ui::grow::grow(card, menu.at, app.motion_on());
-    let placed = container(card).padding(Padding { left: x, top: y, right: 0.0, bottom: 0.0 });
-    let backdrop = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(m(Lib::MenuClose)).on_right_press(m(Lib::MenuClose));
-    Some(iced::widget::stack![backdrop, placed].into())
 }
 
 // --- Drag ghost -----------------------------------------------------------------

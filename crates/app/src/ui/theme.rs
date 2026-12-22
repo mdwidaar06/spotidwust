@@ -1,11 +1,18 @@
-//! Colours, spacing, type and widget styles.
+//! Colours, spacing, type, shapes and widget styles.
 //!
-//! Two looks share one layout. Glass: translucent panels over the backdrop,
-//! glass on floating pieces. Clean: flat opaque surfaces and 1 px dividers,
-//! no glass anywhere. The album colour tints the player and the visualiser
-//! (in Clean only the play button, the seek fill and the visualiser).
+//! Four looks share one layout, and each is bold in one place only.
+//! Liquid Glass: the lens. Floating pieces bend what is under them; small
+//! things are beads of glass with a lit rim; panels stay quiet.
+//! Acrylic: Windows 11. Frost and grain, 8 and 4 px corners, a line round
+//! everything that is lighter along the top, and a short accent bar that
+//! marks what is chosen.
+//! Material: the cover's colour. Tonal surfaces with no lines, full pills,
+//! and shapes that turn from round to square when they are on.
+//! Clean: nothing floats. Flat panels, hairlines, no shadows inside the
+//! window; the only colour is the cover's, on the play button.
+//! What differs between them is decided here (and in `gfx::glass`), so the
+//! views don't have to ask which look is on.
 use crate::prefs::Look;
-use iced::border::Radius;
 use iced::widget::{button, container, scrollable, text_input};
 use iced::{Background, Border, Color, Shadow, Theme, Vector};
 use std::cell::Cell;
@@ -34,71 +41,176 @@ pub const STROKE: u8 = 17;
 pub const ROSE: Color = Color::from_rgb(0.98, 0.176, 0.282);
 pub const TEXT: Color = Color::from_rgb(0.96, 0.96, 0.97);
 pub const DIM: Color = Color::from_rgba(0.92, 0.92, 0.96, 0.62);
-pub const FAINT: Color = Color::from_rgba(0.92, 0.92, 0.96, 0.36);
+/// Placeholders, row numbers and what is switched off: not for text that must be read.
+pub const FAINT: Color = Color::from_rgba(0.92, 0.92, 0.96, 0.42);
 
-/// Clean surfaces: window, panels, raised (hover, selection, controls).
-pub const CLEAN_BG: Color = Color::from_rgb(0x12 as f32 / 255.0, 0x12 as f32 / 255.0, 0x14 as f32 / 255.0);
-pub const CLEAN_PANEL: Color = Color::from_rgb(0x1a as f32 / 255.0, 0x1a as f32 / 255.0, 0x1d as f32 / 255.0);
-pub const CLEAN_RAISED: Color = Color::from_rgb(0x22 as f32 / 255.0, 0x22 as f32 / 255.0, 0x26 as f32 / 255.0);
-/// Selection pills and hover beads in Clean: one step above raised.
-pub const CLEAN_BEAD: Color = Color::from_rgb(0x2e as f32 / 255.0, 0x2e as f32 / 255.0, 0x33 as f32 / 255.0);
-pub const CLEAN_DIVIDER: Color = Color::from_rgb(0x2a as f32 / 255.0, 0x2a as f32 / 255.0, 0x2f as f32 / 255.0);
+const CLEAN_BG: Color = Color::from_rgb(0x12 as f32 / 255.0, 0x12 as f32 / 255.0, 0x14 as f32 / 255.0);
+const CLEAN_PANEL: Color = Color::from_rgb(0x1a as f32 / 255.0, 0x1a as f32 / 255.0, 0x1d as f32 / 255.0);
+const CLEAN_DIVIDER: Color = Color::from_rgb(0x2a as f32 / 255.0, 0x2a as f32 / 255.0, 0x2f as f32 / 255.0);
 /// Menus and dialogs in Clean: a step lighter than anything under them, so
 /// they lift off the page even where the shadow has little dark to show on.
-pub const CLEAN_POPUP: Color = Color::from_rgb(0x28 as f32 / 255.0, 0x28 as f32 / 255.0, 0x2d as f32 / 255.0);
-
-pub const RADIUS: f32 = 16.0;
-pub const RADIUS_SM: f32 = 10.0;
+const CLEAN_POPUP: Color = Color::from_rgb(0x28 as f32 / 255.0, 0x28 as f32 / 255.0, 0x2d as f32 / 255.0);
 
 thread_local! {
     static LOOK: Cell<Look> = const { Cell::new(Look::Glass) };
     static ACCENT: Cell<Color> = const { Cell::new(ROSE) };
     static TINT: Cell<Option<Color>> = const { Cell::new(None) };
+    /// The colour the accent was made from, as it is on the cover.
+    static SOURCE: Cell<Color> = const { Cell::new(ROSE) };
     static PANEL_ALPHA: Cell<f32> = const { Cell::new(0.5) };
+    /// Material's palette, and the colour it was made from.
+    static TONES: Cell<Option<(Color, Tones)>> = const { Cell::new(None) };
 }
 
-/// How solid Glass panels are over the gradient (the Panel opacity setting).
-pub fn set_panel_alpha(a: f32) {
-    PANEL_ALPHA.with(|p| p.set(a.clamp(0.15, 0.95)));
+/// Set once per frame by the view; styles read it when they are drawn.
+pub fn set_look(look: Look) {
+    LOOK.with(|l| l.set(look));
 }
 
-/// Set once per frame by the view. Rose, or a vivid album colour when the
-/// interface follows the album (then panels also take a faint tint of it).
-pub fn set_accent(album: Option<[f32; 3]>) {
-    let c = album.map(vivid).unwrap_or(ROSE);
-    ACCENT.with(|a| a.set(c));
-    TINT.with(|t| t.set(album.map(|_| c)));
+pub fn look() -> Look {
+    LOOK.with(|l| l.get())
 }
 
-/// The accent colour: highlights, the active page, primary buttons, toggles.
-pub fn accent() -> Color {
-    ACCENT.with(|a| a.get())
+// --- Shapes -------------------------------------------------------------------
+
+/// Corners by look: Liquid Glass, Acrylic, Material, Clean.
+fn by_look<T: Copy>(values: [T; 4]) -> T {
+    values[look() as usize]
 }
 
-/// An album colour made bright and saturated enough to read as an accent
-/// on dark panels.
-pub fn vivid(c: [f32; 3]) -> Color {
-    let (r, g, b) = (c[0], c[1], c[2]);
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) / 2.0;
-    let d = max - min;
-    if d < 0.04 {
-        // Near grey: fall back to the house rose rather than a dull accent.
-        return ROSE;
+/// The corners of panels, dialogs and cards.
+pub fn radius() -> f32 {
+    by_look([16.0, 8.0, 24.0, 16.0])
+}
+
+/// Menus, wells, fields and small cards.
+pub fn radius_sm() -> f32 {
+    by_look([10.0, 6.0, 16.0, 10.0])
+}
+
+/// Rows in lists and menus.
+pub fn radius_row() -> f32 {
+    by_look([6.0, 4.0, 12.0, 6.0])
+}
+
+/// The player bar.
+pub fn radius_bar() -> f32 {
+    by_look([26.0, 8.0, 28.0, 18.0])
+}
+
+/// Covers in the player bar and in rows.
+pub fn radius_cover() -> f32 {
+    by_look([10.0, 4.0, 12.0, 8.0])
+}
+
+/// An option in a segmented control.
+pub fn radius_segment() -> f32 {
+    by_look([8.0, 4.0, 14.0, 7.0])
+}
+
+/// Buttons with a label: pills, except in Acrylic.
+pub fn radius_button() -> f32 {
+    by_look([999.0, 4.0, 999.0, 999.0])
+}
+
+// --- Material's palette ----------------------------------------------------------
+
+/// The colours of a Material scheme, all from one source colour. The numbers
+/// in Google's scheme are tones: how light the eye sees a colour (L*, 0..100).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tones {
+    pub primary: Color,
+    pub on_primary: Color,
+    pub container: Color,
+    pub on_container: Color,
+    pub secondary: Color,
+    pub surface: Color,
+    low: Color,
+    mid: Color,
+    high: Color,
+    outline: Color,
+}
+
+impl Tones {
+    /// The outline at a strength that shows as a control's own edge (3:1 on
+    /// the surfaces).
+    fn outline_strong(&self) -> Color {
+        mix(self.outline, self.on_container, 0.42)
     }
-    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
-    let h = if max == r {
-        ((g - b) / d).rem_euclid(6.0)
-    } else if max == g {
-        (b - r) / d + 2.0
+
+    fn from(source: Color) -> Self {
+        let (hue, saturation) = hue_of(source);
+        // A grey cover makes a grey scheme.
+        let k = if saturation < 0.06 { 0.12 } else { (0.55 + saturation * 0.6).min(1.0) };
+        let tone = |s: f32, t: f32| tone(hue, s * k, t);
+        Self {
+            primary: tone(0.72, 80.0),
+            on_primary: tone(0.6, 16.0),
+            container: tone(0.55, 32.0),
+            on_container: tone(0.7, 91.0),
+            secondary: tone(0.3, 29.0),
+            surface: tone(0.2, 6.0),
+            low: tone(0.18, 10.5),
+            mid: tone(0.17, 14.0),
+            high: tone(0.16, 18.0),
+            outline: tone(0.14, 34.0),
+        }
+    }
+}
+
+/// Material's palette for the current accent.
+pub fn tones() -> Tones {
+    let source = SOURCE.with(|s| s.get());
+    TONES.with(|cached| match cached.get() {
+        Some((from, tones)) if from == source => tones,
+        _ => {
+            let tones = Tones::from(source);
+            cached.set(Some((source, tones)));
+            tones
+        }
+    })
+}
+
+/// How light the eye sees a colour (CIE L*, 0..100).
+fn lightness(c: Color) -> f32 {
+    let linear = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let y = 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
+    if y <= 0.008_856 { y * 903.3 } else { 116.0 * y.cbrt() - 16.0 }
+}
+
+/// The colour of this hue (0..1) and saturation that the eye sees as `t` light.
+fn tone(hue: f32, saturation: f32, t: f32) -> Color {
+    let (mut dark, mut light) = (0.0, 1.0);
+    for _ in 0..14 {
+        let middle = (dark + light) / 2.0;
+        if lightness(hsl(hue, saturation, middle)) < t { dark = middle } else { light = middle }
+    }
+    hsl(hue, saturation, (dark + light) / 2.0)
+}
+
+/// Hue (0..1) and saturation (0..1, as in HSL) of a colour.
+fn hue_of(c: Color) -> (f32, f32) {
+    let (max, min) = (c.r.max(c.g).max(c.b), c.r.min(c.g).min(c.b));
+    let d = max - min;
+    if d < 1e-4 {
+        return (0.0, 0.0);
+    }
+    let sum = max + min;
+    let s = d / if sum > 1.0 { 2.0 - sum } else { sum };
+    let h = if max == c.r {
+        ((c.g - c.b) / d).rem_euclid(6.0)
+    } else if max == c.g {
+        (c.b - c.r) / d + 2.0
     } else {
-        (r - g) / d + 4.0
-    } / 6.0;
-    let (s, l) = (s.max(0.6), l.clamp(0.56, 0.66));
+        (c.r - c.g) / d + 4.0
+    };
+    (h / 6.0, s.min(1.0))
+}
+
+fn hsl(h: f32, s: f32, l: f32) -> Color {
     let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
     let p = 2.0 * l - q;
-    let ch = |t: f32| {
+    let channel = |t: f32| {
         let t = t.rem_euclid(1.0);
         if t < 1.0 / 6.0 {
             p + (q - p) * 6.0 * t
@@ -110,51 +222,121 @@ pub fn vivid(c: [f32; 3]) -> Color {
             p
         }
     };
-    Color::from_rgb(ch(h + 1.0 / 3.0), ch(h), ch(h - 1.0 / 3.0))
+    Color::from_rgb(channel(h + 1.0 / 3.0), channel(h), channel(h - 1.0 / 3.0))
+}
+
+// --- Colours ------------------------------------------------------------------------
+
+/// How solid the panels are over the backdrop (the Panel opacity setting).
+pub fn set_panel_alpha(a: f32) {
+    PANEL_ALPHA.with(|p| p.set(a.clamp(0.15, 0.95)));
+}
+
+/// Set once per frame by the view. Rose, or a vivid album colour when the
+/// interface follows the album (then panels also take a faint tint of it).
+pub fn set_accent(album: Option<[f32; 3]>) {
+    let c = album.map(vivid).unwrap_or(ROSE);
+    ACCENT.with(|a| a.set(c));
+    TINT.with(|t| t.set(album.map(|_| c)));
+    SOURCE.with(|s| s.set(album.map_or(ROSE, rgb)));
+}
+
+/// The accent colour: highlights, the active page, primary buttons, toggles.
+pub fn accent() -> Color {
+    if look() == Look::Material { tones().primary } else { ACCENT.with(|a| a.get()) }
+}
+
+/// The colour of the play button and the part of the song played: the
+/// cover's own, or Material's main colour.
+pub fn key(album: [f32; 3]) -> Color {
+    if look() == Look::Material { tones().primary } else { rgb(album) }
+}
+
+/// An album colour made bright and saturated enough to read as an accent
+/// on dark panels.
+pub fn vivid(c: [f32; 3]) -> Color {
+    let (hue, saturation) = hue_of(rgb(c));
+    let (max, min) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+    if max - min < 0.04 {
+        // Near grey: fall back to the house rose rather than a dull accent.
+        return ROSE;
+    }
+    hsl(hue, saturation.max(0.6), ((max + min) / 2.0).clamp(0.56, 0.66))
 }
 
 fn tinted(base: Color, amount: f32) -> Color {
     match TINT.with(|t| t.get()) {
-        Some(t) => Color { r: base.r + (t.r - base.r) * amount, g: base.g + (t.g - base.g) * amount, b: base.b + (t.b - base.b) * amount, a: base.a },
+        Some(t) => Color { a: base.a, ..mix(base, t, amount) },
         None => base,
     }
 }
 
-/// Set once per frame by the view; styles read it when they are drawn.
-pub fn set_look(look: Look) {
-    LOOK.with(|l| l.set(look));
+fn white(alpha: f32) -> Color {
+    Color::from_rgba(1.0, 1.0, 1.0, alpha)
 }
 
-pub fn clean() -> bool {
-    LOOK.with(|l| l.get()) == Look::Clean
+/// The window's own colour, under the backdrop's colours.
+pub fn ground() -> Color {
+    match look() {
+        Look::Glass => Color::from_rgb(0.045, 0.045, 0.058),
+        Look::Acrylic => Color::from_rgb(0.075, 0.075, 0.082),
+        Look::Material => tones().surface,
+        Look::Clean => CLEAN_BG,
+    }
 }
 
+/// The panels: the sidebar, the page, the panel on the right.
 pub fn surface() -> Color {
-    tinted(if clean() { CLEAN_PANEL } else { Color::from_rgba(0.11, 0.11, 0.125, PANEL_ALPHA.with(|p| p.get())) }, 0.06)
+    let alpha = PANEL_ALPHA.with(|p| p.get());
+    // Without blurred glass over them, panels are more solid.
+    let solid = 0.5 + alpha * 0.5;
+    match look() {
+        Look::Glass => tinted(Color::from_rgba(0.11, 0.11, 0.125, alpha), 0.06),
+        Look::Acrylic => tinted(Color::from_rgba(0.17, 0.17, 0.175, (alpha + 0.1).min(0.95)), 0.05),
+        Look::Material => with_alpha(tones().low, solid),
+        Look::Clean => tinted(with_alpha(CLEAN_PANEL, solid), 0.04),
+    }
 }
 
 pub fn surface_strong() -> Color {
-    tinted(if clean() { CLEAN_PANEL } else { Color::from_rgba(0.14, 0.14, 0.165, PANEL_ALPHA.with(|p| p.get()).max(0.9)) }, 0.06)
+    match look() {
+        Look::Glass => tinted(Color::from_rgba(0.14, 0.14, 0.165, PANEL_ALPHA.with(|p| p.get()).max(0.9)), 0.06),
+        Look::Acrylic => tinted(Color::from_rgba(0.18, 0.18, 0.185, 0.95), 0.05),
+        Look::Material => tones().mid,
+        Look::Clean => tinted(CLEAN_PANEL, 0.06),
+    }
 }
 
-/// Hairline borders: about 5 % white in Glass, a 1 px divider in Clean.
+/// The line round a panel (none in Material).
+fn outline() -> Color {
+    if look() == Look::Material { Color::TRANSPARENT } else { border() }
+}
+
+/// Dividers and the lines round fields and wells.
 pub fn border() -> Color {
-    if clean() { CLEAN_DIVIDER } else { Color::from_rgba(1.0, 1.0, 1.0, 0.05) }
+    match look() {
+        Look::Glass => white(0.05),
+        Look::Acrylic => white(0.07),
+        Look::Material => with_alpha(tones().outline, 0.5),
+        Look::Clean => CLEAN_DIVIDER,
+    }
 }
 
 pub fn hover() -> Color {
     // Washes rather than greys, so a hover shows on a menu as on a panel.
-    if clean() { Color::from_rgba(1.0, 1.0, 1.0, 0.045) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.06) }
+    by_look([white(0.06), white(0.06), white(0.07), white(0.045)])
 }
 
 pub fn active() -> Color {
-    // In Clean, a quiet white wash: it shows on panels and on menus alike.
-    if clean() { Color::from_rgba(1.0, 1.0, 1.0, 0.075) } else { Color::from_rgba(1.0, 1.0, 1.0, 0.11) }
+    by_look([white(0.11), white(0.1), white(0.12), white(0.075)])
 }
 
 /// A quiet fill for wells (segmented controls, placeholders).
 pub fn well() -> Color {
-    if clean() { CLEAN_RAISED } else { Color::from_rgba(1.0, 1.0, 1.0, 0.05) }
+    match look() {
+        Look::Material => tones().mid,
+        _ => by_look([white(0.05), white(0.055), white(0.0), white(0.04)]),
+    }
 }
 
 pub fn rgb(c: [f32; 3]) -> Color {
@@ -173,6 +355,11 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
 /// `c` with its own alpha scaled by `k` (`with_alpha` replaces it).
 pub fn fade(c: Color, k: f32) -> Color {
     Color { a: c.a * k, ..c }
+}
+
+/// `wash` laid over a solid `base`.
+fn over(base: Color, wash: Color) -> Color {
+    Color { a: base.a, ..mix(base, Color { a: base.a, ..wash }, wash.a) }
 }
 
 /// Readable text on top of a colour.
@@ -195,12 +382,11 @@ pub fn theme() -> Theme {
     )
 }
 
-/// A translucent panel: no live blur (cheap), just a tinted surface with a
-/// hairline border and a soft top highlight.
+/// A panel: no live blur (cheap), a tinted surface with a hairline round it.
 pub fn panel(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(surface())),
-        border: Border { color: border(), width: 1.0, radius: RADIUS.into() },
+        border: Border { color: outline(), width: 1.0, radius: radius().into() },
         text_color: Some(TEXT),
         ..container::Style::default()
     }
@@ -209,9 +395,9 @@ pub fn panel(_: &Theme) -> container::Style {
 pub fn card(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(surface_strong())),
-        border: Border { color: border(), width: 1.0, radius: RADIUS.into() },
+        border: Border { color: outline(), width: 1.0, radius: radius().into() },
         text_color: Some(TEXT),
-        shadow: if clean() { Shadow::default() } else { Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.3), offset: Vector::new(0.0, 8.0), blur_radius: 28.0 } },
+        shadow: if look() == Look::Clean { Shadow::default() } else { Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.3), offset: Vector::new(0.0, 8.0), blur_radius: 28.0 } },
         ..container::Style::default()
     }
 }
@@ -220,6 +406,231 @@ pub fn rounded(radius: f32, color: Color) -> impl Fn(&Theme) -> container::Style
     move |_| container::Style {
         background: Some(Background::Color(color)),
         border: Border { radius: radius.into(), ..Border::default() },
+        ..container::Style::default()
+    }
+}
+
+/// A box of related things on a panel: grouped settings, tiles, placeholders.
+pub fn well_box(_: &Theme) -> container::Style {
+    let line = by_look([0.0, 1.0, 0.0, 1.0]);
+    container::Style {
+        background: Some(Background::Color(well())),
+        border: Border { radius: radius_sm().into(), width: line, color: border() },
+        ..container::Style::default()
+    }
+}
+
+/// The same box as a button: tiles, shortcuts, the top result.
+pub fn well_button(_: &Theme, status: button::Status) -> button::Style {
+    let lit = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    button::Style {
+        background: Some(Background::Color(if !lit { well() } else if look() == Look::Material { over(tones().mid, active()) } else { active() })),
+        border: Border { radius: radius_sm().into(), width: by_look([0.0, 1.0, 0.0, 1.0]), color: border() },
+        text_color: TEXT,
+        ..button::Style::default()
+    }
+}
+
+/// A quick action in a menu. The `main` one (Play) carries the accent; the
+/// others are quiet.
+pub fn tile(main: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let lit = match status {
+            button::Status::Hovered => 1.0,
+            button::Status::Pressed => 1.6,
+            _ => 0.0,
+        };
+        let material = look() == Look::Material;
+        let fill = match (main, material) {
+            (true, true) => over(tones().primary, white(0.1 * lit)),
+            (true, false) => with_alpha(accent(), 0.2 + 0.1 * lit),
+            (false, true) => over(tones().secondary, white(0.08 * lit)),
+            (false, false) => white(by_look([0.07, 0.055, 0.0, 0.05]) + 0.07 * lit),
+        };
+        // Glass beads have a lit rim; Windows draws a line; the rest have none.
+        let rim = match look() {
+            Look::Glass => white(if main { 0.0 } else { 0.1 }),
+            Look::Acrylic => white(0.08),
+            _ => Color::TRANSPARENT,
+        };
+        // Material's turn squarer while they are pressed.
+        let radius = if material && lit > 1.0 { 10.0 } else { by_look([14.0, 4.0, 20.0, 8.0]) };
+        button::Style {
+            background: Some(Background::Color(fill)),
+            border: Border { radius: radius.into(), width: if rim.a > 0.0 { 1.0 } else { 0.0 }, color: rim },
+            text_color: TEXT,
+            ..button::Style::default()
+        }
+    }
+}
+
+/// The label under a quiet tile's icon; Material's tiles are filled, so it is lighter there.
+pub fn tile_label() -> Color {
+    if look() == Look::Material { with_alpha(TEXT, 0.82) } else { DIM }
+}
+
+/// What is drawn on a menu's main tile.
+pub fn on_tile(main: bool) -> Color {
+    match (main, look()) {
+        (true, Look::Material) => tones().on_primary,
+        _ => TEXT,
+    }
+}
+
+/// One of a few choices with a picture: ringed in the accent colour when chosen.
+pub fn option(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let over = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let (width, color) = match (on, over) {
+            (true, _) => (2.0, accent()),
+            (false, true) => (1.0, white(0.16)),
+            (false, false) => (1.0, by_look([white(0.06), white(0.07), Color::TRANSPARENT, border()])),
+        };
+        button::Style {
+            background: Some(Background::Color(if over && !on { hover() } else { white(0.035) })),
+            border: Border { radius: (radius_sm() + 2.0).into(), width, color },
+            text_color: TEXT,
+            ..button::Style::default()
+        }
+    }
+}
+
+/// The well of a segmented control.
+pub fn segment_well(_: &Theme) -> container::Style {
+    let material = look() == Look::Material;
+    let radius = if material { 999.0 } else { radius_segment() + 2.0 };
+    container::Style {
+        background: Some(Background::Color(if material { tones().high } else { well() })),
+        border: Border { radius: radius.into(), width: by_look([0.0, 1.0, 0.0, 1.0]), color: border() },
+        ..container::Style::default()
+    }
+}
+
+/// The pill behind the chosen option of a segmented control: a bead of
+/// glass, a raised key, a tonal pill, or a flat block.
+pub fn segment_pill(_: &Theme) -> container::Style {
+    let (fill, rim, shadow) = match look() {
+        Look::Glass => (white(0.15), white(0.2), 0.22),
+        Look::Acrylic => (white(0.09), white(0.08), 0.0),
+        Look::Material => (tones().container, Color::TRANSPARENT, 0.0),
+        Look::Clean => (white(0.1), Color::TRANSPARENT, 0.0),
+    };
+    container::Style {
+        background: Some(Background::Color(fill)),
+        border: Border { radius: if look() == Look::Material { 999.0 } else { radius_segment() }.into(), width: if rim.a > 0.0 { 1.0 } else { 0.0 }, color: rim },
+        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, shadow), offset: Vector::new(0.0, 1.0), blur_radius: 4.0 },
+        ..container::Style::default()
+    }
+}
+
+/// The text of an option in a segmented control.
+pub fn segment_text(on: bool) -> Color {
+    match (on, look()) {
+        (true, Look::Material) => tones().on_container,
+        (true, _) => TEXT,
+        (false, _) => DIM,
+    }
+}
+
+/// Windows marks what is chosen with a short bar in the accent colour:
+/// under an option, or at the left of a row. Its length and thickness;
+/// nothing in the other looks.
+pub fn marker() -> Option<(f32, f32, Color)> {
+    (look() == Look::Acrylic).then(|| (16.0, 3.0, accent()))
+}
+
+/// How a switch is drawn, with the knob `x` of the way to on.
+pub struct SwitchPaint {
+    pub track: Color,
+    /// The line round the track, and how thick it is.
+    pub line: Color,
+    pub line_width: f32,
+    pub knob: Color,
+    /// The knob's size, as a part of the room it has.
+    pub knob_scale: f32,
+    /// How dark the shadow under the knob is.
+    pub shade: f32,
+}
+
+/// Each look has the switch of the system it comes from: Apple's solid knob,
+/// Windows' outlined track and small dot, Google's knob that grows as it
+/// turns on, and a flat one.
+pub fn switch_paint(x: f32, hovered: bool) -> SwitchPaint {
+    let x = x.clamp(0.0, 1.0);
+    let off = white(if hovered { 0.22 } else { 0.16 });
+    match look() {
+        Look::Glass => SwitchPaint { track: mix(off, accent(), x), line: white(0.14), line_width: 1.0, knob: Color::WHITE, knob_scale: 1.0, shade: 0.28 },
+        Look::Acrylic => SwitchPaint {
+            track: mix(white(if hovered { 0.08 } else { 0.03 }), accent(), x),
+            line: fade(white(0.62), 1.0 - x),
+            line_width: 1.0,
+            knob: mix(white(0.82), on(accent()), x),
+            knob_scale: if hovered { 0.82 } else { 0.72 },
+            shade: 0.0,
+        },
+        Look::Material => {
+            let t = tones();
+            SwitchPaint { track: mix(t.high, t.primary, x), line: fade(t.outline_strong(), 1.0 - x), line_width: 1.5, knob: mix(t.outline_strong(), t.on_primary, x), knob_scale: 0.6 + 0.4 * x, shade: 0.0 }
+        }
+        Look::Clean => SwitchPaint { track: mix(off, accent(), x), line: Color::TRANSPARENT, line_width: 0.0, knob: Color::WHITE, knob_scale: 1.0, shade: 0.0 },
+    }
+}
+
+/// A button that shows nothing of its own.
+pub fn bare(_: &Theme, _: button::Status) -> button::Style {
+    button::Style { text_color: TEXT, ..button::Style::default() }
+}
+
+/// The disc behind an icon button under the pointer or while it is on, and
+/// the pill behind a chosen option. `tint` colours it by `amount` (0: plain);
+/// `opacity` fades it in.
+pub fn bead(radius: f32, tint: Color, amount: f32, opacity: f32) -> container::Style {
+    let on = amount > 0.0;
+    let (fill, rim, radius) = match look() {
+        Look::Glass => (with_alpha(mix(Color::WHITE, tint, (amount * 2.5).min(0.6)), 0.11 + amount * 0.45), white(0.15), radius),
+        Look::Acrylic => (with_alpha(mix(Color::WHITE, tint, (amount * 2.0).min(0.5)), 0.08 + amount * 0.3), white(0.05), radius.min(5.0)),
+        // On, a button turns from round to square, as Google's do.
+        Look::Material if on => (tones().secondary, Color::TRANSPARENT, (radius * 0.65).max(8.0).min(radius)),
+        Look::Material => (white(0.09), Color::TRANSPARENT, radius),
+        Look::Clean => (white(0.085 + amount * 0.3), Color::TRANSPARENT, radius),
+    };
+    container::Style {
+        background: Some(Background::Color(fade(fill, opacity))),
+        border: Border { radius: radius.into(), width: if rim.a > 0.0 { 1.0 } else { 0.0 }, color: fade(rim, opacity) },
+        ..container::Style::default()
+    }
+}
+
+/// A floating surface where nothing under it is blurred: the player bar in
+/// Material and Clean, and everything that floats without a GPU. It lets some
+/// of the backdrop through when it is `see_through`; `reach` is its shadow's.
+pub fn raised(radius: f32, tint: Color, amount: f32, see_through: bool, reach: f32) -> container::Style {
+    let base = match look() {
+        Look::Material => tones().high,
+        Look::Clean => if see_through { CLEAN_PANEL } else { CLEAN_POPUP },
+        _ => mix(Color::from_rgb(0.15, 0.15, 0.175), tint, amount * 0.4),
+    };
+    let alpha = match (see_through, look()) {
+        (false, _) => 1.0,
+        (true, Look::Material) => 0.74,
+        (true, _) => 0.66,
+    };
+    container::Style {
+        background: Some(Background::Color(with_alpha(base, alpha))),
+        border: Border { radius: radius.into(), width: 1.0, color: if look() == Look::Material { Color::TRANSPARENT } else { white(0.08) } },
+        // A shadow would show through a see-through surface.
+        shadow: if see_through { Shadow::default() } else { Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.5), offset: Vector::new(0.0, reach * 0.4), blur_radius: reach * 1.3 } },
+        ..container::Style::default()
+    }
+}
+
+/// The play button, `d` px across, in `color`. In Material it turns from a
+/// circle into a rounded square as the music starts (`playing` 0 to 1).
+pub fn play_ball(color: Color, d: f32, playing: f32) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(color)),
+        border: Border { radius: (d * by_look([0.5, 0.5, 0.5 - 0.2 * playing.clamp(-0.2, 1.4), 0.5])).max(0.0).into(), ..Border::default() },
+        shadow: if look().floats() { Shadow { color: with_alpha(color, 0.4), offset: Vector::new(0.0, 3.0), blur_radius: 12.0 } } else { Shadow::default() },
         ..container::Style::default()
     }
 }
@@ -243,7 +654,7 @@ pub fn window_button(close: bool) -> impl Fn(&Theme, button::Status) -> button::
     }
 }
 
-/// A filled pill (primary actions).
+/// A filled button (primary actions).
 pub fn pill(color: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let c = match status {
@@ -252,26 +663,31 @@ pub fn pill(color: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
             button::Status::Disabled => with_alpha(color, 0.4),
             _ => color,
         };
+        // Material's buttons turn squarer while they are pressed.
+        let pressed = look() == Look::Material && matches!(status, button::Status::Pressed);
         button::Style {
             background: Some(Background::Color(c)),
             text_color: on(color),
-            border: Border { radius: Radius::new(999.0), ..Border::default() },
-            shadow: Shadow { color: with_alpha(color, 0.35), offset: Vector::new(0.0, 6.0), blur_radius: 18.0 },
+            border: Border { radius: if pressed { 12.0 } else { radius_button() }.into(), ..Border::default() },
+            shadow: if look() == Look::Glass { Shadow { color: with_alpha(color, 0.35), offset: Vector::new(0.0, 6.0), blur_radius: 18.0 } } else { Shadow::default() },
             ..button::Style::default()
         }
     }
 }
 
-/// A quiet outlined pill (secondary actions).
+/// A quiet button (secondary actions).
 pub fn ghost(_: &Theme, status: button::Status) -> button::Style {
+    let wash = match status {
+        button::Status::Hovered => active(),
+        button::Status::Pressed => white(0.18),
+        _ => hover(),
+    };
+    let material = look() == Look::Material;
+    let pressed = material && matches!(status, button::Status::Pressed);
     button::Style {
-        background: Some(Background::Color(match status {
-            button::Status::Hovered => active(),
-            button::Status::Pressed => Color::from_rgba(1.0, 1.0, 1.0, 0.18),
-            _ => hover(),
-        })),
+        background: Some(Background::Color(if material { over(tones().secondary, if matches!(status, button::Status::Active) { white(0.0) } else { wash }) } else { wash })),
         text_color: TEXT,
-        border: Border { color: border(), width: 1.0, radius: Radius::new(999.0) },
+        border: Border { color: outline(), width: 1.0, radius: if pressed { 12.0 } else { radius_button() }.into() },
         ..button::Style::default()
     }
 }
@@ -279,8 +695,8 @@ pub fn ghost(_: &Theme, status: button::Status) -> button::Style {
 pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
     let focused = matches!(status, text_input::Status::Focused { .. });
     text_input::Style {
-        background: Background::Color(Color::from_rgba(1.0, 1.0, 1.0, if focused { 0.1 } else { 0.06 })),
-        border: Border { color: if focused { with_alpha(accent(), 0.7) } else { border() }, width: 1.0, radius: RADIUS_SM.into() },
+        background: Background::Color(if look() == Look::Material { tones().high } else { white(if focused { 0.1 } else { 0.06 }) }),
+        border: Border { color: if focused { with_alpha(accent(), 0.7) } else { outline() }, width: 1.0, radius: radius_sm().into() },
         icon: DIM,
         placeholder: FAINT,
         value: TEXT,
@@ -315,8 +731,8 @@ pub fn scroll(_: &Theme, status: scrollable::Status) -> scrollable::Style {
 
 pub fn tooltip(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.12, 0.12, 0.14, 0.96))),
-        border: Border { color: border(), width: 1.0, radius: 8.0.into() },
+        background: Some(Background::Color(if look() == Look::Material { tones().high } else { Color::from_rgba(0.12, 0.12, 0.14, 0.96) })),
+        border: Border { color: outline(), width: 1.0, radius: by_look([8.0, 4.0, 10.0, 8.0]).into() },
         text_color: Some(TEXT),
         shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: Vector::new(0.0, 4.0), blur_radius: 14.0 },
         ..container::Style::default()
@@ -327,11 +743,17 @@ pub fn tooltip(_: &Theme) -> container::Style {
 pub fn chip(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let hovered = matches!(status, button::Status::Hovered);
-        let bg = if on { TEXT } else if hovered { active() } else { well() };
+        let (chosen, text) = match look() {
+            Look::Material => (tones().container, tones().on_container),
+            Look::Acrylic => (accent(), self::on(accent())),
+            _ => (TEXT, Color::from_rgb(0.07, 0.07, 0.08)),
+        };
+        // In Material a chip is square until it is chosen.
+        let radius = if look() == Look::Material && !on { 10.0 } else { radius_button() };
         button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: if on { Color::from_rgb(0.07, 0.07, 0.08) } else { TEXT },
-            border: Border { radius: Radius::new(999.0), width: if clean() && !on { 1.0 } else { 0.0 }, color: border() },
+            background: Some(Background::Color(if on { chosen } else if hovered { active() } else { well() })),
+            text_color: if on { text } else { TEXT },
+            border: Border { radius: radius.into(), width: if on { 0.0 } else { by_look([0.0, 1.0, 0.0, 1.0]) }, color: border() },
             ..button::Style::default()
         }
     }
@@ -346,12 +768,11 @@ pub fn row_button(selected: bool) -> impl Fn(&Theme, button::Status) -> button::
             _ => None,
         },
         text_color: TEXT,
-        border: Border { radius: 6.0.into(), ..Border::default() },
+        border: Border { radius: radius_row().into(), ..Border::default() },
         ..button::Style::default()
     }
 }
 
-/// A pill that turns red on hover: deleting.
 pub fn pick(_: &Theme, status: iced::widget::pick_list::Status) -> iced::widget::pick_list::Style {
     let hovered = matches!(status, iced::widget::pick_list::Status::Hovered | iced::widget::pick_list::Status::Opened { .. });
     iced::widget::pick_list::Style {
@@ -359,14 +780,14 @@ pub fn pick(_: &Theme, status: iced::widget::pick_list::Status) -> iced::widget:
         placeholder_color: FAINT,
         handle_color: DIM,
         background: Background::Color(if hovered { active() } else { well() }),
-        border: Border { radius: RADIUS_SM.into(), width: 1.0, color: border() },
+        border: Border { radius: radius_sm().into(), width: 1.0, color: border() },
     }
 }
 
 pub fn pick_menu(_: &Theme) -> iced::overlay::menu::Style {
     iced::overlay::menu::Style {
-        background: Background::Color(if clean() { CLEAN_POPUP } else { Color::from_rgba(0.13, 0.13, 0.15, 0.98) }),
-        border: Border { radius: RADIUS_SM.into(), width: 1.0, color: border() },
+        background: Background::Color(popup_fill()),
+        border: Border { radius: radius_sm().into(), width: 1.0, color: border() },
         text_color: TEXT,
         selected_text_color: TEXT,
         selected_background: Background::Color(active()),
@@ -374,14 +795,22 @@ pub fn pick_menu(_: &Theme) -> iced::overlay::menu::Style {
     }
 }
 
-/// The floating menu and dialog surface.
+fn popup_fill() -> Color {
+    match look() {
+        Look::Glass => Color::from_rgba(0.12, 0.12, 0.14, 0.97),
+        Look::Acrylic => Color::from_rgba(0.17, 0.17, 0.175, 0.98),
+        Look::Material => tones().high,
+        Look::Clean => CLEAN_POPUP,
+    }
+}
+
+/// A small solid surface that floats: a drag pill, a toast.
 pub fn popup(_: &Theme) -> container::Style {
-    let clean = clean();
     container::Style {
-        background: Some(Background::Color(if clean { CLEAN_POPUP } else { Color::from_rgba(0.12, 0.12, 0.14, 0.97) })),
-        border: Border { color: Color::from_rgba(1.0, 1.0, 1.0, if clean { 0.09 } else { 0.08 }), width: 1.0, radius: RADIUS_SM.into() },
+        background: Some(Background::Color(popup_fill())),
+        border: Border { color: if look() == Look::Material { Color::TRANSPARENT } else { white(0.09) }, width: 1.0, radius: radius_sm().into() },
         text_color: Some(TEXT),
-        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, if clean { 0.55 } else { 0.45 }), offset: Vector::new(0.0, 12.0), blur_radius: 34.0 },
+        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, if look() == Look::Clean { 0.55 } else { 0.45 }), offset: Vector::new(0.0, 12.0), blur_radius: 34.0 },
         ..container::Style::default()
     }
 }
@@ -402,5 +831,38 @@ mod tests {
         assert!(c.r > c.g && c.g > c.b, "hue kept: {c:?}");
         // Greys fall back to the house rose.
         assert_eq!(vivid([0.4, 0.4, 0.41]), ROSE);
+    }
+
+    #[test]
+    fn tones_are_as_light_as_they_say_whatever_the_hue() {
+        for step in 0..12 {
+            let hue = step as f32 / 12.0;
+            for t in [6.0, 18.0, 32.0, 80.0, 91.0] {
+                let c = tone(hue, 0.6, t);
+                assert!((lightness(c) - t).abs() < 0.2, "hue {hue}, tone {t}: {}", lightness(c));
+            }
+        }
+        assert!((lightness(Color::WHITE) - 100.0).abs() < 0.1 && lightness(Color::BLACK) < 0.01);
+    }
+
+    #[test]
+    fn a_material_scheme_keeps_the_hue_and_stays_readable() {
+        for source in [Color::from_rgb(0.9, 0.2, 0.3), Color::from_rgb(0.2, 0.5, 0.9), Color::from_rgb(0.85, 0.8, 0.1), Color::from_rgb(0.5, 0.5, 0.5)] {
+            let t = Tones::from(source);
+            // Text on each pair is at least four and a half times lighter or darker (WCAG AA).
+            let ratio = |a: Color, b: Color| {
+                let y = |c: Color| ((lightness(c) + 16.0) / 116.0).powi(3) + 0.05;
+                (y(a) / y(b)).max(y(b) / y(a))
+            };
+            assert!(ratio(t.on_primary, t.primary) > 4.5 && ratio(t.on_container, t.container) > 4.5, "{source:?}");
+            assert!(ratio(TEXT, t.high) > 4.5 && ratio(TEXT, t.secondary) > 4.5, "{source:?}");
+            // Surfaces step up in lightness.
+            let steps = [t.surface, t.low, t.mid, t.high].map(lightness);
+            assert!(steps.windows(2).all(|w| w[0] < w[1]), "{steps:?}");
+            if hue_of(source).1 > 0.1 {
+                let d = (hue_of(t.primary).0 - hue_of(source).0).abs();
+                assert!(d.min(1.0 - d) < 0.02, "hue kept: {source:?}");
+            }
+        }
     }
 }

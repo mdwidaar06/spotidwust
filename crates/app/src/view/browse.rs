@@ -5,6 +5,7 @@ use super::library::{chips, cover, liked_art, section_title, title, CARD, PAGE};
 use super::{bead, icon, icon_button, icon_filled, tip_for, tracklist, BOLD, SEMIBOLD};
 use crate::app::browse::{self as state, ArtistPage, Browse, EpisodeInfo, Episodes, Order, Range, Release, ShowPage, EPISODE_ROW, GRID_MAX, POPULAR};
 use crate::app::library::{long_duration, Entry, EntryKind, Lib, Payload, ENTRY_HEIGHT};
+use crate::app::menu::{Mnu, On};
 use crate::app::{App, Message, Page, Sid};
 use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
@@ -106,16 +107,6 @@ fn text_button<'a>(label: &'a str, message: Message) -> Element<'a, Message> {
         .into()
 }
 
-/// A quiet card-like surface for buttons (the latest release, Home shortcuts).
-fn surface_button(_: &iced::Theme, st: button::Status) -> button::Style {
-    button::Style {
-        background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::active() } else { theme::well() })),
-        border: Border { radius: theme::RADIUS_SM.into(), width: if theme::clean() { 1.0 } else { 0.0 }, color: theme::border() },
-        text_color: theme::TEXT,
-        ..button::Style::default()
-    }
-}
-
 /// A round picture, cropped to fill the circle (artists).
 fn round<'a>(app: &'a App, url: Option<String>, size: f32) -> Element<'a, Message> {
     match url.and_then(|u| app.covers.get(&u).cloned()) {
@@ -180,33 +171,32 @@ fn card_skeleton<'a>() -> Element<'a, Message> {
 
 /// A card: cover, name, second line. Click opens; releases also play on
 /// double-click and can be dragged onto a playlist.
-fn card<'a>(app: &'a App, image: Option<String>, round: bool, name: String, sub: String, open: Option<Message>, album: Option<(String, String)>) -> Element<'a, Message> {
-    let art: Element<'a, Message> = if round {
-        self::round(app, image, CARD - 16.0)
+fn card<'a>(app: &'a App, e: Entry, name: String) -> Element<'a, Message> {
+    let art: Element<'a, Message> = if e.kind == EntryKind::Artist {
+        self::round(app, e.thumb(), CARD - 16.0)
     } else {
-        cover(app, image, CARD - 16.0, false, Icon::Disc3)
+        cover(app, e.thumb(), CARD - 16.0, false, Icon::Disc3)
     };
     let body = column![
         art,
         text(name).size(theme::T_LABEL).font(SEMIBOLD).wrapping(text::Wrapping::None),
-        text(sub).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None),
+        text(e.sub.clone()).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None),
     ]
     .spacing(theme::S1 + 2.0)
     .width(CARD - 16.0)
     .clip(true);
-    let b = button(body).padding(theme::S2).width(CARD).style(theme::row_button(false)).on_press_maybe(open);
-    let Some((id, name)) = album else { return b.into() };
-    let payload = Payload::Collection { kind: EntryKind::Album, id: id.clone(), name };
-    let area = mouse_area(b).on_double_click(Message::Lib(Lib::PlayCollection(EntryKind::Album, id)));
-    grab(area).on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p))).into()
+    let b = button(body).padding(theme::S2).width(CARD).style(theme::row_button(false)).on_press_maybe(e.page().map(Message::Go));
+    let Some(payload) = e.payload() else { return grab(b).on_context(super::on_entry(&e)).into() };
+    let area = mouse_area(b).on_double_click(Message::Lib(Lib::PlayCollection(e.kind, e.id.clone(), false)));
+    grab(area).on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p))).on_context(super::on_entry(&e)).into()
 }
 
 fn release_card<'a>(app: &'a App, r: &'a Release) -> Element<'a, Message> {
-    card(app, r.thumb(), false, r.name.clone(), r.sub(), r.page().map(Message::Go), Some((r.id.clone(), r.name.clone())))
+    card(app, r.entry(), r.name.clone())
 }
 
 fn artist_card<'a>(app: &'a App, e: &'a Entry, rank: usize) -> Element<'a, Message> {
-    card(app, e.thumb(), true, format!("{rank}. {}", e.name), "Artist".into(), e.page().map(Message::Go), None)
+    card(app, e.clone(), format!("{rank}. {}", e.name))
 }
 
 /// A section of cards: a row that fits the page, or all of them once opened.
@@ -316,10 +306,11 @@ fn latest_card<'a>(app: &'a App, r: &'a Release) -> Element<'a, Message> {
     .spacing(2)
     .width(Length::Fill);
     let body = row![cover(app, r.thumb(), 96.0, false, Icon::Disc3), info].spacing(theme::S4).align_y(Alignment::Center);
-    let b = button(container(body).padding(theme::S3).width(Length::Fill)).padding(0).width(Length::Fill).style(surface_button).on_press_maybe(r.page().map(Message::Go));
+    let b = button(container(body).padding(theme::S3).width(Length::Fill)).padding(0).width(Length::Fill).style(theme::well_button).on_press_maybe(r.page().map(Message::Go));
     let payload = Payload::Collection { kind: EntryKind::Album, id: r.id.clone(), name: r.name.clone() };
-    grab(mouse_area(b).on_double_click(Message::Lib(Lib::PlayCollection(EntryKind::Album, r.id.clone()))))
+    grab(mouse_area(b).on_double_click(Message::Lib(Lib::PlayCollection(EntryKind::Album, r.id.clone(), false))))
         .on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p)))
+        .on_context(super::on_entry(&r.entry()))
         .into()
 }
 
@@ -385,7 +376,7 @@ fn show_head<'a>(app: &'a App, page: Page, s: &'a ShowPage, width: f32) -> Eleme
     .spacing(theme::S2)
     .align_y(Alignment::Center);
     let order = s.episodes.order.unwrap_or(Order::Newest);
-    let sort = super::pages::segmented(
+    let sort = super::choice::segmented(
         "seg-show-order",
         vec![("Newest", m(Browse::Order(page, Order::Newest))), ("Oldest", m(Browse::Order(page, Order::Oldest)))],
         usize::from(order == Order::Oldest),
@@ -449,7 +440,7 @@ pub fn episode_list<'a>(app: &'a App, page: Page, eps: &'a Episodes, head: Optio
         rows.push(Space::new().height((list.items.len() - range.end) as f32 * EPISODE_ROW).into());
         col.push(container(column(rows)).padding(rows_pad()).into());
     }
-    col.push(Space::new().height(theme::S5).into());
+    col.push(Space::new().height(super::foot().max(theme::S5)).into());
     let list = scrollable(column(col)).id(page.scroll_id()).on_scroll(move |v| m(Browse::Scrolled(page, v))).style(theme::scroll).width(Length::Fill).height(Length::Fill);
     crate::ui::bounce::bounce(list, app.motion_on()).into()
 }
@@ -490,8 +481,8 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
         body = body.push(container(about).height(LINE * lines + 1.0).clip(true));
     }
 
-    // Glass plays in the accent colour; Clean keeps it for what is playing.
-    let fill = if current || !theme::clean() { theme::accent() } else { theme::TEXT };
+    // The accent colour, which Clean keeps for what is playing.
+    let fill = if current || theme::look() != crate::prefs::Look::Clean { theme::accent() } else { theme::TEXT };
     let play = button(container(icon_filled(if playing { Icon::Pause } else { Icon::Play }, 12.0, theme::on(fill))).center(28))
         .padding(0)
         .style(move |_, st| {
@@ -523,7 +514,7 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
     let bg = if selected { Some(theme::active()) } else if hovered { Some(theme::hover()) } else { None };
     let boxed = container(content).padding([0.0, theme::S2]).height(EPISODE_ROW).width(Length::Fill).align_y(Alignment::Center).style(move |_| container::Style {
         background: bg.map(Background::Color),
-        border: Border { radius: 8.0.into(), ..Border::default() },
+        border: Border { radius: theme::radius_row().into(), ..Border::default() },
         ..container::Style::default()
     });
     let area = mouse_area(boxed)
@@ -534,15 +525,15 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
     let payload = Payload::Tracks { uris: vec![item.uri.clone()], label: item.name.clone(), from: Some((page, index)) };
     grab(area)
         .on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p)))
-        .on_context(move |p| Message::Lib(Lib::Menu(page, index, p)))
+        .on_context(move |p| Mnu::Open(On::Row(page, index), p).into())
         .into()
 }
 
-/// How far into an episode you got: in the accent colour on Glass, quietly
-/// white on Clean (like the play buttons).
+/// How far into an episode you got: in the accent colour, quietly white in
+/// Clean (like the play buttons).
 fn progress<'a>(p: f32) -> Element<'a, Message> {
     const W: f32 = 64.0;
-    let fill = if theme::clean() { theme::TEXT } else { theme::accent() };
+    let fill = if theme::look() == crate::prefs::Look::Clean { theme::TEXT } else { theme::accent() };
     let done = container(Space::new()).width(W * p).height(4).style(theme::rounded(2.0, fill));
     container(done).width(W).height(4).style(theme::rounded(2.0, theme::active())).into()
 }
@@ -616,7 +607,7 @@ fn top_body(app: &App, width: f32) -> Element<'_, Message> {
 
 /// Art for Your top music and Your Episodes: the accent colour, deepening.
 fn art<'a>(i: Icon, size: f32, angle: f32) -> Element<'a, Message> {
-    let radius = if size > 100.0 { theme::RADIUS_SM } else { 4.0 };
+    let radius = if size > 100.0 { theme::radius_sm() } else { 4.0 };
     let a = theme::accent();
     let deep = Color { r: a.r * 0.35, g: a.g * 0.35, b: a.b * 0.35, a: 1.0 };
     container(icon(i, (size * 0.42).round(), Color::WHITE))
@@ -641,7 +632,7 @@ pub fn episodes_art<'a>(size: f32) -> Element<'a, Message> {
 pub fn home_tiles<'a>() -> Element<'a, Message> {
     let tile = |art: Element<'a, Message>, label: &'a str, to: Page| -> Element<'a, Message> {
         let content = container(row![art, text(label).size(theme::T_LABEL).font(SEMIBOLD).wrapping(text::Wrapping::None)].spacing(theme::S3).align_y(Alignment::Center)).clip(true);
-        button(content).padding(theme::S2).width(Length::Fill).height(TILE).style(surface_button).on_press(Message::Go(to)).into()
+        button(content).padding(theme::S2).width(Length::Fill).height(TILE).style(theme::well_button).on_press(Message::Go(to)).into()
     };
     row![
         tile(liked_art(40.0), "Liked Songs", Page::Liked),

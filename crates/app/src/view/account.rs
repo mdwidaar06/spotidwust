@@ -1,13 +1,13 @@
 //! The top right of the title bar, as in Spotify: the friend activity
 //! button and the account button (your profile picture), and the account
 //! menu that grows out of it.
-use super::{icon, icon_button, key_of, scene, tip_for, BOLD, GAP, SEMIBOLD};
+use super::{icon, icon_button, tip_for, BOLD, GAP, SEMIBOLD};
 use crate::app::account::{initial, Acc};
 use crate::app::{App, Message, Pnl};
-use crate::gfx::glass;
 use crate::prefs::Panel;
 use crate::ui::icons::Icon;
 use crate::ui::theme;
+use crate::ui::trail::trail;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{tree, Operation, Tree, Widget};
 use iced::advanced::{mouse, overlay, renderer, Clipboard, Shell};
@@ -97,16 +97,17 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
     }
     let head = row![pic, who].spacing(theme::S3).align_y(Alignment::Center).padding(Padding { top: theme::S1, right: theme::S2, bottom: theme::S2, left: theme::S2 });
 
-    let mut col = column![head, super::controls::divider()].spacing(2);
+    let mut entries = column![];
     if signed_in(app) {
-        col = col.push(entry(Icon::CircleUserRound, "Account", Some(Icon::ExternalLink), false, Acc::Account));
+        entries = entries.push(entry(Icon::CircleUserRound, "Account", Some(Icon::ExternalLink), false, Acc::Account));
         if app.account.profile.is_some() {
-            col = col.push(entry(Icon::User, "Profile", Some(Icon::ExternalLink), false, Acc::Profile));
+            entries = entries.push(entry(Icon::User, "Profile", Some(Icon::ExternalLink), false, Acc::Profile));
         }
         let friends_open = app.prefs.panel == Some(Panel::Friends) && !app.panel.full;
-        col = col.push(entry(Icon::Users, "Friend activity", None, friends_open, Acc::FriendActivity));
+        entries = entries.push(entry(Icon::Users, "Friend activity", None, friends_open, Acc::FriendActivity));
     }
-    col = col.push(entry(Icon::Settings, "Settings", None, false, Acc::Settings));
+    entries = entries.push(entry(Icon::Settings, "Settings", None, false, Acc::Settings));
+    let mut col = column![head, super::controls::divider(), trail(entries, app.motion_on())].spacing(theme::S1);
     if signed_in(app) {
         col = col.push(container(super::controls::divider()).padding([theme::S1, 0.0]));
         // Hold to confirm, as on the Settings page.
@@ -115,7 +116,7 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
     }
 
     let card = container(col).padding(theme::S2).width(MENU_WIDTH);
-    let card: Element<'_, Message> = if theme::clean() { card.style(theme::popup).into() } else { glass::glass(key_of("popover-account"), super::controls::POPOVER_GLASS, scene(), card).into() };
+    let card = super::floating("popover-account", theme::radius(), card);
     // It grows out of the bottom of the button, and lines up with its right edge.
     let origin = Point::new(at.center_x(), at.y + at.height);
     let card = crate::ui::grow::grow(opaque(card), origin, app.motion_on());
@@ -139,7 +140,7 @@ fn entry<'a>(i: Icon, label: &'a str, trailing: Option<Icon>, on: bool, msg: Acc
     if on {
         line = line.push(icon(Icon::Check, 14.0, accent));
     }
-    button(line).width(Length::Fill).padding([7.0, theme::S2]).style(super::controls::menu_row(false)).on_press(Message::Account(msg)).into()
+    button(line).width(Length::Fill).padding([7.0, theme::S2]).style(theme::bare).on_press(Message::Account(msg)).into()
 }
 
 /// Wraps the account button, bead and all, and when it's pressed reports

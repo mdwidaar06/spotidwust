@@ -10,7 +10,7 @@ pub enum Performance {
     Low,
     #[default]
     Balanced,
-    /// More blur taps, smoother hue drift and 60 fps visualisers.
+    /// A smoother drift and 60 fps visualisers.
     Rich,
 }
 
@@ -24,13 +24,9 @@ impl Performance {
             Performance::Rich => "Rich",
         }
     }
-    /// Blur taps per glass sample.
-    pub fn taps(self) -> u32 {
-        match self {
-            Performance::Low => 0,
-            Performance::Balanced => 12,
-            Performance::Rich => 20,
-        }
+    /// Whether floating surfaces blur what is under them.
+    pub fn blur(self) -> bool {
+        self != Performance::Low
     }
     /// Visualiser frames per second (0: off).
     pub fn viz_fps(self) -> u64 {
@@ -50,23 +46,87 @@ impl Performance {
     }
 }
 
-/// The overall look. Both share one layout.
+/// What the interface is made of. All of them share one layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Look {
-    /// Translucent panels, liquid glass on floating pieces.
+    /// Liquid Glass: floating pieces are lenses that bend what is under them.
     #[default]
     Glass,
-    /// Flat opaque surfaces and 1 px dividers; no glass at all.
+    /// Windows' own frosted material: an even blur, a tint and a fine grain.
+    Acrylic,
+    /// Google's current design: tonal surfaces in the cover's colour, big round shapes.
+    Material,
+    /// Flat panels and hairlines, nothing blurred.
     Clean,
 }
 
 impl Look {
-    pub const ALL: [Look; 2] = [Look::Glass, Look::Clean];
+    pub const ALL: [Look; 4] = [Look::Glass, Look::Acrylic, Look::Material, Look::Clean];
     pub fn label(self) -> &'static str {
         match self {
-            Look::Glass => "Glass",
+            Look::Glass => "Liquid Glass",
+            Look::Acrylic => "Acrylic",
+            Look::Material => "Material",
             Look::Clean => "Clean",
+        }
+    }
+    /// Floating surfaces show what is under them, so lists run on below the player bar.
+    pub fn floats(self) -> bool {
+        matches!(self, Look::Glass | Look::Acrylic)
+    }
+}
+
+/// How the backdrop of the window moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Background {
+    /// Soft fields of colour that drift round each other.
+    #[default]
+    Flow,
+    /// Curtains of light hanging from the top.
+    Aurora,
+    /// One glow rising from under the player.
+    Spotlight,
+    /// A single quiet colour.
+    Solid,
+}
+
+impl Background {
+    pub const ALL: [Background; 4] = [Background::Flow, Background::Aurora, Background::Spotlight, Background::Solid];
+    pub fn label(self) -> &'static str {
+        match self {
+            Background::Flow => "Flow",
+            Background::Aurora => "Aurora",
+            Background::Spotlight => "Spotlight",
+            Background::Solid => "Solid",
+        }
+    }
+}
+
+/// The typeface of the interface (the Winamp player has its own).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Typeface {
+    /// The computer's own.
+    #[default]
+    System,
+    /// Google Sans, which goes with the Material look.
+    Google,
+    /// The same with round ends.
+    Rounded,
+    /// Pixels, as on an old console.
+    Pixel,
+}
+
+impl Typeface {
+    pub const ALL: [Typeface; 4] = [Typeface::System, Typeface::Google, Typeface::Rounded, Typeface::Pixel];
+    pub fn label(self) -> &'static str {
+        match self {
+            Typeface::System => "System",
+            Typeface::Google => "Google Sans",
+            Typeface::Rounded => "Rounded",
+            Typeface::Pixel => "Pixel",
         }
     }
 }
@@ -186,25 +246,36 @@ impl Visualiser {
 }
 
 /// How the visualiser along the player bar is drawn, behind it and in front.
+/// The order is the shader's (`glass.wgsl`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum VisualiserStyle {
     /// A liquid surface.
     #[default]
     Liquid,
-    /// Rounded bars.
+    /// Rounded bars with a glow.
     Bars,
     /// A glowing analyser line.
     Spectrum,
+    /// Square bars, side by side.
+    Flat,
+    /// Stacked blocks, like the lights of a meter.
+    Blocks,
+    /// A ribbon round the middle that swells both ways.
+    Ribbon,
 }
 
 impl VisualiserStyle {
-    pub const ALL: [VisualiserStyle; 3] = [VisualiserStyle::Liquid, VisualiserStyle::Bars, VisualiserStyle::Spectrum];
+    pub const ALL: [VisualiserStyle; 6] =
+        [VisualiserStyle::Liquid, VisualiserStyle::Bars, VisualiserStyle::Flat, VisualiserStyle::Blocks, VisualiserStyle::Spectrum, VisualiserStyle::Ribbon];
     pub fn label(self) -> &'static str {
         match self {
             VisualiserStyle::Liquid => "Liquid",
-            VisualiserStyle::Bars => "Bars",
-            VisualiserStyle::Spectrum => "Spectrum",
+            VisualiserStyle::Bars => "Round bars",
+            VisualiserStyle::Spectrum => "Line",
+            VisualiserStyle::Flat => "Flat bars",
+            VisualiserStyle::Blocks => "Blocks",
+            VisualiserStyle::Ribbon => "Ribbon",
         }
     }
 }
@@ -276,18 +347,32 @@ pub enum SeekStyle {
     Peaks,
     /// A row of dots sized by loudness.
     Dots,
+    /// Square blocks stacked by loudness.
+    Blocks,
+    /// A wave that runs along the part played, as in Android's player.
+    Wavy,
     /// No waveform: a plain line.
     Line,
 }
 
 impl SeekStyle {
-    pub const ALL: [SeekStyle; 4] = [SeekStyle::Wave, SeekStyle::Peaks, SeekStyle::Dots, SeekStyle::Line];
+    pub const ALL: [SeekStyle; 6] = [SeekStyle::Wave, SeekStyle::Peaks, SeekStyle::Dots, SeekStyle::Blocks, SeekStyle::Wavy, SeekStyle::Line];
     pub fn label(self) -> &'static str {
         match self {
             SeekStyle::Wave => "Waveform",
             SeekStyle::Peaks => "Peaks",
             SeekStyle::Dots => "Dots",
-            SeekStyle::Line => "Off",
+            SeekStyle::Blocks => "Blocks",
+            SeekStyle::Wavy => "Wavy",
+            SeekStyle::Line => "Line",
+        }
+    }
+    /// The seek bar's height; the styles made from the waveform need one `measured`.
+    pub fn height(self, measured: bool) -> f32 {
+        match self {
+            SeekStyle::Line => 12.0,
+            SeekStyle::Wavy => 18.0,
+            _ => if measured { 18.0 } else { 12.0 },
         }
     }
     pub fn next(self) -> Self {
@@ -313,16 +398,26 @@ pub enum VizStyle {
     Wave,
     /// Bars round a ring, the bass at the top.
     Radial,
+    /// Square bars, side by side, nothing else.
+    Flat,
+    /// The bars' outline as one stepped line, filled underneath.
+    Steps,
+    /// Thin lines that grow both ways from the middle.
+    Needles,
 }
 
 impl VizStyle {
-    pub const ALL: [VizStyle; 6] = [VizStyle::Bars, VizStyle::Mirror, VizStyle::Glow, VizStyle::Dots, VizStyle::Wave, VizStyle::Radial];
+    pub const ALL: [VizStyle; 9] =
+        [VizStyle::Bars, VizStyle::Flat, VizStyle::Mirror, VizStyle::Glow, VizStyle::Dots, VizStyle::Steps, VizStyle::Needles, VizStyle::Wave, VizStyle::Radial];
     pub fn label(self) -> &'static str {
         match self {
-            VizStyle::Bars => "Bars",
+            VizStyle::Bars => "Round bars",
+            VizStyle::Flat => "Flat bars",
+            VizStyle::Steps => "Steps",
+            VizStyle::Needles => "Needles",
             VizStyle::Mirror => "Mirrored",
             VizStyle::Glow => "Glow",
-            VizStyle::Dots => "Dots",
+            VizStyle::Dots => "Blocks",
             VizStyle::Wave => "Wave",
             VizStyle::Radial => "Radial",
         }
@@ -396,6 +491,169 @@ impl CoverChange {
     }
 }
 
+/// Everything a theme sets. What it leaves alone: colours, motion,
+/// performance and the finer settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Styles {
+    #[serde(deserialize_with = "known_or_default")]
+    pub look: Look,
+    #[serde(deserialize_with = "known_or_default")]
+    pub typeface: Typeface,
+    #[serde(deserialize_with = "known_or_default")]
+    pub background: Background,
+    #[serde(deserialize_with = "visualiser_compat")]
+    pub visualiser: Visualiser,
+    #[serde(deserialize_with = "known_or_default")]
+    pub visualiser_style: VisualiserStyle,
+    #[serde(deserialize_with = "known_or_default")]
+    pub seek_style: SeekStyle,
+    #[serde(deserialize_with = "known_or_default")]
+    pub viz_style: VizStyle,
+    #[serde(deserialize_with = "known_or_default")]
+    pub cover_style: CoverStyle,
+}
+
+/// Styles that go together, picked with one click in Settings.
+#[derive(Debug)]
+pub struct Preset {
+    pub name: &'static str,
+    pub note: &'static str,
+    pub styles: Styles,
+}
+
+pub const PRESETS: [Preset; 7] = [
+    Preset {
+        name: "Liquid Glass",
+        note: "Lenses that bend light",
+        styles: Styles {
+            look: Look::Glass,
+            typeface: Typeface::System,
+            background: Background::Flow,
+            visualiser: Visualiser::Behind,
+            visualiser_style: VisualiserStyle::Liquid,
+            seek_style: SeekStyle::Wave,
+            viz_style: VizStyle::Glow,
+            cover_style: CoverStyle::Flat,
+        },
+    },
+    Preset {
+        name: "Acrylic",
+        note: "Windows' frost and grain",
+        styles: Styles {
+            look: Look::Acrylic,
+            typeface: Typeface::System,
+            background: Background::Flow,
+            visualiser: Visualiser::Behind,
+            visualiser_style: VisualiserStyle::Flat,
+            seek_style: SeekStyle::Line,
+            viz_style: VizStyle::Flat,
+            cover_style: CoverStyle::Flat,
+        },
+    },
+    Preset {
+        name: "Material",
+        note: "Round, in the cover's hue",
+        styles: Styles {
+            look: Look::Material,
+            typeface: Typeface::Google,
+            background: Background::Solid,
+            visualiser: Visualiser::Behind,
+            visualiser_style: VisualiserStyle::Bars,
+            seek_style: SeekStyle::Wavy,
+            viz_style: VizStyle::Bars,
+            cover_style: CoverStyle::Flat,
+        },
+    },
+    Preset {
+        name: "Clean",
+        note: "Flat and quiet",
+        styles: Styles {
+            look: Look::Clean,
+            typeface: Typeface::System,
+            background: Background::Flow,
+            visualiser: Visualiser::Behind,
+            visualiser_style: VisualiserStyle::Spectrum,
+            seek_style: SeekStyle::Wave,
+            viz_style: VizStyle::Mirror,
+            cover_style: CoverStyle::Flat,
+        },
+    },
+    Preset {
+        name: "Aurora",
+        note: "Curtains of light",
+        styles: Styles {
+            look: Look::Glass,
+            typeface: Typeface::Rounded,
+            background: Background::Aurora,
+            visualiser: Visualiser::Behind,
+            visualiser_style: VisualiserStyle::Ribbon,
+            seek_style: SeekStyle::Dots,
+            viz_style: VizStyle::Wave,
+            cover_style: CoverStyle::Flat,
+        },
+    },
+    Preset {
+        name: "Stage",
+        note: "A spotlight, a tilted cover",
+        styles: Styles {
+            look: Look::Acrylic,
+            typeface: Typeface::System,
+            background: Background::Spotlight,
+            visualiser: Visualiser::Behind,
+            visualiser_style: VisualiserStyle::Bars,
+            seek_style: SeekStyle::Peaks,
+            viz_style: VizStyle::Needles,
+            cover_style: CoverStyle::Tilted,
+        },
+    },
+    Preset {
+        name: "Arcade",
+        note: "Pixels and square blocks",
+        styles: Styles {
+            look: Look::Clean,
+            typeface: Typeface::Pixel,
+            background: Background::Spotlight,
+            visualiser: Visualiser::Behind,
+            visualiser_style: VisualiserStyle::Blocks,
+            seek_style: SeekStyle::Blocks,
+            viz_style: VizStyle::Dots,
+            cover_style: CoverStyle::Flat,
+        },
+    },
+];
+
+impl Styles {
+    /// The theme these are (its place in `PRESETS`), if they are one.
+    pub fn preset(&self) -> Option<usize> {
+        PRESETS.iter().position(|p| p.styles == *self)
+    }
+
+    /// Any mix at all. The same `seed` makes the same one.
+    pub fn random(seed: u64) -> Self {
+        let mut state = seed;
+        // SplitMix64, by Sebastiano Vigna (public domain).
+        let mut any = |n: usize| {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) % n as u64) as usize
+        };
+        Self {
+            look: Look::ALL[any(Look::ALL.len())],
+            typeface: Typeface::ALL[any(Typeface::ALL.len())],
+            background: Background::ALL[any(Background::ALL.len())],
+            // A surprise should show: never off.
+            visualiser: Visualiser::ALL[1 + any(Visualiser::ALL.len() - 1)],
+            visualiser_style: VisualiserStyle::ALL[any(VisualiserStyle::ALL.len())],
+            seek_style: SeekStyle::ALL[any(SeekStyle::ALL.len())],
+            viz_style: VizStyle::ALL[any(VizStyle::ALL.len())],
+            cover_style: CoverStyle::ALL[any(CoverStyle::ALL.len())],
+        }
+    }
+}
+
 /// The panel on the right of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -424,6 +682,11 @@ pub struct Prefs {
     #[serde(deserialize_with = "known_or_default")]
     pub look: Look,
     #[serde(deserialize_with = "known_or_default")]
+    pub typeface: Typeface,
+    /// How the backdrop moves.
+    #[serde(deserialize_with = "known_or_default")]
+    pub background: Background,
+    #[serde(deserialize_with = "known_or_default")]
     pub performance: Performance,
     /// Interface animation: follow the system, or always on or off.
     #[serde(deserialize_with = "motion_compat")]
@@ -431,13 +694,13 @@ pub struct Prefs {
     /// The liquid visualiser: behind the player bar, in front of it, both or off.
     #[serde(deserialize_with = "visualiser_compat")]
     pub visualiser: Visualiser,
-    /// How that visualiser looks: liquid, bars or a spectrum line.
+    /// How that visualiser looks.
     #[serde(deserialize_with = "known_or_default")]
     pub visualiser_style: VisualiserStyle,
     /// Where that visualiser puts the bass: in the middle or on the left.
     #[serde(deserialize_with = "known_or_default")]
     pub visualiser_bass: BassAt,
-    /// The album gradient swells and brightens with the bass.
+    /// The backdrop swells and brightens with the bass.
     pub pulse: bool,
     /// Accent and panels follow the colours of the album that's playing.
     pub album_colors: bool,
@@ -449,13 +712,13 @@ pub struct Prefs {
     /// How many colours the gradient uses.
     #[serde(deserialize_with = "known_or_default")]
     pub gradient_colors: GradientColors,
-    /// How strongly the gradient colours the window (0..1; Glass).
+    /// How strongly the backdrop colours the window (0..1).
     pub color_strength: f32,
-    /// How frosted floating glass is (0..1; 0.5 is the standard blur).
+    /// How soft what is under floating surfaces looks (0..1; 0.5 is the standard blur).
     pub blur: f32,
-    /// How solid the panels are over the gradient (0.15..0.95; Glass).
+    /// How solid the panels are over the backdrop (0.15..0.95).
     pub panel_opacity: f32,
-    /// How fast the gradient flows (0..2; 1 is the standard speed).
+    /// How fast the backdrop moves (0..2; 1 is the standard speed).
     pub flow_speed: f32,
     #[serde(deserialize_with = "known_or_default")]
     pub seek_style: SeekStyle,
@@ -470,6 +733,8 @@ pub struct Prefs {
     /// How the big cover changes when the song does.
     #[serde(deserialize_with = "known_or_default")]
     pub cover_change: CoverChange,
+    /// Styles of your own that a theme took the place of, to go back to.
+    pub mine: Option<Styles>,
     pub window: Option<Geometry>,
     /// The mini player's size: 1×, 2× or 3× the classic 275×116.
     pub mini_scale: u8,
@@ -493,6 +758,8 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             look: Look::Glass,
+            typeface: Typeface::System,
+            background: Background::Flow,
             performance: Performance::Balanced,
             motion: Motion::System,
             visualiser: Visualiser::Behind,
@@ -512,6 +779,7 @@ impl Default for Prefs {
             viz_style: VizStyle::Glow,
             cover_style: CoverStyle::Flat,
             cover_change: CoverChange::Fade,
+            mine: None,
             window: None,
             mini_scale: 2,
             mini_skin: None,
@@ -529,6 +797,31 @@ impl Default for Prefs {
 impl Prefs {
     pub fn from_ui(ui: &serde_json::Value) -> Self {
         serde_json::from_value(ui["native"].clone()).unwrap_or_default()
+    }
+
+    /// The styles in use, as a theme would set them.
+    pub fn styles(&self) -> Styles {
+        Styles {
+            look: self.look,
+            typeface: self.typeface,
+            background: self.background,
+            visualiser: self.visualiser,
+            visualiser_style: self.visualiser_style,
+            seek_style: self.seek_style,
+            viz_style: self.viz_style,
+            cover_style: self.cover_style,
+        }
+    }
+
+    pub fn set_styles(&mut self, s: Styles) {
+        self.look = s.look;
+        self.typeface = s.typeface;
+        self.background = s.background;
+        self.visualiser = s.visualiser;
+        self.visualiser_style = s.visualiser_style;
+        self.seek_style = s.seek_style;
+        self.viz_style = s.viz_style;
+        self.cover_style = s.cover_style;
     }
 
     /// The custom colour (the house rose if what's saved doesn't parse).
@@ -593,6 +886,46 @@ mod tests {
         let closed = Prefs { panel: None, ..Prefs::default() };
         closed.store(&mut ui);
         assert_eq!(Prefs::from_ui(&ui).panel, None);
+    }
+
+    #[test]
+    fn themes_set_every_style_and_nothing_else() {
+        // The first theme is what a new user starts with.
+        assert_eq!(Prefs::default().styles(), PRESETS[0].styles);
+        let mine = Prefs { flow_speed: 0.4, custom_color: "#123456".into(), cover_change: CoverChange::Cube, ..Prefs::default() };
+        for (i, preset) in PRESETS.iter().enumerate() {
+            let mut prefs = mine.clone();
+            prefs.set_styles(preset.styles);
+            assert_eq!(prefs.styles().preset(), Some(i), "{}: themes differ, and are recognised", preset.name);
+            assert_eq!((prefs.flow_speed, prefs.custom_color.as_str(), prefs.cover_change), (0.4, "#123456", CoverChange::Cube));
+        }
+        // One change, and it is a mix of your own.
+        let own = Styles { seek_style: SeekStyle::Dots, ..PRESETS[0].styles };
+        assert_eq!(own.preset(), None);
+        let mut ui = serde_json::Value::Null;
+        Prefs { mine: Some(own), ..Prefs::default() }.store(&mut ui);
+        assert_eq!(Prefs::from_ui(&ui).mine, Some(own));
+        // One from a newer version keeps what this one knows.
+        ui["native"]["mine"]["look"] = "holo".into();
+        assert_eq!(Prefs::from_ui(&ui).mine, Some(Styles { look: Look::default(), ..own }));
+        assert_eq!(Styles::default(), PRESETS[0].styles);
+    }
+
+    #[test]
+    fn a_surprise_is_always_visible_and_rarely_the_same() {
+        let mut seen: Vec<Styles> = Vec::new();
+        for seed in 0..60 {
+            let styles = Styles::random(seed);
+            assert!(styles.visualiser.on());
+            assert_eq!(styles, Styles::random(seed));
+            if !seen.contains(&styles) {
+                seen.push(styles);
+            }
+        }
+        assert!(seen.len() > 55, "{} different ones", seen.len());
+        for look in Look::ALL {
+            assert!(seen.iter().any(|s| s.look == look), "{look:?} comes up");
+        }
     }
 
     #[test]
@@ -682,7 +1015,7 @@ mod tests {
     #[test]
     fn choices_from_a_newer_version_fall_back_one_by_one() {
         let newer = serde_json::json!({ "native": {
-            "look": "holo", "performance": "ultra", "motion": "bouncy", "visualiser": "above",
+            "look": "holo", "background": "lava", "performance": "ultra", "motion": "bouncy", "visualiser": "above",
             "visualiser_style": "plasma", "color_source": "wallpaper", "gradient_colors": "five",
             "seek_style": "ribbon", "viz_style": "sparkles", "cover_style": "spinning",
             "cover_change": "shatter", "visualiser_bass": "top",
@@ -695,8 +1028,8 @@ mod tests {
             (fresh.look, fresh.performance, fresh.motion, fresh.visualiser, fresh.visualiser_style)
         );
         assert_eq!(
-            (prefs.color_source, prefs.gradient_colors, prefs.seek_style),
-            (fresh.color_source, fresh.gradient_colors, fresh.seek_style)
+            (prefs.color_source, prefs.gradient_colors, prefs.seek_style, prefs.background),
+            (fresh.color_source, fresh.gradient_colors, fresh.seek_style, fresh.background)
         );
         assert_eq!(
             (prefs.viz_style, prefs.cover_style, prefs.cover_change, prefs.visualiser_bass),

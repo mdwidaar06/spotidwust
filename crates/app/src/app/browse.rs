@@ -6,7 +6,7 @@
 //! saved is asked only for the rows on screen. Headers scroll with the rows;
 //! a sensor in the view reports their height, so virtualisation and keyboard
 //! navigation know where the rows start.
-use super::library::{strip_html, Entry};
+use super::library::{strip_html, Entry, EntryKind};
 use super::{err, App, Message, Page, Sid, TrackList};
 use iced::Task;
 use serde_json::{json, Value};
@@ -230,6 +230,20 @@ impl Release {
             self.label.to_string()
         } else {
             format!("{} · {}", self.year(), self.label)
+        }
+    }
+    /// The album as lists elsewhere hold it.
+    pub fn entry(&self) -> Entry {
+        Entry {
+            kind: EntryKind::Album,
+            id: self.id.clone(),
+            name: self.name.clone(),
+            sub: self.sub(),
+            creator: String::new(),
+            image: self.image.clone(),
+            owner_id: None,
+            collaborative: false,
+            snapshot: None,
         }
     }
     /// Enough of the album for songs fetched without one.

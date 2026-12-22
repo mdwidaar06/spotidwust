@@ -2,6 +2,7 @@
 //! full-screen Now Playing view.
 use super::{icon, icon_button, time, tip_for, BOLD, SEMIBOLD};
 use crate::app::library::{Lib, Payload, Target};
+use crate::app::menu::{Mnu, On};
 use crate::app::panel::{self as p, LyricsGeom, Pnl, Surface, Tab};
 use crate::app::{App, Message, Page, Sid, Wgt};
 use crate::prefs::Panel;
@@ -219,7 +220,7 @@ pub fn queue_body(app: &App, surface: Surface) -> Element<'_, Message> {
     for e in items {
         col = col.push(e);
     }
-    col = col.push(Space::new().height(below + theme::S3));
+    col = col.push(Space::new().height(below + if surface == Surface::Panel { super::foot() } else { theme::S3 }));
     let list = scrollable(col)
         .id(surface.queue_id())
         .on_scroll(move |v| match surface {
@@ -256,7 +257,11 @@ fn queue_part<'a>(app: &'a App, part: &Part<'a>, surface: Surface) -> Element<'a
             ]
             .spacing(theme::S2 + 2.0)
             .align_y(Alignment::Center);
-            container(r).padding(Padding { left: theme::S1 + 14.0 + theme::S2 + 2.0, right: theme::S1, top: 0.0, bottom: 0.0 }).height(p::QUEUE_ROW).center_y(p::QUEUE_ROW).into()
+            let r = container(r).padding(Padding { left: theme::S1 + 14.0 + theme::S2 + 2.0, right: theme::S1, top: 0.0, bottom: 0.0 }).height(p::QUEUE_ROW).center_y(p::QUEUE_ROW);
+            match surface {
+                Surface::Panel => grab(r).on_context(|at| Mnu::Open(On::Playing, at).into()).into(),
+                Surface::Drawer => r.into(),
+            }
         }
         Part::Row(list, index, item) => queue_row(app, *list, *index, item, surface),
         Part::Zone(list, index) => {
@@ -266,7 +271,7 @@ fn queue_part<'a>(app: &'a App, part: &Part<'a>, surface: Surface) -> Element<'a
                 .center_y(p::QUEUE_ROW - 8.0)
                 .style(move |_| container::Style {
                     background: over.then(|| Background::Color(theme::with_alpha(theme::accent(), 0.12))),
-                    border: Border { color: if over { theme::accent() } else { theme::border() }, width: 1.0, radius: theme::RADIUS_SM.into() },
+                    border: Border { color: if over { theme::accent() } else { theme::border() }, width: 1.0, radius: theme::radius_sm().into() },
                     ..Default::default()
                 });
             let (l, i) = (*list, *index);
@@ -332,7 +337,7 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
     let bg = hovered.then(theme::hover);
     let body = container(r).padding(Padding { left: theme::S1, right: theme::S1, top: 0.0, bottom: 0.0 }).height(p::QUEUE_ROW).center_y(p::QUEUE_ROW).width(Length::Fill).style(move |_| container::Style {
         background: bg.map(Background::Color),
-        border: Border { radius: 6.0.into(), ..Border::default() },
+        border: Border { radius: theme::radius_row().into(), ..Border::default() },
         ..Default::default()
     });
     // While dragging, a line shows where the song will land.
@@ -348,7 +353,11 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
         let below_ok = can_drop_below(app, list, index);
         area = area.on_move(move |at| drag_over(surface, list, index, below_ok && at.y > p::QUEUE_ROW / 2.0));
     }
-    let g = grab(area);
+    // The menu opens in the main window only: the pop-out player has no room for it.
+    let mut g = grab(area);
+    if surface == Surface::Panel {
+        g = g.on_context(move |at| Mnu::Open(On::Queue(list, index), at).into());
+    }
     if !editable {
         return g.into();
     }
@@ -371,7 +380,7 @@ fn lyrics_panel(app: &App) -> Element<'_, Message> {
     } else {
         container(text(format!("Lyrics from {source}")).size(theme::T_CAPTION).color(theme::FAINT)).padding(Padding { left: theme::S3, ..Padding::ZERO }).height(p::LYRICS_FOOT).center_y(p::LYRICS_FOOT).into()
     };
-    column![header("Lyrics", None), container(lyrics_body(app, geom, Surface::Panel)).height(Length::Fill), foot].into()
+    column![header("Lyrics", None), container(lyrics_body(app, geom, Surface::Panel)).height(Length::Fill), foot, Space::new().height((super::under_bar() - super::GAP).max(0.0))].into()
 }
 
 /// The lyrics, or why there are none: in the panel or the full view, or in
@@ -421,7 +430,7 @@ pub fn lyrics_body(app: &App, geom: LyricsGeom, surface: Surface) -> Element<'_,
             let lag = if motion { follow.lag(away, now) } else { 0.0 };
             let b = button(shown).padding([p::LINE_PAD_Y, p::LINE_PAD_X]).width(Length::Fill).style(|_, status| button::Style {
                 background: matches!(status, button::Status::Hovered | button::Status::Pressed).then(|| Background::Color(theme::hover())),
-                border: Border { radius: theme::RADIUS_SM.into(), ..Border::default() },
+                border: Border { radius: theme::radius_sm().into(), ..Border::default() },
                 ..button::Style::default()
             });
             let b = match line.t {
@@ -466,7 +475,7 @@ fn big_cover<'a>(app: &'a App, size: f32, radius: f32, max_height: f32) -> Eleme
     let cover = cover3d::cover(size, height, radius, picture, placeholder)
         .style(app.prefs.cover_style, app.prefs.cover_change)
         .motion(app.motion_on())
-        .clean(theme::clean());
+        .quiet(theme::look() == crate::prefs::Look::Clean);
     // A finger swipes the cover to the next song (left) or back (right); it follows a little.
     crate::ui::touch::swipe(
         cover.song(current.map(Art::of), around),
@@ -525,11 +534,11 @@ fn now_playing(app: &App) -> Element<'_, Message> {
         .spacing(theme::S2);
         body = body.push(container(card).padding(theme::S3).width(Length::Fill).style(|_| container::Style {
             background: Some(Background::Color(theme::well())),
-            border: Border { radius: theme::RADIUS_SM.into(), ..Border::default() },
+            border: Border { radius: theme::radius_sm().into(), ..Border::default() },
             ..Default::default()
         }));
     }
-    let list = scrollable(body.push(Space::new().height(theme::S3))).style(theme::scroll).height(Length::Fill);
+    let list = scrollable(body.push(Space::new().height(super::foot()))).style(theme::scroll).height(Length::Fill);
     column![header(title, None), crate::ui::bounce::bounce(list, app.motion_on())].into()
 }
 
@@ -550,7 +559,7 @@ pub fn full(app: &App) -> Element<'_, Message> {
     .spacing(theme::S5)
     .width(p::full_art_width(inner));
     let left = container(left).center_y(Length::Fill);
-    let tabs = super::pages::segmented(
+    let tabs = super::choice::segmented(
         "seg-full-tab",
         Tab::ALL.iter().map(|t| (t.label(), m(Pnl::Tab(*t)))).collect(),
         Tab::ALL.iter().position(|t| *t == app.panel.tab).unwrap_or(0),
@@ -568,8 +577,8 @@ pub fn full(app: &App) -> Element<'_, Message> {
     let close = container(icon_button(Icon::ChevronDown, "Close (Esc)", m(Pnl::Full(false)), false)).padding(theme::S3);
     let shade = container(stack![body, close]).width(Length::Fill).height(Length::Fill).style(|_| container::Style {
         // A light shade keeps white lyrics readable on bright gradients.
-        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, if theme::clean() { 0.0 } else { 0.16 }))),
-        border: Border { radius: theme::RADIUS.into(), ..Border::default() },
+        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.16))),
+        border: Border { radius: theme::radius().into(), ..Border::default() },
         ..Default::default()
     });
     shade.into()

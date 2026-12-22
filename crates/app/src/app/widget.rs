@@ -667,10 +667,9 @@ impl App {
     /// right end of the bar's left part (three tenths of the bar).
     fn player_add_button(&self) -> Point {
         use crate::ui::theme::{S3, S4};
-        use crate::view::{GAP as EDGE, PLAYER_HEIGHT};
-        let size = self.window_size;
-        let inner = size.width - 2.0 * EDGE - 2.0 * S3 - 2.0 * S4;
-        Point::new(EDGE + S3 + inner * 0.3 - 16.0, size.height - EDGE - PLAYER_HEIGHT / 2.0)
+        let bar = crate::view::bar_rect(self.window_size);
+        let inner = bar.width - 2.0 * S3 - 2.0 * S4;
+        Point::new(bar.x + S3 + inner * 0.3 - 16.0, bar.center_y())
     }
 
     /// Keys pressed while the pop-out player has the focus: playback, as in

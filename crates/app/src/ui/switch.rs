@@ -94,10 +94,6 @@ impl Knob {
     }
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    let t = t.clamp(0.0, 1.0);
-    Color { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t }
-}
 
 impl<Message> canvas::Program<Message> for Switch<'_, Message> {
     type State = Knob;
@@ -152,21 +148,28 @@ impl<Message> canvas::Program<Message> for Switch<'_, Message> {
         if !knob.placed {
             knob.x = if self.on { 1.0 } else { 0.0 };
         }
-        // The track: grey, lighter under the pointer, filling with the
-        // accent as the knob crosses.
-        let off = Color::from_rgba(1.0, 1.0, 1.0, if knob.hovered && enabled { 0.22 } else { 0.16 });
-        let mut track = mix(off, theme::accent(), knob.x);
-        if !enabled {
-            track.a *= 0.5;
+        // The track fills with the accent as the knob crosses; the rest is
+        // the look's own (`theme::switch_paint`).
+        let paint = theme::switch_paint(knob.x, knob.hovered && enabled);
+        let dim = if enabled { 1.0 } else { 0.5 };
+        frame.fill(&Path::rounded_rectangle(Point::ORIGIN, Size::new(WIDTH, HEIGHT), (HEIGHT / 2.0).into()), theme::fade(paint.track, dim));
+        if paint.line.a > 0.0 && paint.line_width > 0.0 {
+            let inset = paint.line_width / 2.0;
+            let edge = Path::rounded_rectangle(Point::new(inset, inset), Size::new(WIDTH - 2.0 * inset, HEIGHT - 2.0 * inset), (HEIGHT / 2.0 - inset).into());
+            frame.stroke(&edge, canvas::Stroke::default().with_width(paint.line_width).with_color(theme::fade(paint.line, dim)));
         }
-        frame.fill(&Path::rounded_rectangle(Point::ORIGIN, Size::new(WIDTH, HEIGHT), (HEIGHT / 2.0).into()), track);
         let (at, size) = knob.shape(knob.pressed && enabled);
+        // Smaller knobs keep their centre.
+        let k = paint.knob_scale;
+        let at = Point::new(at.x + size.width * (1.0 - k) / 2.0, at.y + size.height * (1.0 - k) / 2.0);
+        let size = Size::new(size.width * k, size.height * k);
         let radius = (size.height.min(size.width) / 2.0).into();
-        // A soft contact shadow under the knob gives it some body.
-        let shade = Path::rounded_rectangle(Point::new(at.x, at.y + 0.8), size, radius);
-        frame.fill(&shade, Color::from_rgba(0.0, 0.0, 0.0, if theme::clean() { 0.12 } else { 0.22 }));
-        let face = if enabled { Color::WHITE } else { Color::from_rgb(0.78, 0.78, 0.8) };
-        frame.fill(&Path::rounded_rectangle(at, size, radius), face);
+        if paint.shade > 0.0 {
+            // A soft contact shadow under the knob gives it some body.
+            let shade = Path::rounded_rectangle(Point::new(at.x, at.y + 0.8), size, radius);
+            frame.fill(&shade, Color::from_rgba(0.0, 0.0, 0.0, paint.shade));
+        }
+        frame.fill(&Path::rounded_rectangle(at, size, radius), theme::fade(paint.knob, if enabled { 1.0 } else { 0.7 }));
         vec![frame.into_geometry()]
     }
 

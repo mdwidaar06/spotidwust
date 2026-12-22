@@ -150,17 +150,8 @@ impl App {
             let missing: Vec<String> = liked.into_iter().filter(|u| !shown.contains(u)).collect();
             let extra = self.items_for(&missing);
             if let Some(c) = self.collections.get_mut(&Page::Liked) {
-                let keep: Vec<bool> = c.all.iter().map(|i| !unliked.contains(&i.uri)).collect();
-                let mut k = keep.iter();
-                c.all.retain(|_| *k.next().unwrap_or(&true));
-                let mut k = keep.iter();
-                c.added.retain(|_| *k.next().unwrap_or(&true));
-                let now = chrono::Utc::now().to_rfc3339();
-                for item in extra.into_iter().rev() {
-                    c.all.insert(0, item);
-                    c.added.insert(0, now.clone());
-                }
-                c.rebuild();
+                c.take_out(|uri| unliked.contains(uri));
+                c.put_first(extra);
             }
         }
         if let Some(c) = self.collections.get(&Page::Liked).filter(|c| c.error.is_none()) {
@@ -190,22 +181,11 @@ impl App {
         }
         if let Some(c) = self.collections.get_mut(&Page::Liked).filter(|c| !c.loading && c.error.is_none()) {
             if save {
-                let now = chrono::Utc::now().to_rfc3339();
-                for i in items.iter().rev() {
-                    if !c.all.iter().any(|x| x.uri == i.uri) {
-                        c.all.insert(0, i.clone());
-                        c.added.insert(0, now.clone());
-                    }
-                }
+                let new = items.iter().filter(|i| !c.all.iter().any(|x| x.uri == i.uri)).cloned().collect();
+                c.put_first(new);
             } else {
-                let gone: HashSet<&str> = items.iter().map(|i| i.uri.as_str()).collect();
-                let keep: Vec<bool> = c.all.iter().map(|i| !gone.contains(i.uri.as_str())).collect();
-                let mut k = keep.iter();
-                c.all.retain(|_| *k.next().unwrap_or(&true));
-                let mut k = keep.iter();
-                c.added.retain(|_| *k.next().unwrap_or(&true));
+                c.take_out(|uri| items.iter().any(|i| i.uri == uri));
             }
-            c.rebuild();
             self.saving.total = Some(c.all.len() as u64);
         } else if let Some(total) = &mut self.saving.total {
             *total = if save { total.saturating_add(changed) } else { total.saturating_sub(changed) };
@@ -356,12 +336,7 @@ impl App {
         let page = Page::Playlist(sid);
         let mut snapshot = None;
         if let Some(c) = self.collections.get_mut(&page) {
-            let keep: Vec<bool> = c.all.iter().map(|i| !uris.contains(&i.uri)).collect();
-            let mut k = keep.iter();
-            c.all.retain(|_| *k.next().unwrap_or(&true));
-            let mut k = keep.iter();
-            c.added.retain(|_| *k.next().unwrap_or(&true));
-            c.rebuild();
+            c.take_out(|uri| uris.iter().any(|u| u == uri));
             snapshot = c.snapshot.clone();
         }
         self.songs_removed(id, uris);

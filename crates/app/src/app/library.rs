@@ -36,6 +36,22 @@ pub enum EntryKind {
     Show,
 }
 
+impl EntryKind {
+    /// The same kind to Spotify's Web API.
+    pub fn api(self) -> Kind {
+        match self {
+            EntryKind::Playlist => Kind::Playlist,
+            EntryKind::Album => Kind::Album,
+            EntryKind::Artist => Kind::Artist,
+            EntryKind::Show => Kind::Show,
+        }
+    }
+    /// The tab of Your Library that lists it (an index into `Library::lists`).
+    pub fn tab(self) -> usize {
+        self as usize
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub kind: EntryKind,
@@ -447,6 +463,24 @@ impl Collection {
         }
     }
 
+    /// Takes songs off the page, and the dates they were added with them.
+    pub fn take_out(&mut self, gone: impl Fn(&str) -> bool) {
+        let keep: Vec<bool> = self.all.iter().map(|i| !gone(&i.uri)).collect();
+        let mut kept = keep.iter();
+        self.all.retain(|_| *kept.next().unwrap_or(&true));
+        let mut kept = keep.iter();
+        self.added.retain(|_| *kept.next().unwrap_or(&true));
+        self.rebuild();
+    }
+
+    /// Puts songs at the top of the page, added just now.
+    pub fn put_first(&mut self, items: Vec<Item>) {
+        let now = chrono::Utc::now().to_rfc3339();
+        self.added.splice(0..0, vec![now; items.len()]);
+        self.all.splice(0..0, items);
+        self.rebuild();
+    }
+
     /// Liked Songs, newest first.
     pub fn liked(height: f32) -> Self {
         let mut c = Collection::new(EntryKind::Playlist, "liked", height);
@@ -586,31 +620,6 @@ pub struct Crossing {
     pub sidebar: Option<crate::ui::probe::Area>,
 }
 
-// --- The row menu --------------------------------------------------------------
-
-#[derive(Debug)]
-pub struct Menu {
-    pub page: Page,
-    pub index: usize,
-    pub at: Point,
-}
-
-#[derive(Debug, Clone)]
-pub enum MenuAction {
-    Play,
-    PlayNext,
-    AddToQueue,
-    /// Add to playlist: the Save in picker, where the menu was.
-    SaveIn,
-    Like(bool),
-    RemoveFromPlaylist,
-    GoToAlbum,
-    CopyLink,
-    GoToArtist(String),
-    GoToShow(String),
-    SaveEpisode(bool),
-}
-
 // --- Messages -------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -635,7 +644,8 @@ pub enum Lib {
     ForgetRecent(Option<String>),
     SearchScrolled(iced::widget::scrollable::Viewport),
     LinkTrack(Result<Value, String>),
-    PlayCollection(EntryKind, String),
+    /// Plays a playlist or an album; true shuffles it.
+    PlayCollection(EntryKind, String, bool),
     // Playlist and album pages
     Loaded(Page, Result<(Value, Vec<Value>), String>),
     CollFilter(Page, String),
@@ -673,10 +683,6 @@ pub enum Lib {
     DropLeave(Target),
     /// A drop or menu action finished: a toast on success, or the error.
     Applied(Option<Page>, Result<String, String>),
-    // Row menu
-    Menu(Page, usize, Point),
-    MenuClose,
-    MenuAction(MenuAction),
 }
 
 impl From<Lib> for Message {
@@ -1161,23 +1167,28 @@ impl App {
                 }
                 Err(e) => self.toast(e),
             },
-            Lib::PlayCollection(kind, id) => {
+            Lib::PlayCollection(kind, id, shuffle) => {
                 if self.demo {
                     return Task::none();
                 }
-                let context = format!("spotify:{}:{id}", if kind == EntryKind::Album { "album" } else { "playlist" });
-                if let Some(task) = self.remote_play(Vec::new(), 0, Some(context), 0) {
-                    return task;
+                let context = format!("spotify:{}:{id}", kind.api().as_str());
+                let turn_on = shuffle && !self.player.shuffle;
+                let shuffled = if turn_on { self.update(Message::Transport(spotidwid_core::Transport::Shuffle(true))) } else { Task::none() };
+                if let Some(task) = self.remote_play(Vec::new(), 0, Some(context.clone()), 0) {
+                    return Task::batch([shuffled, task]);
                 }
                 let core = self.core.clone();
-                return Task::perform(
+                let any = self.started.elapsed().as_nanos() as usize;
+                let play = Task::perform(
                     async move {
                         let items = App::collection_uris(&core, kind, &id).await?;
-                        let uri = format!("spotify:{}:{id}", if kind == EntryKind::Album { "album" } else { "playlist" });
-                        core.play_context(items, 0, None, Some(uri), 0).await.map_err(err)
+                        // Shuffled, it starts anywhere.
+                        let first = if shuffle { any % items.len().max(1) } else { 0 };
+                        core.play_context(items, first, None, Some(context), 0).await.map_err(err)
                     },
                     Message::Done,
                 );
+                return Task::batch([shuffled, play]);
             }
 
             // --- Playlist and album pages --------------------------------------
@@ -1297,7 +1308,7 @@ impl App {
                     return Task::none();
                 }
                 let core = self.core.clone();
-                let k = if kind == EntryKind::Playlist { Kind::Playlist } else { Kind::Album };
+                let k = kind.api();
                 let what = if save { "Saved to Your Library" } else { "Removed from Your Library" };
                 return Task::perform(async move { core.web.library_set(k, &[id], save).await.map(|_| what.to_string()).map_err(err) }, |r| {
                     Message::Lib(Lib::Applied(None, r))
@@ -1606,22 +1617,10 @@ impl App {
                     return self.update(Message::Lib(Lib::Refresh(page)));
                 }
             }
-
-            // --- Row menu ------------------------------------------------------
-            Lib::Menu(page, index, at) => {
-                if let Some(list) = self.list_mut(page) {
-                    list.selected = Some(index);
-                }
-                self.menu = Some(Menu { page, index, at });
-            }
-            Lib::MenuClose => self.menu = None,
-            Lib::MenuAction(action) => return self.menu_action(action),
         }
         Task::none()
     }
 
-    /// Adds songs to a playlist (at `position`, or the end), updating the page
-    /// when it is open.
     /// The pointer left a playlist's rows while dragging: its drop place goes.
     pub(super) fn row_drop_leave(&mut self, page: Page) -> Task<Message> {
         match self.drag.as_ref().and_then(|d| d.local.clone()) {
@@ -1630,6 +1629,8 @@ impl App {
         }
     }
 
+    /// Adds songs to a playlist (at `position`, or the end), updating the page
+    /// when it is open.
     fn add_items(&mut self, page: Page, items: Vec<Item>, position: Option<usize>) -> Task<Message> {
         if page == Page::Liked {
             return self.set_liked(items, true, true);
@@ -1721,7 +1722,7 @@ impl App {
             (Payload::Tracks { .. }, Target::Queue(..)) | (Payload::Queue { .. }, _) => Task::none(),
             (Payload::Collection { kind, id, name }, Target::Liked) => {
                 // An album or playlist on Liked Songs saves it to Your Library.
-                let k = if kind == EntryKind::Album { Kind::Album } else { Kind::Playlist };
+                let k = kind.api();
                 if self.demo {
                     self.toast(format!("Saved {name} to Your Library"));
                     return Task::none();
@@ -1767,71 +1768,6 @@ impl App {
             }
         }
         out
-    }
-
-    fn menu_action(&mut self, action: MenuAction) -> Task<Message> {
-        let Some(menu) = &self.menu else { return Task::none() };
-        let (page, index, at) = (menu.page, menu.index, menu.at);
-        self.menu = None;
-        let Some(item) = self.list(page).and_then(|l| l.items.get(index)).cloned() else { return Task::none() };
-        match action {
-            MenuAction::Play => self.play_list(page, index),
-            MenuAction::PlayNext | MenuAction::AddToQueue => {
-                let next = matches!(action, MenuAction::PlayNext);
-                if let Some(task) = self.remote_queue_add(vec![item.uri.clone()], next) {
-                    return task;
-                }
-                let what = if next { "Plays next" } else { "Added to queue" }.to_string();
-                if self.demo {
-                    self.toast(what);
-                    return Task::none();
-                }
-                let core = self.core.clone();
-                Task::perform(async move { core.queue_add(vec![item], next).await.map(|_| what).map_err(err) }, |r| Message::Lib(Lib::Applied(None, r)))
-            }
-            MenuAction::SaveIn => self.open_save_in(vec![item], at),
-            MenuAction::Like(save) => self.set_liked(vec![item], save, true),
-            MenuAction::RemoveFromPlaylist => {
-                let Some(c) = self.collections.get_mut(&page) else { return Task::none() };
-                let uri = item.uri.clone();
-                // Spotify removes every copy of the song; mirror that.
-                let keep: Vec<bool> = c.all.iter().map(|i| i.uri != uri).collect();
-                let mut k = keep.iter();
-                c.all.retain(|_| *k.next().unwrap());
-                let mut k = keep.iter();
-                c.added.retain(|_| *k.next().unwrap());
-                c.rebuild();
-                let msg = format!("Removed from {}", c.name);
-                let (id, snapshot) = (c.id.clone(), c.snapshot.clone());
-                self.songs_removed(&id, std::slice::from_ref(&uri));
-                if self.demo {
-                    self.toast(msg);
-                    return Task::none();
-                }
-                let core = self.core.clone();
-                Task::perform(async move { core.web.remove_from_playlist(&id, &[uri], snapshot.as_deref()).await.map(|_| msg).map_err(err) }, move |r| {
-                    // A new snapshot comes with a reload either way.
-                    Message::Lib(Lib::Applied(Some(page), r))
-                })
-            }
-            MenuAction::GoToAlbum => match item.album.as_ref().and_then(|a| Sid::new(&a.id)) {
-                Some(id) => self.go(Page::Album(id), true),
-                None => Task::none(),
-            },
-            MenuAction::CopyLink => {
-                self.toast("Link copied");
-                iced::clipboard::write(web::open_url_of(&item.uri))
-            }
-            MenuAction::GoToArtist(id) => match Sid::new(&id) {
-                Some(id) => self.go(Page::Artist(id), true),
-                None => Task::none(),
-            },
-            MenuAction::GoToShow(id) => match Sid::new(&id) {
-                Some(id) => self.go(Page::Show(id), true),
-                None => Task::none(),
-            },
-            MenuAction::SaveEpisode(save) => self.save_episode(&item, save),
-        }
     }
 }
 
@@ -1938,6 +1874,25 @@ mod tests {
         c.filter = "c".into();
         c.rebuild();
         assert_eq!(c.list.items.len(), 1);
+        assert_eq!(c.all.len(), 3);
+    }
+
+    #[test]
+    fn songs_come_and_go_with_the_dates_they_were_added() {
+        let mut c = Collection::new(EntryKind::Playlist, "x", 600.0);
+        let item = |name: &str| Item { name: name.into(), uri: format!("spotify:track:{name}"), ..Item::default() };
+        c.all = vec![item("a"), item("b"), item("a"), item("c")];
+        c.added = vec!["1".into(), "2".into(), "3".into(), "4".into()];
+        // Every copy goes, as on Spotify.
+        c.take_out(|uri| uri == "spotify:track:a");
+        assert_eq!(c.added, ["2", "4"]);
+        assert_eq!(c.list.items.len(), 2);
+        c.put_first(vec![item("x"), item("y")]);
+        assert_eq!(c.all.iter().map(|i| i.name.as_str()).collect::<String>(), "xybc");
+        assert_eq!((c.added.len(), c.added[2].as_str()), (4, "2"));
+        // Dates that never came don't take the page down.
+        c.added.truncate(1);
+        c.take_out(|uri| uri == "spotify:track:c");
         assert_eq!(c.all.len(), 3);
     }
 }

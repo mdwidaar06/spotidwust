@@ -205,7 +205,7 @@ pub struct Cover<'a, Message> {
     style: CoverStyle,
     change: CoverChange,
     motion: bool,
-    clean: bool,
+    quiet: bool,
     current: Option<Art>,
     around: Around,
     picture: Picture<'a>,
@@ -222,7 +222,7 @@ pub fn cover<'a, Message>(width: f32, height: f32, radius: f32, picture: impl Fn
         style: CoverStyle::Flat,
         change: CoverChange::Fade,
         motion: true,
-        clean: false,
+        quiet: false,
         current: None,
         around: Around::default(),
         picture: Box::new(picture),
@@ -244,8 +244,8 @@ impl<Message> Cover<'_, Message> {
     }
 
     /// The Clean look: no drop shadow when flat.
-    pub fn clean(mut self, clean: bool) -> Self {
-        self.clean = clean;
+    pub fn quiet(mut self, quiet: bool) -> Self {
+        self.quiet = quiet;
         self
     }
 
@@ -372,7 +372,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
                 pictures[p.slot] = Some(h);
             }
         }
-        let reflect = if self.clean { REFLECT_CLEAN } else { REFLECT_GLASS } * tilt.min(1.0);
+        let reflect = if self.quiet { REFLECT_CLEAN } else { REFLECT_GLASS } * tilt.min(1.0);
         let mut cards: Vec<(f32, usize, Card)> = poses
             .iter()
             .enumerate()
@@ -407,7 +407,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
         // A shadow like the flat cover's box shadow, smaller and closer
         // when it stands on its reflection; none when flat in Clean.
         let k = tilt.min(1.0);
-        let (strength, offset, soft) = if self.clean { (0.22 * k, 0.02, 0.05) } else { (0.45 - 0.11 * k, 0.06 - 0.038 * k, 0.075 - 0.025 * k) };
+        let (strength, offset, soft) = if self.quiet { (0.22 * k, 0.02, 0.05) } else { (0.45 - 0.11 * k, 0.06 - 0.038 * k, 0.075 - 0.025 * k) };
         let well = crate::ui::theme::well();
         let uniforms = Uniforms {
             area: [0.0; 4],

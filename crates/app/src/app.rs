@@ -10,7 +10,7 @@
 use crate::covers::{self, Covers};
 use crate::gfx::glass::Scene;
 use crate::platform::{self, media, Ext};
-use crate::prefs::{Geometry, Performance, Prefs};
+use crate::prefs::{Geometry, Look, Prefs, Styles};
 use crate::ui::spring::{Clock, Spring};
 use iced::keyboard::{self, key::Named, Key, Modifiers};
 use iced::widget::operation::{self as op, AbsoluteOffset};
@@ -31,9 +31,11 @@ pub mod browse;
 pub mod engine;
 pub mod friends;
 pub mod library;
+pub mod menu;
 pub mod mini;
 pub mod panel;
 pub mod saving;
+pub mod settings;
 pub mod widget;
 
 pub use account::Acc;
@@ -42,9 +44,11 @@ pub use browse::Browse;
 pub use engine::Eng;
 pub use friends::Fr;
 pub use library::Lib;
-use library::{Collection, Drag, Edit, Library, Menu, Search};
+use library::{Collection, Drag, Edit, Library, Search};
+use menu::{Menu, Mnu};
 pub use panel::Pnl;
 use panel::PanelState;
+pub use settings::Set;
 pub use mini::Mini;
 use mini::MiniState;
 pub use widget::Wgt;
@@ -189,6 +193,8 @@ pub struct Motion {
     pub play_x: Spring,
     pub play_y: Spring,
     pub play_scale: Spring,
+    /// 0 while paused, 1 while playing: Material's play button changes shape.
+    pub play_shape: Spring,
     pub heart: Spring,
     /// Album colour channels.
     pub album: [Spring; 3],
@@ -208,13 +214,13 @@ pub struct Motion {
 
 impl Motion {
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.heart, &mut self.viz, &mut self.side, &mut self.search, &mut self.full, &mut self.panel]
+        [&mut self.nav, &mut self.play_x, &mut self.play_y, &mut self.play_scale, &mut self.play_shape, &mut self.heart, &mut self.viz, &mut self.side, &mut self.search, &mut self.full, &mut self.panel]
             .into_iter()
             .chain(self.album.iter_mut())
             .chain(self.palette.iter_mut())
     }
     pub fn moving(&self) -> bool {
-        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.heart, &self.viz, &self.side, &self.search, &self.full, &self.panel];
+        let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.play_shape, &self.heart, &self.viz, &self.side, &self.search, &self.full, &self.panel];
         s.iter().any(|s| !s.settled()) || self.album.iter().chain(&self.palette).any(|s| !s.settled())
     }
 }
@@ -231,8 +237,8 @@ pub struct App {
     /// The distinct colours of the playing song's cover, strongest first
     /// (none yet: the house colours).
     pub cover_colors: Vec<Rgb>,
-    /// What's typed in the custom colour field, until it's left.
-    pub color_draft: Option<String>,
+    /// The Settings page: its tab, and what is typed there.
+    pub settings: settings::State,
     /// When the clear button was last pressed: that click shouldn't fold the field.
     search_cleared: Option<Instant>,
     pub auth: AuthStatus,
@@ -372,32 +378,8 @@ pub enum Message {
     DragOverRow(Page, usize, bool),
     PlayHover(Option<Point>),
     PlayPress,
-    // Settings
-    SetPerformance(Performance),
-    SetMotion(crate::prefs::Motion),
-    SetVisualiser(crate::prefs::Visualiser),
-    SetVisualiserStyle(crate::prefs::VisualiserStyle),
-    SetVisualiserBass(crate::prefs::BassAt),
-    SetPulse(bool),
-    SetAlbumColors(bool),
-    /// Colours from the album or your own.
-    SetColorSource(crate::prefs::ColorSource),
-    /// A swatch was picked: #rrggbb.
-    SetCustomColor(String),
-    /// Typing in the colour field (applied as soon as it's a whole colour).
-    ColorDraft(String),
-    SetGradientColors(crate::prefs::GradientColors),
-    /// Sliders: applied live while dragging, saved by `SaveLook` on release.
-    SetColorStrength(f32),
-    SetBlur(f32),
-    SetPanelOpacity(f32),
-    SetFlowSpeed(f32),
-    SaveLook,
-    SetLook(crate::prefs::Look),
-    SetSeekStyle(crate::prefs::SeekStyle),
-    /// The big cover flat or tilted, and how it changes with the song.
-    SetCoverStyle(crate::prefs::CoverStyle),
-    SetCoverChange(crate::prefs::CoverChange),
+    /// Settings.
+    Set(Set),
     /// Song length or time left, under the seek bar.
     ToggleRemaining,
     /// Open (and focus) or fold the search pill.
@@ -407,13 +389,9 @@ pub enum Message {
     SearchFocused(bool),
     /// The clear button: empties the field and keeps typing in it.
     SearchClear,
-    /// Your Library collapsed to icons and covers, or open.
-    SetSidebarCollapsed(bool),
     /// The sidebar's button or Ctrl B: fold it, or open it (for now, if the
     /// window is narrow).
     ToggleSidebar,
-    SetCloseToTray(bool),
-    SetNotifications(bool),
     SignOut,
     Key(keyboard::Key, Modifiers),
     Mouse(mouse::Button),
@@ -424,6 +402,8 @@ pub enum Message {
     NotYet(&'static str),
     /// Your Library, Search, playlist pages, drag and drop.
     Lib(Lib),
+    /// The right-click menu.
+    Menu(Mnu),
     /// The devices menu, the sleep timer and the equalizer.
     Ctl(Ctl),
     /// Artist, podcast, Your Episodes and top music pages.
@@ -450,6 +430,7 @@ impl App {
     pub fn boot(core: Arc<Core>, bus: futures::channel::mpsc::UnboundedReceiver<Ext>) -> (Self, Task<Message>) {
         let settings = core.settings();
         let prefs = Prefs::from_ui(&settings.ui);
+        crate::ui::typeface::apply(prefs.typeface);
         let page = prefs.last_page.as_deref().and_then(Page::parse).filter(|_| settings.start_page == "last");
         let page = page.unwrap_or(match settings.start_page.as_str() {
             "liked" => Page::Liked,
@@ -457,7 +438,7 @@ impl App {
             _ => Page::Home,
         });
         let reduced_motion_os = platform::motion::os_prefers_reduced();
-        let mut scene = Scene { taps: prefs.performance.taps(), ..Scene::default() };
+        let mut scene = Scene { blur: prefs.performance.blur(), ..Scene::default() };
         let rose = [0.98, 0.176, 0.282];
         scene.album = rose;
         let window_size = prefs.window.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0));
@@ -475,7 +456,7 @@ impl App {
             panel_last: prefs.panel,
             search_cleared: None,
             cover_colors: Vec::new(),
-            color_draft: None,
+            settings: settings::State::default(),
             auth: AuthStatus::default(),
             busy: None,
             player: PlayerState { volume: settings.volume, ..PlayerState::default() },
@@ -516,6 +497,7 @@ impl App {
                 play_x: Spring::with(0.0, 300.0, 35.0),
                 play_y: Spring::with(0.0, 300.0, 35.0),
                 play_scale: Spring::bouncy(1.0),
+                play_shape: Spring::bouncy(0.0),
                 heart: Spring::bouncy(1.0),
                 album: rose.map(Spring::new),
                 palette: [0.55, 0.2, 0.75, 0.95, 0.45, 0.3].map(Spring::new),
@@ -833,11 +815,11 @@ impl App {
             tasks.push(self.panel_follow_song());
         }
         tasks.push(self.controls_after_player(old));
-        let target = if self.player.playing && self.prefs.visualiser.on() && self.prefs.performance.viz_fps() > 0 { 1.0 } else { 0.0 };
-        if self.motion_on() {
-            self.motion.viz.set(target);
-        } else {
-            self.motion.viz.snap(target);
+        let shown = self.player.playing && self.prefs.visualiser.on() && self.prefs.performance.viz_fps() > 0;
+        let motion = self.motion_on();
+        for (spring, on) in [(&mut self.motion.viz, shown), (&mut self.motion.play_shape, self.player.playing)] {
+            let target = if on { 1.0 } else { 0.0 };
+            if motion { spring.set(target) } else { spring.snap(target) }
         }
         self.update_media();
         Task::batch(tasks)
@@ -918,19 +900,54 @@ impl App {
     }
 
     /// What the accent follows: your colour, or the album's when "Use album
-    /// colours" is on and a song is playing; otherwise the house rose.
+    /// colours" is on (always in Material, which is all made from one colour)
+    /// and a song is playing; otherwise the house rose.
     pub fn accent_source(&self) -> Option<[f32; 3]> {
+        self.accent_source_in(self.prefs.look)
+    }
+
+    fn accent_source_in(&self, look: Look) -> Option<[f32; 3]> {
         match self.prefs.color_source {
             crate::prefs::ColorSource::Custom => {
                 let c = self.prefs.custom();
                 Some([c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0])
             }
-            crate::prefs::ColorSource::Album => (self.prefs.album_colors && self.player.item.is_some()).then_some(self.scene.album),
+            crate::prefs::ColorSource::Album => {
+                let follow = self.prefs.album_colors || look == Look::Material;
+                (follow && self.player.item.is_some()).then_some(self.scene.album)
+            }
         }
     }
 
     pub fn pulse_on(&self) -> bool {
-        self.prefs.pulse && self.motion_on() && self.prefs.look == crate::prefs::Look::Glass && self.prefs.performance.viz_fps() > 0
+        self.prefs.pulse && self.motion_on() && self.prefs.performance.viz_fps() > 0
+    }
+
+    /// The scene and the colours these styles would give the window, for
+    /// their picture in Settings: `draw` runs with the theme set to them.
+    pub fn in_styles<R>(&self, styles: &Styles, draw: impl FnOnce(Scene) -> R) -> R {
+        let look = styles.look;
+        crate::ui::theme::set_look(look);
+        crate::ui::theme::set_accent(self.accent_source_in(look));
+        let ground = crate::ui::theme::ground();
+        let scene = Scene {
+            look,
+            background: styles.background,
+            viz_style: styles.visualiser_style,
+            base: [ground.r, ground.g, ground.b, 1.0],
+            hue: self.hue_in(look),
+            ..self.scene
+        };
+        let drawn = draw(scene);
+        crate::ui::theme::set_look(self.prefs.look);
+        crate::ui::theme::set_accent(self.accent_source());
+        drawn
+    }
+
+    /// How strongly the backdrop colours the window. The flat looks are
+    /// quieter: their panels let the colours through unblurred.
+    fn hue_in(&self, look: Look) -> f32 {
+        self.prefs.color_strength.clamp(0.0, 1.0) * if look.floats() { 1.0 } else { 0.8 }
     }
 
     /// Copies animated values into the scene the shaders read.
@@ -938,24 +955,22 @@ impl App {
         self.scene.album = [self.motion.album[0].value, self.motion.album[1].value, self.motion.album[2].value];
         let p = &self.motion.palette;
         self.scene.palette = [[p[0].value, p[1].value, p[2].value], [p[3].value, p[4].value, p[5].value]];
-        self.scene.clean = self.prefs.look == crate::prefs::Look::Clean;
+        let look = self.prefs.look;
+        self.scene.look = look;
+        self.scene.background = self.prefs.background;
         self.scene.motion = self.motion_on();
-        crate::ui::theme::set_look(self.prefs.look);
-        if self.scene.clean {
-            self.scene.hue = 0.0;
-            let c = crate::ui::theme::CLEAN_BG;
-            self.scene.base[..3].copy_from_slice(&[c.r, c.g, c.b]);
-        } else {
-            self.scene.hue = self.prefs.color_strength.clamp(0.0, 1.0);
-            self.scene.base[..3].copy_from_slice(&[0.045, 0.045, 0.058]);
-        }
+        crate::ui::theme::set_look(look);
+        crate::ui::theme::set_accent(self.accent_source());
+        let base = crate::ui::theme::ground();
+        self.scene.base[..3].copy_from_slice(&[base.r, base.g, base.b]);
+        self.scene.hue = self.hue_in(look);
         self.scene.blur_scale = (self.prefs.blur * 2.0).clamp(0.0, 2.0);
         crate::ui::theme::set_panel_alpha(self.prefs.panel_opacity);
         // The spring fades both places in and out; the shader draws only the one behind.
         self.scene.viz = if self.prefs.visualiser.behind() { self.motion.viz.value.clamp(0.0, 1.0) } else { 0.0 };
         self.scene.viz_style = self.prefs.visualiser_style;
         self.scene.bass_left = self.prefs.visualiser_bass == crate::prefs::BassAt::Left;
-        self.scene.taps = self.prefs.performance.taps();
+        self.scene.blur = self.prefs.performance.blur();
         self.scene.base[3] = if self.see_through { 0.72 } else { 1.0 };
     }
 
@@ -1049,7 +1064,8 @@ impl App {
                         g.height = size.height;
                     }
                     self.window_size = size;
-                    self.set_list_heights((size.height - 200.0).max(300.0));
+                    // Up to the bottom of the window: lists may run on under the player bar.
+                    self.set_list_heights((size.height - 100.0).max(300.0));
                     return self.lyrics_relayout();
                 }
                 window::Event::Focused => {
@@ -1430,117 +1446,7 @@ impl App {
                 }
             }
             Message::PlayPress => return self.update(Message::Transport(Transport::Toggle)),
-            Message::SetPerformance(p) => {
-                self.prefs.performance = p;
-                self.sync_scene();
-                self.save_prefs();
-                let old = self.player.clone();
-                return self.after_player_change(&old);
-            }
-            Message::SetMotion(motion) => {
-                self.prefs.motion = motion;
-                let mut settle = Task::none();
-                if !self.motion_on() {
-                    let targets: Vec<f32> = self.motion.springs().map(|s| s.target).collect();
-                    for (s, t) in self.motion.springs().zip(targets) {
-                        s.snap(t);
-                    }
-                    self.sync_scene();
-                    settle = self.widget_settle();
-                }
-                self.save_prefs();
-                return settle;
-            }
-            Message::SetVisualiser(place) => {
-                self.prefs.visualiser = place;
-                self.save_prefs();
-                self.sync_scene();
-                let old = self.player.clone();
-                return self.after_player_change(&old);
-            }
-            Message::SetVisualiserStyle(style) => {
-                self.prefs.visualiser_style = style;
-                self.save_prefs();
-                self.sync_scene();
-            }
-            Message::SetVisualiserBass(at) => {
-                self.prefs.visualiser_bass = at;
-                self.save_prefs();
-                self.sync_scene();
-            }
-            Message::SetPulse(on) => {
-                self.prefs.pulse = on;
-                if !on {
-                    self.scene.bass = 0.0;
-                }
-                self.save_prefs();
-            }
-            Message::SetAlbumColors(on) => {
-                self.prefs.album_colors = on;
-                self.save_prefs();
-            }
-            Message::SetColorSource(source) => {
-                self.prefs.color_source = source;
-                self.apply_colors();
-                self.save_prefs();
-            }
-            Message::SetCustomColor(hex) => {
-                if let Some(c) = Rgb::parse(&hex) {
-                    self.prefs.custom_color = c.hex();
-                    self.prefs.color_source = crate::prefs::ColorSource::Custom;
-                    self.color_draft = None;
-                    self.apply_colors();
-                    self.save_prefs();
-                }
-            }
-            Message::ColorDraft(text) => {
-                // A whole colour applies at once; anything else waits.
-                if let Some(c) = Rgb::parse(&text) {
-                    self.prefs.custom_color = c.hex();
-                    self.prefs.color_source = crate::prefs::ColorSource::Custom;
-                    self.apply_colors();
-                    self.save_prefs();
-                }
-                self.color_draft = Some(text.chars().take(7).collect());
-            }
-            Message::SetGradientColors(n) => {
-                self.prefs.gradient_colors = n;
-                self.apply_colors();
-                self.save_prefs();
-            }
-            Message::SetColorStrength(v) => {
-                self.prefs.color_strength = v.clamp(0.0, 1.0);
-                self.sync_scene();
-            }
-            Message::SetBlur(v) => {
-                self.prefs.blur = v.clamp(0.0, 1.0);
-                self.sync_scene();
-            }
-            Message::SetPanelOpacity(v) => {
-                self.prefs.panel_opacity = v.clamp(0.15, 0.95);
-                self.sync_scene();
-            }
-            Message::SetFlowSpeed(v) => {
-                self.prefs.flow_speed = v.clamp(0.0, 2.0);
-            }
-            Message::SaveLook => self.save_prefs(),
-            Message::SetLook(look) => {
-                self.prefs.look = look;
-                self.sync_scene();
-                self.save_prefs();
-            }
-            Message::SetSeekStyle(style) => {
-                self.prefs.seek_style = style;
-                self.save_prefs();
-            }
-            Message::SetCoverStyle(style) => {
-                self.prefs.cover_style = style;
-                self.save_prefs();
-            }
-            Message::SetCoverChange(change) => {
-                self.prefs.cover_change = change;
-                self.save_prefs();
-            }
+            Message::Set(set) => return self.settings_update(set),
             Message::SearchPill(true) => return self.open_search(),
             Message::SearchPill(false) => self.fold_search(),
             Message::SearchCheck => return op::is_focused(Search::input_id()).map(Message::SearchFocused),
@@ -1560,22 +1466,7 @@ impl App {
                 self.prefs.remaining_time = !self.prefs.remaining_time;
                 self.save_prefs();
             }
-            Message::SetSidebarCollapsed(collapsed) => {
-                self.prefs.sidebar_collapsed = collapsed;
-                self.sidebar_peek = false;
-                self.save_prefs();
-            }
             Message::ToggleSidebar => self.toggle_sidebar(),
-            Message::SetCloseToTray(on) => {
-                if let Err(e) = self.core.update_settings(|s| s.close_to_tray = on) {
-                    self.toast(e.to_string());
-                }
-            }
-            Message::SetNotifications(on) => {
-                if let Err(e) = self.core.update_settings(|s| s.notifications = on) {
-                    self.toast(e.to_string());
-                }
-            }
             Message::SignOut => {
                 let core = self.core.clone();
                 self.home = TrackList::default();
@@ -1604,6 +1495,7 @@ impl App {
             },
             Message::NotYet(what) => self.toast(format!("{what} arrives in a later step of the native port.")),
             Message::Lib(l) => return self.library_update(l),
+            Message::Menu(m) => return self.menu_update(m),
             Message::Ctl(c) => return self.controls_update(c),
             Message::Browse(b) => return self.browse_update(b),
             Message::AddItems(page, items, position) => return self.add_items_message(page, items, position),

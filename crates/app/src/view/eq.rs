@@ -1,5 +1,6 @@
 //! The equalizer in Settings: a switch, the presets, a response curve with
 //! a point to drag for each band, and the preamp.
+use super::settings::setting;
 use super::{icon, SEMIBOLD};
 use crate::app::controls::{snap_db, Ctl};
 use crate::app::{App, Message};
@@ -60,7 +61,7 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
     };
 
     let graph = gated(
-        Canvas::new(Graph { bands: bands(eq), preamp: eq.preamp, enabled: eq.enabled && live, live, accent: theme::accent(), clean: theme::clean() })
+        Canvas::new(Graph { bands: bands(eq), preamp: eq.preamp, enabled: eq.enabled && live, live, accent: theme::accent() })
             .width(Length::Fill)
             .height(HEIGHT),
     );
@@ -95,15 +96,6 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
         container(stage).padding([theme::S1, theme::S3]).into(),
         preamp.into(),
     ]
-}
-
-/// Like the other settings rows.
-fn setting<'a>(label: &'a str, note: &'a str, control: Element<'a, Message>) -> Element<'a, Message> {
-    row![column![text(label).size(theme::T_LABEL), text(note).size(theme::T_SMALL).color(theme::DIM)].spacing(2).width(Length::Fill), control]
-        .spacing(theme::S4)
-        .padding([theme::S2 + 2.0, theme::S3])
-        .align_y(Alignment::Center)
-        .into()
 }
 
 /// Under the graph: how to use it, or a warning when loud songs would clip.
@@ -241,7 +233,6 @@ struct Graph {
     /// It can be changed (not with Spotify Soloist).
     live: bool,
     accent: Color,
-    clean: bool,
 }
 
 #[derive(Default)]
@@ -269,7 +260,7 @@ impl Graph {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.bands.map(f64::to_bits).hash(&mut h);
         self.preamp.to_bits().hash(&mut h);
-        (self.enabled, self.live, self.clean, active).hash(&mut h);
+        (self.enabled, self.live, active).hash(&mut h);
         [self.accent.r, self.accent.g, self.accent.b].map(f32::to_bits).hash(&mut h);
         h.finish()
     }
@@ -278,7 +269,7 @@ impl Graph {
         let plot = Plot::new(frame.size());
         let accent = self.accent;
         let right = plot.left + plot.width;
-        let rule = if self.clean { theme::CLEAN_DIVIDER } else { theme::with_alpha(theme::TEXT, 0.07) };
+        let rule = theme::with_alpha(theme::TEXT, 0.07);
         // Each band's track, where its point moves.
         for i in 0..10 {
             let x = plot.x(i);

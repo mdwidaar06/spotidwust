@@ -2,11 +2,12 @@
 //! built; spacers stand in for the rest. Click selects, double-click or
 //! Enter plays, arrow keys move the selection.
 use super::{icon, time, SEMIBOLD};
+use crate::app::library::{Lib, Payload, Target};
+use crate::app::menu::{Mnu, On};
 use crate::app::{App, Message, Page, Sid, TrackList, ROW_HEIGHT};
+use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
 use crate::ui::theme;
-use crate::app::library::{Lib, Payload, Target};
-use crate::ui::grab::grab;
 use iced::widget::{button, column, container, image, mouse_area, scrollable, stack, text, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
@@ -26,7 +27,7 @@ pub fn list<'a>(app: &'a App, page: Page, list: &'a TrackList) -> Element<'a, Me
     for index in range.clone() {
         rows.push(row(app, page, index, &list.items[index], true));
     }
-    rows.push(Space::new().height((list.items.len() - range.end) as f32 * ROW_HEIGHT).into());
+    rows.push(Space::new().height((list.items.len() - range.end) as f32 * ROW_HEIGHT + super::foot()).into());
     // When the songs replace the grey placeholder rows, they rise in one by one.
     let list = scrollable(crate::ui::stagger::stagger(rows, app.motion_on()).padding([0.0, theme::S2]))
         .id(page.scroll_id())
@@ -108,7 +109,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     let bg = if selected { Some(theme::active()) } else if hovered { Some(theme::hover()) } else { None };
     let body = container(content).padding([0.0, theme::S2]).height(ROW_HEIGHT).width(Length::Fill).align_y(Alignment::Center).style(move |_| container::Style {
         background: bg.map(Background::Color),
-        border: Border { radius: 6.0.into(), ..Border::default() },
+        border: Border { radius: theme::radius_row().into(), ..Border::default() },
         ..container::Style::default()
     });
     // While dragging over a playlist, a line shows where the song will land: above a row, or
@@ -135,7 +136,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     let payload = Payload::Tracks { uris: vec![item.uri.clone()], label: item.name.clone(), from: Some((page, index)) };
     grab(area)
         .on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p)))
-        .on_context(move |p| Message::Lib(Lib::Menu(page, index, p)))
+        .on_context(move |p| Mnu::Open(On::Row(page, index), p).into())
         .into()
 }
 
