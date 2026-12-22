@@ -16,6 +16,9 @@ pub enum Event {
     PausedAfterSong,
     /// Something couldn't be played.
     PlayerError(String),
+    /// Spotify refuses the key of the song that should play, as it does for
+    /// some accounts. Playback stopped at that song; playing tries it again.
+    KeyRefused,
     /// A song's whole waveform, measured from its file: peaks 0..1 per 100 ms.
     Waveform { track: String, peaks: Vec<f32> },
     /// How good what Spotify Soloist plays is, or that it isn't known.

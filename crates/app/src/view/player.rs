@@ -279,7 +279,7 @@ fn artist_links(app: &App) -> Element<'_, Message> {
 /// Under "Nothing playing". With Soloist, Spotify's own player plays: there's
 /// nothing to set up here.
 pub fn idle_line(app: &App) -> &'static str {
-    let ready = app.auth.engine_ready || app.demo || app.engine.engine == crate::app::engine::Engine::Soloist;
+    let ready = app.auth.playback || app.demo || app.engine.engine == crate::app::engine::Engine::Soloist;
     if ready { "Pick something to play" } else { "Playback isn't set up yet" }
 }
 

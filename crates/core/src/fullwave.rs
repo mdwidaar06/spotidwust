@@ -75,7 +75,8 @@ pub async fn measure(session: Session, uri: &str, kbps: u16) -> Result<Vec<f32>>
         last_len = len;
         tokio::time::sleep(POLL).await;
     };
-    let key = session.audio_key().request(id, file_id).await.ok();
+    // Not while Spotify refuses keys: the songs to play come first.
+    let key = session.audio_key().try_request(id, file_id).await.ok();
     tokio::task::spawn_blocking(move || peaks(file, key, format, duration_ms)).await?
 }
 

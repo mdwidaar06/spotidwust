@@ -82,7 +82,7 @@ fn set_up(app: &App) -> Element<'_, Message> {
         button(text("Set up playback here").size(theme::T_BODY))
             .padding([theme::S2, theme::S4])
             .style(theme::pill(theme::accent()))
-            .on_press_maybe(app.busy.is_none().then_some(Message::SignIn(Kind::Playback)))
+            .on_press_maybe(app.may_sign_in(Kind::Playback).then_some(Message::SignIn(Kind::Playback)))
             .into()
     } else {
         text(app.busy.unwrap_or("Playback is starting…")).size(theme::T_SMALL).color(theme::accent()).into()

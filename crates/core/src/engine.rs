@@ -5,10 +5,10 @@ use crate::auth::Grant;
 use crate::eq::Equalizer;
 use crate::queue::{Item, List, Queue, Repeat, Snapshot};
 use crate::sink::TapSink;
-use anyhow::{anyhow, Context, Result};
-use librespot_core::{authentication::Credentials, cache::Cache, config::SessionConfig, session::Session, SpotifyUri};
+use anyhow::{anyhow, bail, Context, Result};
+use librespot_core::{authentication::Credentials, cache::Cache, config::SessionConfig, error::ErrorKind, session::Session, SpotifyUri};
 use librespot_playback::{
-    audio_backend,
+    audio_backend::{self, Sink},
     config::{AudioFormat, Bitrate, PlayerConfig},
     mixer::VolumeGetter,
     player::{Player, PlayerEvent},
@@ -110,8 +110,13 @@ pub struct Engine {
     stopped: AtomicBool,
     /// Songs in a row that wouldn't play.
     failures: AtomicU32,
-    /// Counts the times the player began to load, to tell one from the next.
+    /// A song is on its way: asked for, and not playing or waiting at its start yet.
+    loading: AtomicBool,
+    /// Counts what was asked of the player, so that whoever waits for a song
+    /// sees that it's about another one by now.
     loads: AtomicU32,
+    /// The song (its uid) that was loaded again by itself. That happens once.
+    retried: AtomicU64,
     /// Pause when the song playing has ended (the sleep timer).
     pause_after: AtomicBool,
     /// Not shut down: after that, nothing more is said about this player.
@@ -130,8 +135,17 @@ fn bitrate(kbps: u16) -> Bitrate {
 
 /// Long enough to try all of the servers Spotify names, some of which a network may block.
 const CONNECT_LIMIT: Duration = Duration::from_secs(60);
-/// A song that takes longer than this to load isn't going to.
-const LOAD_LIMIT: Duration = Duration::from_secs(40);
+/// What the account is comes right after connecting. Without it, playing just tries.
+const PLAN_LIMIT: Duration = Duration::from_secs(3);
+/// Long enough to open any sound output.
+const SOUND_LIMIT: Duration = Duration::from_secs(10);
+/// A song that takes longer than this to load isn't going to. Not counted is
+/// the time librespot leaves Spotify alone after it refused a song's key.
+const LOAD_LIMIT: Duration = Duration::from_secs(20);
+/// How often a song that is loading is looked after.
+const LOOK: Duration = Duration::from_secs(1);
+/// A song that isn't there says so at once. After this long it was the network.
+const SLOW: Duration = Duration::from_secs(5);
 
 async fn connect(grant: &Grant, cache_dir: &Path) -> Result<Session> {
     let token = grant.token().await.context("playback isn't signed in")?;
@@ -144,11 +158,55 @@ async fn connect(grant: &Grant, cache_dir: &Path) -> Result<Session> {
         return Err(anyhow!("Spotify didn't answer. A firewall, a VPN or the network may be blocking it"));
     };
     if let Err(e) = connected {
+        log::warn!("couldn't connect to Spotify: {e}");
         // It may be the token: the next try gets a new one.
         grant.invalidate();
-        return Err(anyhow!("Spotify refused the playback session: {e}"));
+        if e.kind == ErrorKind::PermissionDenied {
+            bail!("Spotify refused the playback session: {}", e.error);
+        }
+        bail!("couldn't reach Spotify. A firewall, a VPN or the network may be blocking it ({})", e.error);
+    }
+    let plan = plan(&session).await;
+    log::info!("connected to Spotify, account type: {}", plan.as_deref().unwrap_or("not said"));
+    if !may_play(plan.as_deref()) {
+        session.shutdown();
+        bail!("playing here needs Spotify Premium, and the account signed in for playback doesn't have it");
     }
     Ok(session)
+}
+
+/// The account's kind, "premium" or "free", as soon as Spotify has said it.
+async fn plan(session: &Session) -> Option<String> {
+    let said = async {
+        loop {
+            if let Some(plan) = session.get_user_attribute("type") {
+                return plan;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(PLAN_LIMIT, said).await.ok()
+}
+
+fn may_play(plan: Option<&str>) -> bool {
+    plan.is_none_or(|plan| plan == "premium")
+}
+
+/// What to do about a song that is loading.
+#[derive(Debug, PartialEq)]
+enum Look {
+    Wait(Duration),
+    Again,
+}
+
+/// Looks after a song that has been given `left` more to load.
+fn look(left: Duration, connected: bool, backing_off: bool) -> Look {
+    match left.saturating_sub(LOOK) {
+        _ if !connected => Look::Again,
+        _ if backing_off => Look::Wait(left),
+        Duration::ZERO => Look::Again,
+        left => Look::Wait(left),
+    }
 }
 
 fn device_id(dir: &Path) -> String {
@@ -172,8 +230,24 @@ impl Engine {
         cache_dir: PathBuf,
         options: Options,
     ) -> Result<Arc<Self>> {
-        let Options { kbps, normalisation, gapless, volume } = options;
+        let backend = audio_backend::find(None).ok_or_else(|| anyhow!("no audio output available"))?;
         let session = connect(&grant, &cache_dir).await?;
+        Self::with(session, move || backend(None, AudioFormat::default()), events, grant, analyzer, eq, cache_dir, options).await
+    }
+
+    /// A player for this session that plays to what `output` opens.
+    #[allow(clippy::too_many_arguments)]
+    async fn with(
+        session: Session,
+        output: impl FnOnce() -> Box<dyn Sink> + Send + 'static,
+        events: Events,
+        grant: Arc<Grant>,
+        analyzer: Arc<Analyzer>,
+        eq: Arc<Equalizer>,
+        cache_dir: PathBuf,
+        options: Options,
+    ) -> Result<Arc<Self>> {
+        let Options { kbps, normalisation, gapless, volume } = options;
         let config = PlayerConfig {
             bitrate: bitrate(kbps),
             gapless,
@@ -183,13 +257,21 @@ impl Engine {
         };
         let volume_bits = Arc::new(AtomicU64::new(volume.to_bits()));
         let tap = analyzer.clone();
-        let backend = audio_backend::find(None).ok_or_else(|| anyhow!("no audio output available"))?;
         let gain = volume_bits.clone();
+        let (opened, sound) = tokio::sync::oneshot::channel();
         let player = Player::new(config, session.clone(), Box::new(Volume(volume_bits.clone())), move || {
             let volume = Volume(gain.clone());
             let gain = Box::new(move || volume.attenuation_factor());
-            Box::new(TapSink::new(backend(None, AudioFormat::default()), tap.clone(), eq, gain))
+            let output = output();
+            let _ = opened.send(());
+            Box::new(TapSink::new(output, tap, eq, gain))
         });
+        // Without a sound output the player's thread ends, and no song would ever load.
+        if !matches!(tokio::time::timeout(SOUND_LIMIT, sound).await, Ok(Ok(()))) {
+            session.shutdown();
+            std::thread::spawn(move || drop(player)); // it waits for that thread
+            bail!("the sound output didn't open. Check that speakers or headphones are connected and turned on");
+        }
         let open = Arc::new(AtomicBool::new(true));
         let events: Events = {
             let open = open.clone();
@@ -214,7 +296,9 @@ impl Engine {
             file: Mutex::default(),
             stopped: AtomicBool::new(false),
             failures: AtomicU32::new(0),
+            loading: AtomicBool::new(false),
             loads: AtomicU32::new(0),
+            retried: AtomicU64::new(0),
             pause_after: AtomicBool::new(false),
             open,
             measuring: Arc::default(),
@@ -241,12 +325,15 @@ impl Engine {
             }
             PlayerEvent::Playing { track_id, position_ms, .. } => {
                 self.failures.store(0, Ordering::Relaxed);
+                self.retried.store(0, Ordering::Relaxed);
+                self.loading.store(false, Ordering::Relaxed);
                 self.analyzer.check_position(&uri_id(&track_id), position_ms);
                 self.follow_sound(true, false);
                 self.emit_state();
                 self.measure_wave(&track_id);
             }
             PlayerEvent::Paused { position_ms, .. } => {
+                self.loading.store(false, Ordering::Relaxed);
                 self.set_clock(false, false, position_ms);
                 self.emit_state();
             }
@@ -271,7 +358,6 @@ impl Engine {
                 let (playing, _) = self.flags();
                 self.set_clock(playing, playing, position_ms);
                 self.emit_state();
-                self.watch_load();
             }
             PlayerEvent::TimeToPreloadNextTrack { .. } => {
                 if let Some(next) = self.queue.lock().peek_next().cloned() {
@@ -288,6 +374,13 @@ impl Engine {
                 }
             }
             PlayerEvent::Unavailable { track_id, .. } => self.unavailable(&uri_id(&track_id)),
+            // The next songs would be refused as well, so it stays at this one.
+            PlayerEvent::AudioKeyUnavailable { track_id, .. } if self.is_current(&uri_id(&track_id)) => {
+                log::warn!("Spotify refuses this account the keys of songs, so the built-in player can't play now");
+                self.stop();
+                self.emit_state();
+                (self.events)(Event::KeyRefused);
+            }
             PlayerEvent::Stopped { .. } => {
                 self.set_clock(false, false, 0);
                 self.emit_state();
@@ -296,53 +389,87 @@ impl Engine {
         }
     }
 
-    /// Says so when the song now loading never gets there, instead of
-    /// showing it as loading for ever.
+    /// Looks after the song now loading: one that never gets there is loaded
+    /// again with a new connection, and if that doesn't help either, it says
+    /// so instead of showing it as loading for ever.
     fn watch_load(self: &Arc<Self>) {
         let load = self.loads.fetch_add(1, Ordering::Relaxed) + 1;
         let engine = Arc::downgrade(self);
         tokio::spawn(async move {
-            tokio::time::sleep(LOAD_LIMIT).await;
-            let Some(engine) = engine.upgrade() else { return };
-            if engine.loads.load(Ordering::Relaxed) != load || engine.flags() != (true, true) {
-                return; // it plays, was paused, or something else was chosen
+            let mut left = LOAD_LIMIT;
+            loop {
+                tokio::time::sleep(LOOK).await;
+                let Some(engine) = engine.upgrade() else { return };
+                if engine.loads.load(Ordering::Relaxed) != load || engine.flags() != (true, true) {
+                    return; // it plays, was paused, or something else was chosen
+                }
+                let session = engine.session();
+                match look(left, !session.is_invalid(), session.audio_key().is_backing_off()) {
+                    Look::Wait(more) => left = more,
+                    Look::Again => {
+                        log::warn!("a song is stuck loading ({}connected)", if session.is_invalid() { "not " } else { "" });
+                        return engine.load_again().await;
+                    }
+                }
             }
-            log::warn!("a song was still loading after {LOAD_LIMIT:?}");
-            // The next try starts with a new connection.
-            engine.session().shutdown();
-            engine.stop();
-            engine.emit_state();
-            (engine.events)(Event::PlayerError("The song didn't load. Check the internet connection, then press Play again".into()));
         });
     }
 
-    /// A song wouldn't load. The player also says so about the next song when
-    /// it fetches that ahead of time: it's skipped when its turn comes, and the
-    /// one playing goes on.
+    /// The song on its way won't get there: once more with a new connection,
+    /// but only once.
+    async fn load_again(self: &Arc<Self>) {
+        let Some(item) = self.queue.lock().current().cloned() else { return };
+        if self.retried.swap(item.uid, Ordering::Relaxed) != item.uid {
+            return self.reload(item).await;
+        }
+        self.session().shutdown();
+        self.stop();
+        self.emit_state();
+        (self.events)(Event::PlayerError("The song didn't load. Check the internet connection, then press Play again".into()));
+    }
+
+    /// Loads the song again where it was, with a new connection.
+    async fn reload(self: &Arc<Self>, item: Item) {
+        let load = self.loads.fetch_add(1, Ordering::Relaxed) + 1;
+        let (_, position_ms) = self.position();
+        self.session().shutdown();
+        let result = tokio::time::timeout(LOAD_LIMIT, self.ensure_session()).await.unwrap_or_else(|_| Err(anyhow!("Spotify didn't answer")));
+        if self.loads.load(Ordering::Relaxed) != load {
+            return; // something else was chosen meanwhile
+        }
+        match result {
+            // Unless it was paused by now.
+            Ok(()) => self.load(&item, self.is_playing(), position_ms),
+            Err(e) => {
+                log::warn!("couldn't connect again: {e:#}");
+                self.stop();
+                (self.events)(Event::PlayerError(format!("Lost the connection to Spotify: {e:#}")));
+            }
+        }
+        self.emit_state();
+    }
+
+    /// The song with this id is the one to play now. The player also tells
+    /// about the next one, when it fetches that ahead of time.
+    fn is_current(&self, id: &str) -> bool {
+        self.queue.lock().current().is_some_and(|i| i.track_id() == id)
+    }
+
+    /// A song wouldn't load. The next one, fetched ahead of time, is skipped
+    /// when its turn comes, and the one playing goes on.
     fn unavailable(self: &Arc<Self>, id: &str) {
         let Some(item) = self.queue.lock().current().filter(|i| i.track_id() == id).cloned() else { return };
+        // Not the song's fault: the connection is gone, or so slow that a new one may do better.
+        let lost = self.session().is_invalid();
+        let slow = || self.clock.lock().at.elapsed() > SLOW && self.retried.swap(item.uid, Ordering::Relaxed) != item.uid;
         if self.failures.fetch_add(1, Ordering::Relaxed) + 1 >= GIVE_UP {
             (self.events)(Event::PlayerError("Too many songs in a row wouldn't play, so playback stopped".into()));
             self.stop();
             self.emit_state();
-        } else if self.session().is_invalid() {
-            // Not the song's fault: the connection is gone. Reconnect and load it again.
+        } else if lost || slow() {
+            log::warn!("a song didn't load ({}), trying again", if lost { "not connected" } else { "slow" });
             let engine = self.clone();
-            let (_, position_ms) = self.position();
-            tokio::spawn(async move {
-                let result = engine.ensure_session().await;
-                if engine.queue.lock().current().map(|i| i.uid) != Some(item.uid) {
-                    return; // something else was chosen meanwhile
-                }
-                match result {
-                    Ok(()) => engine.load(&item, true, position_ms),
-                    Err(e) => {
-                        (engine.events)(Event::PlayerError(format!("Lost the connection to Spotify: {e:#}")));
-                        engine.stop();
-                    }
-                }
-                engine.emit_state();
-            });
+            tokio::spawn(async move { engine.reload(item).await });
         } else {
             (self.events)(Event::PlayerError(format!("{} isn't available to play", item.name)));
             self.advance(false, true);
@@ -372,7 +499,7 @@ impl Engine {
     }
 
     /// On to the next song, playing or waiting at its start.
-    fn advance(&self, auto: bool, play: bool) {
+    fn advance(self: &Arc<Self>, auto: bool, play: bool) {
         let next = self.queue.lock().next(auto);
         match next {
             Some(item) => self.load(&item, play, 0),
@@ -386,6 +513,9 @@ impl Engine {
     fn stop(&self) {
         self.analyzer.flush();
         self.player.stop();
+        self.loads.fetch_add(1, Ordering::Relaxed);
+        self.loading.store(false, Ordering::Relaxed);
+        self.retried.store(0, Ordering::Relaxed);
         self.stopped.store(true, Ordering::Relaxed);
         self.set_clock(false, false, 0);
     }
@@ -408,6 +538,11 @@ impl Engine {
     fn position(&self) -> (bool, u32) {
         let clock = self.clock.lock();
         (clock.playing, clock.position(Instant::now()).0)
+    }
+
+    /// The player's thread is gone, so nothing plays any more.
+    pub fn is_broken(&self) -> bool {
+        self.player.is_invalid()
     }
 
     pub fn is_playing(&self) -> bool {
@@ -458,6 +593,7 @@ impl Engine {
         if !self.session().is_invalid() {
             return Ok(()); // someone else just did it
         }
+        log::info!("the connection to Spotify is gone, connecting again");
         let session = connect(&self.grant, &self.cache_dir).await?;
         self.player.set_session(session.clone());
         *self.session.lock() = session;
@@ -468,7 +604,7 @@ impl Engine {
         self.session.lock().clone()
     }
 
-    fn load(&self, item: &Item, play: bool, position_ms: u32) {
+    fn load(self: &Arc<Self>, item: &Item, play: bool, position_ms: u32) {
         match SpotifyUri::from_uri(&item.uri) {
             Ok(uri) => {
                 self.analyzer.set_position(item.track_id(), position_ms);
@@ -476,7 +612,9 @@ impl Engine {
                 // the player's Playing event: loading can take a while, or fail.
                 self.set_clock(play, play, position_ms);
                 self.stopped.store(false, Ordering::Relaxed);
+                self.loading.store(true, Ordering::Relaxed);
                 self.player.load(uri, play, position_ms);
+                self.watch_load();
             }
             Err(_) => {
                 (self.events)(Event::PlayerError(format!("Can't play {}", item.uri)));
@@ -484,7 +622,7 @@ impl Engine {
         }
     }
 
-    pub fn play_context(&self, items: Vec<Item>, start: usize, name: Option<String>, uri: Option<String>, position_ms: u32) {
+    pub fn play_context(self: &Arc<Self>, items: Vec<Item>, start: usize, name: Option<String>, uri: Option<String>, position_ms: u32) {
         let first = self.queue.lock().play_context(items, start, name, uri);
         if let Some(item) = first {
             self.load(&item, true, position_ms);
@@ -493,7 +631,7 @@ impl Engine {
         self.emit_state();
     }
 
-    pub fn jump(&self, list: List, index: usize) {
+    pub fn jump(self: &Arc<Self>, list: List, index: usize) {
         let item = self.queue.lock().jump(list, index);
         if let Some(item) = item {
             self.load(&item, true, 0);
@@ -502,7 +640,7 @@ impl Engine {
         self.emit_state();
     }
 
-    pub fn toggle(&self) {
+    pub fn toggle(self: &Arc<Self>) {
         if self.is_playing() {
             self.pause()
         } else {
@@ -510,21 +648,35 @@ impl Engine {
         }
     }
 
-    pub fn play(&self) {
+    pub fn play(self: &Arc<Self>) {
         let Some(item) = self.queue.lock().current().cloned() else { return };
         if self.stopped.load(Ordering::Relaxed) {
             self.load(&item, true, 0);
             self.emit_state();
         } else {
             self.player.play();
+            self.still_loading(true);
         }
     }
 
-    pub fn pause(&self) {
+    pub fn pause(self: &Arc<Self>) {
         self.player.pause();
+        self.still_loading(false);
     }
 
-    pub fn next(&self) {
+    /// The player says nothing about Play and Pause until it has the song.
+    fn still_loading(self: &Arc<Self>, play: bool) {
+        if self.loading.load(Ordering::Relaxed) && self.is_playing() != play {
+            let (_, position_ms) = self.position();
+            self.set_clock(play, play, position_ms);
+            self.emit_state();
+            if play {
+                self.watch_load();
+            }
+        }
+    }
+
+    pub fn next(self: &Arc<Self>) {
         self.advance(false, true);
     }
 
@@ -533,7 +685,7 @@ impl Engine {
         self.pause_after.store(on, Ordering::Relaxed);
     }
 
-    pub fn previous(&self) {
+    pub fn previous(self: &Arc<Self>) {
         let (_, position) = self.position();
         if position > 3000 {
             self.seek(0);
@@ -549,7 +701,7 @@ impl Engine {
         self.emit_state();
     }
 
-    pub fn seek(&self, ms: u32) {
+    pub fn seek(self: &Arc<Self>, ms: u32) {
         let ended = self.queue.lock().current().filter(|_| self.stopped.load(Ordering::Relaxed)).cloned();
         match ended {
             Some(item) => self.load(&item, false, ms),
@@ -588,8 +740,7 @@ fn uri_id(uri: &SpotifyUri) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::Clock;
-    use std::time::{Duration, Instant};
+    use super::*;
 
     #[test]
     fn the_position_waits_for_the_audio() {
@@ -604,5 +755,134 @@ mod tests {
         assert_eq!(clock(true, false, now - half), (1500, 0));
         // Just sought: what was playing is heard for another half a second.
         assert_eq!(clock(true, false, now + half), (1000, 500));
+    }
+
+    #[test]
+    fn a_song_gets_its_time_to_load() {
+        // Connected: a second less each time, until it's loaded again.
+        let (mut left, mut looks) = (LOAD_LIMIT, 1);
+        while let Look::Wait(more) = look(left, true, false) {
+            (left, looks) = (more, looks + 1);
+        }
+        assert_eq!(LOOK * looks, LOAD_LIMIT);
+        // Waiting to ask for its key again: that's not counted.
+        assert_eq!(look(LOOK, true, true), Look::Wait(LOOK));
+        // No connection any more: no point in waiting.
+        assert_eq!(look(LOAD_LIMIT, false, false), Look::Again);
+        assert_eq!(look(LOAD_LIMIT, false, true), Look::Again);
+    }
+
+    #[tokio::test]
+    async fn only_an_account_known_not_to_be_premium_is_turned_away() {
+        let session = Session::new(SessionConfig::default(), None);
+        assert!(may_play(None));
+        session.set_user_attribute("type", "premium");
+        assert!(may_play(plan(&session).await.as_deref()));
+        // The program is still there after this.
+        session.set_user_attribute("type", "free");
+        assert!(!may_play(plan(&session).await.as_deref()));
+    }
+
+    struct Silence;
+    impl Sink for Silence {
+        fn write(&mut self, _: librespot_playback::decoder::AudioPacket, _: &mut librespot_playback::convert::Converter) -> audio_backend::SinkResult<()> {
+            Ok(())
+        }
+    }
+
+    /// A player with no way to Spotify, where every song loads without end:
+    /// its proxy takes connections and says nothing.
+    async fn stuck(output: impl FnOnce() -> Box<dyn Sink> + Send + 'static) -> Result<(Arc<Engine>, Arc<Mutex<Vec<Event>>>)> {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let proxy = format!("http://{}", silent.local_addr()?).parse().ok();
+        tokio::spawn(async move {
+            let mut kept = Vec::new();
+            while let Ok(connection) = silent.accept().await {
+                kept.push(connection);
+            }
+        });
+        let session = Session::new(SessionConfig { proxy, ..SessionConfig::default() }, None);
+        let heard: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let tell = heard.clone();
+        let dir = std::env::temp_dir().join(format!("spotidwid-test-{}", rand::random::<u32>()));
+        let engine = Engine::with(
+            session,
+            output,
+            Arc::new(move |event| tell.lock().push(event)),
+            Arc::new(Grant::with_token("test", reqwest::Client::new())),
+            Analyzer::new(dir.clone()),
+            Arc::new(Equalizer::new(Default::default())),
+            dir,
+            Options { kbps: 320, normalisation: false, gapless: true, volume: 0.5 },
+        )
+        .await?;
+        Ok((engine, heard))
+    }
+
+    fn song(id: &str) -> Item {
+        let name = id.to_string();
+        Item { uid: 0, uri: format!("spotify:track:{id}"), name, artists: vec![], album: None, show: None, image: None, duration_ms: 1000, explicit: false }
+    }
+
+    const ONE: &str = "14XWXWv5FoCbFzLksawpEe";
+    const TWO: &str = "0000000000000000000002";
+
+    fn refused(id: &str) -> PlayerEvent {
+        PlayerEvent::AudioKeyUnavailable { play_request_id: 1, track_id: SpotifyUri::from_uri(&format!("spotify:track:{id}")).unwrap() }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_key_stops_at_that_song() {
+        let (engine, heard) = stuck(|| Box::new(Silence)).await.unwrap();
+        engine.play_context(vec![song(ONE), song(TWO)], 0, None, None, 0);
+        let refusals = || heard.lock().iter().filter(|e| matches!(e, Event::KeyRefused)).count();
+        // About the next song, fetched ahead of time: not yet.
+        engine.handle(refused(TWO));
+        assert_eq!((refusals(), engine.flags()), (0, (true, true)));
+        engine.handle(refused(ONE));
+        assert_eq!((refusals(), engine.flags()), (1, (false, false)));
+        assert!(!heard.lock().iter().any(|e| matches!(e, Event::PlayerError(_))));
+        // The song is still there, and Play tries it again.
+        assert!(engine.is_current(ONE));
+        engine.play();
+        assert_eq!(engine.flags(), (true, true));
+        engine.shutdown();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_song_on_its_way_can_be_paused() {
+        let (engine, _) = stuck(|| Box::new(Silence)).await.unwrap();
+        engine.play_context(vec![song(ONE)], 0, None, None, 500);
+        engine.pause();
+        assert_eq!((engine.flags(), engine.position()), ((false, false), (false, 500)));
+        engine.play();
+        assert_eq!((engine.flags(), engine.position()), ((true, true), (true, 500)));
+        engine.shutdown();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_song_that_never_loads_ends_with_a_message() {
+        let (engine, heard) = stuck(|| Box::new(Silence)).await.unwrap();
+        engine.play_context(vec![song(ONE)], 0, None, None, 0);
+        // The second time it's stuck: the first one is loaded again, which needs Spotify.
+        let uid = engine.queue.lock().current().unwrap().uid;
+        engine.retried.store(uid, Ordering::Relaxed);
+        engine.session().shutdown();
+        for _ in 0..60 {
+            if heard.lock().iter().any(|e| matches!(e, Event::PlayerError(_))) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(heard.lock().iter().any(|e| matches!(e, Event::PlayerError(_))));
+        assert_eq!(engine.flags(), (false, false));
+        assert!(engine.is_current(ONE));
+        engine.shutdown();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_sound_output_is_an_error_and_not_a_song_that_loads_for_ever() {
+        let error = stuck(|| panic!("no device")).await.err().unwrap();
+        assert!(error.to_string().contains("sound output"));
     }
 }

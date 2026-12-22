@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 
 /// The client identity librespot streams with (Spotify's desktop client).
 pub const PLAYBACK_CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
@@ -112,6 +113,10 @@ pub struct Grant {
     access: Mutex<Option<Access>>,
     /// Held while refreshing, so it happens once however many ask for it.
     refreshing: tokio::sync::Mutex<()>,
+    /// Ends the sign-in waiting for the browser, when another one begins.
+    waiting: Mutex<Option<oneshot::Sender<()>>>,
+    /// Held while signing in: the port is free again once it's let go.
+    signing_in: tokio::sync::Mutex<()>,
     http: reqwest::Client,
 }
 
@@ -132,6 +137,8 @@ impl Grant {
             client_id: Mutex::new(client_id.to_string()),
             access: Mutex::new(None),
             refreshing: tokio::sync::Mutex::new(()),
+            waiting: Mutex::new(None),
+            signing_in: tokio::sync::Mutex::new(()),
             http,
         }
     }
@@ -188,7 +195,22 @@ impl Grant {
     }
 
     /// Opens the browser at Spotify's consent page and waits for the redirect.
-    pub async fn sign_in(&self, open: impl Fn(&str)) -> Result<()> {
+    /// False when it gave way to a newer sign-in: that one tells how it went.
+    pub async fn sign_in(&self, open: impl Fn(&str)) -> Result<bool> {
+        let (newer, given_way) = oneshot::channel();
+        // Drops the one before it, which ends that sign-in.
+        *self.waiting.lock() = Some(newer);
+        tokio::select! {
+            biased;
+            _ = given_way => Ok(false),
+            result = async {
+                let _turn = self.signing_in.lock().await;
+                self.ask_to_sign_in(open).await
+            } => result.map(|()| true),
+        }
+    }
+
+    async fn ask_to_sign_in(&self, open: impl Fn(&str)) -> Result<()> {
         let client_id = self.client_id();
         if client_id.is_empty() {
             bail!("Add your Spotify Client ID in Settings first.");
@@ -364,6 +386,35 @@ mod tests {
         assert_eq!(grant.current_token().as_deref(), Some("new"));
         grant.refused("new");
         assert_eq!(grant.current_token(), None);
+    }
+
+    #[tokio::test]
+    async fn signing_in_again_drops_the_attempt_before() {
+        let grant = std::sync::Arc::new(Grant::new(Kind::Playback, "test", reqwest::Client::new()));
+        let begin = || {
+            let (grant, (tx, opened)) = (grant.clone(), std::sync::mpsc::channel());
+            let attempt = tokio::spawn(async move { grant.sign_in(|url| drop(tx.send(url.to_string()))).await });
+            (attempt, opened)
+        };
+        let listening = |opened: std::sync::mpsc::Receiver<String>| async move {
+            for _ in 0..500 {
+                if let Ok(url) = opened.try_recv() {
+                    return url;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the browser didn't open");
+        };
+        let (first, opened) = begin();
+        let first_url = listening(opened).await;
+        // The browser opens again, on the same port, with a page of its own.
+        let (second, opened) = begin();
+        assert_ne!(listening(opened).await, first_url);
+        assert!(!first.await.unwrap().unwrap());
+        // What the browser says now goes to the second one.
+        let mut browser = tokio::net::TcpStream::connect(("127.0.0.1", PLAYBACK_PORT)).await.unwrap();
+        browser.write_all(b"GET /login?error=access_denied HTTP/1.1\r\n\r\n").await.unwrap();
+        assert!(second.await.unwrap().unwrap_err().to_string().contains("access_denied"));
     }
 
     #[test]
