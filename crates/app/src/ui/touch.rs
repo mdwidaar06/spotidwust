@@ -9,8 +9,7 @@
 //! can be dragged: see `grab`) a longer hold picks it up: move to drag it, or
 //! let go to open its menu. Sliders, the seek bar and the player bar take
 //! touches straight away ([`direct`]); covers and the player's song can be
-//! swiped sideways to skip ([`swipe`]). A small window is moved by its empty
-//! space, and a dial without a track turns up and down ([`Zone`]).
+//! swiped sideways to skip ([`swipe`]).
 //!
 //! The widgets inside only ever see the mouse: a press, a move, a release,
 //! a right click or a wheel turn in pixels. After a touch the pointer is
@@ -57,8 +56,6 @@ const FLING_CATCH: f32 = 80.0;
 /// A swipe this far, or a flick this fast, skips.
 const SWIPE_COMMIT: f32 = 64.0;
 const SWIPE_FLICK: f32 = 450.0;
-/// A dial's finger counts for this many times its way: 200 px from silent to full.
-const DIAL_GAIN: f32 = 6.0;
 /// Touches this soon after the last one are the system's own mouse copies.
 const ECHO: Duration = Duration::from_millis(500);
 
@@ -73,11 +70,6 @@ pub enum Zone {
     Direct,
     /// Sideways drags swipe this widget (its token); up and down still scroll.
     Swipe(u64),
-    /// A window's empty space: a drag moves it, from where the finger landed.
-    /// With `menu`, a long hold opens the menu there.
-    Handle { menu: bool },
-    /// A knob without a track: up is more, down is less.
-    Dial,
 }
 
 /// What the gestures ask of the interface, in order.
@@ -144,12 +136,8 @@ enum Phase {
     Pressed { start: Point, t0: Instant, zone: Zone },
     /// Held long on a song: it moves the song, or opens its menu if let go.
     Held { start: Point, moved: bool },
-    /// Held long where only a menu is: it opens when let go.
-    Menu { start: Point },
     /// Moving a list, along one axis.
     Scrolling { anchor: Point, last: Point, axis: Axis },
-    /// Turning a dial up or down.
-    Turning { anchor: Point, last: f32 },
     /// Pulling a swipe widget sideways.
     Swiping { token: u64, start: f32 },
     /// Straight through to the widget.
@@ -183,15 +171,8 @@ impl Default for Gestures {
 impl Gestures {
     /// A finger went down on `zone`.
     pub fn down(&mut self, finger: u64, at: Point, now: Instant, zone: Zone) -> Vec<Out> {
-        let mut out = Vec::new();
-        if let Some(followed) = self.finger {
-            // A press that moves the window hands the finger to the system,
-            // which may not say when it lifts.
-            let gone = followed == finger || matches!(self.phase, Phase::Pressed { zone: Zone::Handle { .. }, .. });
-            if !gone {
-                return out;
-            }
-            out = self.lost(followed);
+        if self.finger.is_some() {
+            return Vec::new();
         }
         self.finger = Some(finger);
         self.samples.clear();
@@ -200,11 +181,10 @@ impl Gestures {
         let catch = self.fling.take().is_some_and(|f| f.velocity.x.hypot(f.velocity.y) > FLING_CATCH);
         if zone == Zone::Direct {
             self.phase = Phase::Direct { start: at, moved: false };
-            out.extend([Out::Hover(at), Out::Press(at)]);
-            return out;
+            return vec![Out::Hover(at), Out::Press(at)];
         }
         self.phase = Phase::Pending { start: at, t0: now, zone, catch };
-        out
+        Vec::new()
     }
 
     /// The finger moved.
@@ -224,17 +204,6 @@ impl Gestures {
                 if matches!(self.phase, Phase::Pressed { .. }) {
                     out.push(Out::Cancel);
                 }
-                if let Zone::Handle { .. } = zone {
-                    // The press is what moves the window. From there on the system
-                    // has the finger, and may not say when it lifts.
-                    if matches!(self.phase, Phase::Pending { .. }) {
-                        out.extend([Out::Hover(start), Out::Press(start), Out::Cancel]);
-                    }
-                    out.push(Out::Leave);
-                    self.phase = Phase::Idle;
-                    self.finger = None;
-                    return out;
-                }
                 let axis = Axis::of(travel);
                 // The slop isn't part of the movement: the content starts from where it is.
                 let along = axis.keep(travel);
@@ -245,10 +214,6 @@ impl Gestures {
                         let start = start.x + slop.x;
                         self.phase = Phase::Swiping { token, start };
                         out.push(Out::Swipe { token, dx: at.x - start });
-                    }
-                    Zone::Dial => {
-                        self.phase = Phase::Turning { anchor: start, last: at.y };
-                        out.push(Out::Scroll { at: start, delta: Vector::new(0.0, (start.y - at.y) * DIAL_GAIN) });
                     }
                     _ => {
                         let last = start + slop;
@@ -266,7 +231,6 @@ impl Gestures {
                 self.phase = Phase::Held { start, moved: true };
                 vec![Out::Move(at)]
             }
-            Phase::Menu { .. } => Vec::new(),
             Phase::Scrolling { anchor, last, axis } => {
                 let delta = axis.keep(at - last);
                 self.phase = Phase::Scrolling { anchor, last: at, axis };
@@ -274,14 +238,6 @@ impl Gestures {
                     Vec::new()
                 } else {
                     vec![Out::Scroll { at: anchor, delta }]
-                }
-            }
-            Phase::Turning { anchor, last } => {
-                self.phase = Phase::Turning { anchor, last: at.y };
-                if at.y == last {
-                    Vec::new()
-                } else {
-                    vec![Out::Scroll { at: anchor, delta: Vector::new(0.0, (last - at.y) * DIAL_GAIN) }]
                 }
             }
             Phase::Swiping { token, start } => vec![Out::Swipe { token, dx: at.x - start }],
@@ -315,7 +271,6 @@ impl Gestures {
                 vec![Out::Release(start), Out::Leave]
             }
             Phase::Held { start, moved: false } => vec![Out::Cancel, Out::Context(start), Out::Leave],
-            Phase::Menu { start } => vec![Out::Context(start), Out::Leave],
             Phase::Held { moved: true, .. } => vec![Out::Release(at), Out::LeaveSoon],
             Phase::Scrolling { anchor, axis, .. } => {
                 let v = axis.keep(velocity);
@@ -326,7 +281,6 @@ impl Gestures {
                 }
                 vec![Out::Leave]
             }
-            Phase::Turning { .. } => vec![Out::Leave],
             Phase::Swiping { token, start } => {
                 let dx = at.x - start;
                 let side = dx.signum();
@@ -357,7 +311,7 @@ impl Gestures {
         self.samples.clear();
         match phase {
             Phase::Idle => Vec::new(),
-            Phase::Pending { .. } | Phase::Menu { .. } | Phase::Scrolling { .. } | Phase::Turning { .. } => vec![Out::Leave],
+            Phase::Pending { .. } | Phase::Scrolling { .. } => vec![Out::Leave],
             Phase::Pressed { .. } | Phase::Held { .. } | Phase::Direct { .. } => vec![Out::Cancel, Out::Leave],
             Phase::Swiping { token, .. } => vec![Out::SwipeEnd { token, commit: 0 }, Out::Leave],
         }
@@ -367,13 +321,6 @@ impl Gestures {
     pub fn tick(&mut self, now: Instant) -> Vec<Out> {
         let mut out = Vec::new();
         match self.phase {
-            // Pressing it would already move the window, so the menu comes first.
-            Phase::Pending { zone: Zone::Handle { menu: true }, start, t0, catch: false } => {
-                if now.saturating_duration_since(t0) >= LONG_PRESS {
-                    self.phase = Phase::Menu { start };
-                    out.push(Out::Ring(start));
-                }
-            }
             Phase::Pending { start, t0, zone, catch: false } if now.saturating_duration_since(t0) >= PRESS_DELAY => {
                 self.phase = Phase::Pressed { start, t0, zone };
                 out.extend([Out::Hover(start), Out::Press(start), Out::Ripple(start)]);
@@ -406,7 +353,6 @@ impl Gestures {
             return Some(now);
         }
         match self.phase {
-            Phase::Pending { t0, zone: Zone::Handle { menu: true }, catch: false, .. } => Some(t0 + LONG_PRESS),
             Phase::Pending { t0, catch: false, .. } => Some(t0 + PRESS_DELAY),
             Phase::Pressed { t0, zone: Zone::Grab, .. } => Some(t0 + LONG_PRESS),
             _ => None,
@@ -888,16 +834,10 @@ impl<'a, Message: 'a> From<Layer<'a, Message>> for Element<'a, Message> {
 /// A place where touches go straight through: `content` gets the press at
 /// once and every move (sliders, the seek bar, the player bar).
 pub fn direct<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    zone(content, Zone::Direct)
-}
-
-/// A place whose touches are `zone`'s, unless something in it wants them otherwise.
-pub fn zone<'a, Message: 'a>(content: impl Into<Element<'a, Message>>, zone: Zone) -> Element<'a, Message> {
-    Element::new(Claim { content: content.into(), zone })
+    Element::new(Claim { content: content.into() })
 }
 
 struct Claim<'a, Message> {
-    zone: Zone,
     content: Element<'a, Message>,
 }
 
@@ -928,7 +868,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Claim<'_, Message
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        claim(self.zone, cursor, layout.bounds());
+        claim(Zone::Direct, cursor, layout.bounds());
         self.content.as_widget_mut().update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
     }
 }
@@ -1207,49 +1147,6 @@ mod tests {
         assert_eq!(g.down(1, at(5.0, 5.0), t0, Zone::Direct), vec![Out::Hover(at(5.0, 5.0)), Out::Press(at(5.0, 5.0))]);
         assert_eq!(g.moved(1, at(40.0, 6.0), ms(t0, 10)), vec![Out::Move(at(40.0, 6.0))]);
         assert_eq!(g.up(1, at(60.0, 6.0), ms(t0, 20)), vec![Out::Release(at(60.0, 6.0)), Out::Leave]);
-    }
-
-    #[test]
-    fn a_window_is_dragged_from_where_the_finger_landed() {
-        let t0 = Instant::now();
-        let mut g = Gestures::default();
-        assert!(g.down(1, at(50.0, 5.0), t0, Zone::Handle { menu: true }).is_empty());
-        assert_eq!(g.moved(1, at(70.0, 5.0), ms(t0, 30)), vec![Out::Hover(at(50.0, 5.0)), Out::Press(at(50.0, 5.0)), Out::Cancel, Out::Leave]);
-        // The system has the finger now. If it never says that it lifted, the next one counts all the same.
-        assert!(g.moved(1, at(90.0, 5.0), ms(t0, 40)).is_empty());
-        g.down(2, at(50.0, 50.0), ms(t0, 900), Zone::Plain);
-        assert!(g.up(2, at(50.0, 50.0), ms(t0, 950)).contains(&Out::Release(at(50.0, 50.0))));
-        // Held first, then never heard of again.
-        g.down(3, at(50.0, 5.0), ms(t0, 1000), Zone::Handle { menu: false });
-        g.tick(ms(t0, 1200));
-        assert_eq!(g.down(4, at(50.0, 50.0), ms(t0, 3000), Zone::Plain), vec![Out::Cancel, Out::Leave]);
-        assert!(g.up(4, at(50.0, 50.0), ms(t0, 3050)).contains(&Out::Release(at(50.0, 50.0))));
-    }
-
-    #[test]
-    fn a_window_held_still_opens_its_menu_without_a_press() {
-        let t0 = Instant::now();
-        let mut g = Gestures::default();
-        g.down(1, at(50.0, 5.0), t0, Zone::Handle { menu: true });
-        assert!(g.tick(ms(t0, 200)).is_empty());
-        assert_eq!(g.due(ms(t0, 200)), Some(ms(t0, 500)));
-        assert_eq!(g.tick(ms(t0, 510)), vec![Out::Ring(at(50.0, 5.0))]);
-        assert_eq!(g.up(1, at(50.0, 5.0), ms(t0, 600)), vec![Out::Context(at(50.0, 5.0)), Out::Leave]);
-        // Without a menu it's a press, as anywhere.
-        g.down(1, at(50.0, 5.0), ms(t0, 2000), Zone::Handle { menu: false });
-        assert!(g.tick(ms(t0, 2150)).contains(&Out::Press(at(50.0, 5.0))));
-        assert_eq!(g.moved(1, at(80.0, 5.0), ms(t0, 2200)), vec![Out::Cancel, Out::Leave]);
-    }
-
-    #[test]
-    fn a_dial_goes_up_with_the_finger_and_stops_with_it() {
-        let t0 = Instant::now();
-        let mut g = Gestures::default();
-        g.down(1, at(10.0, 100.0), t0, Zone::Dial);
-        assert_eq!(g.moved(1, at(10.0, 80.0), ms(t0, 10)), vec![Out::Scroll { at: at(10.0, 100.0), delta: Vector::new(0.0, 20.0 * DIAL_GAIN) }]);
-        assert_eq!(g.moved(1, at(10.0, 90.0), ms(t0, 20)), vec![Out::Scroll { at: at(10.0, 100.0), delta: Vector::new(0.0, -10.0 * DIAL_GAIN) }]);
-        assert_eq!(g.up(1, at(10.0, 90.0), ms(t0, 30)), vec![Out::Leave]);
-        assert!(!g.active());
     }
 
     #[test]

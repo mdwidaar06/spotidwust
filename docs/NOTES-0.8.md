@@ -3,7 +3,7 @@
 0.8.0 is paused until its next go-ahead: 0.7.2 came first. This page is for whoever picks it up; delete it when 0.8.0 is
 released.
 
-**Where it is.** The commit "0.8.0 so far: ..." on `native-iced` has all of it. The commit after it takes it out again so
+**Where it is.** Commit `5aff494`, "0.8.0 so far: ...", on `native-iced` has all of it. The commit after it takes it out again so
 that 0.7.2 could be released from the code of 0.7.1. The commit "Back to 0.8.0" brings it back, together with the fixes of
 0.7.2, if that has been made already. Otherwise: `git revert` the commit that took it out, and resolve `Cargo.toml`,
 `Cargo.lock`, `packaging/packager.json` and `CHANGELOG.md` so that they keep 0.7.2.

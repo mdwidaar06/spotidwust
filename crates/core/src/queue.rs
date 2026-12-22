@@ -92,9 +92,6 @@ pub struct Queue {
     user: Vec<Item>,
     current: Option<Item>,
     history: Vec<Item>,
-    /// The order of the next round, once it had to be known: with shuffle and
-    /// repeat, every round has another one.
-    round: Option<Vec<Item>>,
     pub shuffle: bool,
     pub repeat: Repeat,
     context_name: Option<String>,
@@ -131,11 +128,6 @@ impl Queue {
         self.current.as_ref()
     }
 
-    /// The list that plays, if Spotify knows it.
-    pub fn context_uri(&self) -> Option<&str> {
-        self.context_uri.as_deref()
-    }
-
     /// Start playing a list at `start`. Returns the song to load.
     pub fn play_context(&mut self, items: Vec<Item>, start: usize, name: Option<String>, uri: Option<String>) -> Option<Item> {
         let items: Vec<Item> = items.into_iter().map(Item::fresh).collect();
@@ -143,7 +135,6 @@ impl Queue {
             return None;
         }
         let start = start.min(items.len() - 1);
-        self.round = None;
         self.leave_current();
         self.original = items.clone();
         self.context = items;
@@ -190,7 +181,6 @@ impl Queue {
             return;
         }
         self.shuffle = on;
-        self.round = None;
         if on {
             self.shuffle_upcoming(true);
         } else {
@@ -218,7 +208,6 @@ impl Queue {
     /// Move an entry. `from` and `to` index into the visible list
     /// (`queue` or `upcoming`). Moving between lists is allowed.
     pub fn move_item(&mut self, from_list: List, from: usize, to_list: List, to: usize) -> bool {
-        self.round = None;
         let start = self.upcoming_start();
         let item = match from_list {
             List::Queue if from < self.user.len() => self.user.remove(from),
@@ -257,7 +246,6 @@ impl Queue {
             List::Context => {
                 let at = self.upcoming_start() + index;
                 if at < self.context.len() {
-                    self.round = None;
                     let item = self.context.remove(at);
                     self.original.retain(|i| i.uid != item.uid);
                     true
@@ -316,7 +304,7 @@ impl Queue {
         }
         if self.repeat != Repeat::Off && !self.context.is_empty() {
             if self.shuffle {
-                self.context = self.next_round();
+                self.context.shuffle(&mut rand::thread_rng());
             }
             self.leave_current();
             self.position = Some(0);
@@ -325,31 +313,14 @@ impl Queue {
         None
     }
 
-    /// The order of the next round.
-    fn next_round(&mut self) -> Vec<Item> {
-        self.round.take().unwrap_or_else(|| {
-            let mut round = self.context.clone();
-            round.shuffle(&mut rand::thread_rng());
-            round
-        })
-    }
-
-    /// The song `next` will return when this one has ended on its own, as
-    /// long as nothing changes.
-    pub fn peek_next(&mut self) -> Option<Item> {
+    pub fn peek_next(&self) -> Option<&Item> {
         if self.repeat == Repeat::Track {
-            return self.current.clone();
+            return self.current.as_ref();
         }
-        if let Some(item) = self.user.first().or_else(|| self.context.get(self.upcoming_start())) {
-            return Some(item.clone());
-        }
-        if self.repeat == Repeat::Off {
-            return None;
-        }
-        if self.shuffle {
-            self.round = Some(self.next_round());
-        }
-        self.round.as_ref().unwrap_or(&self.context).first().cloned()
+        self.user
+            .first()
+            .or_else(|| self.context.get(self.upcoming_start()))
+            .or_else(|| if self.repeat == Repeat::Context { self.context.first() } else { None })
     }
 
     pub fn previous(&mut self) -> Option<Item> {
@@ -450,29 +421,6 @@ mod tests {
         assert_eq!(q.current().unwrap().name, "x");
         let upcoming: Vec<String> = q.snapshot().upcoming.into_iter().map(|i| i.name).collect();
         assert_eq!(upcoming, ["c", "d"]);
-    }
-
-    #[test]
-    fn what_comes_next_is_known_ahead_of_time() {
-        for (shuffle, repeat) in [(false, Repeat::Off), (true, Repeat::Off), (false, Repeat::Context), (true, Repeat::Context), (true, Repeat::Track)] {
-            let mut q = Queue { shuffle, repeat, ..Queue::default() };
-            q.play_context((0..5).map(|i| item(&i.to_string())).collect(), 2, None, None);
-            q.add(vec![item("x")]);
-            for i in 0..40 {
-                let peeked = q.peek_next();
-                assert_eq!(peeked, q.peek_next());
-                assert_eq!(peeked.map(|i| i.uid), q.next(true).map(|i| i.uid), "{shuffle} {repeat:?} {i}");
-            }
-        }
-        // The next round has everything that's in the list by then.
-        let mut q = Queue { shuffle: true, repeat: Repeat::Context, ..Queue::default() };
-        q.play_context(vec![item("a"), item("b")], 0, None, None);
-        q.next(true);
-        q.peek_next();
-        q.add(vec![item("c")]);
-        q.move_item(List::Queue, 0, List::Context, 0);
-        let names: std::collections::HashSet<String> = (0..4).map(|_| q.next(true).unwrap().name).collect();
-        assert_eq!(names.len(), 3);
     }
 
     #[test]

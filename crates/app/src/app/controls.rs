@@ -12,8 +12,6 @@
 //! repeat, playing a list and adding to its queue. Its state is polled every
 //! 3 s (15 s while the window is hidden) and shown in the player bar; the
 //! built-in player's own state waits aside until playback comes back here.
-//! Spotify Soloist, on this computer, says by itself what it plays and takes
-//! simple commands directly, so nobody has to ask.
 use super::engine::Engine;
 use super::{err, App, Message};
 use crate::platform::Ext;
@@ -22,7 +20,6 @@ use serde_json::{json, Value};
 use spotidwid_core::engine::PlayerState;
 use spotidwid_core::eq::{EqSettings, Preset};
 use spotidwid_core::queue::{Item, Repeat};
-use spotidwid_core::soloist::Heard;
 use spotidwid_core::{Event as CoreEvent, Transport};
 use std::time::{Duration, Instant};
 
@@ -705,32 +702,7 @@ impl App {
             remote.kind = device["type"].as_str().unwrap_or_default().to_string();
         }
         remote.volume = device["volume_percent"].as_u64().map(|v| v.min(100) as u32);
-        self.show_remote(state)
-    }
-
-    /// What Soloist itself says it plays. `None`: it says nothing any more.
-    pub(super) fn soloist_heard(&mut self, heard: Option<Heard>) -> Task<Message> {
-        if !self.on_soloist() {
-            return Task::none();
-        }
-        let Some(heard) = heard.filter(|h| h.active) else {
-            // It went on somewhere else, or the line closed: ask Spotify.
-            return self.poll_remote();
-        };
-        let mut state = heard.player;
-        // The Web API knows more about the same song.
-        if let Some(shown) = self.player.item.as_ref().filter(|shown| state.item.as_ref().is_some_and(|item| item.uri == shown.uri)) {
-            state.item = Some(shown.clone());
-        }
-        if let Some(remote) = self.ctl.devices.remote.as_mut() {
-            remote.volume = Some((state.volume * 100.0).round() as u32);
-        }
-        self.show_remote(state)
-    }
-
-    /// Shows what the device in use plays.
-    fn show_remote(&mut self, state: PlayerState) -> Task<Message> {
-        self.ctl.devices.remote_playing = state.playing;
+        d.remote_playing = state.playing;
         // Another device only says what it plays every few seconds: its song
         // ended if it was about to when something else (or it again) started.
         let was_at = self.position_ms();
@@ -751,17 +723,6 @@ impl App {
             return Some(Task::none());
         }
         use reqwest::Method;
-        if self.on_soloist() {
-            // Soloist takes it directly, at once, and says itself what came of it.
-            let direct = match action {
-                Transport::Toggle if self.player.playing || self.player.item.is_none() => Transport::Play,
-                Transport::Toggle => Transport::Pause,
-                other => other,
-            };
-            if self.core.soloist_transport(direct) {
-                return Some(Task::none());
-            }
-        }
         let play = match action {
             // `Message::Transport` has already flipped `playing` to what's wanted.
             Transport::Toggle => Some(self.player.playing || self.player.item.is_none()),

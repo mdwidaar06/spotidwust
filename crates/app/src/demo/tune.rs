@@ -5,12 +5,10 @@
 use crate::live::Playhead;
 use spotidwid_core::analysis::Moment;
 use spotidwid_core::listen::SAMPLE_RATE;
-use spotidwid_core::output::{Frame, Overheard, Ring};
 use spotidwid_core::Core;
 use std::cell::RefCell;
 use std::f32::consts::TAU;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// 126 beats a minute, in samples.
 const BEAT: usize = SAMPLE_RATE * 60 / 126;
@@ -48,7 +46,7 @@ thread_local! {
 /// What the ears make of the tune where the playhead is.
 pub fn hear(core: &Core, playhead: &Playhead) -> Moment {
     if playhead.playing {
-        TUNE.with_borrow_mut(|tune| tune.get_or_insert_with(|| Tune::heard_by(core)).play(playhead));
+        TUNE.with_borrow_mut(|tune| tune.get_or_insert_with(Tune::new).play(core, playhead));
     }
     core.hear()
 }
@@ -66,7 +64,6 @@ struct Tune {
     end: u32,
     /// The next sample of the song to be played.
     next: u64,
-    sound: Overheard,
 }
 
 /// `seconds` of something that depends on the time since its start.
@@ -75,14 +72,7 @@ fn stroke(seconds: f32, value: impl FnMut(f32) -> f32) -> Vec<f32> {
 }
 
 impl Tune {
-    /// The visualisers of `core` show what it plays.
-    fn heard_by(core: &Core) -> Self {
-        let ring = Arc::<Ring>::default();
-        core.analyzer.listen_to(ring.clone());
-        Self::new(Overheard::new(ring))
-    }
-
-    fn new(sound: Overheard) -> Self {
+    fn new() -> Self {
         let mut seed = 1u32;
         let mut noise = move || {
             seed ^= seed << 13;
@@ -112,25 +102,25 @@ impl Tune {
             loud: Vec::new(),
             end: 0,
             next: 0,
-            sound,
         }
     }
 
-    /// Works out what comes next, as the player would.
-    fn play(&mut self, playhead: &Playhead) {
-        let time = Instant::now();
-        let now = playhead.ms(time) as u64 * SAMPLE_RATE as u64 / 1000;
+    /// Gives the core what comes next, as the player would.
+    fn play(&mut self, core: &Core, playhead: &Playhead) {
+        let ms = playhead.ms(Instant::now());
+        let now = (ms as f64 / 1000.0 * SAMPLE_RATE as f64) as u64;
         if self.end != playhead.end {
             self.end = playhead.end;
             self.loud = super::waveform(playhead.end.min(3_600_000));
         }
         // Another song, a seek, or a pause.
         if !(now..=now + 2 * AHEAD).contains(&self.next) {
+            core.analyzer.set_position("", ms as u32);
             self.next = now;
         }
         while self.next < now + AHEAD {
-            let frames: Vec<Frame> = (self.next..self.next + 1024).map(|n| [self.sample(n as usize); 2]).collect();
-            self.sound.give(&frames, time + Duration::from_secs_f64((self.next - now) as f64 / SAMPLE_RATE as f64));
+            let packet: Vec<f64> = (self.next..self.next + 1024).flat_map(|n| [self.sample(n as usize) as f64; 2]).collect();
+            core.analyzer.push(&packet, 1.0);
             self.next += 1024;
         }
     }
@@ -188,7 +178,7 @@ mod tests {
 
     #[test]
     fn the_tune_stays_within_bounds_and_has_a_beat() {
-        let mut tune = Tune::new(Overheard::new(Arc::default()));
+        let mut tune = Tune::new();
         tune.loud = vec![0.95; 200];
         let loudness = |from: usize| (from..from + STEP).map(|n| tune.sample(n).powi(2)).sum::<f32>() / STEP as f32;
         let mut most = 0.0f32;

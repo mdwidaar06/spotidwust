@@ -29,19 +29,16 @@ processor time while playing, paused and minimised.
 
 ## 0.8.0
 
-Under way: [NOTES-0.8.md](NOTES-0.8.md) says what is done, what is left, and how to go on.
-
-## After 0.8.0: Mix
-
-Playlists whose songs run into each other, as in Spotify's own Mix. The transitions saved in a playlist can't be read:
-Spotify's Web API has no word of them, and its audio analysis is closed to new apps. So it would be a version of our own,
-on the crossfade: a switch per playlist, off by default and free while it's off, with a few simple styles, and tempo and
-key worked out from the songs as they play. Not with Spotify Soloist. Spotify's developer rules from 7 January 2027 don't
-allow songs to overlap or be analysed: that has to be decided first.
+- Everything works with Spotify Soloist too: visualisers, waveform, equalizer.
+- Touch in every corner of the app.
+- One song flows into the next: a crossfade that you set, and no gap at all without it.
+- Songs equally loud, if you want that. Off unless you switch it on.
+- Pause, jumping in a song and the volume react at once.
 
 ## 0.9.0
 
-- The Mac version comes back, and gets the same care as the Windows one.
+- The Mac version gets the same care as the Windows one.
+- A slider to move the lyrics if they come too early or too late.
 - What you're listening to on Discord, and on Last.fm. Both off unless you switch them on.
 - Start with Windows, in the tray.
 - Your own keyboard shortcuts.

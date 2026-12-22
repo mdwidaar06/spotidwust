@@ -30,7 +30,6 @@ use iced::widget::operation as op;
 use iced::{event, mouse, time, Event, Subscription, Task};
 use serde_json::Value;
 use spotidwid_core::config::Settings;
-use spotidwid_core::engine::MOST_CROSSFADE;
 use spotidwid_core::secrets::{self, Secret, Source};
 use spotidwid_core::soloist::{self, Status};
 use std::path::PathBuf;
@@ -84,8 +83,8 @@ impl Engine {
     /// The Engine row's note: what each one means for the rest of the app.
     pub fn note(self) -> &'static str {
         match self {
-            Engine::BuiltIn => "Plays here, with the live waveform, spectrum and EQ.",
-            Engine::Soloist => "Spotify's own player, run in the background. Spotify's rules don't let other apps listen to it, so visualisers, MilkDrop, the live waveform, the equalizer and changing the queue need the built-in player.",
+            Engine::BuiltIn => "Plays here at up to 320 kbps, with the live waveform, spectrum and EQ.",
+            Engine::Soloist => "Spotify's own Connect player, run in the background. The waveform, spectrum, EQ and queue editing need the built-in player.",
         }
     }
 }
@@ -117,13 +116,6 @@ impl std::fmt::Debug for KeyDraft {
 pub enum Eng {
     /// The Engine segmented control.
     Use(Engine),
-    /// How the built-in player plays.
-    Quality(u16),
-    Levelling(bool),
-    /// The slider, 0..1: heard and saved when it's let go.
-    Crossfade(f32),
-    Play,
-    Played(Result<(), String>),
     /// Browse… for soloist.exe, and what the dialog returned.
     Browse,
     Picked(Option<PathBuf>),
@@ -198,11 +190,6 @@ impl KeyStore {
 #[derive(Debug)]
 pub struct EngineState {
     pub engine: Engine,
-    /// How the built-in player plays: the stream's kbps, every song about as
-    /// loud as the others, and for how many seconds one runs into the next.
-    pub kbps: u16,
-    pub levelling: bool,
-    pub crossfade: f32,
     /// Soloist's status as last read (never while drawing).
     pub status: Status,
     /// The path chosen in Settings; empty: next to Spotidwid, then PATH.
@@ -236,9 +223,6 @@ impl EngineState {
         let device = soloist::clean_device_name(&settings.soloist_device_name);
         EngineState {
             engine: Engine::from_setting(&settings.engine),
-            kbps: settings.bitrate,
-            levelling: settings.normalisation,
-            crossfade: settings.crossfade,
             status: Status::default(),
             path: settings.soloist_path.clone(),
             key: None,
@@ -370,18 +354,6 @@ impl App {
     pub(super) fn engine_update(&mut self, msg: Eng) -> Task<Message> {
         match msg {
             Eng::Use(engine) => return self.use_engine(engine),
-            Eng::Quality(kbps) => {
-                self.engine.kbps = kbps;
-                return self.play_so();
-            }
-            Eng::Levelling(on) => {
-                self.engine.levelling = on;
-                return self.play_so();
-            }
-            Eng::Crossfade(share) => self.engine.crossfade = (share * MOST_CROSSFADE).round(),
-            Eng::Play => return self.play_so(),
-            Eng::Played(Ok(())) => return self.panel_follow_song(),
-            Eng::Played(Err(e)) => self.toast(format!("Couldn't save the setting: {e}")),
             Eng::Browse => {
                 let pick = async {
                     let mut dialog = rfd::AsyncFileDialog::new().set_title(if cfg!(windows) { "Choose soloist.exe" } else { "Choose Spotify Soloist" });
@@ -427,15 +399,6 @@ impl App {
             Eng::Ready => self.engine.start = Progress::Idle,
         }
         Task::none()
-    }
-
-    /// Has the built-in player play as Settings says.
-    fn play_so(&self) -> Task<Message> {
-        let (core, kbps, levelling, crossfade) = (self.core.clone(), self.engine.kbps, self.engine.levelling, self.engine.crossfade);
-        Task::perform(
-            async move { core.update_playback(|s| (s.bitrate, s.normalisation, s.crossfade) = (kbps, levelling, crossfade)).await.map_err(err) },
-            |result| Eng::Played(result).into(),
-        )
     }
 
     /// Reads Soloist's status and where the key comes from. At launch, and
@@ -531,7 +494,7 @@ impl App {
     }
 
     /// The device in use is Soloist.
-    pub(super) fn on_soloist(&self) -> bool {
+    fn on_soloist(&self) -> bool {
         let names = [self.engine.status.device_name.as_str(), self.engine.device_saved.as_str()];
         self.ctl.devices.remote.as_ref().is_some_and(|r| names.contains(&r.name.as_str()))
     }
