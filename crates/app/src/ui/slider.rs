@@ -10,8 +10,7 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::{tree, Tree, Widget};
 use iced::advanced::{mouse, Clipboard, Shell};
-use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
-use iced::{Background, Border, Color, Element, Event, Length, Point, Rectangle, Size, Vector};
+use iced::{Background, Border, Color, Element, Event, Length, Point, Rectangle, Size};
 use std::time::{Duration, Instant};
 
 pub struct Slider<'a, Message> {
@@ -81,11 +80,13 @@ const BLOCK: f32 = 4.5;
 
 impl<Message> Slider<'_, Message> {
     /// The part played as a wave that runs along, the rest a plain line, and
-    /// an upright handle between them.
+    /// an upright handle between them. The wave is a row of round dots, close
+    /// enough to be a smooth line: for a drawn path, iced fills and copies a
+    /// multisampled picture of the whole window every frame.
     fn draw_wavy(&self, state: &State, renderer: &mut iced::Renderer, b: Rectangle, active: bool) {
-        use iced::advanced::graphics::geometry::Renderer as _;
         use iced::advanced::Renderer as _;
         const LINE: f32 = 4.0;
+        const STEP: f32 = 1.25;
         // The handle stands clear of the lines on both sides.
         const CLEAR: f32 = 5.0;
         let at = self.value * b.width;
@@ -103,17 +104,12 @@ impl<Message> Slider<'_, Message> {
                 let calm = (x / 10.0).min((end - x) / 10.0).clamp(0.0, 1.0);
                 middle + (x / WAVE_LENGTH * std::f32::consts::TAU - state.run).sin() * swing * calm
             };
-            let line = Path::new(|p| {
-                let steps = (end / 2.5).ceil().max(1.0);
-                for k in 0..=steps as usize {
-                    let x = LINE / 2.0 + (end - LINE / 2.0) * k as f32 / steps;
-                    if k == 0 { p.move_to(Point::new(x, y(x))) } else { p.line_to(Point::new(x, y(x))) }
-                }
-            });
-            let mut frame = Frame::new(renderer, b.size());
-            frame.stroke(&line, Stroke::default().with_width(LINE).with_color(self.color).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round));
-            let geometry = frame.into_geometry();
-            renderer.with_translation(Vector::new(b.x, b.y), |renderer| renderer.draw_geometry(geometry));
+            let steps = ((end - LINE / 2.0) / STEP).ceil();
+            for k in 0..=steps as usize {
+                let x = LINE / 2.0 + (end - LINE / 2.0) * k as f32 / steps;
+                let bounds = Rectangle::new(Point::new(b.x + x - LINE / 2.0, b.y + y(x) - LINE / 2.0), Size::new(LINE, LINE));
+                renderer.fill_quad(Quad { bounds, border: round, snap: false, ..Quad::default() }, Background::Color(self.color));
+            }
         }
         let (w, h) = if active { (3.0, b.height) } else { (4.0, (b.height - 2.0).min(16.0)) };
         renderer.fill_quad(

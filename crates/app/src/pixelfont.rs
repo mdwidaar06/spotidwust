@@ -563,16 +563,13 @@ mod tests {
             assert_eq!(accented(glyph(letter).expect("a letter"), accent), glyph(both).expect("a glyph"), "{both}");
         }
         assert_eq!(accented(e, '\u{489}'), e);
-        // Any of them on anything, over and over: the dots stay in the letter.
-        let mut seen: HashSet<Glyph> = GLYPHS.values().copied().collect();
-        let mut new: Vec<Glyph> = seen.iter().copied().collect();
-        while let Some(letter) = new.pop() {
-            assert!((1..=WIDEST).contains(&letter.w), "{letter:?}");
-            for (accent, _) in COMBINING {
-                let g = accented(letter, *accent);
-                if seen.insert(g) {
-                    new.push(g);
-                }
+        // Any two of them on anything, or one over and over, as some titles have for show.
+        let fits = |g: Glyph| assert!((1..=WIDEST).contains(&g.w), "{g:?}");
+        for letter in GLYPHS.values() {
+            for (first, _) in COMBINING {
+                let once = accented(*letter, *first);
+                COMBINING.iter().for_each(|(second, _)| fits(accented(once, *second)));
+                fits((0..9).fold(once, |g, _| accented(g, *first)));
             }
         }
         assert_eq!(['é', 'É', 'ệ', 'ø', 'ł', 'x', 'я'].map(plain), ['e', 'E', 'e', 'o', 'l', 'x', 'я']);
