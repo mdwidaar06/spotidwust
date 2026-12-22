@@ -4,6 +4,68 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.1] - 2026-12-22
+
+Visualisers that move with what you hear, MilkDrop, colours and fonts of your
+own, calmer Settings, a check for updates, and text and icons that are sharp
+at every display scaling.
+
+### New
+- **New visualisers.** Every style is drawn anew, as light: soft edges, a real
+  glow, colours that run along with the pitch, tips that light up with the
+  beat. The liquid moves like one, in three sheets that trail one another. In
+  the full-screen view they have all the space to themselves. Settings →
+  Visualisers has the choices: how strongly they react, whether they light up
+  and change colour, and how many pictures a second they draw (Auto, 30, 60,
+  120, or as many as your screen shows). With motion off they stay calm.
+- **MilkDrop** in the full-screen view, with eight presets made for Spotidwid.
+  Put `.milk` files in the folder that "Add your own…" opens, and they join
+  the list. Presets that bring shader code of their own run without it and say
+  so in the list.
+- **Colours** (Settings → Colours). Ten palettes to pick from, or your own:
+  three colours for the background and one for buttons and highlights. Or as
+  before, from the cover of the song.
+- **Fonts** (Settings → Text). Any font installed on your computer, or a font
+  file you bring in. Lighter or stronger text, the whole window at 90 to
+  125 %, and a font for the lyrics alone. One Reset puts all of it back.
+- **Check for updates** (Settings → App). It shows whether there's a newer
+  version and what changed, then downloads and opens the installer. Spotidwid
+  asks once whether to look by itself, at most once a day, and never again.
+- **Calmer Settings.** The tabs are a list down the side, "Find a setting"
+  takes you to any of them by a word, and the finer choices are folded away.
+  New among those: how round corners are, how much colour the panels take, and
+  which buttons the player bar has.
+- **Windows 11's menu of window layouts** opens on the maximise button.
+- **A new logo:** a pause button that smiles.
+- **What Spotidwid uses** of the processor and the memory, in Settings → App,
+  so you can see what an option costs.
+
+### Changed
+- Text is a size larger throughout, and the grey text is easier to read.
+- Names that don't fit end in "…" instead of being cut through a letter.
+- Lyrics fade out towards the top and bottom of their list.
+- Liquid Glass shows its spectrum as a liquid, like the one behind the player
+  bar. If you're on that theme, it changes once with this update.
+- A moving picture takes less than half the processor time it did in 0.7.0.
+- The program no longer contains about 50 packages that it never used.
+
+### Fixed
+- **A slow start on many Windows PCs.** Where the graphics driver only offers
+  DirectX, every start had to prepare all visualisers first: 24 seconds on our
+  test machine. It's one second now.
+- **Blurry text and icons** at 125 and 150 % scaling on Windows. Icons were
+  squeezed, light text came out too thin, and the taskbar and tray showed one
+  big picture made small. All of them are now drawn for the size they have.
+- **The Winamp player's size.** Windows could maximise or snap it, which blew
+  it up. It keeps its size now.
+- **Visualisers ran up to half a second ahead of the music**, and the position
+  and the lyrics jumped after a seek. They follow what you hear.
+- The pop-out player opened partly off the screen at larger text sizes.
+- The tray, notifications and media controls left out the podcast's name while
+  an episode played.
+- The pop-out player said that playback wasn't set up while Spotify Soloist was
+  playing.
+
 ## [0.7.0] - 2026-12-22
 
 Four looks, themes you pick with one click, lyrics that move the way you
