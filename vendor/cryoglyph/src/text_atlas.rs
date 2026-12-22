@@ -23,15 +23,21 @@ pub(crate) struct InnerAtlas {
     pub size: u32,
     pub glyph_cache: LruCache<CacheKey, GlyphDetails, Hasher>,
     pub glyphs_in_use: HashSet<CacheKey, Hasher>,
+    pub evictions: u64,
     pub max_texture_dimension_2d: u32,
 }
 
 impl InnerAtlas {
-    const INITIAL_SIZE: u32 = 256;
-
     fn new(device: &Device, _queue: &Queue, kind: Kind) -> Self {
         let max_texture_dimension_2d = device.limits().max_texture_dimension_2d;
-        let size = Self::INITIAL_SIZE.min(max_texture_dimension_2d);
+        // A megabyte for letters: enough for all sizes an app usually shows, so
+        // they seldom have to make room for each other or be drawn anew for a
+        // bigger texture. Colored glyphs are rare.
+        let initial_size = match kind {
+            Kind::Mask => 1024,
+            Kind::Color { .. } => 256,
+        };
+        let size = initial_size.min(max_texture_dimension_2d);
 
         let packer = BucketedAtlasAllocator::new(size2(size as i32, size as i32));
 
@@ -64,6 +70,7 @@ impl InnerAtlas {
             size,
             glyph_cache,
             glyphs_in_use,
+            evictions: 0,
             max_texture_dimension_2d,
         }
     }
@@ -100,6 +107,7 @@ impl InnerAtlas {
 
             let (_, value) = self.glyph_cache.pop_lru().unwrap();
             self.packer.deallocate(value.atlas_id.unwrap());
+            self.evictions += 1;
         }
     }
 
@@ -295,6 +303,13 @@ impl TextAtlas {
     pub fn trim(&mut self) {
         self.mask_atlas.trim();
         self.color_atlas.trim();
+    }
+
+    /// How many glyphs have had to make room for others so far. While this
+    /// stays the same, whatever a [`TextRenderer`](crate::TextRenderer) has
+    /// prepared can be rendered again as it is.
+    pub fn evictions(&self) -> u64 {
+        self.mask_atlas.evictions + self.color_atlas.evictions
     }
 
     pub(crate) fn grow(

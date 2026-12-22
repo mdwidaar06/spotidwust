@@ -13,6 +13,8 @@ pub struct Buffer<T> {
     size: u64,
     usage: wgpu::BufferUsages,
     pub(crate) raw: wgpu::Buffer,
+    /// What has been written to it. Writing the same again is left out.
+    held: Vec<u8>,
     type_: PhantomData<T>,
 }
 
@@ -37,6 +39,7 @@ impl<T: bytemuck::Pod> Buffer<T> {
             size,
             usage,
             raw,
+            held: Vec::new(),
             type_: PhantomData,
         }
     }
@@ -53,6 +56,7 @@ impl<T: bytemuck::Pod> Buffer<T> {
             });
 
             self.size = new_size;
+            self.held.clear();
 
             true
         } else {
@@ -70,6 +74,19 @@ impl<T: bytemuck::Pod> Buffer<T> {
         contents: &[T],
     ) -> usize {
         let bytes: &[u8] = bytemuck::cast_slice(contents);
+        let end = offset + bytes.len();
+
+        if self.held.get(offset..end) == Some(bytes) {
+            return bytes.len();
+        }
+
+        // What was never written is zero, there and here.
+        if self.held.len() < end {
+            self.held.resize(end, 0);
+        }
+
+        self.held[offset..end].copy_from_slice(bytes);
+
         let mut bytes_written = 0;
 
         // Split write into multiple chunks if necessary

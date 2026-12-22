@@ -304,15 +304,105 @@ impl Pipeline {
 
 #[derive(Default)]
 pub struct State {
-    renderers: Vec<cryoglyph::TextRenderer>,
+    renderers: Vec<Slot>,
     prepare_layer: usize,
     cache: BufferCache,
     storage: Storage,
+    /// The atlas' evictions when text was first kept in this frame.
+    kept_at: Option<u64>,
+}
+
+/// The glyphs of one group of text, and what they were made from.
+struct Slot {
+    renderer: cryoglyph::TextRenderer,
+    shown: Option<Shown>,
+}
+
+/// All that decides which glyphs are drawn, and where. Most frames change
+/// nothing of it: then the glyphs already on the graphics card do.
+struct Shown {
+    text: Vec<Text>,
+    bounds: Rectangle,
+    transformation: Transformation,
+    resolution: cryoglyph::Resolution,
+    evictions: u64,
+}
+
+impl Shown {
+    fn is(
+        &self,
+        text: &[Text],
+        bounds: Rectangle,
+        transformation: Transformation,
+        resolution: cryoglyph::Resolution,
+        evictions: u64,
+    ) -> bool {
+        self.evictions == evictions
+            && self.resolution == resolution
+            && self.bounds == bounds
+            && self.transformation == transformation
+            && self.text.len() == text.len()
+            && self.text.iter().zip(text).all(|(a, b)| looks_like(a, b))
+    }
+}
+
+/// Whether two texts look the same. Paragraphs do if they are the same one:
+/// they never change in place while something else refers to them, and the
+/// reference in [`Shown`] keeps another from taking their address.
+fn looks_like(a: &Text, b: &Text) -> bool {
+    match (a, b) {
+        (
+            Text::Paragraph {
+                paragraph,
+                position,
+                color,
+                clip_bounds,
+                transformation,
+            },
+            Text::Paragraph {
+                paragraph: other,
+                position: other_position,
+                color: other_color,
+                clip_bounds: other_clip_bounds,
+                transformation: other_transformation,
+            },
+        ) => {
+            position == other_position
+                && color == other_color
+                && clip_bounds == other_clip_bounds
+                && transformation == other_transformation
+                && paragraph.upgrade().zip(other.upgrade()).is_some_and(
+                    |(a, b)| std::ptr::eq(a.buffer(), b.buffer()),
+                )
+        }
+        (Text::Cached { .. }, Text::Cached { .. }) => a == b,
+        _ => false,
+    }
 }
 
 impl State {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether glyphs of text kept in this frame have since made room for
+    /// others. Then all of it has to be prepared again, after
+    /// [`start_over`](Self::start_over).
+    pub fn is_disturbed(&self, pipeline: &Pipeline) -> bool {
+        self.kept_at.is_some_and(|evictions| {
+            evictions
+                != pipeline.atlas.read().expect("Read text atlas").evictions()
+        })
+    }
+
+    /// With new renderers: this frame isn't submitted yet, and until then the
+    /// old ones can't be prepared a second time.
+    pub fn start_over(&mut self) {
+        log::debug!("Glyphs made room for others: preparing all text again");
+
+        self.renderers.clear();
+        self.prepare_layer = 0;
+        self.kept_at = None;
     }
 
     pub fn prepare(
@@ -327,6 +417,7 @@ impl State {
         layer_transformation: Transformation,
     ) {
         let mut atlas = pipeline.atlas.write().expect("Write to text atlas");
+        let resolution = viewport.0.resolution();
 
         for item in batch {
             match item {
@@ -335,30 +426,60 @@ impl State {
                     text,
                 } => {
                     if self.renderers.len() <= self.prepare_layer {
-                        self.renderers.push(cryoglyph::TextRenderer::new(
-                            &mut atlas,
-                            device,
-                            wgpu::MultisampleState::default(),
-                            None,
-                        ));
+                        self.renderers.push(Slot {
+                            renderer: cryoglyph::TextRenderer::new(
+                                &mut atlas,
+                                device,
+                                wgpu::MultisampleState::default(),
+                                None,
+                            ),
+                            shown: None,
+                        });
                     }
 
-                    let renderer = &mut self.renderers[self.prepare_layer];
+                    let slot = &mut self.renderers[self.prepare_layer];
+                    let bounds = layer_bounds * layer_transformation;
+                    let transformation = layer_transformation * *transformation;
+                    let evictions = atlas.evictions();
+
+                    if slot.shown.as_ref().is_some_and(|shown| {
+                        shown.is(
+                            text,
+                            bounds,
+                            transformation,
+                            resolution,
+                            evictions,
+                        )
+                    }) {
+                        let _ = self.kept_at.get_or_insert(evictions);
+                        self.prepare_layer += 1;
+                        continue;
+                    }
+
+                    slot.shown = None;
+
                     let result = prepare(
                         device,
                         queue,
                         &viewport.0,
                         encoder,
-                        renderer,
+                        &mut slot.renderer,
                         &mut atlas,
                         &mut self.cache,
                         text,
-                        layer_bounds * layer_transformation,
-                        layer_transformation * *transformation,
+                        bounds,
+                        transformation,
                     );
 
                     match result {
                         Ok(()) => {
+                            slot.shown = Some(Shown {
+                                text: text.clone(),
+                                bounds,
+                                transformation,
+                                resolution,
+                                evictions: atlas.evictions(),
+                            });
                             self.prepare_layer += 1;
                         }
                         Err(cryoglyph::PrepareError::AtlasFull) => {
@@ -410,9 +531,9 @@ impl State {
         for item in batch {
             match item {
                 Item::Group { .. } => {
-                    let renderer = &self.renderers[start + layer_count];
+                    let slot = &self.renderers[start + layer_count];
 
-                    renderer
+                    slot.renderer
                         .render(&atlas, &viewport.0, render_pass)
                         .expect("Render text");
 
@@ -437,6 +558,7 @@ impl State {
         self.storage.trim();
 
         self.prepare_layer = 0;
+        self.kept_at = None;
     }
 }
 

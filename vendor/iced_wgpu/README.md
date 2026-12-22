@@ -20,6 +20,13 @@ This is `iced_wgpu` 0.14.0, iced's own renderer, as published on crates.io
   saves time and memory at the start.
 - **A clipped picture's last row and column keep their strength** when it is
   snapped to whole pixels (`src/shader/image.wgsl`).
+- **What hasn't changed isn't prepared and uploaded again.** With music playing,
+  nearly every frame shows the same text, boxes and pictures as the one before.
+  Text: `Shown` in `src/text.rs` and `is_disturbed` in `src/lib.rs`. The rest:
+  `held` in `src/buffer.rs`.
+- **Room for 32 boxes per layer at first, not 2,000** (`INITIAL_INSTANCES` in
+  `src/quad.rs`): it grows when it has to. That was most of a megabyte of
+  graphics memory for each layer.
 
 To move to a newer iced, take the new `iced_wgpu` from crates.io and make the
 same changes. Drop this folder and its line under `[patch.crates-io]` in the

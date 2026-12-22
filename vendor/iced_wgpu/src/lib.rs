@@ -412,6 +412,30 @@ impl Renderer {
                 prepare_span.finish();
             }
         }
+
+        if self.text.is_disturbed(&self.engine.text_pipeline) {
+            self.text.start_over();
+
+            for layer in self.layers.iter() {
+                let is_visible = physical_bounds
+                    .intersection(&(layer.bounds * scale_factor))
+                    .and_then(Rectangle::snap)
+                    .is_some();
+
+                if is_visible && !layer.text.is_empty() {
+                    self.text.prepare(
+                        &self.engine.text_pipeline,
+                        &self.engine.device,
+                        &self.engine.queue,
+                        &self.text_viewport,
+                        encoder,
+                        &layer.text,
+                        layer.bounds,
+                        Transformation::scale(scale_factor),
+                    );
+                }
+            }
+        }
     }
 
     fn render(

@@ -4,6 +4,7 @@ mod solid;
 use gradient::Gradient;
 use solid::Solid;
 
+use crate::Buffer;
 use crate::core::{Background, Rectangle, Transformation};
 use crate::graphics;
 use crate::graphics::color;
@@ -12,7 +13,7 @@ use bytemuck::{Pod, Zeroable};
 
 use std::mem;
 
-const INITIAL_INSTANCES: usize = 2_000;
+const INITIAL_INSTANCES: usize = 32;
 
 /// The properties of a quad.
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -166,7 +167,7 @@ impl Pipeline {
 #[derive(Debug)]
 pub struct Layer {
     constants: wgpu::BindGroup,
-    constants_buffer: wgpu::Buffer,
+    constants_buffer: Buffer<Uniforms>,
     solid: solid::Layer,
     gradient: gradient::Layer,
 }
@@ -176,19 +177,19 @@ impl Layer {
         device: &wgpu::Device,
         constant_layout: &wgpu::BindGroupLayout,
     ) -> Self {
-        let constants_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("iced_wgpu::quad uniforms buffer"),
-            size: mem::size_of::<Uniforms>() as wgpu::BufferAddress,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let constants_buffer = Buffer::new(
+            device,
+            "iced_wgpu::quad uniforms buffer",
+            1,
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        );
 
         let constants = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("iced_wgpu::quad uniforms bind group"),
             layout: constant_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: constants_buffer.as_entire_binding(),
+                resource: constants_buffer.raw.as_entire_binding(),
             }],
         });
 
@@ -230,16 +231,14 @@ impl Layer {
         scale: f32,
     ) {
         let uniforms = Uniforms::new(transformation, scale);
-        let bytes = bytemuck::bytes_of(&uniforms);
 
-        belt.write_buffer(
-            encoder,
-            &self.constants_buffer,
-            0,
-            (bytes.len() as u64).try_into().expect("Sized uniforms"),
+        let _ = self.constants_buffer.write(
             device,
-        )
-        .copy_from_slice(bytes);
+            encoder,
+            belt,
+            0,
+            &[uniforms],
+        );
     }
 }
 

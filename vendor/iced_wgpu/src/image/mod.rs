@@ -422,7 +422,7 @@ impl State {
 
 #[derive(Debug)]
 struct Layer {
-    uniforms: wgpu::Buffer,
+    uniforms: Buffer<Uniforms>,
     instances: Buffer<Instance>,
     nearest: Vec<Group>,
     nearest_layout: wgpu::BindGroup,
@@ -445,12 +445,12 @@ impl Layer {
         nearest_sampler: &wgpu::Sampler,
         linear_sampler: &wgpu::Sampler,
     ) -> Self {
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("iced_wgpu::image uniforms buffer"),
-            size: mem::size_of::<Uniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniforms = Buffer::new(
+            device,
+            "iced_wgpu::image uniforms buffer",
+            1,
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        );
 
         let instances = Buffer::new(
             device,
@@ -468,7 +468,7 @@ impl Layer {
                         binding: 0,
                         resource: wgpu::BindingResource::Buffer(
                             wgpu::BufferBinding {
-                                buffer: &uniforms,
+                                buffer: &uniforms.raw,
                                 offset: 0,
                                 size: None,
                             },
@@ -492,7 +492,7 @@ impl Layer {
                         binding: 0,
                         resource: wgpu::BindingResource::Buffer(
                             wgpu::BufferBinding {
-                                buffer: &uniforms,
+                                buffer: &uniforms.raw,
                                 offset: 0,
                                 size: None,
                             },
@@ -535,16 +535,7 @@ impl Layer {
             _padding: [0.0; 3],
         };
 
-        let bytes = bytemuck::bytes_of(&uniforms);
-
-        belt.write_buffer(
-            encoder,
-            &self.uniforms,
-            0,
-            (bytes.len() as u64).try_into().expect("Sized uniforms"),
-            device,
-        )
-        .copy_from_slice(bytes);
+        let _ = self.uniforms.write(device, encoder, belt, 0, &[uniforms]);
 
         let _ = self
             .instances
