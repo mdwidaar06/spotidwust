@@ -655,19 +655,28 @@ impl<Message> Lines<'_, Message> {
         (0..state.lines.len()).find(|i| self.lyrics.lines[*i].t.is_some() && self.area(state, *i, bounds).is_some_and(|a| a.contains(p)))
     }
 
-    /// How much of a line with its middle at `y` shows: in a place of their
-    /// own, the lines of a list fade out towards its top and bottom.
-    fn clear_of_ends(&self, y: f32, bounds: Rectangle) -> f32 {
-        if self.scrolls || self.stage() {
+    /// How much of a line shows with its middle at `y` and half its height
+    /// `half`: the lines of a list fade out towards the ends of it, or of the
+    /// part that is `seen` where it scrolls, and are gone before they're cut.
+    fn clear_of_ends(&self, y: f32, half: f32, bounds: Rectangle, seen: Rectangle) -> f32 {
+        if self.stage() {
             return 1.0;
         }
-        let end = (y - bounds.y).min(bounds.y + bounds.height - y);
-        (end / (self.geom.size * 1.8)).clamp(0.0, 1.0)
+        let size = self.geom.size;
+        let to_end = |list: Rectangle| (y - list.y).min(list.y + list.height - y) / size;
+        let shown = match self.scrolls {
+            // The letters leave about 0.35 of their size free above and below.
+            // One in the middle always shows, however many rows it has.
+            true => to_end(seen) - half.min(seen.height / 2.0 - size * 0.65) / size + 0.35,
+            false => to_end(bounds) / 1.8,
+        };
+        shown.clamp(0.0, 1.0)
     }
 
     fn draw_line(&self, brush: &mut Brush<'_>, state: &State, i: usize, active: Option<usize>, mut pose: Pose, bounds: Rectangle) {
         let line = &state.lines[i];
-        pose.alpha *= self.clear_of_ends(pose.y + line.text_height() * pose.scale / 2.0, bounds);
+        let half = line.text_height() * pose.scale / 2.0;
+        pose.alpha *= self.clear_of_ends(pose.y + half, half, bounds, brush.clip);
         let text = line.text.raw();
         let size = self.size() * pose.scale;
         let reach = if self.rich { size * GLOW_REACH } else { 0.0 }.max(pose.blur) + 4.0;
@@ -1224,6 +1233,25 @@ mod tests {
         go(&mut lines, 5, 440.0);
         run(&lines, &mut state, start, |state| assert!(state.lines[5].swell.value < SUNG * 1.05));
         assert_eq!(state.lines[5].swell.value, SUNG);
+    }
+
+    #[test]
+    fn a_line_is_gone_before_the_end_of_the_list_cuts_it() {
+        let lyrics = song(false);
+        let mut lines = lines(&lyrics, LyricsMotion::Glide);
+        let all = Rectangle { x: 0.0, y: -900.0, width: 280.0, height: 3000.0 };
+        let seen = Rectangle { x: 0.0, y: 100.0, width: 280.0, height: 400.0 };
+        let shown = |lines: &Lines<'_, u32>, y: f32, half: f32| lines.clear_of_ends(y, half, all, seen);
+        // One row is 26 px high here, and its letters 12 px less.
+        for (y, share) in [(300.0, 1.0), (140.0, 1.0), (460.0, 1.0), (113.0, 0.35), (487.0, 0.35), (106.0, 0.0), (494.0, 0.0), (0.0, 0.0)] {
+            assert!((shown(&lines, y, 13.0) - share).abs() < 0.01, "{y}: {}", shown(&lines, y, 13.0));
+        }
+        // More rows than fit: it shows in the middle all the same.
+        assert!(shown(&lines, 300.0, 260.0) > 0.99);
+        // One that doesn't scroll goes by its own box.
+        lines.scrolls = false;
+        assert_eq!(shown(&lines, 113.0, 13.0), 1.0);
+        assert_eq!(shown(&lines, -900.0, 13.0), 0.0);
     }
 
     #[test]

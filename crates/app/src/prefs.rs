@@ -655,11 +655,11 @@ pub enum VizStyle {
     /// The same standing on a floor that shows them again.
     Mirror,
     /// Light without edges: a soft beam for every pitch.
-    #[default]
     Glow,
     /// The lights of a meter: columns of blocks, the highest staying lit a while.
     Dots,
     /// A liquid in three sheets, light along its surface.
+    #[default]
     Wave,
     /// Bars round a ring, the bass at the top.
     Radial,
@@ -879,7 +879,7 @@ pub const PRESETS: [Preset; 7] = [
             visualiser: Visualiser::Behind,
             visualiser_style: VisualiserStyle::Liquid,
             seek_style: SeekStyle::Wave,
-            viz_style: VizStyle::Glow,
+            viz_style: VizStyle::Wave,
             cover_style: CoverStyle::Flat,
             lyrics_motion: LyricsMotion::Pulse,
         },
@@ -1188,7 +1188,7 @@ impl Default for Prefs {
             bar_hidden: Vec::new(),
             seek_style: SeekStyle::Wave,
             remaining_time: false,
-            viz_style: VizStyle::Glow,
+            viz_style: VizStyle::Wave,
             cover_style: CoverStyle::Flat,
             cover_change: CoverChange::Fade,
             lyrics_motion: LyricsMotion::Pulse,
@@ -1214,7 +1214,15 @@ impl Default for Prefs {
 
 impl Prefs {
     pub fn from_ui(ui: &serde_json::Value) -> Self {
-        serde_json::from_value(ui["native"].clone()).unwrap_or_default()
+        let native = &ui["native"];
+        let mut prefs: Self = serde_json::from_value(native.clone()).unwrap_or_default();
+        // Liquid Glass came with the Glow spectrum up to 0.7.0, which didn't
+        // save the reaction yet. Whoever is on that theme moves along with it.
+        let liquid = PRESETS[0].styles;
+        if native.get("viz_reaction").is_none() && prefs.styles() == (Styles { viz_style: VizStyle::Glow, ..liquid }) {
+            prefs.set_styles(liquid);
+        }
+        prefs
     }
 
     /// The styles in use, as a theme would set them.
@@ -1704,6 +1712,27 @@ mod tests {
     }
 
     #[test]
+    fn liquid_glass_from_before_0_7_1_gets_its_new_spectrum() {
+        let liquid = PRESETS[0].styles;
+        let old = |styles: Styles, saved_by_the_new: bool| {
+            let mut prefs = Prefs::default();
+            prefs.set_styles(styles);
+            let mut ui = serde_json::Value::Null;
+            prefs.store(&mut ui);
+            if !saved_by_the_new {
+                ui["native"].as_object_mut().unwrap().remove("viz_reaction").expect("it's always saved");
+            }
+            Prefs::from_ui(&ui).styles()
+        };
+        let glow = Styles { viz_style: VizStyle::Glow, ..liquid };
+        assert_eq!(old(glow, false), liquid);
+        // A mix of your own stays, and so does Glow once it has been picked again.
+        let mix = Styles { seek_style: SeekStyle::Dots, ..glow };
+        assert_eq!(old(mix, false), mix);
+        assert_eq!(old(glow, true), glow);
+    }
+
+    #[test]
     fn settings_from_before_the_new_spectrum_styles_still_load() {
         let load = |v: Option<serde_json::Value>| {
             let mut native = serde_json::json!({ "look": "clean", "seek_style": "dots" });
@@ -1713,12 +1742,12 @@ mod tests {
             Prefs::from_ui(&serde_json::json!({ "native": native }))
         };
         // Saved before the spectrum had a style, or with one of the first three.
-        assert_eq!(load(None).viz_style, VizStyle::Glow);
+        assert_eq!(load(None).viz_style, VizStyle::Wave);
         assert_eq!(load(Some(serde_json::json!("bars"))).viz_style, VizStyle::Bars);
         assert_eq!(load(Some(serde_json::json!("mirror"))).viz_style, VizStyle::Mirror);
         // A style from a newer version: the default, and the other settings are kept.
         let newer = load(Some(serde_json::json!("sparkles")));
-        assert_eq!(newer.viz_style, VizStyle::Glow);
+        assert_eq!(newer.viz_style, VizStyle::Wave);
         assert_eq!((newer.look, newer.seek_style), (Look::Clean, SeekStyle::Dots));
         for style in VizStyle::ALL {
             let mut ui = serde_json::Value::Null;
