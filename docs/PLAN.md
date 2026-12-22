@@ -27,17 +27,9 @@ What keeps it that way:
 `.github/workflows/native-measure.yml` measures two versions side by side on a Windows machine: start, memory, and
 processor time while playing, paused and minimised.
 
-## 0.8.0
-
-- Everything works with Spotify Soloist too: visualisers, waveform, equalizer.
-- Touch in every corner of the app.
-- One song flows into the next: a crossfade that you set, and no gap at all without it.
-- Songs equally loud, if you want that. Off unless you switch it on.
-- Pause, jumping in a song and the volume react at once.
-
 ## 0.9.0
 
-- The Mac version gets the same care as the Windows one.
+- The Mac version comes back, and gets the same care as the Windows one.
 - A slider to move the lyrics if they come too early or too late.
 - What you're listening to on Discord, and on Last.fm. Both off unless you switch them on.
 - Start with Windows, in the tray.

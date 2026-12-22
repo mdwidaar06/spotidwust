@@ -5543,6 +5543,7 @@ dependencies = [
  "cpal",
  "dirs",
  "dotenvy",
+ "futures-util",
  "keyring",
  "librespot-audio",
  "librespot-core",
@@ -5558,6 +5559,7 @@ dependencies = [
  "sha2",
  "symphonia",
  "tokio",
+ "tokio-tungstenite",
  "urlencoding",
 ]
 

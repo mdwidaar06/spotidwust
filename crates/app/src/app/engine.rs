@@ -85,7 +85,7 @@ impl Engine {
     pub fn note(self) -> &'static str {
         match self {
             Engine::BuiltIn => "Plays here, with the live waveform, spectrum and EQ.",
-            Engine::Soloist => "Spotify's own Connect player, run in the background. The waveform, spectrum, EQ and queue editing need the built-in player.",
+            Engine::Soloist => "Spotify's own player, run in the background. Spotify's rules don't let other apps listen to it, so visualisers, MilkDrop, the live waveform, the equalizer and changing the queue need the built-in player.",
         }
     }
 }
@@ -531,7 +531,7 @@ impl App {
     }
 
     /// The device in use is Soloist.
-    fn on_soloist(&self) -> bool {
+    pub(super) fn on_soloist(&self) -> bool {
         let names = [self.engine.status.device_name.as_str(), self.engine.device_saved.as_str()];
         self.ctl.devices.remote.as_ref().is_some_and(|r| names.contains(&r.name.as_str()))
     }

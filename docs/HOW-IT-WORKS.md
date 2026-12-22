@@ -18,7 +18,8 @@ of each file says more than this page does.
 | `milk/` | MilkDrop: its preset files, the little language in them, and what one picture is made of |
 | `lyrics.rs` | Lyrics from Spotify, then from LRCLIB |
 | `color.rs` | The colours of a cover |
-| `soloist.rs` | Spotify Soloist, the other player it can use |
+| `output/` | The way from the decoder to the speakers: the mixer, the buffer, the sound device |
+| `soloist.rs`, `soloist/link.rs` | Spotify Soloist, the other player it can use, and the line to it |
 | `update.rs` | Finding, fetching and checking a new version |
 
 **`crates/app`** is the interface, made with [iced](https://iced.rs) 0.14 and drawn by the graphics card.
@@ -95,6 +96,18 @@ Programs for the graphics card inside newer presets are left out.
 `ui/typeface.rs` loads the chosen font as the one every text asks for. Icons are [Lucide](https://lucide.dev), drawn at
 whole pixels. Letters are drawn a little stronger the brighter they are, as Windows does it, or light text on dark would
 look thin.
+
+## The sound
+
+librespot only fetches and decodes. `output/` takes it from there: `mixer.rs` puts the end of one song and the start of the
+next together, `ring.rs` holds what is about to be played, and `device.rs` hands it to the sound card. Little is kept
+ahead, and pause, a jump and the volume act on what is about to be heard, so they work at once. The visualisers listen
+to the same buffer, which is why they show what can be heard at that moment.
+
+**Spotify Soloist** plays by itself, as a program of its own. Spotidwid talks to it over a line on this computer
+(`soloist/link.rs`): it says what plays, and takes play, pause, jumps and the volume. Starting a list goes through the Web
+API. Its sound stays with it: Spotify's
+[developer policy](https://developer.spotify.com/policy) doesn't allow analysing it or showing pictures in time with it.
 
 ## Other pieces worth knowing
 

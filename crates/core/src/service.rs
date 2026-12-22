@@ -380,7 +380,19 @@ impl Core {
         let events = self.events.clone();
         let worker_path = path.clone();
         tokio::task::spawn_blocking(move || soloist.start(&events, &worker_path, &name)).await??;
+        self.soloist.connect(&self.events);
         Ok(self.soloist.status(&path))
+    }
+
+    /// Asks the running Soloist directly, which is quicker than through the
+    /// Web API. False: it can't be asked that way now.
+    pub fn soloist_transport(&self, action: Transport) -> bool {
+        self.soloist.transport(action)
+    }
+
+    /// Soloist plays, and says by itself what and where.
+    pub fn soloist_tells(&self) -> bool {
+        self.soloist.tells()
     }
 
     pub fn soloist_stop(&self) -> soloist::Status {

@@ -4,10 +4,16 @@
 //! x86_64, Linux, Apple Silicon). Spotidwid starts it as a background process
 //! with your Soloist API key and a device name; Soloist then shows up as a
 //! Spotify Connect device, and the interface plays to it through the Web API
-//! just like any other device. Spotidwid does not bundle Soloist: download it
+//! just like any other device. What it plays, and simple commands, go over a
+//! line of its own (`link`), at once. Spotidwid does not bundle Soloist: download it
 //! from Spotify for Developers and point Settings at soloist.exe (or put it
 //! next to Spotidwid.exe or on PATH).
+mod link;
+
+pub use link::Heard;
+
 use crate::secrets::{self, Secret};
+use crate::Transport;
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -40,6 +46,9 @@ pub struct Status {
 #[derive(Default)]
 pub struct Soloist {
     child: Mutex<Option<Child>>,
+    /// The port it was told to listen on, and the line to it.
+    port: Mutex<Option<u16>>,
+    link: Mutex<Option<link::Link>>,
     log: Arc<Mutex<VecDeque<String>>>,
     device_name: Mutex<String>,
     error: Mutex<Option<String>>,
@@ -136,6 +145,11 @@ impl Soloist {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // On this computer only: the line has no password.
+        let port = link::free_port();
+        if let Some(port) = port {
+            command.arg("--ws").arg(format!("127.0.0.1:{port}"));
+        }
         if let Some(dir) = binary.parent() {
             command.current_dir(dir);
         }
@@ -182,6 +196,7 @@ impl Soloist {
             });
         }
         *self.child.lock() = Some(child);
+        *self.port.lock() = port;
         // Notice quickly when it exits straight away (bad key, wrong file).
         std::thread::sleep(std::time::Duration::from_millis(400));
         if !self.is_running() {
@@ -199,7 +214,25 @@ impl Soloist {
         Ok(())
     }
 
+    /// Opens the line to the Soloist that was just started. Needs a tokio runtime.
+    pub fn connect(&self, events: &Events) {
+        if let Some(port) = self.port.lock().take() {
+            *self.link.lock() = Some(link::Link::open(port, events.clone()));
+        }
+    }
+
+    /// Asks the running Soloist directly. False: it has to go through the Web API.
+    pub fn transport(&self, action: Transport) -> bool {
+        self.link.lock().as_ref().is_some_and(|link| link.transport(action))
+    }
+
+    /// Soloist says by itself what it plays, so nobody has to ask.
+    pub fn tells(&self) -> bool {
+        self.link.lock().as_ref().is_some_and(link::Link::active)
+    }
+
     pub fn stop(&self) {
+        *self.link.lock() = None;
         if let Some(mut child) = self.child.lock().take() {
             let _ = child.kill();
             let _ = child.wait();

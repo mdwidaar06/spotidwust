@@ -1706,6 +1706,7 @@ impl App {
                         self.waveform_full = true;
                     }
                 }
+                CoreEvent::Soloist(heard) => return self.soloist_heard(heard),
                 CoreEvent::SoloistLog(line) => log::info!("soloist: {line}"),
             },
             Ext::Show => {
@@ -1891,7 +1892,7 @@ impl App {
         subs.push(Subscription::run(crate::gfx::programs::ready).map(|()| Message::DrawAgain));
         subs.extend(self.widget_subscription());
         subs.extend(self.engine_subscription());
-        if self.ctl.devices.remote.is_some() && !self.demo {
+        if self.ctl.devices.remote.is_some() && !self.demo && !(self.on_soloist() && self.core.soloist_tells()) {
             // Ask the device in use what it plays; less often while hidden.
             let every = if self.on_screen() { controls::REMOTE_POLL } else { controls::REMOTE_POLL * 5 };
             subs.push(time::every(every).map(|_| Message::Ctl(Ctl::Poll)));
