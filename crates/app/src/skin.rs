@@ -4,6 +4,7 @@
 //! case-insensitive basename in any folder, Mac metadata is ignored, and
 //! missing or broken text files fall back to the defaults. Sprite sheets are
 //! decoded to RGBA once, when the skin loads, so drawing is plain copying.
+use crate::pixelfont::plain;
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::path::Path;
@@ -76,6 +77,10 @@ pub struct Skin {
     pub name: String,
     /// Lowercase basename without the extension ("main", "cbuttons", ...).
     pub images: HashMap<String, Sprite>,
+    /// text.bmp's letters, when it has them.
+    pub letters: Option<Letters>,
+    /// Their colour, or the one for other letters on the skin when it has none.
+    pub ink: Rgb,
     pub viscolor: [Rgb; 24],
     pub pledit: Pledit,
 }
@@ -192,8 +197,11 @@ pub fn parse_wsz(bytes: &[u8], name: Option<&str>) -> Result<Skin, String> {
         Some(ext) if ext.eq_ignore_ascii_case(".wsz") || ext.eq_ignore_ascii_case(".zip") => &name[..cut],
         _ => name,
     };
+    let letters = images.get("text").and_then(Letters::read);
     Ok(Skin {
         name: name.to_string(),
+        ink: letters.as_ref().map_or_else(|| ink_on(&images["main"]), |l| l.color),
+        letters,
         images,
         viscolor: find("viscolor.txt").map(|d| parse_viscolor(&decode_text(d))).unwrap_or(DEFAULT_VISCOLOR),
         pledit: find("pledit.txt").map(|d| parse_pledit(&decode_text(d))).unwrap_or(DEFAULT_PLEDIT),
@@ -326,6 +334,9 @@ const ROW0: &str = "abcdefghijklmnopqrstuvwxyz\"@";
 const ROW1: &str = "0123456789….:()-'!_+\\/[]^&%,=$#";
 const ROW2: &str = "ÅÖÄ?*";
 
+/// The cell of the sheet a space shows: its background.
+const SPACE: (u32, u32) = (150, 0);
+
 /// Where a character's glyph sits in text.bmp: letters in either case, digits
 /// and the punctuation the sheet has, with look-alikes for the rest (as in
 /// Winamp and Webamp), accented letters as the plain letter. Anything else is
@@ -352,33 +363,172 @@ pub fn glyph(ch: char) -> (u32, u32) {
     if let Some(x) = pos(ROW1, c) {
         return (x, 6);
     }
-    (150, 0)
+    SPACE
 }
 
-/// A lowercase accented Latin letter without its accent.
-fn plain(c: char) -> char {
-    const MAP: [(&str, char); 19] = [
-        ("àáâãāăą", 'a'),
-        ("çćĉċč", 'c'),
-        ("ďđ", 'd'),
-        ("èéêëēĕėęě", 'e'),
-        ("ĝğġģ", 'g'),
-        ("ĥħ", 'h'),
-        ("ìíîïĩīĭįı", 'i'),
-        ("ĵ", 'j'),
-        ("ķ", 'k'),
-        ("ĺļľŀł", 'l'),
-        ("ñńņňŉ", 'n'),
-        ("òóôõōŏő", 'o'),
-        ("ŕŗř", 'r'),
-        ("śŝşšß", 's'),
-        ("ţťŧ", 't'),
-        ("ùúûüũūŭůűų", 'u'),
-        ("ŵ", 'w'),
-        ("ýÿŷ", 'y'),
-        ("źżž", 'z'),
-    ];
-    MAP.iter().find(|(set, _)| set.contains(c)).map(|(_, p)| *p).unwrap_or(c)
+/// text.bmp's letters as shapes, so they can be drawn in other colours (the
+/// playlist's). Skins draw them with shades, shadows and patterned or fading
+/// backgrounds, so a dot's ink is how far its colour is from the background,
+/// towards the colour of the letters.
+pub struct Letters {
+    /// How much ink each dot of the sheet's 155×18 has.
+    ink: Vec<u8>,
+    /// The letters' own colour.
+    pub color: Rgb,
+    /// The rows of a cell they fill, which differ between skins: the first
+    /// one, and the one under the last.
+    pub top: i32,
+    pub base: i32,
+}
+
+/// The sheet's letters, digits and the rest: three rows of 31 cells of 5×6.
+const TEXT_W: u32 = 155;
+const TEXT_H: u32 = 18;
+
+impl Letters {
+    /// Reads the shapes off the sheet. None when letters or digits are
+    /// missing, or can't be told from the background.
+    pub fn read(sheet: &Sprite) -> Option<Self> {
+        // The 26 letters, and the digits below them.
+        let cells = || (0..26).map(|i| (i * 5, 0)).chain((0..10).map(|i| (i * 5, 6)));
+        if sheet.w < 130 || sheet.h < 11 {
+            return None;
+        }
+        // Colours with their alpha as a fourth part: see-through dots are background too.
+        let at = |x: u32, y: u32| -> [f32; 4] {
+            if x >= sheet.w || y >= sheet.h {
+                return [0.0; 4];
+            }
+            let i = ((y * sheet.w + x) * 4) as usize;
+            let a = sheet.px[i + 3] as f32;
+            [sheet.px[i] as f32 * a / 255.0, sheet.px[i + 1] as f32 * a / 255.0, sheet.px[i + 2] as f32 * a / 255.0, a]
+        };
+        let paper = paper(sheet, at);
+        let from_paper = |x: u32, y: u32| minus(at(x, y), paper[(y % 6) as usize]);
+
+        // The ink: the commonest colour among those furthest from the
+        // background (a tenth of a letter's dots at least), then each row's
+        // own, as some fade from top to bottom.
+        let dots = cells().flat_map(|(cx, cy)| (0..30).map(move |i| (cx + i % 5, cy + i / 5))).filter(|(_, y)| *y < sheet.h);
+        let dots: Vec<(usize, [f32; 4])> = dots.map(|(x, y)| (y as usize % 6, from_paper(x, y))).collect();
+        let far = |row: Option<usize>| {
+            let mut far: Vec<f32> = dots.iter().filter(|(y, _)| row.is_none_or(|r| r == *y)).map(|(_, d)| length(*d)).collect();
+            far.sort_unstable_by(f32::total_cmp);
+            far.get(far.len() * 9 / 10).copied().unwrap_or(0.0)
+        };
+        let strongest = far(None);
+        if strongest < MIN_CONTRAST {
+            return None;
+        }
+        let ink = commonest(dots.iter().map(|(_, d)| *d).filter(|d| length(*d) > strongest * 0.75))?;
+        let rows: [[f32; 4]; 6] = std::array::from_fn(|row| {
+            let far = far(Some(row));
+            let there = dots.iter().filter(|(y, d)| *y == row && length(*d) > far * 0.75 && dot(*d, ink) > 0.0).map(|(_, d)| *d);
+            if far < strongest * 0.4 {
+                ink
+            } else {
+                mean(there).unwrap_or(ink)
+            }
+        });
+        let cover = |x: u32, y: u32| {
+            if x >= sheet.w || y >= sheet.h {
+                return 0;
+            }
+            let ink = rows[(y % 6) as usize];
+            let share = dot(from_paper(x, y), ink) / dot(ink, ink);
+            // Specks in the background go, and the letters' lighter dots gain a little.
+            (((share - 0.12) / 0.6).clamp(0.0, 1.0) * 255.0) as u8
+        };
+        let mut letters = Letters {
+            ink: (0..TEXT_W * TEXT_H).map(|i| cover(i % TEXT_W, i / TEXT_W)).collect(),
+            color: {
+                let c: [f32; 4] = std::array::from_fn(|i| paper[2][i] + ink[i]);
+                std::array::from_fn(|i| (c[i] * 255.0 / c[3].max(1.0)).round().clamp(0.0, 255.0) as u8)
+            },
+            top: 0,
+            base: 0,
+        };
+        // Letters have some ink, not all of it, and differ: anything else is a picture or a blank.
+        let shape = |cell| letters.dots(cell).filter(|(_, _, ink)| *ink > 127).fold(0u32, |bits, (x, y, _)| bits | 1 << (y * 5 + x));
+        let shapes: Vec<u32> = cells().map(shape).collect();
+        let fine = shapes.iter().filter(|s| (3..=24).contains(&s.count_ones())).count();
+        let distinct = shapes.iter().collect::<std::collections::HashSet<_>>().len();
+        // A row counts when a third of them have a dot there (tails don't).
+        let filled = |y: &i32| shapes.iter().filter(|s| *s >> (y * 5) & 31 != 0).count() * 3 >= shapes.len();
+        letters.top = (0..6).find(filled)?;
+        letters.base = (0..6).rfind(filled)? + 1;
+        (fine >= 33 && distinct >= 24).then_some(letters)
+    }
+
+    /// The sheet has a character, or one that passes for it.
+    pub fn has(&self, ch: char) -> bool {
+        ch == ' ' || (glyph(ch) != SPACE && self.dots(glyph(ch)).any(|(_, _, ink)| ink > 127))
+    }
+
+    /// A glyph's dots with any ink, from its top left corner, and how much.
+    pub fn dots(&self, (gx, gy): (u32, u32)) -> impl Iterator<Item = (i32, i32, u8)> + '_ {
+        let dot = move |(x, y): (u32, u32)| (x as i32, y as i32, self.ink[((gy + y) * TEXT_W + gx + x) as usize]);
+        (0..30).map(move |i| dot((i % 5, i / 5))).filter(|(_, _, ink)| *ink > 0)
+    }
+}
+
+/// Letters closer to the background than this can't be told from it (about 20
+/// steps of each colour).
+const MIN_CONTRAST: f32 = 36.0;
+
+/// A colour for letters on main.bmp's marquee: Winamp's green, or black where
+/// the skin is too light for it.
+fn ink_on(main: &Sprite) -> Rgb {
+    let dots: Vec<f32> = (27..33.min(main.h))
+        .flat_map(|y| (111..265.min(main.w)).map(move |x| ((y * main.w + x) * 4) as usize))
+        .map(|i| 0.3 * main.px[i] as f32 + 0.59 * main.px[i + 1] as f32 + 0.11 * main.px[i + 2] as f32)
+        .collect();
+    let light = dots.iter().sum::<f32>() / dots.len().max(1) as f32;
+    if light > 120.0 {
+        [0, 0, 0]
+    } else {
+        [0, 224, 0]
+    }
+}
+
+/// The background behind the letters, for each row of a cell: what the space
+/// shows, or the sheet's commonest colour when it has no plain space.
+fn paper(sheet: &Sprite, at: impl Fn(u32, u32) -> [f32; 4]) -> [[f32; 4]; 6] {
+    let w = sheet.w.min(TEXT_W);
+    if w == TEXT_W {
+        let rows: [[f32; 4]; 6] = std::array::from_fn(|y| mean((0..5).map(|x| at(SPACE.0 + x, y as u32))).unwrap_or_default());
+        if (0..30).all(|i| length(minus(at(SPACE.0 + i % 5, i / 5), rows[i as usize / 5])) < MIN_CONTRAST) {
+            return rows;
+        }
+    }
+    [commonest((0..w * 11).map(|i| at(i % w, i / w))).unwrap_or_default(); 6]
+}
+
+fn minus(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+
+fn dot(a: [f32; 4], b: [f32; 4]) -> f32 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+fn length(a: [f32; 4]) -> f32 {
+    dot(a, a).sqrt()
+}
+
+fn mean(all: impl Iterator<Item = [f32; 4]>) -> Option<[f32; 4]> {
+    let (sum, n) = all.fold(([0.0; 4], 0), |(sum, n), c| (std::array::from_fn(|i| sum[i] + c[i]), n + 1));
+    (n > 0).then(|| sum.map(|v| v / n as f32))
+}
+
+/// The commonest colour, near ones counted together.
+fn commonest(all: impl Iterator<Item = [f32; 4]>) -> Option<[f32; 4]> {
+    let mut groups: HashMap<[i32; 4], Vec<[f32; 4]>> = HashMap::new();
+    for c in all {
+        groups.entry(c.map(|v| (v / 24.0).round() as i32)).or_default().push(c);
+    }
+    let (_, group) = groups.into_iter().max_by_key(|(key, group)| (group.len(), *key))?;
+    mean(group.into_iter())
 }
 
 // --- A small RGBA canvas the mini player is composed on ------------------------
@@ -392,7 +542,7 @@ pub struct Pixmap {
 }
 
 /// A rectangle in skin pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -433,6 +583,21 @@ impl Pixmap {
         }
     }
 
+    /// Lays a colour over one dot, if it's inside `clip`.
+    pub fn dot(&mut self, x: i32, y: i32, [r, g, b, a]: [u8; 4], clip: Rect) {
+        let inside = self.bounds().intersect(clip);
+        if x < inside.x || y < inside.y || x >= inside.x + inside.w || y >= inside.y + inside.h || a == 0 {
+            return;
+        }
+        let i = ((y as u32 * self.w + x as u32) * 4) as usize;
+        let over = a as u32 * 255;
+        let under = self.px[i + 3] as u32 * (255 - a as u32);
+        for (px, c) in self.px[i..i + 3].iter_mut().zip([r, g, b]) {
+            *px = ((c as u32 * over + *px as u32 * under) / (over + under)) as u8;
+        }
+        self.px[i + 3] = ((over + under) / 255) as u8;
+    }
+
     /// Copies a `w`×`h` part of a sprite sheet at (`sx`, `sy`) to (`dx`, `dy`),
     /// clipped to the sheet, the picture and `clip`. See-through pixels (PNG
     /// skins) are blended.
@@ -466,6 +631,22 @@ impl Pixmap {
         let all = self.bounds();
         self.blit_clip(src, sx, sy, w, h, dx, dy, all);
     }
+}
+
+/// A made-up text.bmp for tests, every cell but the space with a shape of its
+/// own: `color` says what a dot looks like, given if it's part of one.
+#[cfg(test)]
+pub fn test_sheet(w: u32, h: u32, color: impl Fn(u32, u32, bool) -> [u8; 4]) -> Sprite {
+    let px = (0..w * h).flat_map(|i| color(i % w, i / w, test_shape(i % w, i / w))).collect();
+    Sprite { w, h, px }
+}
+
+/// The shapes: a stem, and the cell's number in dots beside it.
+#[cfg(test)]
+fn test_shape(x: u32, y: u32) -> bool {
+    let (cell, dx, dy) = (x / 5 + y / 6 * 31, x % 5, y % 6);
+    let bit = (dx + dy * 3) % 7;
+    (x / 5 * 5, y / 6 * 6) != SPACE && y < TEXT_H && dy < 5 && (dx == 0 || (dx < 4 && (cell + 1) >> bit & 1 == 1))
 }
 
 #[cfg(test)]
@@ -681,6 +862,107 @@ mod tests {
         assert_eq!(glyph('}'), (115, 6));
         assert_eq!(glyph('ö'), (5, 12));
         assert_eq!(glyph('Ç'), glyph('c'));
+    }
+
+    /// Which dots of the sheet's first two rows are ink, as read and as they should be.
+    fn read_shapes(sheet: &Sprite) -> Option<(Vec<bool>, Vec<bool>)> {
+        let letters = Letters::read(sheet)?;
+        let dots = || (0..TEXT_W * 12).map(|i| (i % TEXT_W, i / TEXT_W)).filter(|(x, y)| *x < sheet.w && *y < sheet.h);
+        Some((dots().map(|(x, y)| letters.ink[(y * TEXT_W + x) as usize] > 127).collect(), dots().map(|(x, y)| test_shape(x, y)).collect()))
+    }
+
+    #[test]
+    fn letters_come_off_their_background() {
+        let grey = |v: u32| [v as u8, v as u8, v as u8, 255];
+        // Light on dark, dark on light, fading from top to bottom, a noisy
+        // background, see-through (PNG), and sheets taller or shorter than usual.
+        let sheets: [(&str, Sprite); 7] = [
+            ("light", test_sheet(155, 18, |_, _, ink| if ink { [0, 226, 0, 255] } else { [0, 0, 0, 255] })),
+            ("dark", test_sheet(155, 18, |_, _, ink| if ink { [57, 57, 66, 255] } else { [0, 181, 255, 255] })),
+            ("fading", test_sheet(155, 18, |_, y, ink| if ink { grey(150 + y % 6 * 20) } else { grey(y % 6 * 15) })),
+            ("noisy", test_sheet(155, 18, |x, y, ink| if ink { grey(90) } else { grey(200 + (x * 7 + y * 13) % 5 * 4) })),
+            ("see-through", test_sheet(155, 18, |_, _, ink| if ink { [0, 0, 0, 255] } else { [0, 0, 0, 0] })),
+            ("tall", test_sheet(155, 74, |_, _, ink| if ink { grey(255) } else { grey(30) })),
+            ("without a space", test_sheet(140, 12, |_, _, ink| if ink { grey(255) } else { grey(30) })),
+        ];
+        for (what, sheet) in &sheets {
+            let (read, shapes) = read_shapes(sheet).unwrap_or_else(|| panic!("{what}: no letters"));
+            assert!(read == shapes, "{what}: other shapes");
+        }
+        let letters = |i: usize| Letters::read(&sheets[i].1).expect("letters");
+        assert_eq!(letters(0).color, [0, 226, 0]);
+        assert_eq!(letters(1).color, [57, 57, 66]);
+        assert_eq!(letters(4).color, [0, 0, 0]);
+        // The rows they fill; some skins have theirs a row lower.
+        assert_eq!((letters(0).top, letters(0).base), (0, 5));
+        let lower = test_sheet(155, 18, |x, y, _| if y % 6 > 0 && test_shape(x, y - 1) { [255; 4] } else { [0, 0, 0, 255] });
+        assert_eq!(Letters::read(&lower).map(|l| (l.top, l.base)), Some((1, 6)));
+    }
+
+    #[test]
+    fn shadows_and_soft_edges_are_less_ink() {
+        // White letters with a black shadow to their right, on blue.
+        let sheet = test_sheet(155, 18, |x, y, ink| match ink {
+            true => [255, 255, 255, 255],
+            false if x % 5 > 0 && test_shape(x - 1, y) => [0, 0, 0, 255],
+            false => [40, 40, 200, 255],
+        });
+        let (read, shapes) = read_shapes(&sheet).expect("letters");
+        assert!(read == shapes);
+        // Letters' dots half as dark as their stems are half ink.
+        let sheet = test_sheet(155, 18, |x, _, ink| if !ink { [255; 4] } else if x % 5 == 3 { [150, 150, 150, 255] } else { [0, 0, 0, 255] });
+        let letters = Letters::read(&sheet).expect("letters");
+        let inks: std::collections::HashSet<(bool, bool)> = letters.dots(glyph('g')).map(|(x, _, ink)| (x == 3, ink == 255)).collect();
+        assert_eq!(inks, [(false, true), (true, false)].into());
+    }
+
+    #[test]
+    fn sheets_without_usable_letters_have_none() {
+        let none = |sheet: Sprite| Letters::read(&sheet).is_none();
+        assert!(none(test_sheet(155, 18, |_, _, _| [0, 0, 0, 255])), "blank");
+        assert!(none(test_sheet(155, 18, |_, _, _| [0, 0, 0, 0])), "see-through");
+        assert!(none(test_sheet(155, 18, |_, _, ink| if ink { [0, 0, 30, 255] } else { [0, 0, 20, 255] })), "ink like the background");
+        assert!(none(test_sheet(155, 6, |_, _, ink| if ink { [255; 4] } else { [0, 0, 0, 255] })), "no digits");
+        assert!(none(test_sheet(60, 18, |_, _, ink| if ink { [255; 4] } else { [0, 0, 0, 255] })), "half the letters");
+        assert!(none(test_sheet(155, 18, |x, _, _| if x < 150 { [255; 4] } else { [0, 0, 0, 255] })), "all filled in");
+        assert!(none(test_sheet(155, 18, |x, _, _| if x % 5 < 2 { [255; 4] } else { [0, 0, 0, 255] })), "stripes");
+    }
+
+    #[test]
+    fn skins_have_an_ink() {
+        let main = |c| bmp(275, 116, c);
+        let sheet = |ink: [u8; 3]| {
+            let s = test_sheet(155, 18, |_, _, on| if on { [ink[0], ink[1], ink[2], 255] } else { [0, 0, 0, 255] });
+            let mut out = Cursor::new(Vec::new());
+            image::RgbaImage::from_raw(s.w, s.h, s.px).expect("a picture").write_to(&mut out, image::ImageFormat::Png).expect("encode png");
+            out.into_inner()
+        };
+        let skin = |files: &[(&str, &[u8])]| parse_wsz(&zip_of(files), None).expect("skin");
+        // The letters' own colour; without letters green, or black on a light skin.
+        let own = skin(&[("main.bmp", &main([0, 0, 0])), ("text.png", &sheet([200, 100, 0]))]);
+        assert!(own.letters.is_some());
+        assert_eq!(own.ink, [200, 100, 0]);
+        let blank = skin(&[("main.bmp", &main([0, 0, 0])), ("text.png", &sheet([0, 0, 0]))]);
+        assert!(blank.letters.is_none());
+        assert_eq!(blank.ink, [0, 224, 0]);
+        assert_eq!(skin(&[("main.bmp", &main([220, 220, 220]))]).ink, [0, 0, 0]);
+    }
+
+    #[test]
+    fn dots_are_laid_over_the_picture() {
+        let mut pm = Pixmap::new(2, 1);
+        let all = Rect::new(0, 0, 2, 1);
+        pm.dot(0, 0, [200, 100, 0, 128], all);
+        assert_eq!(pm.px[..4], [200, 100, 0, 128]);
+        pm.dot(0, 0, [0, 0, 0, 255], all);
+        assert_eq!(pm.px[..4], [0, 0, 0, 255]);
+        pm.dot(0, 0, [255, 255, 255, 51], all);
+        assert_eq!(pm.px[..4], [51, 51, 51, 255]);
+        // Outside the picture or the clip: nothing.
+        pm.dot(2, 0, [255; 4], all);
+        pm.dot(-1, 0, [255; 4], all);
+        pm.dot(1, 0, [255; 4], Rect::new(0, 0, 1, 1));
+        assert_eq!(pm.px[4..], [0; 4]);
     }
 
     #[test]

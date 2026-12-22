@@ -44,13 +44,16 @@ pub const PL_PAD: f32 = 1.0;
 pub const SKIN_ROW: f32 = 13.0;
 pub const SKIN_ROWS_TOP: f32 = 23.0;
 pub const SKIN_ROWS: usize = 4;
-/// The right-click menu, in window pixels.
-pub const MENU_W: f32 = 188.0;
+/// The right-click menu, in skin pixels.
+pub const MENU_W: f32 = 152.0;
 pub const MENU_ROW: f32 = 16.0;
 pub const MENU_SEP: f32 = 5.0;
-pub const MENU_H: f32 = MENU_ROW * 6.0 + MENU_SEP * 2.0 + 6.0;
-// 1× with the playlist closed is 116 px tall: only window shade needs more room.
+pub const MENU_H: f32 = MENU_ROW * 6.0 + MENU_SEP * 2.0 + 4.0;
+// The main window is 116 px tall: only window shade needs more room.
 const _: () = assert!(MENU_H <= H);
+/// The marquee's width, and how far it moves at a time: a letter of a skin's.
+pub const MARQUEE_W: i32 = 154;
+const MARQUEE_STEP: i32 = 5;
 /// The window's smallest size outside mini mode (as in `window_settings`).
 const MIN_SIZE: Size = Size::new(760.0, 520.0);
 
@@ -166,8 +169,8 @@ pub struct MiniState {
     pub viz: VizMode,
     pub focus: Part,
     pub selected: Option<usize>,
-    /// The marquee's title (a hash) and how far it has scrolled.
-    pub marquee: (u64, usize),
+    /// The marquee's title (a hash) and how far it has scrolled, in skin pixels.
+    pub marquee: (u64, i32),
     pub menu: Option<Point>,
     /// The playlist's scroll offset and visible height, in window pixels.
     pub pl_offset: f32,
@@ -276,24 +279,10 @@ impl App {
         self.mini_display_rows().saturating_sub(SKIN_ROWS)
     }
 
-    /// Whether the skin has its own letters (text.bmp).
-    fn mini_skin_letters(&self) -> bool {
-        self.mini.skin.as_ref().is_some_and(|s| s.sprite("text").is_some())
-    }
-
-    /// Letters the marquee shows: a skin's 5 px letters fit 31 in its 154 px
-    /// (the last one cut off), the built-in face 36.
-    pub fn mini_columns(&self) -> usize {
-        if self.mini_skin_letters() {
-            31
-        } else {
-            36
-        }
-    }
-
     /// Whether the title has to scroll.
     pub fn mini_scrolls(&self, title: &str) -> bool {
-        title_scrolls(title.chars().count(), self.mini_skin_letters())
+        let skin = self.mini.skin.as_deref();
+        title_scrolls(crate::view::mini_text_width(title, skin), skin.is_some_and(|s| s.letters.is_some()))
     }
 
     /// The marquee's text: "Artist - Song (3:45)", or "Spotidwid".
@@ -339,7 +328,7 @@ impl App {
         let mut height = (main + playlist) * s;
         if m.menu.is_some() {
             // A short window (shaded, no playlist) grows while the menu is open.
-            height = height.max(MENU_H);
+            height = height.max(MENU_H * s);
         }
         Size::new(W * s, height)
     }
@@ -483,11 +472,7 @@ impl App {
                 let title = self.mini_title();
                 let key = crate::view::key_of(&title);
                 let m = &mut self.mini.marquee;
-                if m.0 == key {
-                    m.1 = (m.1 + 1) % (title.chars().count() + MARQUEE_GAP.len());
-                } else {
-                    *m = (key, 0);
-                }
+                *m = if m.0 == key { (key, m.1 + MARQUEE_STEP) } else { (key, 0) };
                 Task::none()
             }
         };
@@ -782,10 +767,10 @@ impl App {
     }
 }
 
-/// Whether a title of `letters` letters has to scroll: as in Winamp, one that
-/// reaches a skin's cut-off 31st letter does. The built-in face fits 36.
-fn title_scrolls(letters: usize, skin_letters: bool) -> bool {
-    letters > if skin_letters { 30 } else { 36 }
+/// Whether a title `width` skin pixels wide has to scroll: as in Winamp, one
+/// that reaches a skin's cut-off 31st letter does.
+fn title_scrolls(width: i32, skin_letters: bool) -> bool {
+    width > if skin_letters { MARQUEE_W / 5 * 5 } else { MARQUEE_W }
 }
 
 /// Windows 11 rounds a window's corners, which would cut a skin's off: square
@@ -811,10 +796,11 @@ mod tests {
     #[test]
     fn titles_scroll_as_in_winamp() {
         // 154 px of 5 px letters: the 31st is cut off, so 31 letters scroll.
-        assert!(!title_scrolls(30, true));
-        assert!(title_scrolls(31, true));
-        assert!(!title_scrolls(36, false));
-        assert!(title_scrolls(37, false));
+        assert!(!title_scrolls(30 * 5, true));
+        assert!(title_scrolls(31 * 5, true));
+        // The built-in font's letters differ in width.
+        assert!(!title_scrolls(154, false));
+        assert!(title_scrolls(155, false));
     }
 
     #[test]

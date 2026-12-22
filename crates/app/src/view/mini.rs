@@ -8,30 +8,30 @@
 //! skin's own letters (text.bmp) and digits (numbers.bmp or nums_ex.bmp).
 //! The skin's playlist window (pledit.bmp) is in `playlist`. Without a skin
 //! it wears Spotidwid's own built-in look, drawn as vectors like the Tauri
-//! app's CSS, so it's crisp at any scale too. Clicks are mapped back to skin
+//! app's CSS, so it's crisp at any scale too. All text is pixel letters, the
+//! skin's or the built-in font's (see `text`). Clicks are mapped back to skin
 //! pixels (the cursor divided by the scale).
+mod menu;
 mod playlist;
+mod text;
 
-use super::icon;
-use crate::app::mini::{self, Control, Mini, Part, VizMode, H, MARQUEE_GAP, MENU_H, MENU_ROW, MENU_SEP, MENU_W, PL_H, PL_HEAD, PL_PAD, PL_ROW, SHADE_H, W};
+use crate::app::mini::{self, Control, Mini, Part, VizMode, H, MARQUEE_GAP, MARQUEE_W, PL_H, PL_HEAD, PL_PAD, PL_ROW, SHADE_H, W};
 use crate::app::{App, Message};
 use crate::skin::{Pixmap, Rect, Skin};
-use crate::ui::icons::Icon;
 use crate::ui::theme;
 use iced::advanced::mouse::{click, Click};
 use iced::widget::canvas::{self, gradient, Cache, Frame, Geometry, Path, Stroke};
-use iced::widget::text::{Alignment as TextAlign, LineHeight, Shaping};
-use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, text, Space};
-use iced::{alignment, mouse, Background, Border, Color, Element, Font, Length, Padding, Pixels, Point, Rectangle, Renderer, Shadow, Size, Theme, Vector};
-use spotidwid_core::queue::{Item, Repeat};
+use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, Space};
+use iced::{mouse, Background, Border, Color, Element, Font, Length, Padding, Point, Rectangle, Renderer, Shadow, Size, Theme};
+use spotidwid_core::queue::Repeat;
 use std::cell::{Cell, RefCell};
+use text::{Face, Ink, Line, Placed, Row};
 
-const MONO: Font = Font::MONOSPACE;
-const MONO_BOLD: Font = Font { weight: iced::font::Weight::Bold, ..Font::MONOSPACE };
-/// The Tauri app's Winamp face: Tahoma where the system has it (Windows and
-/// macOS do), else the system's own sans-serif.
+/// For what the pixel letters don't have: Tahoma where the system has it
+/// (Windows and macOS do), else the system's own sans-serif.
 const SANS: Font = Font::with_name("Tahoma");
-const SANS_BOLD: Font = Font { weight: iced::font::Weight::Bold, ..SANS };
+/// Where the marquee's text starts: its left edge, and the top of a skin's letters.
+const MARQUEE: (i32, i32) = (111, 27);
 
 fn hex(c: u32) -> Color {
     Color::from_rgb8((c >> 16) as u8, (c >> 8 & 0xff) as u8, (c & 0xff) as u8)
@@ -48,17 +48,19 @@ fn rgb(c: [u8; 3]) -> Color {
 pub fn view(app: &App) -> Element<'_, Message> {
     let s = app.mini_scale();
     let main_h = if app.mini.shaded { SHADE_H } else { H };
-    let main = canvas::Canvas::new(Main { app, s }).width(W * s).height(main_h * s);
-    let mut col = column![main];
+    let titles = titles(app);
+    let over = text::over(&titles, s, SANS);
+    let main = canvas::Canvas::new(Main { app, s, titles }).width(W * s).height(main_h * s);
+    let mut col = column![stack![main].extend(over)];
     if app.mini.playlist {
         col = col.push(if app.mini_skinned_playlist() { playlist::view(app, s) } else { playlist(app, s) });
     }
     let base = container(col).width(Length::Fill).height(Length::Fill).style(|_| container::Style { background: Some(Background::Color(Color::BLACK)), ..container::Style::default() });
     let mut layers = stack![base];
-    if let Some(toasts) = toasts(app) {
+    if let Some(toasts) = toasts(app, s) {
         layers = layers.push(toasts);
     }
-    if let Some(menu) = menu(app) {
+    if let Some(menu) = menu::view(app, s) {
         layers = layers.push(menu);
     }
     layers.into()
@@ -66,19 +68,26 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
 /// Messages (a skin that couldn't be read, playback errors), small enough
 /// for the mini player. A click dismisses them.
-fn toasts(app: &App) -> Option<Element<'_, Message>> {
+fn toasts(app: &App, s: f32) -> Option<Element<'_, Message>> {
     if app.toasts.is_empty() {
         return None;
     }
     let card = |_: &Theme| container::Style {
         background: Some(Background::Color(hex(0x1b1d21))),
         border: Border { color: alpha(Color::WHITE, 0.14), width: 1.0, radius: 3.0.into() },
-        shadow: Shadow { color: alpha(Color::BLACK, 0.5), offset: Vector::new(0.0, 2.0), blur_radius: 6.0 },
-        text_color: Some(hex(0xe6e9ee)),
         ..container::Style::default()
     };
-    let list = column(app.toasts.iter().map(|t| container(text(t.as_str()).size(12)).padding([6, 10]).width(Length::Fill).style(card).into())).spacing(4);
-    Some(container(mouse_area(list).on_press(Message::DismissToast)).padding(8).width(Length::Fill).height(Length::Fill).align_bottom(Length::Fill).into())
+    const ROOM: i32 = W as i32 - 2 * 14;
+    const LINE: i32 = 12;
+    let face = Face::of(app.mini.skin.as_deref());
+    let toast = |t: &str| {
+        let lines = text::wrap(t, ROOM, face, SANS);
+        let height = lines.len() as i32 * LINE;
+        let row = |(i, left)| Row { base: i as i32 * LINE + face.middle(LINE), left, right: String::new(), colors: [hex(0xe6e9ee).into_rgba8(); 2] };
+        text::label(lines.into_iter().enumerate().map(row).collect(), (ROOM, height), s, face, SANS)
+    };
+    let list = column(app.toasts.iter().map(|t| container(toast(t)).padding([3.0 * s, 8.0 * s]).style(card).into())).spacing(3.0 * s);
+    Some(container(mouse_area(list).on_press(Message::DismissToast)).padding(6.0 * s).width(Length::Fill).height(Length::Fill).align_bottom(Length::Fill).into())
 }
 
 // --- What the main window shows -----------------------------------------------------
@@ -100,16 +109,13 @@ enum Slide {
 /// Everything the main window shows, worked out once per draw.
 struct Model<'a> {
     shaded: bool,
-    /// The title bar is lit: the window has focus, and with a skin's
-    /// playlist, the main window was clicked last (as in Winamp).
     focused: bool,
     playing: bool,
-    item: Option<&'a Item>,
     show_time: bool,
     remaining: bool,
     digits: [u32; 4],
     state: PlayState,
-    marquee: String,
+    titles: &'a [Placed],
     kbps: String,
     khz: &'static str,
     volume: f32,
@@ -135,7 +141,7 @@ struct Model<'a> {
 }
 
 impl<'a> Model<'a> {
-    fn new(app: &'a App, state: &State) -> Self {
+    fn new(app: &'a App, state: &State, titles: &'a [Placed]) -> Self {
         let item = app.player.item.as_ref();
         let duration = item.map_or(0, |i| i.duration_ms) as f32;
         let (position_drag, volume_drag) = match state.drag {
@@ -161,17 +167,15 @@ impl<'a> Model<'a> {
             }
             _ => String::new(),
         };
-        let skin_playlist = app.mini.playlist && app.mini_skinned_playlist();
         Model {
             shaded: app.mini.shaded,
-            focused: app.focused && (!skin_playlist || app.mini.focus == Part::Main),
+            focused: main_focused(app),
             playing: app.player.playing,
-            item,
             show_time: item.is_some() && !stopped,
             remaining: app.mini.remaining,
             digits: time_digits(app, at),
             state: state_now,
-            marquee: marquee(app),
+            titles,
             kbps,
             khz: if item.is_some() { "44" } else { "" },
             volume: volume_drag.unwrap_or(app.player.volume as f32).clamp(0.0, 1.0),
@@ -199,6 +203,13 @@ impl<'a> Model<'a> {
     }
 }
 
+/// Whether the title bar is lit: the window has focus, and with a skin's
+/// playlist, the main window was clicked last (as in Winamp).
+fn main_focused(app: &App) -> bool {
+    let skin_playlist = app.mini.playlist && app.mini_skinned_playlist();
+    app.focused && (!skin_playlist || app.mini.focus == Part::Main)
+}
+
 /// The time displays' digits (mm:ss) at a place in the song, elapsed or
 /// remaining.
 fn time_digits(app: &App, at_ms: f32) -> [u32; 4] {
@@ -209,17 +220,42 @@ fn time_digits(app: &App, at_ms: f32) -> [u32; 4] {
     [m / 10, m % 10, ss / 10, ss % 10]
 }
 
-/// The marquee's visible text: the title, or a window onto it as it scrolls.
-fn marquee(app: &App) -> String {
-    let title = app.mini_title();
-    let cols = app.mini_columns();
-    if !app.mini_scrolls(&title) {
-        // Winamp fills the rest with spaces: text.bmp's background, not main.bmp's.
-        return format!("{title:<cols$}");
+/// How wide a text is in the marquee, in skin pixels.
+pub fn text_width(text: &str, skin: Option<&Skin>) -> i32 {
+    Line::new(text, Face::of(skin), SANS).w
+}
+
+/// The song's title, where the main window has it: in the marquee, where one
+/// that doesn't fit goes round, with a gap before it comes again, or in window
+/// shade in the title bar of the built-in look.
+fn titles(app: &App) -> Vec<Placed> {
+    let skin = app.mini.skin.as_deref();
+    let face = Face::of(skin);
+    if app.mini.shaded {
+        let song = app.player.item.as_ref().filter(|_| skin.is_none());
+        return song.map(|song| in_title_bar(Line::new(&song.name, face, SANS).spaced(1), true)).into_iter().collect();
     }
-    let looped: Vec<char> = title.chars().chain(MARQUEE_GAP.chars()).collect();
-    let offset = if app.mini.marquee.0 == super::key_of(&title) { app.mini.marquee.1 } else { 0 };
-    (0..cols).map(|i| looped[(offset + i) % looped.len()]).collect()
+    let title = app.mini_title();
+    let (base, clip, color) = match skin {
+        Some(k) => (text_base(k, MARQUEE.1), text_strip((MARQUEE.0, MARQUEE_W), MARQUEE.1), rgb(k.ink)),
+        None => (32, Rect::new(MARQUEE.0, 23, MARQUEE_W, 12), theme::accent()),
+    };
+    let place = |line: Line, x: i32| Placed { line, at: (MARQUEE.0 + x, base), clip, color: color.into_rgba8() };
+    if !app.mini_scrolls(&title) {
+        return vec![place(Line::new(&title, face, SANS), 0)];
+    }
+    let (key, moved) = app.mini.marquee;
+    let line = Line::new(&format!("{title}{MARQUEE_GAP}"), face, SANS);
+    let round = line.advance;
+    let x = if key == super::key_of(&title) { -(moved % round) } else { 0 };
+    vec![place(line.clone(), x), place(line, x + round)]
+}
+
+/// A line in the middle of the built-in look's title bar.
+fn in_title_bar(line: Line, lit: bool) -> Placed {
+    let clip = Rect::new(28, 0, 214, 14);
+    let color = alpha(hex(TITLE_TEXT), if lit { 1.0 } else { 0.75 }).into_rgba8();
+    Placed { at: (clip.x + ((clip.w - line.w) / 2).max(0), 10), line, clip, color }
 }
 
 // --- Hit testing, in skin pixels -----------------------------------------------------
@@ -340,6 +376,7 @@ fn volume_travel(skinned: bool) -> f32 {
 struct Main<'a> {
     app: &'a App,
     s: f32,
+    titles: Vec<Placed>,
 }
 
 #[derive(Default)]
@@ -356,9 +393,8 @@ struct State {
     /// The built-in look's still parts, and what they were drawn for.
     statics: Cache,
     statics_key: Cell<u64>,
-    /// Everything else but the visualiser (or a skin's text), and what it was
-    /// drawn for: while music plays it changes a few times a second, the
-    /// visualiser every frame.
+    /// Everything else but the visualiser, and what it was drawn for: while
+    /// music plays it changes a few times a second, the visualiser every frame.
     live: Cache,
     live_key: Cell<u64>,
 }
@@ -382,7 +418,7 @@ fn live_key(m: &Model, s: f32, skin: bool) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (skin, m.shaded, m.focused, m.playing, m.show_time, m.remaining, m.digits, m.thumb, m.playlist, m.shuffle).hash(&mut h);
-    (m.state, m.repeat as u8, m.pressed, m.hover, m.item.map(|i| i.name.as_str()), &m.marquee, &m.kbps, m.khz).hash(&mut h);
+    (m.state, m.repeat as u8, m.pressed, m.hover, m.titles, &m.kbps, m.khz).hash(&mut h);
     (snap(m.volume * volume_travel(skin), s).to_bits(), snap(m.position * 219.0, s).to_bits(), [m.lcd.r, m.lcd.g, m.lcd.b, m.lcd.a].map(f32::to_bits)).hash(&mut h);
     (m.double, m.on_top).hash(&mut h);
     h.finish()
@@ -397,6 +433,16 @@ fn sheet_key(skin: &Skin, m: &Model) -> u64 {
     live_key(m, 1.0, true).hash(&mut h);
     (m.volume.to_bits(), m.position.to_bits(), m.volume_drag, m.position_drag, std::ptr::from_ref(skin)).hash(&mut h);
     h.finish()
+}
+
+/// Shows a 1× picture from `(x, y)` on, both in skin pixels, with hard edges.
+fn show(f: &mut Frame, picture: image::Handle, (x, y): (f32, f32), (w, h): (u32, u32), s: f32) {
+    // A hair to the right and down: iced works the corner out by way of a full
+    // turn, which can leave it just short of a whole pixel, and its software
+    // renderer rounds down.
+    let at = Point::new(x * s + 0.01, y * s + 0.01);
+    let picture = canvas::Image::new(picture).filter_method(image::FilterMethod::Nearest).snap(true);
+    f.draw_image(Rectangle::new(at, Size::new(w as f32 * s, h as f32 * s)), picture);
 }
 
 /// The picture's handle, reusing the last one while nothing changed.
@@ -527,7 +573,7 @@ impl canvas::Program<Message> for Main<'_> {
     }
 
     fn draw(&self, state: &State, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
-        let m = Model::new(self.app, state);
+        let m = Model::new(self.app, state, &self.titles);
         let s = self.s;
         let size = bounds.size();
         match self.app.mini.skin.as_deref() {
@@ -539,24 +585,25 @@ impl canvas::Program<Message> for Main<'_> {
                     handle_for(&state.frame, compose(skin, &m))
                 });
                 let mut frame = Frame::new(renderer, size);
-                frame.draw_image(Rectangle::with_size(size), canvas::Image::new(handle).filter_method(image::FilterMethod::Nearest).snap(true));
-                let (vis, (x, y)) = skin_vis(skin, &m);
-                let at = Rectangle::new(Point::new(x * s, y * s), Size::new(vis.w as f32 * s, vis.h as f32 * s));
-                frame.draw_image(at, canvas::Image::new(handle_for(&state.vis, vis)).filter_method(image::FilterMethod::Nearest).snap(true));
-                let has_font = skin.sprite("text").is_some();
-                let extras = cached(&state.live, &state.live_key, live_key(&m, s, true), renderer, size, |f| skin_extras(&mut Painter { f, s }, &m, has_font));
-                vec![frame.into_geometry(), extras]
+                show(&mut frame, handle, (0.0, 0.0), (W as u32, if m.shaded { SHADE_H } else { H } as u32), s);
+                let (vis, at) = skin_vis(skin, &m);
+                let vis_size = (vis.w, vis.h);
+                show(&mut frame, handle_for(&state.vis, vis), at, vis_size, s);
+                vec![frame.into_geometry()]
             }
             None => {
                 let key = super::key_of(&format!("{}{}{:?}", m.focused, m.shaded, m.lcd));
                 let still = cached(&state.statics, &state.statics_key, key, renderer, size, |f| builtin_still(&mut Painter { f, s }, &m));
-                let live = cached(&state.live, &state.live_key, live_key(&m, s, false), renderer, size, |f| builtin_live(&mut Painter { f, s }, &m));
+                let live = cached(&state.live, &state.live_key, live_key(&m, s, false), renderer, size, |f| {
+                    builtin_live(&mut Painter { f, s }, &m);
+                    builtin_text(f, s, &m);
+                });
                 let mut layers = vec![still, live];
                 if !m.shaded {
                     let mut pm = Pixmap::new(76, 16);
                     draw_vis(&mut pm, 0, 0, &builtin_palette(m.lcd), &m);
                     let mut frame = Frame::new(renderer, size);
-                    Painter { f: &mut frame, s }.image(handle_for(&state.vis, pm), 24.0, 43.0, 76.0, 16.0);
+                    show(&mut frame, handle_for(&state.vis, pm), (24.0, 43.0), (76, 16), s);
                     layers.push(frame.into_geometry());
                 }
                 layers
@@ -593,11 +640,27 @@ impl<'a> Sheet<'a> {
         }
     }
 
-    /// The skin's 5×6 letters (text.bmp), one every 5 px, cut off at `clip`.
-    fn text(&mut self, s: &str, (x, y): (i32, i32), clip: Rect) {
-        for (i, ch) in s.chars().enumerate() {
-            let (gx, gy) = crate::skin::glyph(ch);
-            self.put_clip("text", (gx as i32, gy as i32, 5, 6), (x + i as i32 * 5, y), clip);
+    /// Text in the skin's 5×6 letters (text.bmp), one every 5 px, cut off
+    /// outside `w` px from `left`; without them, in the built-in font.
+    fn text(&mut self, s: &str, (x, y): (i32, i32), (left, w): (i32, i32)) {
+        self.line(&Line::new(s, Face::of(Some(self.skin)), SANS), (x, y), (left, w));
+    }
+
+    fn line(&mut self, line: &Line, (x, y): (i32, i32), (left, w): (i32, i32)) {
+        let face = Face::of(Some(self.skin));
+        let clip = text_strip((left, w), y);
+        match self.skin.sprite("text").filter(|_| self.skin.letters.is_some()) {
+            Some(sheet) => {
+                // The sheet's background, under the letters it doesn't have too.
+                for x in (x..x + line.advance).step_by(5) {
+                    self.pm.blit_clip(sheet, 150, 0, 5, 6, x, y, clip);
+                }
+                line.paint(&mut self.pm, face, Ink::Sheet(sheet), (x, text_base(self.skin, y)), clip);
+            }
+            None => {
+                let [r, g, b] = self.skin.ink;
+                line.paint(&mut self.pm, face, Ink::Flat([r, g, b, 255]), (x, text_base(self.skin, y)), clip);
+            }
         }
     }
 
@@ -608,6 +671,18 @@ impl<'a> Sheet<'a> {
     fn done(self) -> Pixmap {
         self.pm
     }
+}
+
+/// The baseline of text whose 5×6 cells have their top at `y`. The built-in
+/// font's letters are taller, around the same middle.
+fn text_base(skin: &Skin, y: i32) -> i32 {
+    y + skin.letters.as_ref().map_or(6, |l| l.base)
+}
+
+/// Where that text may draw: `w` px from `left`, and a bit above and below
+/// for letters that aren't the skin's.
+fn text_strip((left, w): (i32, i32), y: i32) -> Rect {
+    Rect::new(left, y - 4, w, 12)
 }
 
 /// Winamp's little time display (window shade, a skin's playlist): a minus
@@ -621,7 +696,7 @@ fn mini_time(c: &mut Sheet, time: Option<(bool, [u32; 4])>, (x, y): (i32, i32)) 
         None => [' '; 5],
     };
     for (ch, dx) in chars.into_iter().zip([1, 7, 12, 20, 25]) {
-        c.text(&ch.to_string(), (x + dx, y), Rect::new(x, y, 31, 6));
+        c.text(&ch.to_string(), (x + dx, y), (x, 31));
     }
 }
 
@@ -700,11 +775,15 @@ fn compose(skin: &Skin, m: &Model) -> Pixmap {
         }
     }
 
-    // Marquee, kbps and kHz in the skin's own letters.
-    c.text(&m.marquee, (111, 27), Rect::new(111, 27, 154, 6));
+    // Marquee, kbps and kHz in the skin's own letters. Winamp fills the rest
+    // of the marquee with spaces: text.bmp's background, not main.bmp's.
+    c.text(&" ".repeat(MARQUEE_W as usize / 5 + 1), MARQUEE, (MARQUEE.0, MARQUEE_W));
+    for title in m.titles {
+        c.line(&title.line, (title.at.0, MARQUEE.1), (MARQUEE.0, MARQUEE_W));
+    }
     if !stopped {
-        c.text(&m.kbps, (111, 43), Rect::new(111, 43, 15, 6));
-        c.text(m.khz, (156, 43), Rect::new(156, 43, 10, 6));
+        c.text(&m.kbps, (111, 43), (111, 15));
+        c.text(m.khz, (156, 43), (156, 10));
     }
 
     // Stereo lights up while a song is loaded.
@@ -739,7 +818,29 @@ fn compose(skin: &Skin, m: &Model) -> Pixmap {
     let on = |b: bool| if b { 30 } else { 0 };
     c.put("shufrep", (28, on(m.shuffle) + pr(Control::Shuffle, 15), 47, 15), (164, 89));
     c.put("shufrep", (0, on(m.repeat != Repeat::Off) + pr(Control::Repeat, 15), 28, 15), (210, 89));
+    if m.repeat == Repeat::Track {
+        repeat_one(&mut c.pm, [255; 4], true);
+    }
     c.done()
+}
+
+/// The "1" of repeat-one on the repeat button, which Winamp doesn't have
+/// (as in the Tauri app), edged in black to show on any skin's.
+fn repeat_one(pm: &mut Pixmap, color: [u8; 4], edged: bool) {
+    let (x, y) = (234, 88);
+    let one = crate::pixelfont::glyph('¹').unwrap_or_default();
+    let all = Rect::new(0, 0, W as i32, H as i32);
+    let dots: Vec<(i32, i32)> = one.dots().map(|(dx, dy)| (x + dx, y + dy)).collect();
+    if edged {
+        for (ex, ey) in (x - 1..x + 4).flat_map(|ex| (y..y + 9).map(move |ey| (ex, ey))) {
+            if dots.iter().any(|(dx, dy)| (dx - ex).abs() + (dy - ey).abs() == 1) {
+                pm.dot(ex, ey, [0, 0, 0, 153], all);
+            }
+        }
+    }
+    for (dx, dy) in dots {
+        pm.dot(dx, dy, color, all);
+    }
 }
 
 /// A skin's visualiser in its colours, and where it goes on the 1× picture:
@@ -754,27 +855,6 @@ fn skin_vis(skin: &Skin, m: &Model) -> (Pixmap, (f32, f32)) {
         let mut pm = Pixmap::new(76, 16);
         draw_vis(&mut pm, 0, 0, &palette, m);
         (pm, (24.0, 43.0))
-    }
-}
-
-/// What a skin can't draw: the marquee without text.bmp, and the "1" of
-/// repeat-one (as in the Tauri app).
-fn skin_extras(p: &mut Painter, m: &Model, has_font: bool) {
-    if m.shaded {
-        return;
-    }
-    if !has_font {
-        p.clip(111.0, 25.0, 154.0, 9.0, |p| p.text(&m.marquee, 111.0, 25.0, 7.0, hex(0x00e000), MONO, TextAlign::Left, alignment::Vertical::Top, Some(9.0)));
-        if m.state != PlayState::Stop {
-            p.text(&m.kbps, 111.0, 42.0, 6.0, Color::WHITE, SANS, TextAlign::Left, alignment::Vertical::Top, Some(8.0));
-            p.text(m.khz, 156.0, 42.0, 6.0, Color::WHITE, SANS, TextAlign::Left, alignment::Vertical::Top, Some(8.0));
-        }
-    }
-    if m.repeat == Repeat::Track {
-        for (dx, dy) in [(-0.5, 0.0), (0.5, 0.0), (0.0, -0.5), (0.0, 0.5)] {
-            p.text("1", 235.0 + dx, 92.5 + dy, 5.0, alpha(Color::BLACK, 0.6), SANS_BOLD, TextAlign::Center, alignment::Vertical::Center, Some(7.0));
-        }
-        p.text("1", 235.0, 92.5, 5.0, Color::WHITE, SANS_BOLD, TextAlign::Center, alignment::Vertical::Center, Some(7.0));
     }
 }
 
@@ -926,34 +1006,6 @@ impl Painter<'_> {
         g
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn text(&mut self, content: &str, x: f32, y: f32, size: f32, color: Color, font: Font, ax: TextAlign, ay: alignment::Vertical, line: Option<f32>) {
-        if content.is_empty() {
-            return;
-        }
-        self.f.fill_text(canvas::Text {
-            content: content.to_string(),
-            position: self.pt(x, y),
-            max_width: f32::INFINITY,
-            color,
-            size: Pixels(size * self.s),
-            line_height: line.map(|l| LineHeight::Absolute(Pixels(l * self.s))).unwrap_or(LineHeight::Relative(1.2)),
-            font,
-            align_x: ax,
-            align_y: ay,
-            shaping: Shaping::Auto,
-        });
-    }
-
-    /// The display's glowing digits: a soft halo, then the text.
-    fn glow(&mut self, content: &str, cx: f32, cy: f32, size: f32, color: Color, font: Font) {
-        let mid = alignment::Vertical::Center;
-        for (dx, dy) in [(-0.6, 0.0), (0.6, 0.0), (0.0, -0.6), (0.0, 0.6), (-0.45, -0.45), (0.45, 0.45), (-0.45, 0.45), (0.45, -0.45)] {
-            self.text(content, cx + dx, cy + dy, size, alpha(color, 0.13), font, TextAlign::Center, mid, None);
-        }
-        self.text(content, cx, cy, size, color, font, TextAlign::Center, mid, None);
-    }
-
     /// An SVG path (M, L, H, V and Z, absolute or relative) placed at (`x`, `y`)
     /// and scaled by `k`, filled or stroked `width` wide (in path units).
     #[allow(clippy::too_many_arguments)]
@@ -964,17 +1016,6 @@ impl Painter<'_> {
             Some(width) => self.f.stroke(&path, Stroke::default().with_color(color).with_width(width * k * s)),
             None => self.f.fill(&path, color),
         }
-    }
-
-    fn image(&mut self, handle: image::Handle, x: f32, y: f32, w: f32, h: f32) {
-        let bounds = Rectangle::new(self.pt(x, y), Size::new(w * self.s, h * self.s));
-        self.f.draw_image(bounds, canvas::Image::new(handle).filter_method(image::FilterMethod::Nearest).snap(true));
-    }
-
-    fn clip(&mut self, x: f32, y: f32, w: f32, h: f32, draw: impl FnOnce(&mut Painter)) {
-        let s = self.s;
-        let region = Rectangle::new(self.pt(x, y), Size::new(w * s, h * s));
-        self.f.with_clip(region, |f| draw(&mut Painter { f, s }));
     }
 }
 
@@ -1065,11 +1106,6 @@ const TITLE_TEXT: u32 = 0xaeb5bf;
 const BUTTON_ICON: u32 = 0xd7dce3;
 const TOGGLE_TEXT: u32 = 0x7c838e;
 
-/// Small capitals centred in a box (the Tauri app's `.small`).
-fn label(p: &mut Painter, content: &str, x: f32, y: f32, w: f32, h: f32, color: Color) {
-    p.text(content, x + w / 2.0, y + h / 2.0, 6.0, color, SANS, TextAlign::Center, alignment::Vertical::Center, Some(8.0));
-}
-
 /// A display well: dark glass with a shadow along the top and a faint lip below.
 fn lcd(p: &mut Painter, x: f32, y: f32, w: f32, h: f32) {
     p.rrect(x, y + 0.5, w, h, 2.0, alpha(Color::WHITE, 0.08));
@@ -1138,10 +1174,6 @@ fn builtin_still(p: &mut Painter, m: &Model) {
 
     lcd(p, 9.0, 22.0, 98.0, 40.0);
     lcd(p, 108.0, 23.0, 160.0, 12.0);
-    p.glow(":", 73.0, 32.5, 12.0, m.lcd, MONO_BOLD);
-    label(p, "KBPS", 127.0, 42.0, 20.0, 8.0, hex(LABEL));
-    label(p, "KHZ", 167.0, 42.0, 20.0, 8.0, hex(LABEL));
-    label(p, "MONO", 212.0, 41.0, 27.0, 12.0, hex(LABEL));
 
     well(p, 107.0, 57.0, 68.0, 13.0);
     well(p, 177.0, 57.0, 38.0, 13.0);
@@ -1150,28 +1182,81 @@ fn builtin_still(p: &mut Painter, m: &Model) {
 
     // The equalizer isn't available here.
     raised(p, 219.0, 58.0, 23.0, 12.0, 7.0, [0x3c4048, 0x26292e], 0.18, 0.45);
-    p.text("EQ", 230.5, 64.0, 6.0, alpha(hex(TOGGLE_TEXT), 0.45), SANS_BOLD, TextAlign::Center, alignment::Vertical::Center, None);
 }
 
-/// Letters spread out like the Tauri app's title (CSS letter-spacing).
-fn tracked(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 4);
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 {
-            out.push('\u{2009}');
-        }
-        out.push(c);
+/// The clock's digits, 8×13 like the ones of an alarm clock. The segments, a
+/// to g, as boxes (x, y, width, height)...
+const SEGMENTS: [&[(i32, i32, i32, i32)]; 7] = [
+    &[(1, 0, 6, 1), (2, 1, 4, 1)],
+    &[(7, 1, 1, 5), (6, 2, 1, 3)],
+    &[(7, 7, 1, 5), (6, 8, 1, 3)],
+    &[(2, 11, 4, 1), (1, 12, 6, 1)],
+    &[(0, 7, 1, 5), (1, 8, 1, 3)],
+    &[(0, 1, 1, 5), (1, 2, 1, 3)],
+    &[(2, 5, 4, 1), (1, 6, 6, 1), (2, 7, 4, 1)],
+];
+/// ...and those each digit lights, a in the lowest bit.
+const LIT: [u8; 10] = [0b0111111, 0b0000110, 0b1011011, 0b1001111, 0b1100110, 0b1101101, 0b1111101, 0b0000111, 0b1111111, 0b1101111];
+
+/// The built-in look's text, in the built-in font: one 1× picture over the drawing.
+fn builtin_text(f: &mut Frame, s: f32, m: &Model) {
+    let face = Face::BuiltIn;
+    let height = if m.shaded { SHADE_H } else { H } as i32;
+    let all = Rect::new(0, 0, W as i32, height);
+    let mut pm = Pixmap::new(W as u32, height as u32);
+    let line = |t: &str| Line::new(t, face, SANS);
+
+    // The title bar has the name, or the song in window shade.
+    if !m.shaded || m.titles.is_empty() {
+        in_title_bar(line("SPOTIDWID").spaced(3), m.focused || m.shaded).paint(&mut pm, face);
     }
-    out
+    m.titles.iter().for_each(|title| title.paint(&mut pm, face));
+    if m.shaded {
+        return text::picture(f, pm, s);
+    }
+
+    let lcd = m.lcd;
+    // The clock, its unlit segments just showing.
+    let mut segments = |x: i32, lit: u8, color: Color| {
+        for (_, boxes) in SEGMENTS.iter().enumerate().filter(|(i, _)| lit & 1 << i != 0) {
+            for (bx, by, w, h) in *boxes {
+                pm.fill(Rect::new(x + bx, 26 + by, *w, *h), color.into_rgba8());
+            }
+        }
+    };
+    for (i, x) in [48, 60, 78, 90].into_iter().enumerate() {
+        segments(x, 0b1111111, alpha(lcd, 0.1));
+        if m.show_time {
+            segments(x, LIT[m.digits[i] as usize % 10], lcd);
+        }
+    }
+    if m.show_time && m.remaining {
+        segments(36, 0b1000000, lcd);
+    }
+    for y in [30, 35] {
+        pm.fill(Rect::new(72, y, 2, 2), lcd.into_rgba8());
+    }
+
+    let mut label = |line: Line, x: i32, base: i32, color: Color| line.paint(&mut pm, face, Ink::Flat(color.into_rgba8()), (x, base), all);
+    let grey = hex(LABEL);
+    for (number, unit, x) in [(m.kbps.as_str(), "kbps", 125), (m.khz, "kHz", 165)] {
+        let number = line(number);
+        let left = x - number.w;
+        label(number, left, 50, lcd);
+        label(line(unit), x + 3, 50, grey);
+    }
+    label(line("mono"), 215, 50, grey);
+    label(line("stereo"), 240, 50, if m.playing { lcd } else { grey });
+    label(line("EQ"), 226, 67, alpha(hex(TOGGLE_TEXT), 0.45));
+    label(line("PL"), 249, 67, if m.playlist { lcd } else { hex(TOGGLE_TEXT) });
+    if m.repeat == Repeat::Track {
+        repeat_one(&mut pm, lcd.into_rgba8(), false);
+    }
+    text::picture(f, pm, s);
 }
 
-/// Everything that moves, but the visualiser.
+/// Everything that moves, but the visualiser and the text.
 fn builtin_live(p: &mut Painter, m: &Model) {
-    // Title (the song in window shade) and the title bar buttons.
-    let a = if m.focused || m.shaded { 1.0 } else { 0.75 };
-    let title = if m.shaded { m.item.map(|i| i.name.as_str()).unwrap_or("SPOTIDWID") } else { "SPOTIDWID" };
-    let title = tracked(title);
-    p.clip(27.5, 0.0, 216.0, 14.0, |p| p.text(&title, W / 2.0, 7.0, 6.0, alpha(hex(TITLE_TEXT), a), SANS_BOLD, TextAlign::Center, alignment::Vertical::Center, None));
     for (x, c) in TITLE_BUTTONS {
         p.rrect(x, 3.0, 9.0, 9.0, 2.0, alpha(Color::WHITE, 0.15));
         p.rrect(x + 0.5, 3.5, 8.0, 8.0, 1.5, hex(0x23262b));
@@ -1198,19 +1283,6 @@ fn builtin_live(p: &mut Painter, m: &Model) {
     };
     p.icon(state, 26.0, 28.0, 1.0, lcd, None);
 
-    if m.show_time {
-        if m.remaining {
-            p.glow("-", 40.5, 32.5, 12.0, lcd, MONO_BOLD);
-        }
-        for (i, x) in [48.0, 60.0, 78.0, 90.0].into_iter().enumerate() {
-            p.glow(&m.digits[i].to_string(), x + 4.5, 32.5, 12.0, lcd, MONO_BOLD);
-        }
-    }
-    p.clip(111.0, 25.0, 154.0, 9.0, |p| p.text(&m.marquee, 111.0, 25.0, 7.0, lcd, MONO, TextAlign::Left, alignment::Vertical::Top, Some(9.0)));
-    label(p, &m.kbps, 111.0, 42.0, 15.0, 8.0, lcd);
-    label(p, m.khz, 156.0, 42.0, 10.0, 8.0, lcd);
-    label(p, "STEREO", 239.0, 41.0, 29.0, 12.0, if m.playing { lcd } else { hex(LABEL) });
-
     // Volume and position: a lit fill under the thumb.
     let (volume, position) = (snap(m.volume * 54.0, p.s), snap(m.position * 219.0, p.s));
     p.rrect(107.0, 60.0, 7.0 + volume, 7.0, 3.0, alpha(lcd, 0.55));
@@ -1223,11 +1295,6 @@ fn builtin_live(p: &mut Painter, m: &Model) {
     // The playlist toggle.
     let face = |pressed: bool| if pressed { PRESSED } else { [0x3c4048, 0x26292e] };
     raised(p, 242.0, 58.0, 23.0, 12.0, 7.0, face(m.pressed(Control::Playlist)), 0.18, 1.0);
-    if m.playlist {
-        p.glow("PL", 253.5, 64.0, 6.0, lcd, SANS_BOLD);
-    } else {
-        p.text("PL", 253.5, 64.0, 6.0, hex(TOGGLE_TEXT), SANS_BOLD, TextAlign::Center, alignment::Vertical::Center, None);
-    }
 
     // Transport.
     let icons = [ICON_PREV, ICON_PLAY, ICON_PAUSE, ICON_STOP, ICON_NEXT, ICON_EJECT];
@@ -1242,9 +1309,6 @@ fn builtin_live(p: &mut Painter, m: &Model) {
     for (c, x, w, on, d, width) in toggles {
         raised(p, x, 89.0, w, 15.0, 7.0, face(m.pressed(c)), 0.18, 1.0);
         p.icon(d, x + (w - 10.0) / 2.0, 91.5, 10.0 / 16.0, if on { lcd } else { hex(TOGGLE_TEXT) }, Some(width));
-    }
-    if m.repeat == Repeat::Track {
-        p.text("1", 235.0, 92.5, 5.0, lcd, SANS_BOLD, TextAlign::Center, alignment::Vertical::Center, Some(7.0));
     }
 }
 
@@ -1305,17 +1369,6 @@ fn down(top: Color, bottom: Color) -> Background {
     Background::Gradient(iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI)).add_stop(0.0, top).add_stop(1.0, bottom).into())
 }
 
-/// A playlist row's text: the song, cut off at the edge, and its length.
-fn line<'a>(name: String, time: String, color: Color, font: Font, s: f32) -> Element<'a, Message> {
-    row![
-        container(text(name).size(8.0 * s).font(font).color(color).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
-        text(time).size(8.0 * s).font(font).color(color),
-    ]
-    .spacing(4.0 * s)
-    .align_y(iced::Alignment::Center)
-    .into()
-}
-
 /// Right-clicks on the playlist open the menu too (the main window's canvas
 /// takes its own). Draws nothing and lets every other event through.
 struct RightClick;
@@ -1339,6 +1392,7 @@ impl canvas::Program<Message> for RightClick {
 
 fn playlist(app: &App, s: f32) -> Element<'_, Message> {
     let skin = app.mini.skin.as_deref();
+    let face = Face::of(skin);
     let colors = match skin {
         Some(k) => PlColors {
             normal: rgb(k.pledit.normal),
@@ -1355,22 +1409,18 @@ fn playlist(app: &App, s: f32) -> Element<'_, Message> {
     let rows = app.mini_rows();
     let current = app.mini_current();
     let total: u64 = rows.iter().map(|r| r.item.duration_ms as u64).sum();
+    let font = colors.font;
+    // A strip of text between the frame's sides, `left` and `right` px from them.
+    let strip = |(left, right): (i32, i32), height: f32, [name, time]: [String; 2], colors: [Color; 2]| {
+        let row = Row { base: face.middle(height as i32), left: name, right: time, colors: colors.map(Color::into_rgba8) };
+        let label = text::label(vec![row], (W as i32 - 2 - left - right, height as i32), s, face, font);
+        container(label).padding(Padding { left: left as f32 * s, right: right as f32 * s, ..Padding::ZERO })
+    };
 
     // Heading.
     let head_color = if skin.is_some() { colors.normal } else { hex(TITLE_TEXT) };
     let summary = format!("{} tracks · {}", rows.len(), mini::fmt(total));
-    let head = container(
-        row![
-            text("PLAYLIST").size(6.5 * s).font(Font { weight: iced::font::Weight::Bold, ..colors.font }).color(head_color),
-            Space::new().width(Length::Fill),
-            text(summary).size(6.5 * s).font(colors.font).color(alpha(head_color, 0.7)),
-        ]
-        .align_y(iced::Alignment::Center),
-    )
-    .padding([0.0, 4.0 * s])
-    .height(PL_HEAD * s)
-    .center_y(PL_HEAD * s)
-    .style(move |_| container::Style {
+    let head = strip((4, 4), PL_HEAD, ["PLAYLIST".into(), summary], [head_color, alpha(head_color, 0.7)]).style(move |_| container::Style {
         background: skin.is_none().then(|| down(hex(0x2f3238), hex(0x222429))),
         ..container::Style::default()
     });
@@ -1384,23 +1434,23 @@ fn playlist(app: &App, s: f32) -> Element<'_, Message> {
     let visible = (app.mini.pl_height.max(PL_H * s) / row_h).ceil() as usize + 2;
     let start = first.saturating_sub(1).min(count);
     let end = (start + visible).min(count);
-    let font = colors.font;
+    // The lengths keep clear of the scroll bar.
+    let scrolls = count as f32 * PL_ROW + 2.0 * PL_PAD > PL_H - PL_HEAD - 2.0;
+    let sides = (3, if scrolls { 8 } else { 3 });
     let mut list: Vec<Element<'_, Message>> = vec![Space::new().height(PL_PAD * s + start as f32 * row_h).into()];
     for index in start..end {
         let element: Element<'_, Message> = match (index, current) {
             (0, Some(item)) if lead == 1 => {
-                let content = container(line(format!("▶ {}", mini::row_text(item)), mini::fmt(item.duration_ms as u64), colors.current, font, s)).padding([0.0, 3.0 * s]).height(row_h).center_y(row_h);
-                mouse_area(content).on_press(Message::Mini(Mini::Focus(Part::Playlist))).into()
+                let texts = [format!("▶ {}", mini::row_text(item)), mini::fmt(item.duration_ms as u64)];
+                mouse_area(strip(sides, PL_ROW, texts, [colors.current; 2])).on_press(Message::Mini(Mini::Focus(Part::Playlist))).into()
             }
             _ => {
                 let i = index - lead;
                 let r = &rows[i];
                 let selected = app.mini.selected == Some(i);
                 let sel = colors.selected;
-                let content = container(line(format!("{}. {}", i + 1, mini::row_text(r.item)), mini::fmt(r.item.duration_ms as u64), colors.normal, font, s))
-                    .padding([0.0, 3.0 * s])
-                    .height(row_h)
-                    .center_y(row_h)
+                let texts = [format!("{}. {}", i + 1, mini::row_text(r.item)), mini::fmt(r.item.duration_ms as u64)];
+                let content = strip(sides, PL_ROW, texts, [colors.normal; 2])
                     .style(move |_| container::Style { background: selected.then_some(Background::Color(sel)), ..container::Style::default() });
                 mouse_area(content).on_press(Message::Mini(Mini::Select(i))).on_double_click(Message::Mini(Mini::Jump(i))).into()
             }
@@ -1409,9 +1459,8 @@ fn playlist(app: &App, s: f32) -> Element<'_, Message> {
     }
     list.push(Space::new().height((count - end) as f32 * row_h + PL_PAD * s).into());
     let body: Element<'_, Message> = if count == 0 {
-        mouse_area(container(text("Nothing queued").size(8.0 * s).font(colors.font).color(alpha(colors.normal, 0.6))).padding(6.0 * s).width(Length::Fill).height(Length::Fill))
-            .on_press(Message::Mini(Mini::Focus(Part::Playlist)))
-            .into()
+        let nothing = strip((6, 6), PL_ROW, ["Nothing queued".into(), String::new()], [alpha(colors.normal, 0.6); 2]);
+        mouse_area(container(nothing).padding([5.0 * s, 0.0]).width(Length::Fill).height(Length::Fill)).on_press(Message::Mini(Mini::Focus(Part::Playlist))).into()
     } else {
         let thumb = alpha(colors.normal, 0.4);
         let bar = scrollable::Scrollbar::new().width(5.0 * s).scroller_width(5.0 * s).margin(0);
@@ -1446,63 +1495,6 @@ fn playlist(app: &App, s: f32) -> Element<'_, Message> {
     stack![framed, canvas::Canvas::new(RightClick).width(Length::Fill).height(Length::Fill)].into()
 }
 
-// --- The right-click menu --------------------------------------------------------------------
-
-/// A small square menu in the style of Winamp's (the system's) own.
-fn menu(app: &App) -> Option<Element<'_, Message>> {
-    let at = app.mini.menu?;
-    let size = app.mini_size();
-    let scale = app.prefs.mini_scale.clamp(1, 3);
-    let content = column![
-        menu_item(scale == 1, "Normal size", "", Mini::Scale(1)),
-        menu_item(scale == 2, "Double size", "Ctrl+D", Mini::Scale(2)),
-        menu_item(scale == 3, "Triple size", "", Mini::Scale(3)),
-        separator(),
-        menu_item(false, "Load skin…", "", Mini::LoadSkin),
-        menu_item(app.mini.skin.is_none(), "Built-in look", "", Mini::BuiltIn),
-        separator(),
-        menu_item(false, "Back to Spotidwid", "Ctrl+M", Mini::Toggle),
-    ];
-    let card = container(content).padding(2).width(MENU_W).height(MENU_H).style(|_| container::Style {
-        background: Some(Background::Color(hex(0xf0f0f0))),
-        border: Border { color: hex(0x999999), width: 1.0, radius: 0.0.into() },
-        shadow: Shadow { color: alpha(Color::BLACK, 0.4), offset: Vector::new(2.0, 2.0), blur_radius: 6.0 },
-        text_color: Some(Color::BLACK),
-        ..container::Style::default()
-    });
-    let x = at.x.min(size.width - MENU_W).max(0.0);
-    let y = at.y.min(size.height - MENU_H).max(0.0);
-    let card = mouse_area(card).interaction(mouse::Interaction::Idle);
-    let placed = container(card).padding(Padding { left: x, top: y, right: 0.0, bottom: 0.0 });
-    let scrim = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::Mini(Mini::Menu(None))).on_right_press(Message::Mini(Mini::Menu(None)));
-    Some(stack![scrim, placed].into())
-}
-
-/// A menu row: a check mark column, the label and its shortcut.
-fn menu_item<'a>(check: bool, label: &'static str, keys: &'static str, message: Mini) -> Element<'a, Message> {
-    let mark: Element<'a, Message> = if check { icon(Icon::Check, 12.0, Color::BLACK) } else { Space::new().width(12).into() };
-    button(row![container(mark).width(16).center_x(16), text(label).size(12), Space::new().width(Length::Fill), text(keys).size(12)].spacing(4).align_y(iced::Alignment::Center))
-        .width(Length::Fill)
-        .height(MENU_ROW)
-        .padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: 2.0 })
-        .style(|_, status| {
-            let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: hot.then_some(Background::Color(hex(0x0078d7))),
-                text_color: if hot { Color::WHITE } else { Color::BLACK },
-                border: Border::default(),
-                ..button::Style::default()
-            }
-        })
-        .on_press(Message::Mini(message))
-        .into()
-}
-
-fn separator<'a>() -> Element<'a, Message> {
-    let rule = container(Space::new()).width(Length::Fill).height(1).style(|_| container::Style { background: Some(Background::Color(hex(0xcccccc))), ..container::Style::default() });
-    container(rule).padding([(MENU_SEP - 1.0) / 2.0, 0.0]).into()
-}
-
 // --- Settings ----------------------------------------------------------------------------------
 
 /// Settings: the skin's file name, or the built-in look.
@@ -1512,17 +1504,17 @@ pub fn skin_note(app: &App) -> &str {
 
 /// Settings: choose a skin, or go back to the built-in look.
 pub fn skin_controls(app: &App) -> Element<'_, Message> {
-    let choose = button(text("Choose…").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Mini(Mini::LoadSkin));
+    let choose = button(iced::widget::text("Choose…").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Mini(Mini::LoadSkin));
     let mut controls = row![choose].spacing(theme::S2);
     if app.prefs.mini_skin.is_some() {
-        controls = controls.push(button(text("Reset").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Mini(Mini::BuiltIn)));
+        controls = controls.push(button(iced::widget::text("Reset").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Mini(Mini::BuiltIn)));
     }
     controls.into()
 }
 
 /// Settings: open the mini player.
 pub fn open_button<'a>() -> Element<'a, Message> {
-    button(text("Open").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Mini(Mini::Toggle)).into()
+    button(iced::widget::text("Open").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Mini(Mini::Toggle)).into()
 }
 
 #[cfg(test)]

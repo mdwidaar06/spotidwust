@@ -1,45 +1,53 @@
 //! A skin's own playlist window (pledit.bmp), as Winamp draws it at its
 //! classic size: the frame, the scroll bar and the buttons come from the
-//! skin, the songs are rows of 13 px in the font pledit.txt names, at 9 px
-//! (Winamp's size, as Webamp has it), in its colours, and the running time
-//! and the time are in text.bmp's letters. Only whole rows show, and the list
+//! skin, the songs are rows of 13 px in the colours of pledit.txt, and all of
+//! the text is in text.bmp's letters. Only whole rows show, and the list
 //! scrolls by rows. Window shade makes it a 14 px strip with the song playing.
 //!
-//! The frame is composed at 1× like the main window (again only when it
-//! changed); the rows' text is drawn over it at the window's scale.
-use super::{cached, mini_time, rgb, time_digits, Sheet};
+//! It's composed at 1× like the main window (again only when it changed); what
+//! the skin has no letters for goes over it, in the font pledit.txt names.
+use super::text::{self, Face, Line, Placed};
+use super::{mini_time, show, text_base, text_strip, time_digits, Sheet};
 use crate::app::mini::{fmt, row_text, Control, Mini, Part, PL_H, SHADE_H, SKIN_ROW, SKIN_ROWS, SKIN_ROWS_TOP, W};
 use crate::app::{App, Message};
-use crate::skin::{Pixmap, Rect, Skin};
+use crate::skin::{Pixmap, Rect, Rgb, Skin};
 use iced::advanced::mouse::{click, Click};
-use iced::widget::canvas::{self, Cache, Frame, Geometry};
-use iced::widget::image;
-use iced::widget::text::{Alignment as TextAlign, LineHeight, Shaping, Wrapping};
-use iced::{alignment, mouse, Color, Element, Font, Pixels, Point, Rectangle, Renderer, Size, Theme};
-use std::cell::{Cell, RefCell};
+use iced::widget::canvas::{self, Frame, Geometry};
+use iced::widget::{image, stack};
+use iced::{mouse, Element, Font, Point, Rectangle, Renderer, Theme};
+use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 
-/// The list's letters, in skin pixels.
-const TEXT: f32 = 9.0;
 /// The list, between the frame's sides and above its bottom bar.
 const LIST: Rect = Rect::new(12, 20, 243, 58);
+/// Where the songs start, and where their lengths end.
+const LEFT: i32 = LIST.x + 2;
+const RIGHT: i32 = LIST.x + LIST.w - 3;
 /// The scroll bar's 8×18 handle and how far it travels.
 const HANDLE_X: f32 = 260.0;
 const HANDLE_H: f32 = 18.0;
 const TRAVEL: f32 = 58.0 - HANDLE_H;
+/// Window shade's title: its left edge and top, and the room it has.
+const SHADE_TITLE: (i32, i32) = (5, 4);
+const SHADE_TITLE_W: i32 = 205;
 /// The bottom bar's little transport, 10 px apart, as in Winamp.
 const ACTIONS: [Control; 6] = [Control::Prev, Control::Play, Control::Pause, Control::Stop, Control::Next, Control::Eject];
 
 pub(super) fn view(app: &App, s: f32) -> Element<'_, Message> {
     let height = if app.mini.pl_shaded { SHADE_H } else { PL_H };
-    let font = super::skin_font(app.mini.skin.as_ref().and_then(|k| k.pledit.font.as_deref()));
-    canvas::Canvas::new(Playlist { app, s, font }).width(W * s).height(height * s).into()
+    let skin = app.mini.skin.as_deref();
+    let font = super::skin_font(skin.and_then(|k| k.pledit.font.as_deref()));
+    let (names, lengths) = skin.map(|k| songs(app, k, font)).unwrap_or_default();
+    let over = text::over(&names, s, font);
+    let list = canvas::Canvas::new(Playlist { app, s, names, lengths }).width(W * s).height(height * s);
+    stack![list].extend(over).into()
 }
 
 struct Playlist<'a> {
     app: &'a App,
     s: f32,
-    font: Font,
+    names: Vec<Placed>,
+    lengths: Vec<Placed>,
 }
 
 /// The parts of the window, in skin pixels.
@@ -124,99 +132,116 @@ struct State {
     last_click: Option<Click>,
     /// Wheel movement not yet a whole row.
     wheel: f32,
-    /// The last frame, and what it was composed for.
-    frame: RefCell<Option<(u64, image::Handle)>>,
-    text: Cache,
-    text_key: Cell<u64>,
-}
-
-/// A row on screen.
-#[derive(Hash)]
-struct Line {
-    text: String,
-    time: String,
-    current: bool,
+    /// The last picture, and what it was composed for.
+    picture: RefCell<Option<(u64, image::Handle)>>,
 }
 
 /// Everything the window shows, worked out once per draw.
-struct Model {
+struct Model<'a> {
     shaded: bool,
     focused: bool,
     top: usize,
     /// The selected row, counted from the top of the list.
     selected: Option<usize>,
-    lines: Vec<Line>,
+    names: &'a [Placed],
+    lengths: &'a [Placed],
     /// "selected/total", as Winamp has it.
     running: String,
     time: Option<(bool, [u32; 4])>,
-    /// Window shade: the song playing and its length.
-    title: String,
-    title_time: String,
     pressed: Option<Spot>,
     grabbed: bool,
     handle: i32,
 }
 
-impl Model {
-    fn new(app: &App, state: &State) -> Self {
+impl<'a> Model<'a> {
+    fn new(Playlist { app, names, lengths, .. }: &'a Playlist, state: &State) -> Self {
         let rows = app.mini_rows();
         let current = app.mini_current();
-        let lead = usize::from(current.is_some());
-        let count = lead + rows.len();
         let max_top = app.mini_max_top();
         let top = app.mini.pl_top.min(max_top);
-        let line = |d: usize| match current {
-            Some(item) if d == 0 => Line { text: format!("▶ {}", row_text(item)), time: fmt(item.duration_ms as u64), current: true },
-            _ => {
-                let i = d - lead;
-                let item = rows[i].item;
-                Line { text: format!("{}. {}", i + 1, row_text(item)), time: fmt(item.duration_ms as u64), current: false }
-            }
-        };
         let total = current.map_or(0, |c| c.duration_ms as u64) + rows.iter().map(|r| r.item.duration_ms as u64).sum::<u64>();
         let selected_ms = app.mini.selected.and_then(|i| rows.get(i)).map_or(0, |r| r.item.duration_ms as u64);
-        let playing = app.player.item.as_ref();
-        let title = playing.map(row_text).unwrap_or_else(|| "Spotidwid".into());
-        // Winamp cuts the song off with "…" at 41 letters.
-        let title = if title.chars().count() > 41 { title.chars().take(40).chain(['…']).collect() } else { title };
+        let playing = app.player.item.is_some() && !app.mini_stopped();
         Model {
             shaded: app.mini.pl_shaded,
             focused: app.focused && app.mini.focus == Part::Playlist,
             top,
-            selected: app.mini.selected.map(|i| i + lead),
-            lines: (top..(top + SKIN_ROWS).min(count)).map(line).collect(),
+            selected: app.mini.selected.map(|i| i + usize::from(current.is_some())),
+            names,
+            lengths,
             running: format!("{}/{}", fmt(selected_ms), fmt(total)),
-            time: (playing.is_some() && !app.mini_stopped()).then(|| (app.mini.remaining, time_digits(app, app.position_ms() as f32))),
-            title,
-            title_time: playing.map(|i| fmt(i.duration_ms as u64)).unwrap_or_default(),
+            time: playing.then(|| (app.mini.remaining, time_digits(app, app.position_ms() as f32))),
             pressed: state.pressed,
             grabbed: state.grab.is_some(),
             handle: handle_offset(top, max_top),
         }
     }
 
-    /// What the frame shows: when it's the same, so is the picture.
-    fn frame_key(&self, skin: &Skin) -> u64 {
+    /// What the picture shows: when it's the same, so is the picture.
+    fn key(&self, skin: &Skin) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (skin as *const Skin as usize, self.shaded, self.focused, self.top, self.selected, &self.running, self.time).hash(&mut h);
-        (&self.title, &self.title_time, self.pressed, self.grabbed, self.handle).hash(&mut h);
-        h.finish()
-    }
-
-    fn text_key(&self, s: f32, font: Font, colors: [Color; 2]) -> u64 {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        (&self.lines, s.to_bits(), font, colors.map(|c| [c.r, c.g, c.b].map(f32::to_bits))).hash(&mut h);
+        (skin as *const Skin as usize, self.shaded, self.focused, self.top, self.selected, self.names, self.lengths, &self.running).hash(&mut h);
+        (self.time, self.pressed, self.grabbed, self.handle).hash(&mut h);
         h.finish()
     }
 }
 
-/// The frame at 1×: pledit.bmp's pieces where Winamp puts them, the
-/// selection, the scroll bar's handle and the bottom bar's text.
+/// The songs on screen in the skin's letters: their names, and their lengths,
+/// which line up on the right 3 px from the edge, as in Winamp. The names are
+/// cut off before them. In window shade it's the song playing.
+fn songs(app: &App, skin: &Skin, font: Font) -> (Vec<Placed>, Vec<Placed>) {
+    let face = Face::of(Some(skin));
+    let line = |text: &str| Line::new(text, face, font);
+    if app.mini.pl_shaded {
+        let playing = app.player.item.as_ref();
+        let name = playing.map_or_else(|| "Spotidwid".into(), row_text);
+        // Winamp cuts the song off with "…" at 41 letters.
+        let name = if name.chars().count() > 41 { name.chars().take(40).chain(['…']).collect() } else { name };
+        let length = line(&playing.map(|i| fmt(i.duration_ms as u64)).unwrap_or_default());
+        let (x, y) = SHADE_TITLE;
+        let place = |line, x, room| Placed { line, at: (x, text_base(skin, y)), clip: text_strip(room, y), color: opaque(skin.ink) };
+        let start = W as i32 - 30 - length.w;
+        return (vec![place(line(&name), x, (x, SHADE_TITLE_W))], vec![place(length, start, (210, 65))]);
+    }
+    let rows = app.mini_rows();
+    let current = app.mini_current();
+    let lead = usize::from(current.is_some());
+    let top = app.mini.pl_top.min(app.mini_max_top());
+    let shown = (top..(top + SKIN_ROWS).min(lead + rows.len())).map(|d| match current {
+        Some(item) if d == 0 => (format!("▶ {}", row_text(item)), item, skin.pledit.current),
+        _ => {
+            let item = rows[d - lead].item;
+            (format!("{}. {}", d - lead + 1, row_text(item)), item, skin.pledit.normal)
+        }
+    });
+    let (mut names, mut lengths) = (Vec::new(), Vec::new());
+    for (i, (name, item, color)) in shown.enumerate() {
+        let base = (SKIN_ROWS_TOP + i as f32 * SKIN_ROW) as i32 + face.middle(SKIN_ROW as i32);
+        let place = |line, x| Placed { line, at: (x, base), clip: LIST, color: opaque(color) };
+        let length = line(&fmt(item.duration_ms as u64));
+        let start = RIGHT - length.w;
+        names.push(place(line(&name), LEFT));
+        lengths.push(place(length, start));
+    }
+    let widest = lengths.iter().map(|l| l.line.w).max().unwrap_or(0);
+    for name in &mut names {
+        name.clip = Rect::new(LEFT, LIST.y, RIGHT - LEFT - widest - 4, LIST.h);
+    }
+    (names, lengths)
+}
+
+fn opaque([r, g, b]: Rgb) -> [u8; 4] {
+    [r, g, b, 255]
+}
+
+/// The window at 1×: pledit.bmp's pieces where Winamp puts them, the songs
+/// and the selection, the scroll bar's handle and the bottom bar's text.
 fn compose(skin: &Skin, m: &Model) -> Pixmap {
-    let [r, g, b] = skin.pledit.normal_bg;
+    let background = opaque(skin.pledit.normal_bg);
     let pressed = |spot: Spot| m.pressed == Some(spot);
+    let songs = m.names.iter().chain(m.lengths);
     if m.shaded {
-        let mut c = Sheet::new(skin, W, SHADE_H, [r, g, b, 255]);
+        let mut c = Sheet::new(skin, W, SHADE_H, background);
         c.put("pledit", (72, 42, 25, 14), (0, 0));
         for x in (25..225).step_by(25) {
             c.put("pledit", (72, 57, 25, 14), (x, 0));
@@ -228,16 +253,17 @@ fn compose(skin: &Skin, m: &Model) -> Pixmap {
         if pressed(Spot::Close) {
             c.put("pledit", (52, 42, 9, 9), (264, 3));
         }
-        c.text(&m.title, (5, 4), Rect::new(5, 4, 205, 6));
-        let w = m.title_time.chars().count() as i32 * 5;
-        c.text(&m.title_time, (W as i32 - 30 - w, 4), Rect::new(210, 4, 65, 6));
+        for text in songs {
+            c.line(&text.line, (text.at.0, SHADE_TITLE.1), (text.clip.x, text.clip.w));
+        }
         return c.done();
     }
 
-    let mut c = Sheet::new(skin, W, PL_H, [r, g, b, 255]);
+    let mut c = Sheet::new(skin, W, PL_H, background);
     if let Some(row) = m.selected.and_then(|d| d.checked_sub(m.top)).filter(|row| *row < SKIN_ROWS) {
         c.fill(Rect::new(LIST.x, SKIN_ROWS_TOP as i32 + row as i32 * SKIN_ROW as i32, LIST.w, SKIN_ROW as i32), skin.pledit.selected_bg);
     }
+    songs.for_each(|text| text.paint(&mut c.pm, Face::of(Some(skin))));
     // The top: corners, the title in the middle, tiles between (a 12 and a
     // 13 px piece next to the title, then whole ones), lit while focused.
     let ty = if m.focused { 0 } else { 21 };
@@ -265,53 +291,9 @@ fn compose(skin: &Skin, m: &Model) -> Pixmap {
     if pressed(Spot::Close) {
         c.put("pledit", (52, 42, 9, 9), (264, 3));
     }
-    c.text(&format!("{:<18}", m.running), (132, 88), Rect::new(132, 88, 90, 6));
+    c.text(&format!("{:<18}", m.running), (132, 88), (132, 90));
     mini_time(&mut c, m.time, (191, 101));
     c.done()
-}
-
-/// How wide a text is, in the window's pixels.
-fn text_width(content: &str, font: Font, size: f32) -> f32 {
-    use iced::advanced::text::Paragraph as _;
-    let text = iced::advanced::Text {
-        content,
-        bounds: Size::INFINITE,
-        size: Pixels(size),
-        line_height: LineHeight::Relative(1.0),
-        font,
-        align_x: TextAlign::Left,
-        align_y: alignment::Vertical::Top,
-        shaping: Shaping::Basic,
-        wrapping: Wrapping::None,
-    };
-    <Renderer as iced::advanced::text::Renderer>::Paragraph::with_text(text).min_width()
-}
-
-/// The rows' text: the song on the left, cut off before the lengths, which
-/// line up on the right 3 px from the edge, as in Winamp.
-fn rows(f: &mut Frame, m: &Model, s: f32, font: Font, [normal, current]: [Color; 2]) {
-    let label = |content: &str, x: f32, y: f32, color: Color, align: TextAlign| canvas::Text {
-        content: content.to_string(),
-        position: Point::new(x, y),
-        max_width: f32::INFINITY,
-        color,
-        size: Pixels(TEXT * s),
-        line_height: LineHeight::Absolute(Pixels(SKIN_ROW * s)),
-        font,
-        align_x: align,
-        align_y: alignment::Vertical::Top,
-        shaping: Shaping::Auto,
-    };
-    let left = LIST.x as f32 * s;
-    let right = (LIST.x + LIST.w - 3) as f32 * s;
-    let widest = m.lines.iter().map(|l| text_width(&l.time, font, TEXT * s)).fold(0.0, f32::max);
-    let names = Rectangle::new(Point::new(left, SKIN_ROWS_TOP * s), Size::new((right - widest - 4.0 * s - left).max(0.0), SKIN_ROWS as f32 * SKIN_ROW * s));
-    for (i, line) in m.lines.iter().enumerate() {
-        let y = (SKIN_ROWS_TOP + i as f32 * SKIN_ROW) * s;
-        let color = if line.current { current } else { normal };
-        f.with_clip(names, |f| f.fill_text(label(&line.text, left, y, color, TextAlign::Left)));
-        f.fill_text(label(&line.time, right, y, color, TextAlign::Right));
-    }
 }
 
 impl canvas::Program<Message> for Playlist<'_> {
@@ -414,11 +396,10 @@ impl canvas::Program<Message> for Playlist<'_> {
 
     fn draw(&self, state: &State, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
         let Some(skin) = self.app.mini.skin.as_deref() else { return Vec::new() };
-        let m = Model::new(self.app, state);
-        let size = bounds.size();
-        let key = m.frame_key(skin);
+        let m = Model::new(self, state);
+        let key = m.key(skin);
         let handle = {
-            let mut slot = state.frame.borrow_mut();
+            let mut slot = state.picture.borrow_mut();
             match slot.as_ref() {
                 Some((k, handle)) if *k == key => handle.clone(),
                 _ => {
@@ -429,15 +410,9 @@ impl canvas::Program<Message> for Playlist<'_> {
                 }
             }
         };
-        let mut frame = Frame::new(renderer, size);
-        frame.draw_image(Rectangle::with_size(size), canvas::Image::new(handle).filter_method(image::FilterMethod::Nearest).snap(true));
-        let mut layers = vec![frame.into_geometry()];
-        if !m.shaded {
-            let colors = [rgb(skin.pledit.normal), rgb(skin.pledit.current)];
-            let (s, font) = (self.s, self.font);
-            layers.push(cached(&state.text, &state.text_key, m.text_key(s, font, colors), renderer, size, |f| rows(f, &m, s, font, colors)));
-        }
-        layers
+        let mut frame = Frame::new(renderer, bounds.size());
+        show(&mut frame, handle, (0.0, 0.0), (W as u32, if m.shaded { SHADE_H } else { PL_H } as u32), self.s);
+        vec![frame.into_geometry()]
     }
 }
 

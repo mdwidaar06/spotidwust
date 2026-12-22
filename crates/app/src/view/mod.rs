@@ -20,6 +20,7 @@ mod settings;
 mod tracklist;
 mod widget;
 
+pub use mini::text_width as mini_text_width;
 pub use panel::queue_drop_at;
 
 use crate::app::library::{Entry, Lib, Target};
