@@ -43,6 +43,8 @@ public static class Desk {
     [DllImport("user32.dll", SetLastError = true)] static extern bool SystemParametersInfo(uint a, int p, IntPtr v, uint f);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
@@ -82,6 +84,9 @@ public static class Desk {
         return String.Format("window {0},{1} {2}x{3}  client {4}x{5}  dpi {6}, {7}  style {8:X8}{9}{10}", w.Left, w.Top, w.Right - w.Left, w.Bottom - w.Top,
             c.Right - c.Left, c.Bottom - c.Top, GetDpiForWindow(h), aware, GetWindowLongPtr(h, -16).ToInt64(), IsZoomed(h) ? "  MAXIMISED" : "", IsIconic(h) ? "  MINIMISED" : "");
     }
+    // Whether this window, and not one in front of it, is what shows there.
+    public static bool Shows(IntPtr h, int x, int y) { Physical(); POINT p = new POINT(); p.X = x; p.Y = y; return GetAncestor(WindowFromPoint(p), 2) == h; }
+    public static uint Dpi(IntPtr h) { return GetDpiForWindow(h); }
     public static bool Focus(IntPtr h) { SetForegroundWindow(h); System.Threading.Thread.Sleep(300); return GetForegroundWindow() == h; }
     public static void Command(IntPtr h, int sc) { SendMessage(h, 0x0112, new IntPtr(sc), IntPtr.Zero); }
     public static long HitTest(IntPtr h, int x, int y) { Physical(); return SendMessage(h, 0x0084, IntPtr.Zero, new IntPtr((y << 16) | (x & 0xFFFF))).ToInt64(); }
@@ -136,17 +141,37 @@ function Set-Scale($scale) {
   Start-Sleep -Seconds 3
   return ([Desk]::ScreenDpi() -eq 96 * $scale / 100)
 }
-# Something is drawn: more than a few colours along a diagonal of the window.
+# This machine draws without a graphics card, so the app needs a while for some of it.
+function Wait-Until([scriptblock] $Test, $Seconds) {
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  while (-not (& $Test)) {
+    if ($clock.Elapsed.TotalSeconds -gt $Seconds) { return $false }
+    Start-Sleep -Milliseconds 100
+  }
+  return $true
+}
+# The app's own window shows, with more in it than its bare background.
 function Test-Drawn($h) {
   $c = [Desk]::Client($h)
-  $w = [Math]::Min(400, $c.Right - $c.Left); $t = [Math]::Min(300, $c.Bottom - $c.Top)
-  if ($w -lt 20 -or $t -lt 20) { return $false }
+  $w = $c.Right - $c.Left; $t = $c.Bottom - $c.Top
+  if ($w -lt 20 -or $t -lt 20 -or -not [Desk]::Shows($h, $c.Left + $w / 2, $c.Top + $t / 2)) { return $false }
   $b = [Desk]::Capture($c.Left, $c.Top, $w, $t)
   $seen = @{}
-  for ($i = 0; $i -lt 100; $i++) { $seen[$b.GetPixel([int]($i * ($w - 1) / 99), [int]($i * ($t - 1) / 99)).ToArgb()] = 1 }
+  for ($i = 0; $i -lt 200; $i++) {
+    $x = [int]($i * ($w - 1) / 199)
+    $seen[$b.GetPixel($x, [int]($i * ($t - 1) / 199)).ToArgb()] = 1
+    $seen[$b.GetPixel($x, [int]((199 - $i) * ($t - 1) / 199)).ToArgb()] = 1
+  }
   $b.Dispose()
-  return ($seen.Count -gt 4)
+  return ($seen.Count -ge 12)
 }
+# The middle of the maximise button.
+function Max-Button($h) {
+  $c = [Desk]::Client($h); $k = [Desk]::Dpi($h) / 96
+  return @(($c.Right - [int](68 * $k)), ($c.Top + [int](20 * $k)))
+}
+function Test-Ready($h) { $p = Max-Button $h; return ([Desk]::HitTest($h, $p[0], $p[1]) -eq 9) }
+function Show-Log { Get-Content (Join-Path $Out 'scaling-stderr.log') -Tail 30 -Encoding UTF8 | ForEach-Object { Write-Host "    $_" } }
 function Start-App($name) {
   $dir = Join-Path $env:RUNNER_TEMP "scaling-$name"
   New-Item -ItemType Directory -Force (Join-Path $dir 'config') | Out-Null
@@ -157,17 +182,17 @@ function Start-App($name) {
   $clock = [Diagnostics.Stopwatch]::StartNew()
   $p = Start-Process -FilePath $Exe -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $Out 'scaling-stdout.log') -RedirectStandardError (Join-Path $Out 'scaling-stderr.log')
   $null = $p.Handle
-  do { Start-Sleep -Milliseconds 100; $h = [Desk]::MainWindow([uint32]$p.Id) } until ($h -ne [IntPtr]::Zero -or $p.HasExited -or $clock.Elapsed.TotalSeconds -gt 90)
+  do { Start-Sleep -Milliseconds 50; $h = [Desk]::MainWindow([uint32]$p.Id) } until ($h -ne [IntPtr]::Zero -or $p.HasExited -or $clock.Elapsed.TotalSeconds -gt 90)
   $open = $clock.Elapsed.TotalSeconds
-  $drawn = $false
-  while (-not $drawn -and -not $p.HasExited -and $clock.Elapsed.TotalSeconds -lt 120) { Start-Sleep -Milliseconds 100; $drawn = Test-Drawn $h }
-  if ($drawn) { Note ("  window after {0:n1} s, drawn after {1:n1} s" -f $open, $clock.Elapsed.TotalSeconds) }
-  else {
-    Fail "$name`: nothing drawn after $([int]$clock.Elapsed.TotalSeconds) s"
-    Get-Content (Join-Path $Out 'scaling-stderr.log') -Tail 30 -Encoding UTF8 | ForEach-Object { Write-Host "    $_" }
-    Shot "blank-$name" 0 0 1920 1080
-  }
-  Start-Sleep -Seconds 3
+  if ($h -eq [IntPtr]::Zero) { Fail "$name`: no window"; Show-Log; return @{ Process = $p; Window = $h } }
+  $null = [Desk]::Focus($h)
+  $drawn = Wait-Until { $p.HasExited -or (Test-Drawn $h) } 120
+  $first = $clock.Elapsed.TotalSeconds
+  $ready = Wait-Until { $p.HasExited -or (Test-Ready $h) } 60
+  Note ("  window after {0:n1} s, drawn after {1:n1} s, ready after {2:n1} s" -f $open, $first, $clock.Elapsed.TotalSeconds)
+  if (-not $drawn) { Fail "$name`: nothing drawn after $([int]$first) s"; Show-Log; Shot "blank-$name" 0 0 1920 1080 }
+  if (-not $ready) { Fail "$name`: Windows doesn't know the maximise button (hit test $([Desk]::HitTest($h, (Max-Button $h)[0], (Max-Button $h)[1])), not 9): no snap menu"; Show-Log }
+  Start-Sleep -Seconds 2
   return @{ Process = $p; Window = $h }
 }
 function Stop-App($app, $name) {
@@ -177,6 +202,7 @@ function Size($h) { $c = [Desk]::Client($h); return @(($c.Right - $c.Left), ($c.
 # The Winamp player at its usual double size: a whole number of the screen's pixels for each of its own.
 function Mini-Size($scale) { $k = [int][Math]::Floor(2 * $scale / 100 + 0.5); return @((275 * $k), (232 * $k)) }
 function Check($h, $what, $want) {
+  $null = Wait-Until { $size = Size $h; [Math]::Abs($size[0] - $want[0]) -le 1 -and [Math]::Abs($size[1] - $want[1]) -le 1 } 8
   $size = Size $h
   Note ("  {0,-36} {1}" -f $what, [Desk]::Describe($h))
   if ([Math]::Abs($size[0] - $want[0]) -gt 1 -or [Math]::Abs($size[1] - $want[1]) -gt 1) { Fail "$what`: $($size[0])x$($size[1]), not $($want[0])x$($want[1])" }
@@ -206,22 +232,22 @@ foreach ($scale in $Scales) {
   Shot "scale-$scale-right" ($c.Right - [int](330 * $k)) $c.Top ([int](330 * $k)) ([int](60 * $k)) -Log
   Shot "scale-$scale-bar" ($c.Left + [int](330 * $k)) ($c.Bottom - [int](90 * $k)) ([int](440 * $k)) ([int](90 * $k)) -Log
 
-  # The maximise button: known to Windows, and still a button of the app's.
-  $x = $c.Right - [int](68 * $k); $y = $c.Top + [int](20 * $k)
-  $hit = [Desk]::HitTest($h, $x, $y)
-  if ($hit -ne 9) { Fail "the maximise button is $hit to Windows, not 9 (no snap menu)" }
+  # The maximise button: known to Windows (Start-App looked), and still a button of the app's.
+  $x, $y = Max-Button $h
   if ([Desk]::HitTest($h, $c.Right - [int](20 * $k), $y) -ne 1) { Fail 'the close button is not an ordinary part of the window any more' }
   $null = [Desk]::Focus($h)
   [Desk]::Move($x - 200, $y + 100); Start-Sleep -Milliseconds 300
   [Desk]::Move($x - 3, $y); Start-Sleep -Milliseconds 150; [Desk]::Move($x, $y); Start-Sleep -Milliseconds 2500
   Shot "scale-$scale-snap-menu" ($c.Right - [int](420 * $k)) $c.Top ([int](520 * $k)) ([int](320 * $k)) -Log
-  [Desk]::Click($x, $y); Start-Sleep -Seconds 2
+  [Desk]::Click($x, $y)
+  if (-not (Wait-Until { [Desk]::Maximised($h) } 10)) { Fail "$scale %: a click on the maximise button did nothing" }
+  Start-Sleep -Seconds 1
   Note ("  {0,-36} {1}" -f 'maximise button clicked', [Desk]::Describe($h))
-  if (-not [Desk]::Maximised($h)) { Fail "$scale %: a click on the maximise button did nothing" }
   $c = [Desk]::Client($h)
   [Desk]::Move($c.Left + 300, $c.Top + 300); Start-Sleep -Milliseconds 300
-  [Desk]::Click($c.Right - [int](68 * $k), $c.Top + [int](20 * $k)); Start-Sleep -Seconds 2
-  if ([Desk]::Maximised($h)) { Fail "$scale %: a second click on the maximise button did nothing" }
+  $x, $y = Max-Button $h
+  [Desk]::Click($x, $y)
+  if (-not (Wait-Until { -not [Desk]::Maximised($h) } 10)) { Fail "$scale %: a second click on the maximise button did nothing" }
   Check $h 'clicked again' $big
 
   Press $h @($CTRL, $M) 3
@@ -267,7 +293,7 @@ foreach ($scale in $Scales) {
   Check $h '  dragged' $mini
   Press $h @($CTRL, $M) 3
   Note ("  {0,-36} {1}" -f '  back', [Desk]::Describe($h))
-  if (-not [Desk]::Maximised($h)) { Fail "$scale %: the big window didn't come back maximised" }
+  if (-not (Wait-Until { [Desk]::Maximised($h) } 8)) { Fail "$scale %: the big window didn't come back maximised" }
   Stop-App $app "$scale %"
 }
 
@@ -279,6 +305,7 @@ if (Set-Scale 100) {
   if ($h -ne [IntPtr]::Zero) {
     foreach ($scale in 150, 100, 125) {
       if (-not (Set-Scale $scale)) { continue }
+      if (-not (Wait-Until { [Desk]::Dpi($h) -eq 96 * $scale / 100 } 20)) { Fail "the app didn't take the change to $scale %" }
       Check $h "big window, now $scale %" @((1100 * $scale / 100), (600 * $scale / 100))
     }
     Press $h @($CTRL, $M) 3

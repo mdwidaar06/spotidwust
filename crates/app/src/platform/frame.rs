@@ -40,8 +40,9 @@ pub fn attach(hwnd: Option<usize>) {
 }
 
 /// Keeps the window at the size it's given, out of Windows' hands. If Windows
-/// has it snapped to a side of the screen, that ends first: otherwise the
-/// first drag would bring back the size from before.
+/// has it maximised or snapped to a side of the screen, that ends first:
+/// otherwise the first drag would bring back the size from before. Call it
+/// from the UI thread.
 pub fn set_fixed(fixed: bool) {
     #[cfg(windows)]
     win::set_fixed(fixed);
@@ -69,8 +70,9 @@ mod win {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TRACKMOUSEEVENT_FLAGS};
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetWindowLongW, IsIconic, IsWindowVisible, SetWindowLongW, ShowWindow, GWL_STYLE, HTMAXBUTTON, SC_MAXIMIZE, STYLESTRUCT, SW_RESTORE, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_STYLECHANGING, WM_SYSCOMMAND, WS_MAXIMIZEBOX,
+        GetClientRect, GetWindowLongW, IsIconic, IsWindowVisible, SetWindowLongW, ShowWindow, ShowWindowAsync, GWL_STYLE, HTMAXBUTTON, SC_MAXIMIZE, SIZE_MAXIMIZED, STYLESTRUCT, SW_RESTORE,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SIZE, WM_STYLECHANGING,
+        WM_SYSCOMMAND, WS_MAXIMIZEBOX,
     };
 
     /// Tells our subclass apart from any other on the window.
@@ -169,6 +171,11 @@ mod win {
                 change.styleNew &= !WS_MAXIMIZEBOX.0;
             }
             WM_SYSCOMMAND if FIXED.get() && wparam.0 as u32 & 0xFFF0 == SC_MAXIMIZE => return LRESULT(0),
+            // Another program did it all the same: straight back, once this is through.
+            WM_SIZE if FIXED.get() && wparam.0 == SIZE_MAXIMIZED as usize => {
+                // SAFETY: a plain call; it only posts a request to this thread.
+                let _ = unsafe { ShowWindowAsync(hwnd, SW_RESTORE) };
+            }
             WM_NCHITTEST if on_button(hwnd, lparam) => return LRESULT(HTMAXBUTTON as isize),
             // From here on the maximise button counts as part of the frame, so
             // the pointer's messages come in another form. winit, and with it

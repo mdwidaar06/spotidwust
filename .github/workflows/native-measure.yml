@@ -1,0 +1,36 @@
+name: Native measure
+
+# The light-app budget: start, memory and processor time of this commit's
+# release build on Windows, next to the version published last. Runs when its
+# own files change, or by hand.
+on:
+  push:
+    branches: [native-iced]
+    paths: ['.github/workflows/native-measure.yml', '.github/scripts/windows-measure.ps1']
+  workflow_dispatch:
+
+concurrency:
+  group: native-measure-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p spotidwid
+      - name: Measure both
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+          $old = Join-Path $env:RUNNER_TEMP 'published.exe'
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -UseBasicParsing 'https://github.com/${{ github.repository }}/releases/latest/download/Spotidwid-Portable-x64.exe' -OutFile $old
+          foreach ($round in 1..2) {
+            .github/scripts/windows-measure.ps1 -Exe $old -Name published
+            .github/scripts/windows-measure.ps1 -Exe (Resolve-Path target/release/spotidwid.exe).Path -Name new
+          }

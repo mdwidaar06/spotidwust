@@ -498,9 +498,8 @@ impl App {
         let unmaximize = if self.maximized { window::maximize(id, false) } else { Task::none() };
         // Off a side of the screen it was snapped to, and from now on Windows
         // neither maximises nor snaps it.
-        let fix = window::run(id, |_| crate::platform::frame::set_fixed(true)).discard();
+        crate::platform::frame::set_fixed(true);
         let window = unmaximize
-            .chain(fix)
             .chain(window::set_min_size(id, None))
             .chain(window::set_resizable(id, false))
             .chain(window::resize(id, size))
@@ -534,10 +533,9 @@ impl App {
         let Some(id) = self.window else { return Task::none() };
         let geometry = saved.and_then(|s| s.geometry);
         let size = geometry.map(|g| Size::new(g.width, g.height)).or(saved.map(|s| s.size)).unwrap_or(Size::new(1280.0, 820.0));
+        crate::platform::frame::set_fixed(false);
         // Some systems keep the fixed size as the largest one: clear it.
-        let mut task = window::run(id, |_| crate::platform::frame::set_fixed(false))
-            .discard()
-            .chain(window::set_level(id, window::Level::Normal))
+        let mut task = window::set_level(id, window::Level::Normal)
             .chain(window::set_resizable(id, true))
             .chain(window::set_max_size(id, None))
             .chain(window::resize(id, size))
