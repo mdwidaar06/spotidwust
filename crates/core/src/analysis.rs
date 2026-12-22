@@ -1,4 +1,4 @@
-//! Taps the decoded audio for the visualizers and the waveform.
+//! Taps the decoded audio for the visualisers, the waveform and the clock.
 //!
 //! Spotify's Web API audio-analysis endpoint is closed to new apps, so the
 //! waveform is built from the samples librespot decodes: its loudness (RMS)
@@ -6,27 +6,49 @@
 //! before shows its waveform from the start. Once librespot has the whole file
 //! cached, [`crate::fullwave`] measures all of it and [`Analyzer::set_full`]
 //! replaces the progressive values for good.
+//!
+//! The samples come here well before they are heard. [`Playout`] knows how
+//! far the output has got, so the visualisers show, and the position tells,
+//! what can be heard now rather than what was decoded last.
+use crate::listen::{Heard, Listener, Sound, AFTER, BEFORE, SAMPLE_RATE};
+use crate::playout::Playout;
 use parking_lot::Mutex;
-use rustfft::{num_complex::Complex, Fft, FftPlanner};
-use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-pub const SAMPLE_RATE: usize = 44_100;
 pub const BUCKET_FRAMES: usize = SAMPLE_RATE / 10;
-const FFT_SIZE: usize = 2048;
-pub const BANDS: usize = 64;
-const SCOPE: usize = 256;
+/// How many of the latest samples are kept: a second and a half, more than
+/// the output ever has waiting.
+const RING: usize = 1 << 16;
+/// Samples of the wave around the moment, for visualisers that draw it themselves.
+pub const WAVE: usize = 576;
+/// The picture shows what is heard this many samples (20 ms) later: that's
+/// about how long it takes to reach the screen.
+const AHEAD: u64 = SAMPLE_RATE as u64 / 50;
+/// The player's word for where it is counts only if ours is further off, in ms.
+const NEAR: u64 = 300;
 
-#[derive(Clone, Serialize, Default)]
-pub struct Frame {
-    pub spectrum: Vec<f32>,
-    pub scope: Vec<f32>,
-    pub level: f32,
+/// What the visualisers know of a moment in the music.
+#[derive(Clone)]
+pub struct Moment {
+    pub heard: Heard,
+    /// The wave around it, -1..1; quiet songs are turned up.
+    pub wave: [f32; WAVE],
+}
+
+impl Default for Moment {
+    fn default() -> Self {
+        Self { heard: Heard::default(), wave: [0.0; WAVE] }
+    }
+}
+
+/// Values of the waveform that are new since the last time: from `start` on.
+pub struct News {
     pub track: String,
-    pub bucket_start: usize,
-    pub buckets: Vec<f32>,
+    pub start: usize,
+    pub values: Vec<f32>,
 }
 
 /// Waveforms kept in memory besides the current song's.
@@ -42,47 +64,87 @@ fn write_wave(path: &Path, wave: &[f32]) {
 }
 
 struct State {
+    /// The latest mono samples, before the volume: number `n` of the stream
+    /// is at `n % RING`. Empty until there are any.
     ring: Vec<f32>,
-    ring_pos: usize,
-    frames: usize,
+    playout: Playout,
+    /// Where the song is in the stream: its sample `song` is number `at`.
+    song: u64,
+    at: u64,
     track: String,
     wave: Vec<f32>,
     /// Sum of squares in the 100 ms being measured.
     bucket_sq: f32,
     emitted_upto: usize,
-    level: f32,
     /// The wave came from the whole file, so playback doesn't touch it.
     full: bool,
 }
 
+impl State {
+    /// How many samples of the song were given to the output so far.
+    fn song_given(&self) -> u64 {
+        self.song + (self.playout.given() - self.at)
+    }
+
+    /// The next sample given is number `song` of the song.
+    fn goes_on_from(&mut self, song: u64) {
+        self.song = song;
+        self.at = self.playout.given();
+    }
+
+    /// The samples from `from` up to `to`, as far as they're still here.
+    fn copy(&self, from: u64, to: u64, out: &mut Vec<f32>) -> u64 {
+        out.clear();
+        let from = from.max(self.playout.given().saturating_sub(self.ring.len() as u64));
+        if from < to {
+            let (a, n) = (from as usize % RING, (to - from) as usize);
+            let first = n.min(RING - a);
+            out.extend_from_slice(&self.ring[a..a + first]);
+            out.extend_from_slice(&self.ring[..n - first]);
+        }
+        from
+    }
+}
+
+/// Made when something first wants to see the music.
+#[derive(Default)]
+struct Ear {
+    listener: Listener,
+    samples: Vec<f32>,
+}
+
 pub struct Analyzer {
     state: Mutex<State>,
-    fft: Arc<dyn Fft<f32>>,
-    window: Vec<f32>,
+    ear: Mutex<Option<Box<Ear>>>,
     cache_dir: PathBuf,
     loaded: Mutex<HashMap<String, Vec<f32>>>,
+}
+
+fn samples(ms: u32) -> u64 {
+    ms as u64 * SAMPLE_RATE as u64 / 1000
+}
+
+fn milliseconds(samples: u64) -> u32 {
+    let rate = SAMPLE_RATE as u64;
+    ((samples * 1000 + rate / 2) / rate) as u32
 }
 
 impl Analyzer {
     pub fn new(cache_dir: PathBuf) -> Arc<Self> {
         let _ = std::fs::create_dir_all(&cache_dir);
-        let window = (0..FFT_SIZE)
-            .map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / FFT_SIZE as f32).cos())
-            .collect();
         Arc::new(Self {
             state: Mutex::new(State {
-                ring: vec![0.0; FFT_SIZE],
-                ring_pos: 0,
-                frames: 0,
+                ring: Vec::new(),
+                playout: Playout::default(),
+                song: 0,
+                at: 0,
                 track: String::new(),
                 wave: Vec::new(),
                 bucket_sq: 0.0,
                 emitted_upto: 0,
-                level: 0.0,
                 full: false,
             }),
-            fft: FftPlanner::new().plan_fft_forward(FFT_SIZE),
-            window,
+            ear: Mutex::new(None),
             cache_dir,
             loaded: Mutex::new(HashMap::new()),
         })
@@ -176,7 +238,7 @@ impl Analyzer {
         read(self.full_file(track)).or_else(|| read(self.cache_file(track))).unwrap_or_default()
     }
 
-    /// Called when a new track starts or a seek lands.
+    /// A song starts, or a seek lands: what comes next is `track` from `position_ms` on.
     pub fn set_position(&self, track: &str, position_ms: u32) {
         // Read before taking the lock: the audio waits for it, not for a disk.
         let new = self.state.lock().track != track;
@@ -190,12 +252,37 @@ impl Analyzer {
                 state.full = full;
                 state.emitted_upto = 0;
             }
-            state.frames = position_ms as usize * SAMPLE_RATE / 1000;
+            state.goes_on_from(samples(position_ms));
             state.bucket_sq = 0.0;
         }
         if let Some((track, wave)) = previous {
             self.save(&track, &wave);
         }
+    }
+
+    /// The player says that it is at `position_ms` of `track`. The count kept
+    /// here is finer, so it stays unless the two disagree.
+    pub fn check_position(&self, track: &str, position_ms: u32) {
+        let agree = {
+            let state = self.state.lock();
+            state.track == track && state.song_given().abs_diff(samples(position_ms)) <= samples(NEAR as u32)
+        };
+        if !agree {
+            self.set_position(track, position_ms);
+        }
+    }
+
+    /// Where the song is as it is heard, and how long that is still to come:
+    /// after a seek or a change of songs the output first plays what it has.
+    pub fn position(&self) -> (u32, Duration) {
+        self.position_at(Instant::now())
+    }
+
+    fn position_at(&self, now: Instant) -> (u32, Duration) {
+        let state = self.state.lock();
+        let heard = state.playout.heard(now).min(state.playout.given());
+        let ahead = state.at.saturating_sub(heard);
+        (milliseconds(state.song + heard.saturating_sub(state.at)), Duration::from_secs_f64(ahead as f64 / SAMPLE_RATE as f64))
     }
 
     pub fn flush(&self) {
@@ -207,82 +294,98 @@ impl Analyzer {
     }
 
     /// Interleaved stereo samples on their way to the speakers, after a
-    /// volume of `gain` (0..1). The waveform undoes it; at (almost) no volume
-    /// there's nothing to measure, so they're left alone.
+    /// volume of `gain` (0..1), which is undone here. At (almost) no volume
+    /// there's nothing to measure or to see.
     pub fn push(&self, samples: &[f64], gain: f64) {
+        self.push_at(samples, gain, Instant::now());
+    }
+
+    fn push_at(&self, samples: &[f64], gain: f64, now: Instant) {
         let mut state = self.state.lock();
-        let measure = !state.full && gain >= 0.01;
-        let undo = if measure { (1.0 / gain) as f32 } else { 0.0 };
-        let mut sum = 0.0f32;
-        for &[left, right] in samples.as_chunks::<2>().0 {
-            let mono = ((left + right) * 0.5) as f32;
-            sum += mono * mono;
-            let pos = state.ring_pos;
-            state.ring[pos] = mono;
-            state.ring_pos = (pos + 1) % FFT_SIZE;
+        let state = &mut *state;
+        let (frames, _) = samples.as_chunks::<2>();
+        if state.ring.is_empty() {
+            state.ring = vec![0.0; RING];
+        }
+        let end = state.playout.given();
+        let mut song = state.song_given();
+        let silence = state.playout.give(frames.len(), now);
+        if silence > 0 {
+            for n in 0..silence.min(RING as u64) {
+                state.ring[(end + n) as usize % RING] = 0.0;
+            }
+            // The song waited meanwhile.
+            state.song = song;
+            state.at = end + silence;
+        }
+        let audible = gain >= 0.01;
+        let undo = if audible { (1.0 / gain) as f32 } else { 0.0 };
+        let measure = audible && !state.full;
+        for (n, [left, right]) in (end + silence..).zip(frames) {
+            let mono = ((left + right) * 0.5) as f32 * undo;
+            state.ring[n as usize % RING] = mono;
             state.bucket_sq += mono * mono;
-            state.frames += 1;
-            if state.frames.is_multiple_of(BUCKET_FRAMES) {
+            song += 1;
+            if song.is_multiple_of(BUCKET_FRAMES as u64) {
                 if measure {
-                    let index = state.frames / BUCKET_FRAMES - 1;
+                    let index = song as usize / BUCKET_FRAMES - 1;
                     if state.wave.len() <= index {
                         state.wave.resize(index + 1, 0.0);
                     }
-                    let rms = ((state.bucket_sq / BUCKET_FRAMES as f32).sqrt() * undo).min(1.0);
+                    let rms = (state.bucket_sq / BUCKET_FRAMES as f32).sqrt().min(1.0);
                     state.wave[index] = state.wave[index].max(rms);
                 }
                 state.bucket_sq = 0.0;
             }
         }
-        let count = (samples.len() / 2).max(1) as f32;
-        let rms = (sum / count).sqrt();
-        state.level = state.level * 0.7 + rms * 0.3;
     }
 
-    pub fn silence(&self) {
-        let mut state = self.state.lock();
-        state.ring.iter_mut().for_each(|s| *s = 0.0);
-        state.level = 0.0;
+    /// The output took the last samples only after a wait: its queue is full.
+    pub fn waited(&self) {
+        self.state.lock().playout.waited(Instant::now());
     }
 
-    /// A snapshot for the UI: spectrum bands, oscilloscope and new waveform values.
-    pub fn frame(&self) -> Frame {
-        let (ordered, level, track, bucket_start, buckets) = {
-            let mut state = self.state.lock();
-            let mut ordered = Vec::with_capacity(FFT_SIZE);
-            ordered.extend_from_slice(&state.ring[state.ring_pos..]);
-            ordered.extend_from_slice(&state.ring[..state.ring_pos]);
-            let start = state.emitted_upto.min(state.wave.len());
-            // Send everything since the last frame (and the whole wave on a new track).
-            let buckets = state.wave[start..].to_vec();
-            state.emitted_upto = state.wave.len().saturating_sub(1);
-            (ordered, state.level, state.track.clone(), start, buckets)
+    /// The output has played all it was given, and stopped.
+    pub fn ended(&self) {
+        self.state.lock().playout.ended(Instant::now());
+    }
+
+    /// What can be heard now. After the music has stopped, the last of it
+    /// fades within a tenth of a second; from then on this costs nothing.
+    pub fn hear(&self) -> Moment {
+        self.hear_at(Instant::now())
+    }
+
+    fn hear_at(&self, now: Instant) -> Moment {
+        let mut ear = self.ear.lock();
+        let ear = ear.get_or_insert_default();
+        let (now, from) = {
+            let state = self.state.lock();
+            let now = state.playout.heard(now) + AHEAD;
+            let to = (now + AFTER as u64).min(state.playout.given());
+            (now, state.copy(now.saturating_sub(BEFORE as u64), to, &mut ear.samples))
         };
-        let mut buffer: Vec<Complex<f32>> = ordered
-            .iter()
-            .zip(&self.window)
-            .map(|(s, w)| Complex::new(s * w, 0.0))
-            .collect();
-        self.fft.process(&mut buffer);
-        let half = FFT_SIZE / 2;
-        let mut spectrum = vec![0.0f32; BANDS];
-        // Log-spaced bands from ~40 Hz to ~16 kHz.
-        let min_bin = 2.0f32;
-        let max_bin = (16_000.0 / (SAMPLE_RATE as f32 / FFT_SIZE as f32)).min(half as f32);
-        for (band, out) in spectrum.iter_mut().enumerate() {
-            let lo = min_bin * (max_bin / min_bin).powf(band as f32 / BANDS as f32);
-            let hi = min_bin * (max_bin / min_bin).powf((band + 1) as f32 / BANDS as f32);
-            let (lo, hi) = (lo as usize, (hi as usize).max(lo as usize + 1));
-            let peak = buffer[lo..hi.min(half)]
-                .iter()
-                .map(|c| c.norm())
-                .fold(0.0f32, f32::max);
-            let db = 20.0 * (peak / (FFT_SIZE as f32 / 4.0) + 1e-9).log10();
-            *out = ((db + 70.0) / 70.0).clamp(0.0, 1.0);
+        if ear.samples.is_empty() {
+            return Moment::default();
         }
-        let step = FFT_SIZE / SCOPE;
-        let scope = ordered.iter().step_by(step).copied().collect();
-        Frame { spectrum, scope, level, track, bucket_start, buckets }
+        let sound = Sound { at: from, samples: &ear.samples };
+        let heard = ear.listener.hear(sound, now);
+        let gain = ear.listener.gain();
+        let mut wave = [0.0; WAVE];
+        sound.copy(now as i64 - WAVE as i64 / 2, &mut wave);
+        for s in &mut wave {
+            *s = (*s * gain).clamp(-1.0, 1.0);
+        }
+        Moment { heard, wave }
+    }
+
+    /// What's new in the waveform; all of it after a change of songs.
+    pub fn news(&self) -> News {
+        let mut state = self.state.lock();
+        let start = state.emitted_upto.min(state.wave.len());
+        let values = state.wave[start..].to_vec();
+        state.emitted_upto = state.wave.len().saturating_sub(1);
+        News { track: state.track.clone(), start, values }
     }
 }
 
@@ -323,13 +426,96 @@ mod tests {
         assert!(a.has_full("song"));
         a.push(&tenth(0.9, 1.0), 1.0);
         assert_eq!(a.waveform("song"), vec![0.7, 0.3, 0.6]);
-        // The next frame sends the measured wave from the start.
-        let frame = a.frame();
-        assert_eq!((frame.bucket_start, frame.buckets), (0, vec![0.7, 0.3, 0.6]));
+        // The measured wave is news from the start.
+        let news = a.news();
+        assert_eq!((news.track.as_str(), news.start, news.values), ("song", 0, vec![0.7, 0.3, 0.6]));
         // Another song and back: it comes from disk, still measured.
         a.set_position("other", 0);
         a.set_position("song", 0);
         assert_eq!(a.waveform("song"), vec![0.7, 0.3, 0.6]);
+    }
+
+    /// `seconds` of a tone, in packets of 1024 samples, all given at `now`.
+    fn play(a: &Analyzer, hz: f64, seconds: f64, gain: f64, now: Instant) {
+        let tone: Vec<f64> = (0..(seconds * SAMPLE_RATE as f64) as usize)
+            .flat_map(|i| {
+                let v = 0.4 * gain * (std::f64::consts::TAU * hz * i as f64 / SAMPLE_RATE as f64).sin();
+                [v, v]
+            })
+            .collect();
+        for packet in tone.chunks(2048) {
+            a.push_at(packet, gain, now);
+        }
+    }
+
+    fn loudest(moment: &Moment) -> usize {
+        moment.heard.spectrum.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0
+    }
+
+    #[test]
+    fn what_is_shown_is_what_is_heard_now() {
+        let a = analyzer("now");
+        let t = Instant::now();
+        let after = |ms: u64| t + Duration::from_millis(ms);
+        // Half a second of a low tone, then a high one. Both are given at once.
+        play(&a, 110.0, 0.5, 1.0, t);
+        play(&a, 3520.0, 0.5, 1.0, t);
+        let low = loudest(&a.hear_at(after(200)));
+        let high = loudest(&a.hear_at(after(800)));
+        // Five octaves of seven bands lie between them.
+        assert!((34..=40).contains(&(high - low)), "{low} {high}");
+        // The end of it fades, then there's nothing.
+        let end = a.hear_at(after(1030)).heard.level;
+        assert!(end < a.hear_at(after(900)).heard.level, "{end}");
+        let silent = a.hear_at(after(1200));
+        assert!(silent.heard == Heard::default() && silent.wave.iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn the_volume_changes_nothing_to_see() {
+        let t = Instant::now();
+        let [loud, soft, muted] = [1.0, 0.04, 0.0].map(|gain| {
+            let a = analyzer(&format!("gain-{gain}"));
+            play(&a, 440.0, 1.0, gain, t);
+            a.hear_at(t + Duration::from_millis(500))
+        });
+        assert_eq!(loudest(&loud), loudest(&soft));
+        assert!(loud.heard.level > 0.9 && (loud.heard.level - soft.heard.level).abs() < 0.01);
+        assert!(loud.wave.iter().zip(&soft.wave).all(|(a, b)| (a - b).abs() < 0.01));
+        assert!(muted.heard.level == 0.0 && muted.wave.iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn the_position_is_the_one_being_heard() {
+        let a = analyzer("position");
+        let t = Instant::now();
+        let after = |ms: u64| t + Duration::from_millis(ms);
+        let at = |ms: u64| {
+            let (position, ahead) = a.position_at(after(ms));
+            (position, (ahead.as_secs_f64() * 1000.0).round() as u64)
+        };
+        let half = |hz, ms| play(&a, hz, 0.5, 1.0, after(ms));
+        a.set_position("song", 60_000);
+        assert_eq!(at(0), (60_000, 0));
+        half(200.0, 0);
+        assert_eq!(at(300), (60_300, 0));
+        // The next song is given at once, but heard when this one is over.
+        a.set_position("next", 0);
+        half(300.0, 310);
+        assert_eq!(at(400), (0, 100));
+        assert_eq!(at(700), (200, 0));
+        // All played: the position waits, through a pause, and goes on from there.
+        assert_eq!(at(5000), (500, 0));
+        half(300.0, 6000);
+        assert_eq!(at(6000), (500, 0));
+        assert_eq!(at(6250), (750, 0));
+        // The player's rough word for it changes nothing, unless it's another place.
+        a.check_position("next", 1050);
+        assert_eq!(at(6250), (750, 0));
+        a.check_position("next", 30_000);
+        assert_eq!(at(6250), (30_000, 250));
+        // The waveform has its values where the song was.
+        assert_eq!(a.waveform("next").len(), 10);
     }
 
     #[test]

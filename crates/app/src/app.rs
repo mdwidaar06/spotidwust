@@ -9,8 +9,9 @@
 //! the pop-out player is closed: it keeps the clock and its springs going).
 use crate::covers::{self, Covers};
 use crate::gfx::glass::Scene;
+use crate::live::{self, Pace, Playhead};
 use crate::platform::{self, media, Ext};
-use crate::prefs::{Geometry, Look, Prefs, Styles};
+use crate::prefs::{FrameRate, Geometry, Look, Prefs, Styles};
 use crate::ui::spring::{Clock, Spring};
 use iced::keyboard::{self, key::Named, Key, Modifiers};
 use iced::widget::operation::{self as op, AbsoluteOffset};
@@ -247,7 +248,8 @@ pub struct App {
     pub client_id_input: String,
     pub busy: Option<&'static str>,
     pub player: PlayerState,
-    /// When `player.position_ms` was true.
+    /// When `player.position_ms` was, or will be, true: a song that has just
+    /// begun or been moved is heard once the output gets to it.
     pub anchor: Instant,
     pub queue: Snapshot,
     pub waveform: Vec<f32>,
@@ -290,8 +292,10 @@ pub struct App {
     pub browse: browse::State,
     pub scene: Scene,
     pub motion: Motion,
-    /// When the gradient last moved on.
-    pub flow_last: Instant,
+    /// The main window, for what only Windows does, and how many pictures a
+    /// second the screen it is on shows.
+    hwnd: Option<usize>,
+    screen_rate: Option<f32>,
     pub visible: bool,
     /// Closed to the tray: the main window is hidden, so nothing animates for
     /// it, and it draws nothing. (X11 still draws a hidden window whenever
@@ -315,7 +319,6 @@ pub struct App {
     started: Instant,
     tray: Option<platform::tray::Tray>,
     _keys: Option<platform::hotkeys::Keys>,
-    now_playing: media::NowPlaying,
     pub demo: bool,
     /// The pop-out player: its window, while open, and its drawer.
     pub widget: widget::Widget,
@@ -343,9 +346,8 @@ pub enum Message {
     Widget(Wgt),
     // Animation and timers
     Frame(Instant),
+    /// The clock shows another second (what moves in between is in `live`).
     Clock,
-    Viz,
-    Drift,
     // Navigation
     Go(Page),
     Back,
@@ -542,10 +544,10 @@ impl App {
             sidebar_peek: false,
             see_through: false,
             started: Instant::now(),
-            flow_last: Instant::now(),
+            hwnd: None,
+            screen_rate: None,
             tray: None,
             _keys: None,
-            now_playing: media::NowPlaying::default(),
             demo: crate::demo::enabled(),
             widget,
             engine: engine::EngineState::new(&settings, crate::demo::enabled()),
@@ -601,15 +603,23 @@ impl App {
         }
     }
 
-    /// Where the song is now, counting time since the last report.
+    /// Where the song is, for whatever moves along with it. The clock runs
+    /// only once the audio has really started.
+    pub fn playhead(&self) -> Playhead {
+        let end = self.player.item.as_ref().map(|i| i.duration_ms).filter(|ms| *ms > 0).unwrap_or(u32::MAX);
+        Playhead { ms: self.player.position_ms, at: self.anchor, playing: self.audible(), end }
+    }
+
+    /// Where the song is now.
     pub fn position_ms(&self) -> u32 {
-        // The clock runs only once the audio has really started.
-        let extra = if self.player.playing && !self.player.buffering { self.anchor.elapsed().as_millis() as u32 } else { 0 };
-        let pos = self.player.position_ms.saturating_add(extra);
-        match &self.player.item {
-            Some(item) if item.duration_ms > 0 => pos.min(item.duration_ms),
-            _ => pos,
-        }
+        self.playhead().ms(Instant::now()) as u32
+    }
+
+    /// The player's state is `state` from now on, which says where the song
+    /// is once the output has played what it still has.
+    fn follow_player(&mut self, state: PlayerState) -> PlayerState {
+        self.anchor = Instant::now() + Duration::from_millis(state.lead_ms as u64);
+        std::mem::replace(&mut self.player, state)
     }
 
     pub fn volume(&self) -> f32 {
@@ -863,7 +873,7 @@ impl App {
             // Paused, no clock tells the lyrics that the song was moved.
             tasks.push(self.follow_lyrics());
         }
-        let shown = self.player.playing && self.prefs.visualiser.on() && self.prefs.performance.viz_fps() > 0;
+        let shown = self.player.playing && self.prefs.visualiser.on() && self.prefs.performance.visuals();
         let motion = self.motion_on();
         for (spring, on) in [(&mut self.motion.viz, shown), (&mut self.motion.play_shape, self.player.playing)] {
             let target = if on { 1.0 } else { 0.0 };
@@ -886,9 +896,21 @@ impl App {
             },
             None => media::NowPlaying::default(),
         };
-        if now != self.now_playing {
-            media::update(&now);
-            self.now_playing = now;
+        media::update(now);
+    }
+
+    /// Adds what playback has measured of the song since the last time.
+    fn fill_waveform(&mut self) {
+        let news = self.core.waveform_news();
+        if news.track != self.waveform_track || self.waveform_full || news.values.is_empty() {
+            return;
+        }
+        let end = news.start + news.values.len();
+        if self.waveform.len() < end {
+            self.waveform.resize(end, 0.0);
+        }
+        for (slot, value) in self.waveform[news.start..end].iter_mut().zip(news.values) {
+            *slot = slot.max(value);
         }
     }
 
@@ -939,30 +961,6 @@ impl App {
             }
         }
         self.sync_scene();
-    }
-
-    /// Moves the gradient on: slowly, and a little faster when the music is loud.
-    fn flow(&mut self) {
-        let now = Instant::now();
-        let dt = now.duration_since(self.flow_last).as_secs_f32().min(1.1);
-        self.flow_last = now;
-        // Low has no drift, even while a visualiser you opened brings frames.
-        if self.motion_on() && self.prefs.performance.drift_ms().is_some() {
-            self.scene.time += dt * (0.6 + 1.4 * self.scene.level.clamp(0.0, 1.0)) * self.prefs.flow_speed;
-        }
-    }
-
-    /// After a visualiser frame: the bass for the pulse, and the gradient's flow.
-    fn after_viz(&mut self) {
-        if self.pulse_on() {
-            let bass = self.scene.spectrum[..6].iter().sum::<f32>() / 6.0;
-            // A quick swell on each kick, a softer release.
-            let k = if bass > self.scene.bass { 0.55 } else { 0.12 };
-            self.scene.bass += (bass.clamp(0.0, 1.0) - self.scene.bass) * k;
-        } else {
-            self.scene.bass = 0.0;
-        }
-        self.flow();
     }
 
     /// What the accent follows: your colour or palette, or the album's when
@@ -1025,7 +1023,45 @@ impl App {
     }
 
     pub fn pulse_on(&self) -> bool {
-        self.prefs.pulse && self.motion_on() && self.prefs.performance.viz_fps() > 0
+        self.prefs.pulse && self.motion_on() && self.prefs.performance.visuals()
+    }
+
+    /// Something in the main window shows the music.
+    fn shows_music(&self) -> bool {
+        if self.mini.open {
+            return self.mini.viz_showing();
+        }
+        let window = self.prefs.visualiser.on() || self.pulse_on() || self.panel_spectrum_showing();
+        // At the Low performance setting only a visualiser you open does.
+        window && self.prefs.performance.visuals() || self.panel.full && self.panel.tab != panel::Tab::Lyrics
+    }
+
+    /// What moves by itself in the main window or the pop-out player's, and
+    /// how smoothly.
+    pub fn pace(&self, pop_out: bool) -> Pace {
+        let p = &self.prefs;
+        // The gradient flows only while music plays: paused or idle, nothing redraws.
+        let drift = p.performance.drift().filter(|_| self.motion_on() && (pop_out || !self.mini.open));
+        let lasting = |rate: FrameRate| live::lasting(rate.pictures(p.performance, self.focused), self.screen_rate);
+        // Out of sight nothing moves.
+        let seen = pop_out || self.visible;
+        let playhead = self.playhead();
+        Pace {
+            frame: lasting(p.frame_rate),
+            eased: (p.frame_rate == FrameRate::Auto).then(|| lasting(FrameRate::Thirty)),
+            visuals: !pop_out && seen && self.shows_music(),
+            // Another device's audio never reaches the visualisers.
+            here: self.ctl.devices.remote.is_none(),
+            flow: if drift.is_some() { p.flow_speed } else { 0.0 },
+            drift: drift.unwrap_or_default(),
+            playhead: Playhead { playing: playhead.playing && seen, ..playhead },
+        }
+    }
+
+    /// Asks how many pictures a second the screen shows: again after a move,
+    /// and when the window is come back to.
+    fn look_at_screen(&mut self) {
+        self.screen_rate = platform::screen::refresh_rate(self.hwnd);
     }
 
     /// The scene and the colours these styles would give the window, for
@@ -1076,6 +1112,7 @@ impl App {
         // The spring fades both places in and out; the shader draws only the one behind.
         self.scene.viz = if self.prefs.visualiser.behind() { self.motion.viz.value.clamp(0.0, 1.0) } else { 0.0 };
         self.scene.viz_style = self.prefs.visualiser_style;
+        self.scene.pulse = self.pulse_on();
         self.scene.bass_left = self.prefs.visualiser_bass == crate::prefs::BassAt::Left;
         self.scene.blur = self.prefs.performance.blur();
         self.scene.base[3] = if self.see_through { 0.72 } else { 1.0 };
@@ -1140,6 +1177,8 @@ impl App {
             }
             Message::PlatformReady { see_through, hwnd } => {
                 self.see_through = see_through;
+                self.hwnd = hwnd;
+                self.look_at_screen();
                 self.sync_scene();
                 // Every main window gets the taskbar's play buttons and the
                 // snap menu on its maximise button (Windows).
@@ -1165,6 +1204,7 @@ impl App {
             Message::WindowEvent(event) => match event {
                 // The mini player keeps the big window's place for later.
                 window::Event::Moved(p) => {
+                    self.look_at_screen();
                     if let Some(id) = self.window.filter(|_| !self.mini.open) {
                         // A window's place is told in its own scaled pixels, and asked for in the screen's.
                         let p = Point::new(p.x * self.interface_scale(), p.y * self.interface_scale());
@@ -1186,6 +1226,8 @@ impl App {
                     return Task::batch([lyrics, more]);
                 }
                 window::Event::Focused => {
+                    platform::screen::forget();
+                    self.look_at_screen();
                     self.focused = true;
                     self.visible = true;
                     self.in_tray = false;
@@ -1291,50 +1333,10 @@ impl App {
                 if let Some(task) = self.demo_ended() {
                     return task;
                 }
+                self.fill_waveform();
                 self.update_media();
                 return self.follow_lyrics();
             }
-            Message::Viz if !self.player.playing => {
-                // Paused: only the visualisers on screen move, settling to rest.
-                self.viz_step(&[], &[]);
-            }
-            Message::Viz if self.demo => {
-                if let Some(task) = self.demo_ended() {
-                    return task;
-                }
-                let t = self.started.elapsed().as_secs_f32();
-                let mut target = [0.0; 64];
-                crate::demo::spectrum(t, &mut target);
-                self.viz_step(&target, &crate::demo::scope(t));
-                for (out, v) in self.scene.spectrum.iter_mut().zip(target) {
-                    *out = if v > *out { *out * 0.4 + v * 0.6 } else { *out * 0.86 + v * 0.14 };
-                }
-                self.scene.level = 0.5 + 0.2 * (t * 3.0).sin();
-                self.after_viz();
-                return self.follow_lyrics();
-            }
-            Message::Viz => {
-                let frame = self.core.viz_frame();
-                self.viz_step(&frame.spectrum, &frame.scope);
-                for (out, v) in self.scene.spectrum.iter_mut().zip(&frame.spectrum) {
-                    // Rise fast, fall slowly: reads as liquid rather than jittery.
-                    *out = if *v > *out { *out * 0.4 + v * 0.6 } else { *out * 0.86 + v * 0.14 };
-                }
-                self.scene.level = self.scene.level * 0.7 + frame.level.min(1.0) * 0.3;
-                self.after_viz();
-                if frame.track == self.waveform_track && !self.waveform_full && !frame.buckets.is_empty() {
-                    let end = frame.bucket_start + frame.buckets.len();
-                    if self.waveform.len() < end {
-                        self.waveform.resize(end, 0.0);
-                    }
-                    for (i, v) in frame.buckets.iter().enumerate() {
-                        let slot = &mut self.waveform[frame.bucket_start + i];
-                        *slot = slot.max(*v);
-                    }
-                }
-                return self.follow_lyrics();
-            }
-            Message::Drift => self.flow(),
             Message::Go(page) => return self.go(page, true),
             Message::Back => {
                 if let Some(page) = self.back.pop() {
@@ -1420,8 +1422,7 @@ impl App {
                 match result {
                     Ok(state) => {
                         self.auth.engine_ready = true;
-                        let old = std::mem::replace(&mut self.player, state);
-                        self.anchor = Instant::now();
+                        let old = self.follow_player(state);
                         return self.after_player_change(&old);
                     }
                     Err(e) => self.toast(format!("Playback couldn't start: {e}")),
@@ -1684,8 +1685,7 @@ impl App {
                 CoreEvent::PlayerState(state) => {
                     // Kept aside while another device is shown.
                     let Some(state) = self.local_state(state) else { return Task::none() };
-                    let old = std::mem::replace(&mut self.player, state);
-                    self.anchor = Instant::now();
+                    let old = self.follow_player(state);
                     return self.after_player_change(&old);
                 }
                 CoreEvent::Queue(snapshot) => {
@@ -1903,25 +1903,6 @@ impl App {
         subs.extend(self.mini_subscription());
         if (!mini && self.motion.moving()) || self.lyrics_waiting() || self.widget.moving() {
             subs.push(window::frames().map(Message::Frame));
-        }
-        let perf = self.prefs.performance;
-        // Another device's audio never reaches the visualisers.
-        let viz_on = !mini && (self.prefs.visualiser.on() || self.pulse_on()) && perf.viz_fps() > 0 && self.audible() && self.ctl.devices.remote.is_none();
-        // The visualisers on screen also keep frames coming, and after a pause until their bars have fallen.
-        // All of them are in the main window: with only the pop-out player showing, just the clock runs.
-        let viz_fps = if viz_on && self.visible { perf.viz_fps() } else { 0 }.max(self.viz_rate());
-        if let Some(ms) = 1000u64.checked_div(viz_fps) {
-            subs.push(time::every(Duration::from_millis(ms)).map(|_| Message::Viz));
-        } else if self.audible() {
-            // The seek bar and the clock.
-            subs.push(time::every(Duration::from_millis(250)).map(|_| Message::Clock));
-        }
-        // The hue drifts only while music plays: paused or idle, nothing redraws.
-        if !mini && self.motion_on() && self.audible() {
-            // A flow speed of zero holds the gradient still: no frames for it.
-            if let Some(ms) = perf.drift_ms().filter(|_| self.visible && self.prefs.flow_speed > 0.01) {
-                subs.push(time::every(Duration::from_millis(ms)).map(|_| Message::Drift));
-            }
         }
         if !self.toasts.is_empty() {
             subs.push(time::every(Duration::from_secs(6)).with(self.toasts_gone).map(|_| Message::DismissToast));

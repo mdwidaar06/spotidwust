@@ -13,7 +13,7 @@
 //!
 //! Redraws: the marquee ticks only while the title scrolls, music plays and
 //! the window is visible. The visualiser runs only while it's showing and
-//! music plays (see `viz_rate`). Paused, nothing redraws.
+//! music plays (see `App::pace`). Paused, nothing redraws.
 use super::{App, Message, Pnl};
 use crate::prefs::Geometry;
 use crate::skin::Skin;

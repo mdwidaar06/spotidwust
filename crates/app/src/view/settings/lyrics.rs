@@ -3,6 +3,7 @@ use super::rows::{one_of, remark, section, setting, switch};
 use crate::app::panel::{LyricsGeom, Surface};
 use crate::app::settings::{LyricsFrom, Set};
 use crate::app::{App, Message};
+use crate::live::Playhead;
 use crate::prefs::{LyricsAlign, LyricsMotion, LyricsSize, Performance};
 use crate::ui::{lyric, theme};
 use iced::widget::{column, container};
@@ -63,7 +64,7 @@ fn sample(app: &App, width: f32) -> Element<'_, Message> {
         at: Some(lyric::middle(&SAMPLE, geom, sung)),
         leaving: false,
         placed: None,
-        clock: lyric::Clock { ms: app.settings.sample.ms, at: app.settings.sample.since, playing: app.visible, end: u32::MAX },
+        clock: Playhead { ms: app.settings.sample.ms, at: app.settings.sample.since, playing: app.visible, end: u32::MAX },
         blur: p.lyrics_blur,
         rich: p.performance != Performance::Low,
         moving: app.motion_on(),

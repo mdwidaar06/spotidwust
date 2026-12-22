@@ -4,6 +4,7 @@
 //! While dragging, `on_change` reports the value under the pointer and
 //! `on_release` fires once when the button comes up (seek on release, save on
 //! release). A wheel notch changes the value by `step` and fires both.
+use crate::live::{self, Playhead};
 use crate::prefs::SeekStyle;
 use crate::ui::spring::Spring;
 use iced::advanced::layout::{self, Layout};
@@ -15,6 +16,8 @@ use std::time::{Duration, Instant};
 
 pub struct Slider<'a, Message> {
     value: f32,
+    /// The value is where this is in the song, and moves on with it.
+    playhead: Option<Playhead>,
     on_change: Box<dyn Fn(f32) -> Message + 'a>,
     on_release: Option<Box<dyn Fn(f32) -> Message + 'a>>,
     step: f32,
@@ -53,13 +56,14 @@ struct State {
 const WAVE_LENGTH: f32 = 26.0;
 const WAVE_SWING: f32 = 3.0;
 const WAVE_SPEED: f32 = 3.2;
-/// Between its frames. Longer than a visualiser frame, so while one runs the
-/// wave moves along with it and asks for no frames of its own.
-const WAVE_FRAME: Duration = Duration::from_millis(40);
+/// Between its pictures: it needs no more. While a visualiser runs it moves
+/// along with that and asks for none of its own.
+const WAVE_FRAME: Duration = Duration::from_millis(33);
 
 pub fn slider<'a, Message>(value: f32, on_change: impl Fn(f32) -> Message + 'a) -> Slider<'a, Message> {
     Slider {
         value: value.clamp(0.0, 1.0),
+        playhead: None,
         on_change: Box::new(on_change),
         on_release: None,
         step: 0.05,
@@ -86,13 +90,13 @@ impl<Message> Slider<'_, Message> {
     /// an upright handle between them. The wave is a row of round dots, close
     /// enough to be a smooth line: for a drawn path, iced fills and copies a
     /// multisampled picture of the whole window every frame.
-    fn draw_wavy(&self, state: &State, renderer: &mut iced::Renderer, b: Rectangle, active: bool) {
+    fn draw_wavy(&self, state: &State, renderer: &mut iced::Renderer, b: Rectangle, value: f32, active: bool) {
         use iced::advanced::Renderer as _;
         const LINE: f32 = 4.0;
         const STEP: f32 = 1.25;
         // The handle stands clear of the lines on both sides.
         const CLEAR: f32 = 5.0;
-        let at = self.value * b.width;
+        let at = value * b.width;
         let middle = b.height / 2.0;
         let rest = Rectangle::new(Point::new(b.x + at + CLEAR, b.y + middle - LINE / 2.0), Size::new((b.width - at - CLEAR).max(0.0), LINE));
         let round = Border { radius: (LINE / 2.0).into(), ..Border::default() };
@@ -121,7 +125,7 @@ impl<Message> Slider<'_, Message> {
                 border: Border { radius: (w / 2.0).into(), ..Border::default() },
                 ..Quad::default()
             },
-            Background::Color(self.at(self.value)),
+            Background::Color(self.at(value)),
         );
     }
 }
@@ -131,6 +135,18 @@ impl<'a, Message> Slider<'a, Message> {
         self.on_release = Some(Box::new(f));
         self
     }
+    /// The value moves on with the song, unless there's no playhead (while the
+    /// bar is dragged).
+    pub fn playhead(mut self, playhead: Option<Playhead>) -> Self {
+        self.playhead = playhead;
+        self
+    }
+
+    /// The value at this moment.
+    fn now(&self) -> f32 {
+        self.playhead.map_or(self.value, |p| p.share(Instant::now()))
+    }
+
     /// How far one wheel notch moves the value (0..1).
     pub fn step(mut self, step: f32) -> Self {
         self.step = step;
@@ -264,7 +280,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
                 state.dragging = false;
-                let v = cursor.position().map(|p| self.value_at(bounds, p)).unwrap_or(self.value);
+                let v = cursor.position().map(|p| self.value_at(bounds, p)).unwrap_or(self.now());
                 if let Some(f) = &self.on_release {
                     shell.publish(f(v));
                 }
@@ -283,7 +299,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
                     mouse::ScrollDelta::Pixels { x, y } => (if y.abs() >= x.abs() { *y } else { *x }) / 60.0,
                 };
                 if notches != 0.0 {
-                    let v = (self.value + notches * self.step).clamp(0.0, 1.0);
+                    let v = (self.now() + notches * self.step).clamp(0.0, 1.0);
                     shell.publish((self.on_change)(v));
                     if let Some(f) = &self.on_release {
                         shell.publish(f(v));
@@ -306,7 +322,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
                 state.last = Some(*now);
                 state.swing.step(dt);
                 state.run = (state.run + dt * WAVE_SPEED) % std::f32::consts::TAU;
-                shell.request_redraw_at(*now + WAVE_FRAME);
+                shell.request_redraw_at(live::due_after(*now, WAVE_FRAME));
             }
             _ => {}
         }
@@ -326,10 +342,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
         let state = tree.state.downcast_ref::<State>();
         let active = state.hovered || state.dragging;
         let b = layout.bounds();
-        let v = self.value;
+        let v = self.now();
 
         if self.wavy() {
-            self.draw_wavy(state, renderer, b, active);
+            self.draw_wavy(state, renderer, b, v, active);
             return;
         }
 

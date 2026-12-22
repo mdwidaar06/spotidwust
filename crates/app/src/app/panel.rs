@@ -157,74 +157,6 @@ impl Tab {
     }
 }
 
-const BANDS: usize = spotidwid_core::analysis::BANDS;
-/// Points on the oscilloscope line.
-pub const SCOPE_POINTS: usize = 128;
-
-/// The visualisers' smoothed values. They step at 60 Hz like the Tauri app's
-/// (twice per frame at 30 fps), so they move the same at any frame rate.
-pub struct VizState {
-    pub levels: [f32; BANDS],
-    /// Peak caps: they hold for a moment, then fall faster and faster.
-    pub peaks: [f32; BANDS],
-    hold: [u8; BANDS],
-    fall: [f32; BANDS],
-    pub scope: [f32; SCOPE_POINTS],
-    /// Not yet at rest: frames keep coming after a pause until everything has fallen.
-    pub active: bool,
-}
-
-impl Default for VizState {
-    fn default() -> Self {
-        Self { levels: [0.0; BANDS], peaks: [0.0; BANDS], hold: [0; BANDS], fall: [0.0; BANDS], scope: [0.0; SCOPE_POINTS], active: false }
-    }
-}
-
-impl VizState {
-    /// One 60 Hz step towards a spectrum (0..1 per band) and scope points (-1..1).
-    fn step(&mut self, spectrum: &[f32], points: Option<&[f32; SCOPE_POINTS]>) {
-        for i in 0..BANDS {
-            let target = spectrum.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-            let l = self.levels[i];
-            // Rise quickly, fall gently.
-            self.levels[i] = if target > l { l + (target - l) * 0.6 } else { target.max(l - (l * 0.08).max(0.012)) };
-            if self.levels[i] >= self.peaks[i] {
-                self.peaks[i] = self.levels[i];
-                self.hold[i] = 18;
-                self.fall[i] = 0.0;
-            } else if self.hold[i] > 0 {
-                self.hold[i] -= 1;
-            } else {
-                self.fall[i] += 0.0016;
-                self.peaks[i] = self.levels[i].max(self.peaks[i] - self.fall[i]);
-            }
-        }
-        let (k, target) = match points {
-            Some(p) => (0.55, *p),
-            None => (0.18, [0.0; SCOPE_POINTS]),
-        };
-        for (p, t) in self.scope.iter_mut().zip(target) {
-            *p += (t - *p) * k;
-        }
-        self.active = self.levels.iter().chain(&self.peaks).any(|v| *v > 0.002) || self.scope.iter().any(|v| v.abs() > 0.002);
-    }
-}
-
-/// Averages the latest samples into the oscilloscope's points.
-fn scope_points(samples: &[f32]) -> Option<[f32; SCOPE_POINTS]> {
-    if samples.is_empty() {
-        return None;
-    }
-    let n = samples.len();
-    let mut out = [0.0; SCOPE_POINTS];
-    for (i, p) in out.iter_mut().enumerate() {
-        let a = i * n / SCOPE_POINTS;
-        let b = ((i + 1) * n / SCOPE_POINTS).max(a + 1).min(n);
-        *p = (samples[a..b].iter().sum::<f32>() / (b - a) as f32).clamp(-1.0, 1.0);
-    }
-    Some(out)
-}
-
 pub struct PanelState {
     /// The full-screen Now Playing view.
     pub full: bool,
@@ -243,7 +175,6 @@ pub struct PanelState {
     /// Demo mode keeps a real queue here and edits it in place.
     pub demo_queue: Option<Queue>,
     pub tab: Tab,
-    pub viz: VizState,
 }
 
 impl Default for PanelState {
@@ -259,7 +190,6 @@ impl Default for PanelState {
             quality: String::new(),
             demo_queue: None,
             tab: Tab::Lyrics,
-            viz: VizState::default(),
         }
     }
 }
@@ -491,7 +421,6 @@ impl App {
             Pnl::Toggle(p) => {
                 // From the full-screen view, any panel button returns to the window.
                 let was_full = std::mem::take(&mut self.panel.full);
-                self.panel.viz = VizState::default();
                 self.prefs.panel = if self.prefs.panel == Some(p) && !was_full { None } else { Some(p) };
                 self.save_prefs();
                 let restore = if was_full { self.restore_scroll() } else { Task::none() };
@@ -503,7 +432,6 @@ impl App {
             }
             Pnl::Full(on) => {
                 let was_full = std::mem::replace(&mut self.panel.full, on);
-                self.panel.viz = VizState::default();
                 let restore = if was_full && !on { self.restore_scroll() } else { Task::none() };
                 return Task::batch([self.panel_follow_song(), restore]);
             }
@@ -603,7 +531,6 @@ impl App {
             }
             Pnl::Tab(tab) => {
                 self.panel.tab = tab;
-                self.panel.viz = VizState::default();
                 // Back on the lyrics: fetch them if the song changed meanwhile, and centre the line.
                 return self.panel_follow_song();
             }
@@ -615,39 +542,14 @@ impl App {
         Task::none()
     }
 
-    /// Frames per second the visualisers on screen need: 0 when none is
-    /// showing, or when the music stopped and the bars have fallen.
-    pub(super) fn viz_rate(&self) -> u64 {
-        let fps = self.prefs.performance.viz_fps();
-        let full = self.panel.full && self.panel.tab != Tab::Lyrics;
-        // The panel's small spectrum is decoration, so Low leaves it out; a visualiser you picked still runs.
-        let side = !self.panel.full && self.prefs.panel == Some(Panel::NowPlaying) && fps > 0;
-        // Another device's audio never reaches the visualisers.
-        let playing = self.player.playing && self.ctl.devices.remote.is_none();
-        // In the mini player only its own visualiser shows, and only while music plays.
-        let showing = if self.mini.open { self.mini.viz_showing() && playing } else { full || side };
-        if !self.visible || !showing || !(playing || self.panel.viz.active) {
-            return 0;
-        }
-        fps.max(30)
-    }
-
     /// The Now Playing panel shows its spectrum (not at the Low performance setting).
     pub fn panel_spectrum(&self) -> bool {
-        self.prefs.performance.viz_fps() > 0
+        self.prefs.performance.visuals()
     }
 
-    /// A visualiser frame: 64 spectrum bands and the latest samples. Both empty
-    /// when the music stopped, so everything falls back to rest.
-    pub(super) fn viz_step(&mut self, spectrum: &[f32], samples: &[f32]) {
-        let fps = self.viz_rate();
-        if fps == 0 {
-            return;
-        }
-        let points = scope_points(samples);
-        for _ in 0..(60.0 / fps as f32).round().max(1.0) as usize {
-            self.panel.viz.step(spectrum, points.as_ref());
-        }
+    /// It's on screen.
+    pub(super) fn panel_spectrum_showing(&self) -> bool {
+        !self.panel.full && self.prefs.panel == Some(Panel::NowPlaying) && self.panel_spectrum()
     }
 
     /// The whole window is built again, after the mini player or the tray:
@@ -1077,32 +979,5 @@ mod tests {
         assert_eq!(big_art("demo://cover/2"), "demo://cover/2/big");
         let url = "https://i.scdn.co/image/ab67616d00004851abcdef";
         assert_eq!(big_art(url), "https://i.scdn.co/image/ab67616d0000b273abcdef");
-    }
-
-    #[test]
-    fn visualiser_rises_fast_and_settles_after_a_pause() {
-        let mut v = VizState::default();
-        let loud = [1.0; BANDS];
-        v.step(&loud, None);
-        assert!((v.levels[0] - 0.6).abs() < 1e-6, "rises 60% of the way in one step");
-        for _ in 0..10 {
-            v.step(&loud, None);
-        }
-        assert!(v.levels[0] > 0.99 && v.peaks[0] > 0.99);
-        // The music stops: the bars fall, the caps hold for a moment, then all comes to rest.
-        v.step(&[], None);
-        assert!(v.levels[0] < 0.95 && v.peaks[0] > 0.99 && v.active);
-        for _ in 0..600 {
-            v.step(&[], None);
-        }
-        assert!(!v.active, "at rest, so the frames stop");
-    }
-
-    #[test]
-    fn scope_points_average_the_samples() {
-        let samples: Vec<f32> = (0..256).map(|i| if i % 2 == 0 { 1.0 } else { 0.0 }).collect();
-        let points = scope_points(&samples).expect("points");
-        assert!(points.iter().all(|v| (v - 0.5).abs() < 1e-6));
-        assert!(scope_points(&[]).is_none());
     }
 }

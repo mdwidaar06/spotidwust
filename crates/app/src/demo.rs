@@ -1,6 +1,6 @@
 //! Demo mode (`SPOTIDWID_DEMO=1`): fills the interface with made-up songs,
-//! generated covers and a playing song with a synthetic waveform and
-//! spectrum, without signing in or playing audio. For screenshots, layout
+//! generated covers and a playing song with a made-up waveform and tune,
+//! without signing in or playing audio. For screenshots, layout
 //! work and measuring the interface's own memory and CPU use.
 use crate::app::updates::{running, Card};
 use crate::app::{App, Message, Mini, Page, Wgt};
@@ -11,9 +11,14 @@ use spotidwid_core::color::{pick_color, Rgb};
 use spotidwid_core::lyrics::{Line, Lyrics, Word};
 use spotidwid_core::queue::{Item, Named, Queue};
 use spotidwid_core::update::{newer, Asset, Platform, Release, Update, Version};
+use std::sync::LazyLock;
+
+mod tune;
+pub use tune::hear;
 
 pub fn enabled() -> bool {
-    std::env::var("SPOTIDWID_DEMO").is_ok_and(|v| v == "1")
+    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var("SPOTIDWID_DEMO").is_ok_and(|v| v == "1"));
+    *ON
 }
 
 /// Once the main window is up, opens what `SPOTIDWID_DEMO_OPEN` lists (demo
@@ -258,33 +263,6 @@ pub fn friends(now_ms: u64) -> Vec<spotidwid_core::friends::Friend> {
 /// The demo song a friend played, with its length.
 pub fn friend_item(uri: &str) -> Option<Item> {
     items().into_iter().find(|i| i.uri == uri)
-}
-
-/// A moving spectrum for the visualiser.
-pub fn spectrum(t: f32, out: &mut [f32; 64]) {
-    for (i, v) in out.iter_mut().enumerate() {
-        let x = i as f32 / 64.0;
-        let bass = (1.0 - x).powf(2.2) * (0.75 + 0.25 * (t * 7.3).sin().abs());
-        let mid = (0.35 + 0.3 * ((t * 2.1 + x * 9.0).sin() * 0.5 + 0.5)) * (1.0 - x * 0.7);
-        let shimmer = 0.15 * ((t * 11.0 + i as f32 * 1.7).sin() * 0.5 + 0.5) * x;
-        *v = (bass * 0.6 + mid * 0.5 + shimmer).clamp(0.0, 1.0);
-    }
-}
-
-/// A moving wave for the demo's oscilloscope: a bass line, a melody and a
-/// little air, swelling with the same beat as the demo spectrum.
-pub fn scope(t: f32) -> Vec<f32> {
-    use std::f32::consts::TAU;
-    let beat = 0.55 + 0.35 * (t * 7.3).sin().abs();
-    (0..256)
-        .map(|i| {
-            let x = i as f32 / 256.0;
-            let bass = (TAU * (x * 2.0 + t * 0.9)).sin() * 0.55;
-            let melody = (TAU * (x * 7.0 - t * 1.7)).sin() * 0.25;
-            let air = (TAU * (x * 23.0 + t * 5.0)).sin() * 0.08;
-            ((bass + melody + air) * beat).clamp(-1.0, 1.0)
-        })
-        .collect()
 }
 
 /// The gradient colours of the playing demo song's cover: its own amber with

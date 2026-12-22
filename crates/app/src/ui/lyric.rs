@@ -16,6 +16,7 @@
 //! differently. Frames are asked for only while something moves or a word is
 //! being sung; paused, or between lines, the lyrics cost nothing.
 use crate::app::panel::{LyricsGeom, LINE_HEIGHT, LINE_PAD_X, LINE_PAD_Y};
+use crate::live::{self, Playhead};
 use crate::prefs::{LyricsAlign, LyricsMotion};
 use crate::ui::spring::Spring;
 use crate::ui::theme::{self, fade, mix};
@@ -101,23 +102,6 @@ const SOFT: Rings = &[(0.5, INNER, 0.13), (1.0, RING, 0.07)];
 /// out, so the letters keep their edges.
 const GLOW: Rings = &[(0.1, INNER, 0.022), (0.22, RING, 0.027), (0.36, INNER, 0.013)];
 const GLOW_REACH: f32 = 0.36;
-
-/// The song's position: `ms` at the instant `at`, moving on while `playing`,
-/// up to `end`.
-#[derive(Debug, Clone, Copy)]
-pub struct Clock {
-    pub ms: u32,
-    pub at: Instant,
-    pub playing: bool,
-    pub end: u32,
-}
-
-impl Clock {
-    fn ms(&self, now: Instant) -> f32 {
-        let extra = if self.playing { now.saturating_duration_since(self.at).as_secs_f32() * 1000.0 } else { 0.0 };
-        (self.ms as f32 + extra).min(self.end as f32)
-    }
-}
 
 fn paragraph(content: &str, size: f32, width: f32, align: LyricsAlign) -> text::Text<&str, Font> {
     text::Text {
@@ -257,7 +241,7 @@ pub struct Lines<'a, Message> {
     /// When the lyrics last went straight to their place. Another time here,
     /// and they do it again rather than move there.
     pub placed: Option<Instant>,
-    pub clock: Clock,
+    pub clock: Playhead,
     /// The other lines are out of focus.
     pub blur: bool,
     /// Blur and glow at all (not on Low performance).
@@ -978,8 +962,13 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Lines<'_, 
                     if next.is_some_and(|ms| ms <= 0.0) {
                         shell.publish(self.on_next.clone());
                     }
-                    for ms in [self.light_due(state), next.map(|ms| ms.max(LIGHT_FRAME))].into_iter().flatten() {
-                        shell.request_redraw_at(*now + Duration::from_secs_f32(ms / 1000.0));
+                    let after = |ms: f32| Duration::from_secs_f32(ms / 1000.0);
+                    if let Some(ms) = self.light_due(state) {
+                        // On its way across a word it goes with the visualisers' pictures.
+                        shell.request_redraw_at(if ms > LIGHT_FRAME { *now + after(ms) } else { live::due_after(*now, after(LIGHT_FRAME)) });
+                    }
+                    if let Some(ms) = next {
+                        shell.request_redraw_at(*now + after(ms.max(LIGHT_FRAME)));
                     }
                 }
             }
@@ -1081,7 +1070,7 @@ mod tests {
             at: Some(400.0),
             leaving: false,
             placed: None,
-            clock: Clock { ms: 17_000, at: Instant::now(), playing: true, end: 90_000 },
+            clock: Playhead { ms: 17_000, at: Instant::now(), playing: true, end: 90_000 },
             blur: true,
             rich: true,
             moving: true,

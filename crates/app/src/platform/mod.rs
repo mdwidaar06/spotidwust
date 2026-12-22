@@ -1,12 +1,13 @@
 //! Operating-system integration: single instance, tray, media overlay and
-//! media keys, taskbar play buttons, the window's frame, notifications,
-//! reduced motion, window materials. Everything here reports back through one channel (`Bus`) that
-//! the app drains.
+//! media keys, taskbar play buttons, the window's frame, the screen's rate,
+//! notifications, reduced motion, window materials. Everything here reports
+//! back through one channel (`Bus`) that the app drains.
 pub mod frame;
 pub mod hotkeys;
 pub mod media;
 pub mod motion;
 pub mod notify;
+pub mod screen;
 pub mod single;
 pub mod taskbar;
 pub mod tray;

@@ -9,7 +9,7 @@ use crate::ui::line::one_line;
 use crate::ui::icons::Icon;
 use crate::ui::{theme, typeface};
 use crate::view::choice::{even_rows, grid};
-use crate::view::{icon, viz, SEMIBOLD};
+use crate::view::{icon, SEMIBOLD};
 use iced::font::Weight;
 use iced::widget::{button, column, container, row, space, stack, text, Space};
 use iced::{Alignment, Border, Color, Element, Length, Padding};
@@ -111,7 +111,7 @@ const PICTURE_RADIUS: f32 = 6.0;
 fn picture<'a>(app: &App, styles: &Styles, height: f32) -> Element<'a, Message> {
     let key = crate::view::key_of(&format!("{styles:?}"));
     app.in_styles(styles, |scene| {
-        let scene = Scene { viz: if styles.visualiser.on() { 0.9 } else { 0.0 }, level: 0.35, bass: 0.0, spectrum: *viz::SAMPLE, ..scene };
+        let scene = Scene { viz: if styles.visualiser.on() { 0.9 } else { 0.0 }, pulse: false, still: true, ..scene };
         let album = theme::key(scene.album);
         let look = scene.look;
         let edged = |fill: Color, radius: f32, rim: Color| {

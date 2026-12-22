@@ -1,7 +1,7 @@
 //! `Core`: everything the interface talks to, in one place. This replaces
 //! the Tauri command layer of the old app (`src-tauri/src/lib.rs`): the same
 //! operations, as plain async methods with no UI types.
-use crate::analysis::{Analyzer, Frame};
+use crate::analysis::{Analyzer, Moment, News};
 use crate::auth::{self, Grant, Kind};
 use crate::config::{self, Settings};
 use crate::engine::{self, Engine, PlayerState};
@@ -319,8 +319,14 @@ impl Core {
         self.analyzer.has_full(track_id)
     }
 
-    pub fn viz_frame(&self) -> Frame {
-        self.analyzer.frame()
+    /// What can be heard now, for the visualisers.
+    pub fn hear(&self) -> Moment {
+        self.analyzer.hear()
+    }
+
+    /// What's new in the waveform of the song playing.
+    pub fn waveform_news(&self) -> News {
+        self.analyzer.news()
     }
 
     /// Spotify's lyrics first, then LRCLIB, as the lyrics-source setting says.

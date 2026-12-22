@@ -50,6 +50,7 @@ pub const INDEX: &[Entry] = &[
     at(Tab::Visualisers, "Bass", "viz left middle treble"),
     at(Tab::Visualisers, "Spectrum", "viz bars now playing full screen"),
     at(Tab::Visualisers, "Pulse with the bass", "background beat glow swell"),
+    at(Tab::Visualisers, "Frames per second", "fps frame rate smooth performance 30 60 120 screen refresh hz"),
     at(Tab::Lyrics, "Movement", "lyrics animation pulse glide fade bounce stage"),
     at(Tab::Lyrics, "Lyrics size", "text large small"),
     at(Tab::Lyrics, "Alignment", "lyrics left centre center"),

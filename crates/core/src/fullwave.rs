@@ -5,7 +5,8 @@
 //! cache once the download finishes (seconds after a song starts), so this
 //! waits for that file, decrypts and decodes it off the async runtime, and
 //! keeps its loudness (RMS) per 100 ms. Nothing is downloaded twice.
-use crate::analysis::{BUCKET_FRAMES, SAMPLE_RATE};
+use crate::analysis::BUCKET_FRAMES;
+use crate::listen::SAMPLE_RATE;
 use anyhow::{anyhow, Context, Result};
 use librespot_audio::AudioDecrypt;
 use librespot_core::audio_key::AudioKey;

@@ -3,15 +3,16 @@
 use serde::{Deserialize, Serialize};
 use spotidwid_core::color::Rgb;
 use std::collections::HashMap;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Performance {
-    /// No glass blur, no hue drift, visualisers off: lowest CPU and GPU.
+    /// No glass blur, no hue drift, and no visualiser but one you open: lowest CPU and GPU.
     Low,
     #[default]
     Balanced,
-    /// A smoother drift and 60 fps visualisers.
+    /// A smoother drift, and as many pictures in the background as in front.
     Rich,
 }
 
@@ -29,20 +30,67 @@ impl Performance {
     pub fn blur(self) -> bool {
         self != Performance::Low
     }
-    /// Visualiser frames per second (0: off).
-    pub fn viz_fps(self) -> u64 {
-        match self {
-            Performance::Low => 0,
-            Performance::Balanced => 30,
-            Performance::Rich => 60,
-        }
+    /// Whether the window itself moves with the music: the visualiser in the
+    /// player bar, the pulse behind it, the small spectrum.
+    pub fn visuals(self) -> bool {
+        self != Performance::Low
     }
-    /// How often the background hue moves (None: never).
-    pub fn drift_ms(self) -> Option<u64> {
+    /// How often the gradient moves on when nothing else brings pictures
+    /// (None: it stands still).
+    pub fn drift(self) -> Option<Duration> {
         match self {
             Performance::Low => None,
-            Performance::Balanced => Some(1000),
-            Performance::Rich => Some(250),
+            Performance::Balanced => Some(Duration::from_millis(250)),
+            Performance::Rich => Some(Duration::from_millis(50)),
+        }
+    }
+}
+
+/// How many pictures a second what moves with the music gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum FrameRate {
+    /// 60, but 30 while another window is in front, at the Low performance
+    /// setting, or where the computer doesn't manage more.
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "30")]
+    Thirty,
+    #[serde(rename = "60")]
+    Sixty,
+    #[serde(rename = "120")]
+    OneTwenty,
+    /// As many as the screen shows.
+    #[serde(rename = "screen")]
+    Screen,
+}
+
+impl FrameRate {
+    pub const ALL: [FrameRate; 5] = [FrameRate::Auto, FrameRate::Thirty, FrameRate::Sixty, FrameRate::OneTwenty, FrameRate::Screen];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FrameRate::Auto => "Auto",
+            FrameRate::Thirty => "30",
+            FrameRate::Sixty => "60",
+            FrameRate::OneTwenty => "120",
+            FrameRate::Screen => "Screen",
+        }
+    }
+
+    /// Pictures a second, or `None` for as many as the screen shows.
+    /// `front`: the window is the one in use.
+    pub fn pictures(self, performance: Performance, front: bool) -> Option<f32> {
+        match self {
+            FrameRate::Auto => Some(match performance {
+                Performance::Low => 30.0,
+                Performance::Balanced if !front => 30.0,
+                _ => 60.0,
+            }),
+            FrameRate::Thirty => Some(30.0),
+            FrameRate::Sixty => Some(60.0),
+            FrameRate::OneTwenty => Some(120.0),
+            FrameRate::Screen => None,
         }
     }
 }
@@ -981,6 +1029,9 @@ pub struct Prefs {
     pub background: Background,
     #[serde(deserialize_with = "known_or_default")]
     pub performance: Performance,
+    /// How many pictures a second what moves with the music gets.
+    #[serde(deserialize_with = "known_or_default")]
+    pub frame_rate: FrameRate,
     /// Interface animation: follow the system, or always on or off.
     #[serde(deserialize_with = "motion_compat")]
     pub motion: Motion,
@@ -1083,6 +1134,7 @@ impl Default for Prefs {
             lyrics_typeface: None,
             background: Background::Flow,
             performance: Performance::Balanced,
+            frame_rate: FrameRate::Auto,
             motion: Motion::System,
             visualiser: Visualiser::Behind,
             visualiser_style: VisualiserStyle::Liquid,

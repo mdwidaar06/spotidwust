@@ -10,6 +10,7 @@
 //! and draws itself from that. The window's texture has to allow copying,
 //! which stock iced doesn't ask for (`vendor/iced_wgpu` does, where the system
 //! supports it); elsewhere a surface is a plain piece of the backdrop.
+use crate::live::{self, Values};
 use crate::prefs::{Background, Look, VisualiserStyle};
 use crate::ui::spring::Spring;
 use crate::ui::theme;
@@ -26,12 +27,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-/// Everything behind the glass that changes over time. Copied into every
-/// glass element each frame it is drawn.
+/// What is behind the glass. Copied into every glass element as the window is
+/// built; what moves with the music comes from [`live`] as it is drawn.
 #[derive(Debug, Clone, Copy)]
 pub struct Scene {
-    /// Seconds, for the slow drift. Advances only while motion is on.
-    pub time: f32,
     pub album: [f32; 3],
     /// How strongly the cover's colours show (0..1).
     pub hue: f32,
@@ -43,16 +42,16 @@ pub struct Scene {
     pub viz_style: VisualiserStyle,
     /// The visualiser runs from the bass on the left (else mirrored, bass in the middle).
     pub bass_left: bool,
-    pub level: f32,
-    pub spectrum: [f32; 64],
+    /// A picture of a moment in some song, rather than what plays.
+    pub still: bool,
     /// Surfaces show what is under them, blurred (off: Low performance).
     pub blur: bool,
     /// The blur setting: 1 is the standard frost, 0 clear glass, 2 twice as soft.
     pub blur_scale: f32,
     /// The two other colours of the backdrop.
     pub palette: [[f32; 3]; 2],
-    /// Smoothed bass (0..1) for the pulse; 0 when the pulse is off.
-    pub bass: f32,
+    /// The backdrop swells with the bass.
+    pub pulse: bool,
     pub look: Look,
     /// Animation allowed (beads fade in with a spring rather than appearing).
     pub motion: bool,
@@ -64,7 +63,6 @@ pub struct Scene {
 impl Default for Scene {
     fn default() -> Self {
         Self {
-            time: 0.0,
             album: [0.98, 0.18, 0.28],
             hue: 0.35,
             base: [0.055, 0.055, 0.07, 1.0],
@@ -72,12 +70,11 @@ impl Default for Scene {
             viz: 0.0,
             viz_style: VisualiserStyle::Liquid,
             bass_left: false,
-            level: 0.0,
-            spectrum: [0.0; 64],
+            still: false,
             blur: true,
             blur_scale: 1.0,
             palette: [[0.55, 0.2, 0.75], [0.95, 0.45, 0.3]],
-            bass: 0.0,
+            pulse: false,
             look: Look::Glass,
             motion: true,
             canvas: None,
@@ -170,6 +167,7 @@ pub struct GlassPrimitive {
     key: u64,
     shadow: f32,
     scene: Scene,
+    values: Values,
     mode: Mode,
     /// The surface, as laid out.
     rect: Rectangle,
@@ -212,7 +210,7 @@ impl GlassPrimitive {
 
     fn uniforms(&self, viewport: &Viewport, placed: &Rectangle, copy: Option<&Copied>) -> Uniforms {
         let (rect, scale) = place(self.rect, self.area, *placed);
-        let s = &self.scene;
+        let (s, v) = (&self.scene, &self.values);
         let picture = matches!(self.mode, Mode::Picture { .. });
         let size = match s.canvas {
             _ if picture => Size::new(PICTURED, PICTURED * rect.height / rect.width.max(1.0)),
@@ -220,7 +218,7 @@ impl GlassPrimitive {
             None => viewport.logical_size(),
         };
         let mut spectrum = [[0.0; 4]; 16];
-        for (i, v) in s.spectrum.iter().enumerate() {
+        for (i, v) in v.spectrum.iter().enumerate() {
             spectrum[i / 4][i % 4] = *v;
         }
         let (radius, mode, tint, tint_amount, refraction) = match self.mode {
@@ -237,26 +235,26 @@ impl GlassPrimitive {
             ([r.x as f32, r.y as f32, r.width as f32, r.height as f32], [c.size.width as f32, c.size.height as f32, c.reach, 0.0])
         });
         Uniforms {
-            viewport: [size.width, size.height, viewport.scale_factor(), s.time],
+            viewport: [size.width, size.height, viewport.scale_factor(), v.time],
             rect: [rect.x, rect.y, rect.width, rect.height],
             params: [radius * scale, mode, viz, tint_amount],
             album: [s.album[0], s.album[1], s.album[2], s.hue],
             tint: [tint[0], tint[1], tint[2], refraction * scale],
             base: s.base,
-            extra: [self.shadow * scale, if self.shadow < 12.0 { 0.55 } else { 1.0 }, viewport.scale_factor() * if picture { rect.width / PICTURED } else { 1.0 }, s.level],
-            palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], s.bass],
+            extra: [self.shadow * scale, if self.shadow < 12.0 { 0.55 } else { 1.0 }, viewport.scale_factor() * if picture { rect.width / PICTURED } else { 1.0 }, v.level],
+            palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], if s.pulse { v.bass } else { 0.0 }],
             palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], if s.bass_left { 1.0 } else { 0.0 }],
             style: [
                 // The shader knows them by their number.
                 s.viz_style as u8 as f32,
                 s.background as u8 as f32,
                 if s.look == Look::Acrylic { 1.0 } else { 0.0 },
-                0.0,
+                if s.pulse { v.beat } else { 0.0 },
             ],
             region,
             capture,
             spectrum,
-            centres: centres(s.time, [size.width / long, size.height / long]),
+            centres: centres(v.time, [size.width / long, size.height / long]),
         }
     }
 }
@@ -700,9 +698,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
             return;
         }
         let area = if matches!(self.mode, Mode::Glass { .. }) { bounds.expand(self.shadow) } else { bounds };
+        let values = if self.scene.still { live::sample() } else { live::values() };
         renderer.draw_primitive(
             area,
-            GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, mode: self.mode, rect: bounds, area, visualiser: self.visualiser, painted: self.painted },
+            GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, values, mode: self.mode, rect: bounds, area, visualiser: self.visualiser, painted: self.painted },
         );
         renderer.with_layer(*viewport, content);
     }

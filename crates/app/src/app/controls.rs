@@ -885,6 +885,7 @@ pub fn remote_state(playback: &Value, shown: &PlayerState) -> Option<PlayerState
         playing: playback["is_playing"].as_bool().unwrap_or(false),
         buffering: false,
         position_ms: playback["progress_ms"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
+        lead_ms: 0,
         volume: device["volume_percent"].as_f64().map(|v| (v / 100.0).clamp(0.0, 1.0)).unwrap_or(shown.volume),
         shuffle: playback["shuffle_state"].as_bool().unwrap_or(false),
         repeat: match playback["repeat_state"].as_str() {

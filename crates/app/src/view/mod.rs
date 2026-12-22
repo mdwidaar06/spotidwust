@@ -30,6 +30,7 @@ use crate::app::library::{Entry, Lib, Target};
 use crate::app::menu::{Mnu, On};
 use crate::app::{nav_index, App, Message, Page};
 use crate::gfx::glass::{self, Mode};
+use crate::live;
 use crate::prefs::Look;
 use crate::ui::icons::{self, Icon};
 use crate::ui::line::one_line;
@@ -214,17 +215,23 @@ pub fn time(ms: u32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// What is left of a song, in whole seconds: it changes together with the
+/// time played, and the two always add up to the song's length.
+fn time_left(ms: u32, duration: u32) -> String {
+    format!("-{}", time((duration / 1000).saturating_sub(ms / 1000) * 1000))
+}
+
 /// Each window's view: the main window, or the pop-out player. Touches on
 /// either go through the touch layer (taps, scrolling with momentum, long holds).
 pub fn window(app: &App, id: window::Id) -> Element<'_, Message> {
-    if app.widget.id == Some(id) {
-        return crate::ui::touch::layer(widget::view(app), app.motion_on()).into();
-    }
-    if app.in_tray {
+    let pop_out = app.widget.id == Some(id);
+    if app.in_tray && !pop_out {
         // Hidden, but still redrawn whenever the pop-out player changes.
         return Space::new().into();
     }
-    crate::ui::touch::layer(view(app), app.motion_on()).into()
+    let pacer = live::pacer(app.core.clone(), app.pace(pop_out));
+    let content = if pop_out { widget::view(app) } else { view(app) };
+    column![pacer, crate::ui::touch::layer(content, app.motion_on())].into()
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -259,7 +266,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     // The visualiser in front of the bar, over it exactly; it never takes the pointer.
     let strength = app.motion.viz.value;
     if app.prefs.visualiser.front() && strength > 0.01 && app.ctl.devices.elsewhere().is_none() {
-        let surface = viz::front(&app.scene.spectrum, theme::key(app.scene.album), strength, theme::radius_bar(), app.prefs.visualiser_style, app.scene.bass_left);
+        let surface = viz::front(theme::key(app.scene.album), strength, theme::radius_bar(), app.prefs.visualiser_style, app.scene.bass_left);
         layers = layers.push(in_bar_place(app, surface));
     }
     // The update card keeps out of the way of anything opened over the window.

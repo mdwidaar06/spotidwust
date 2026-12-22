@@ -1,6 +1,6 @@
 //! The floating player bar. Album colour tints only this bar and the
 //! visualiser in or behind it; in Clean only the play button and the seek fill.
-use super::{icon, icon_button, icon_filled, time, tip_for, PLAYER_HEIGHT};
+use super::{icon, icon_button, icon_filled, time, time_left, tip_for, PLAYER_HEIGHT};
 use crate::app::menu::{Mnu, On};
 use crate::app::{App, Message, Page, Pnl, Set, Sid, Wgt};
 use crate::gfx::glass::{self, Mode};
@@ -113,6 +113,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     let step = if duration > 0 { 5000.0 / duration as f32 } else { 0.0 };
     let seek = slider(fraction, Message::SeekPreview)
         .on_release(Message::SeekCommit)
+        .playhead(app.seeking.is_none().then(|| app.playhead()))
         .step(step)
         .height(app.prefs.seek_style.height(!app.waveform.is_empty()))
         .color(album)
@@ -125,7 +126,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     let left_time = app.prefs.remaining_time && duration > 0;
     // A touch brighter than other secondary text: it sits on the album colour.
     let time_color = theme::with_alpha(theme::TEXT, 0.74);
-    let end = if left_time { format!("-{}", time(duration.saturating_sub(pos))) } else { time(duration) };
+    let end = if left_time { time_left(pos, duration) } else { time(duration) };
     let end = tip_for(
         mouse_area(text(end).size(theme::T_CAPTION).color(time_color).width(40))
             .on_press(Message::ToggleRemaining)

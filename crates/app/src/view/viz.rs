@@ -1,47 +1,61 @@
 //! The spectrum and the oscilloscope of the Now Playing views, drawn with the
-//! canvas the way the Tauri app drew them on an HTML canvas. They redraw only
-//! when a visualiser frame arrives, and frames run only while one is on screen.
+//! canvas the way the Tauri app drew them on an HTML canvas. They show what
+//! [`live`] has heard at the moment they are drawn.
 use crate::app::Message;
+use crate::live;
 use crate::prefs::{VisualiserStyle, VizStyle};
 use iced::widget::canvas::{self, gradient, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
 use iced::{border, mouse, Color, Element, Length, Point, Radians, Rectangle, Renderer, Size, Theme};
 use std::cell::Cell;
-use std::sync::LazyLock;
+
+/// What a visualiser shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Music {
+    /// The song that is playing.
+    Playing,
+    /// A moment of some song, standing still: for pictures in Settings.
+    Sample,
+}
+
+impl Music {
+    /// Draws with how loud each pitch is, and where each was highest lately.
+    fn bands<R>(self, draw: impl FnOnce(&[f32], &[f32]) -> R) -> R {
+        match self {
+            Music::Playing => live::meters(|m| draw(&m.levels, &m.peaks)),
+            Music::Sample => {
+                let sample = live::sample().spectrum;
+                draw(&sample, &sample)
+            }
+        }
+    }
+}
 
 /// The spectrum in `style`, all of it in shades of `color` (the accent):
 /// bars with peak caps (over a faded reflection for Mirrored and Glow, with a
 /// halo for Glow), square bars, a stepped line, needles, an LED meter, a
 /// filled wave, or bars round a ring.
-pub fn spectrum<'a>(levels: &'a [f32], peaks: &'a [f32], bars: usize, style: VizStyle, color: Color) -> Element<'a, Message> {
-    canvas::Canvas::new(Spectrum { levels, peaks, bars: bars.max(1), style, color }).width(Length::Fill).height(Length::Fill).into()
+pub fn spectrum<'a>(music: Music, bars: usize, style: VizStyle, color: Color) -> Element<'a, Message> {
+    canvas::Canvas::new(Spectrum { music, bars: bars.max(1), style, color }).width(Length::Fill).height(Length::Fill).into()
 }
 
 /// The visualiser drawn over the player bar, in the chosen style, see-through
 /// and fading upwards so the bar stays readable. `strength` fades it in and
 /// out with playback. It never takes the pointer, so everything under it
 /// stays clickable.
-pub fn front<'a>(spectrum: &'a [f32], color: Color, strength: f32, radius: f32, style: VisualiserStyle, bass_left: bool) -> Element<'a, Message> {
-    canvas::Canvas::new(Front { spectrum, color, strength, radius, style, bass_left, reach: 0.5 }).width(Length::Fill).height(Length::Fill).into()
+pub fn front<'a>(color: Color, strength: f32, radius: f32, style: VisualiserStyle, bass_left: bool) -> Element<'a, Message> {
+    canvas::Canvas::new(Over { music: Music::Playing, color, strength, radius, style, bass_left, reach: 0.5 }).width(Length::Fill).height(Length::Fill).into()
 }
 
 /// The same with a spectrum that stands still and the whole height to
 /// itself: its picture in Settings.
 pub fn picture<'a>(color: Color, style: VisualiserStyle, bass_left: bool) -> Element<'a, Message> {
-    canvas::Canvas::new(Front { spectrum: SAMPLE.as_slice(), color, strength: 1.0, radius: 0.0, style, bass_left, reach: 0.92 }).width(Length::Fill).height(Length::Fill).into()
+    canvas::Canvas::new(Over { music: Music::Sample, color, strength: 1.0, radius: 0.0, style, bass_left, reach: 0.92 }).width(Length::Fill).height(Length::Fill).into()
 }
 
-/// A moment of some song, for pictures in Settings.
-pub static SAMPLE: LazyLock<[f32; 64]> = LazyLock::new(|| {
-    std::array::from_fn(|i| {
-        let x = i as f32;
-        // Loudest at the bass, with a few bumps on the way down.
-        let bumps = 0.5 + 0.5 * (x * 0.83 + (x * 0.31).sin() * 1.7).sin();
-        ((-x / 34.0).exp() * (0.5 + 0.5 * bumps)).clamp(0.06, 1.0)
-    })
-});
-
-struct Front<'a> {
-    spectrum: &'a [f32],
+/// The visualiser over the player bar.
+#[derive(Clone, Copy)]
+struct Over {
+    music: Music,
     color: Color,
     strength: f32,
     radius: f32,
@@ -50,6 +64,19 @@ struct Front<'a> {
     bass_left: bool,
     /// How much of the height full level takes (0..1).
     reach: f32,
+}
+
+/// The same with the spectrum it draws.
+struct Front<'a> {
+    spectrum: &'a [f32],
+    over: Over,
+}
+
+impl std::ops::Deref for Front<'_> {
+    type Target = Over;
+    fn deref(&self) -> &Over {
+        &self.over
+    }
 }
 
 /// Catmull-Rom through the bands at fractional band `f`: a soft, rounded line.
@@ -141,7 +168,7 @@ impl Front<'_> {
     }
 }
 
-impl canvas::Program<Message> for Front<'_> {
+impl canvas::Program<Message> for Over {
     type State = ();
 
     fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
@@ -150,13 +177,16 @@ impl canvas::Program<Message> for Front<'_> {
         if s < 0.01 {
             return vec![frame.into_geometry()];
         }
-        match self.style {
-            VisualiserStyle::Liquid => self.liquid(&mut frame, s),
-            VisualiserStyle::Bars | VisualiserStyle::Flat => self.bars(&mut frame, s),
-            VisualiserStyle::Blocks => self.blocks(&mut frame, s),
-            VisualiserStyle::Spectrum => self.analyser(&mut frame, s),
-            VisualiserStyle::Ribbon => self.ribbon(&mut frame, s),
-        }
+        self.music.bands(|spectrum, _| {
+            let front = Front { spectrum, over: *self };
+            match self.style {
+                VisualiserStyle::Liquid => front.liquid(&mut frame, s),
+                VisualiserStyle::Bars | VisualiserStyle::Flat => front.bars(&mut frame, s),
+                VisualiserStyle::Blocks => front.blocks(&mut frame, s),
+                VisualiserStyle::Spectrum => front.analyser(&mut frame, s),
+                VisualiserStyle::Ribbon => front.ribbon(&mut frame, s),
+            }
+        });
         vec![frame.into_geometry()]
     }
 }
@@ -301,9 +331,9 @@ impl Front<'_> {
     }
 }
 
-/// The latest scope samples as a smooth line through the middle.
-pub fn scope<'a>(points: &'a [f32], color: Color, glow: bool) -> Element<'a, Message> {
-    canvas::Canvas::new(Scope { points, color, glow }).width(Length::Fill).height(Length::Fill).into()
+/// The wave as it is heard, a smooth line through the middle.
+pub fn scope<'a>(color: Color, glow: bool) -> Element<'a, Message> {
+    canvas::Canvas::new(Scope { color, glow }).width(Length::Fill).height(Length::Fill).into()
 }
 
 /// Resamples bands to `n` bars: averages when shrinking, interpolates when growing.
@@ -339,12 +369,26 @@ pub fn resample(src: &[f32], n: usize) -> Vec<f32> {
     out
 }
 
-struct Spectrum<'a> {
-    levels: &'a [f32],
-    peaks: &'a [f32],
+#[derive(Clone, Copy)]
+struct Spectrum {
+    music: Music,
     bars: usize,
     style: VizStyle,
     color: Color,
+}
+
+/// The same with the bands it draws.
+struct Bands<'a> {
+    levels: &'a [f32],
+    peaks: &'a [f32],
+    of: Spectrum,
+}
+
+impl std::ops::Deref for Bands<'_> {
+    type Target = Spectrum;
+    fn deref(&self) -> &Spectrum {
+        &self.of
+    }
 }
 
 fn alpha(c: Color, a: f32) -> Color {
@@ -370,23 +414,26 @@ struct SpectrumState {
     drawn_for: Cell<Option<(VizStyle, usize, [u32; 4])>>,
 }
 
-impl canvas::Program<Message> for Spectrum<'_> {
+impl canvas::Program<Message> for Spectrum {
     type State = SpectrumState;
 
     fn draw(&self, state: &SpectrumState, renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
-        match self.style {
-            VizStyle::Bars | VizStyle::Mirror | VizStyle::Glow => vec![self.bars(renderer, bounds)],
-            VizStyle::Flat => vec![self.flat(renderer, bounds.size())],
-            VizStyle::Steps => vec![self.steps(renderer, bounds.size())],
-            VizStyle::Needles => vec![self.needles(renderer, bounds.size())],
-            VizStyle::Dots => self.dots(state, renderer, bounds.size()),
-            VizStyle::Wave => vec![self.wave(renderer, bounds.size())],
-            VizStyle::Radial => self.radial(state, renderer, bounds.size()),
-        }
+        self.music.bands(|levels, peaks| {
+            let bands = Bands { levels, peaks, of: *self };
+            match self.style {
+                VizStyle::Bars | VizStyle::Mirror | VizStyle::Glow => vec![bands.bars(renderer, bounds)],
+                VizStyle::Flat => vec![bands.flat(renderer, bounds.size())],
+                VizStyle::Steps => vec![bands.steps(renderer, bounds.size())],
+                VizStyle::Needles => vec![bands.needles(renderer, bounds.size())],
+                VizStyle::Dots => bands.dots(state, renderer, bounds.size()),
+                VizStyle::Wave => vec![bands.wave(renderer, bounds.size())],
+                VizStyle::Radial => bands.radial(state, renderer, bounds.size()),
+            }
+        })
     }
 }
 
-impl Spectrum<'_> {
+impl Bands<'_> {
     /// The still layer, drawn by `draw` only if it was last drawn for
     /// another style, bar count or colour (the cache notices a new size).
     fn still(&self, state: &SpectrumState, renderer: &Renderer, size: Size, draw: impl FnOnce(&mut Frame)) -> Geometry {
@@ -817,26 +864,23 @@ impl Ring {
     }
 }
 
-struct Scope<'a> {
-    points: &'a [f32],
+struct Scope {
     color: Color,
     glow: bool,
 }
 
-impl canvas::Program<Message> for Scope<'_> {
+impl canvas::Program<Message> for Scope {
     type State = ();
 
     fn draw(&self, _: &(), renderer: &Renderer, _: &Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
-        let n = self.points.len();
-        if n < 3 {
-            return vec![frame.into_geometry()];
-        }
+        let points = live::meters(|m| m.scope);
+        let n = points.len();
         let line = 3.0;
         let mid = bounds.height / 2.0;
         let amp = mid - line - if self.glow { 4.0 } else { 0.0 };
         let step = bounds.width / (n - 1) as f32;
-        let y = |i: usize| mid - self.points[i].clamp(-1.0, 1.0) * amp;
+        let y = |i: usize| mid - points[i].clamp(-1.0, 1.0) * amp;
         // Quadratic curves through the midpoints: smooth without overshoot.
         let path = Path::new(|p| {
             p.move_to(Point::new(0.0, y(0)));

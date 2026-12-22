@@ -17,14 +17,17 @@ mod text;
 
 use crate::app::mini::{self, Control, Mini, Part, VizMode, H, MARQUEE_GAP, MARQUEE_W, PL_H, PL_HEAD, PL_PAD, PL_ROW, SHADE_H, W};
 use crate::app::{App, Message};
+use crate::live;
 use crate::skin::{Pixmap, Rect, Skin};
 use crate::ui::theme;
 use iced::advanced::mouse::{click, Click};
 use iced::widget::canvas::{self, gradient, Cache, Frame, Geometry, Path, Stroke};
 use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, Space};
 use iced::{mouse, Background, Border, Color, Element, Font, Length, Padding, Point, Rectangle, Renderer, Shadow, Size, Theme};
+use spotidwid_core::listen::{BANDS, SCOPE};
 use spotidwid_core::queue::Repeat;
 use std::cell::{Cell, RefCell};
+use std::time::Instant;
 use text::{Face, Ink, Line, Placed, Row};
 
 /// For what the pixel letters don't have: Tahoma where the system has it
@@ -130,9 +133,9 @@ struct Model<'a> {
     pressed: Option<Control>,
     hover: Option<Control>,
     viz: VizMode,
-    levels: &'a [f32],
-    peaks: &'a [f32],
-    scope: &'a [f32],
+    levels: [f32; BANDS],
+    peaks: [f32; BANDS],
+    scope: [f32; SCOPE],
     /// The built-in look's display colour: the accent.
     lcd: Color,
     /// A skin's clutter bar: double size and always on top are on.
@@ -149,7 +152,9 @@ impl<'a> Model<'a> {
             Some(Slide::Volume(v)) => (None, Some(v)),
             None => (None, None),
         };
-        let at = position_drag.map(|f| f * duration).unwrap_or(app.position_ms() as f32);
+        let playhead = app.playhead().ms(Instant::now());
+        let at = position_drag.map(|f| f * duration).unwrap_or(playhead);
+        let (levels, peaks, scope) = live::meters(|m| (m.levels, m.peaks, m.scope));
         let stopped = app.mini_stopped();
         let state_now = if app.player.playing {
             PlayState::Play
@@ -180,7 +185,7 @@ impl<'a> Model<'a> {
             khz: if item.is_some() { "44" } else { "" },
             volume: volume_drag.unwrap_or(app.player.volume as f32).clamp(0.0, 1.0),
             volume_drag: volume_drag.is_some(),
-            position: position_drag.unwrap_or(if duration > 0.0 { (app.position_ms() as f32 / duration).clamp(0.0, 1.0) } else { 0.0 }),
+            position: position_drag.unwrap_or(if duration > 0.0 { (playhead / duration).clamp(0.0, 1.0) } else { 0.0 }),
             position_drag: position_drag.is_some(),
             thumb: duration > 0.0 && item.is_some() && state_now != PlayState::Stop,
             playlist: app.mini.playlist,
@@ -189,9 +194,9 @@ impl<'a> Model<'a> {
             pressed: state.pressed,
             hover: state.hover,
             viz: app.mini.viz,
-            levels: &app.panel.viz.levels,
-            peaks: &app.panel.viz.peaks,
-            scope: &app.panel.viz.scope,
+            levels,
+            peaks,
+            scope,
             lcd: theme::accent(),
             double: app.prefs.mini_scale >= 2,
             on_top: app.mini.on_top,
@@ -425,14 +430,30 @@ fn live_key(m: &Model, s: f32, skin: bool) -> u64 {
 }
 
 /// Everything a skin's picture shows but the visualiser, exactly: it's
-/// composed again only when this changed, a few times a second while music
+/// composed again only when this changed, about once a second while music
 /// plays, so the visualiser's frames only redo its own little picture.
 fn sheet_key(skin: &Skin, m: &Model) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     live_key(m, 1.0, true).hash(&mut h);
-    (m.volume.to_bits(), m.position.to_bits(), m.volume_drag, m.position_drag, std::ptr::from_ref(skin)).hash(&mut h);
+    (volume_look(m.volume), shade_thumb(m.position), m.volume_drag, m.position_drag, std::ptr::from_ref(skin)).hash(&mut h);
     h.finish()
+}
+
+/// Which of the skin's 28 volume bars shows.
+fn volume_look(volume: f32) -> i32 {
+    ((volume * 28.0).round() as i32 - 1).max(0)
+}
+
+/// Window shade's position: where on the sheet its thumb is, which changes
+/// along the way, and how far along the bar.
+fn shade_thumb(position: f32) -> (i32, i32) {
+    let look = match position {
+        p if p <= 0.33 => 17,
+        p if p >= 0.66 => 23,
+        _ => 20,
+    };
+    (look, (position * 14.0).round() as i32)
 }
 
 /// Shows a 1× picture from `(x, y)` on, both in skin pixels, with hard edges.
@@ -726,12 +747,8 @@ fn compose(skin: &Skin, m: &Model) -> Pixmap {
         mini_time(&mut c, m.show_time.then_some((m.remaining, m.digits)), (127, 4));
         c.put("titlebar", (0, 36, 17, 7), (226, 4));
         if m.thumb {
-            let sx = match m.position {
-                p if p <= 0.33 => 17,
-                p if p >= 0.66 => 23,
-                _ => 20,
-            };
-            c.put("titlebar", (sx, 36, 3, 7), (226 + (m.position * 14.0).round() as i32, 4));
+            let (sx, along) = shade_thumb(m.position);
+            c.put("titlebar", (sx, 36, 3, 7), (226 + along, 4));
         }
         return c.done();
     }
@@ -791,8 +808,7 @@ fn compose(skin: &Skin, m: &Model) -> Pixmap {
     c.put("monoster", (0, if stopped { 12 } else { 0 }, 29, 12), (239, 41));
 
     // Volume: 28 backgrounds, then the thumb, which travels 51 px.
-    let frame = ((m.volume * 28.0).round() as i32 - 1).max(0);
-    c.put("volume", (0, frame * 15, 68, 13), (107, 57));
+    c.put("volume", (0, volume_look(m.volume) * 15, 68, 13), (107, 57));
     c.put("volume", (if m.volume_drag { 0 } else { 15 }, 422, 14, 11), (107 + (m.volume * 51.0).round() as i32, 58));
     // Balance, centred. Without balance.bmp Winamp uses volume.bmp.
     let balance = if skin.sprite("balance").is_some() { "balance" } else { "volume" };
@@ -909,8 +925,8 @@ fn draw_vis(pm: &mut Pixmap, ox: i32, oy: i32, pal: &[[u8; 4]; 24], m: &Model) {
     }
     match m.viz {
         VizMode::Spectrum => {
-            let levels = bands_to(m.levels, 19);
-            let peaks = bands_to(m.peaks, 19);
+            let levels = bands_to(&m.levels, 19);
+            let peaks = bands_to(&m.peaks, 19);
             for i in 0..19 {
                 let height = (levels[i].clamp(0.0, 1.0) * 16.0).round() as i32;
                 let x = ox + i as i32 * 4;
@@ -924,10 +940,9 @@ fn draw_vis(pm: &mut Pixmap, ox: i32, oy: i32, pal: &[[u8; 4]; 24], m: &Model) {
             }
         }
         VizMode::Scope => {
-            let n = m.scope.len();
             let mut prev = 8;
             for x in 0..76 {
-                let v = if n > 0 { m.scope[x * n / 76] } else { 0.0 };
+                let v = m.scope[x * SCOPE / 76];
                 let y = ((8.0 - v * 8.0).round() as i32).clamp(0, 15);
                 let (top, bottom) = if x == 0 { (y, y) } else { (prev.min(y), prev.max(y)) };
                 for yy in top..=bottom {
@@ -952,7 +967,7 @@ fn draw_vis_small(pm: &mut Pixmap, ox: i32, oy: i32, pal: &[[u8; 4]; 24], m: &Mo
     const ROWS: [usize; 5] = [4, 8, 11, 14, 17];
     match m.viz {
         VizMode::Spectrum => {
-            for (x, level) in bands_to(m.levels, 37).into_iter().enumerate() {
+            for (x, level) in bands_to(&m.levels, 37).into_iter().enumerate() {
                 let height = (level.clamp(0.0, 1.0) * 5.0).round() as i32;
                 for row in 5 - height..5 {
                     pm.fill(Rect::new(ox + x as i32, oy + row, 1, 1), pal[ROWS[row as usize]]);
@@ -960,9 +975,8 @@ fn draw_vis_small(pm: &mut Pixmap, ox: i32, oy: i32, pal: &[[u8; 4]; 24], m: &Mo
             }
         }
         VizMode::Scope => {
-            let n = m.scope.len();
             for x in 0..38 {
-                let v = if n > 0 { m.scope[x * n / 38] } else { 0.0 };
+                let v = m.scope[x * SCOPE / 38];
                 let y = ((2.0 - v * 2.5).round() as i32).clamp(0, 4);
                 pm.fill(Rect::new(ox + x as i32, oy + y, 1, 1), pal[18 + (y - 2).unsigned_abs() as usize]);
             }

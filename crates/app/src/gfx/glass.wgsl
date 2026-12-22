@@ -32,7 +32,8 @@ struct Uniforms {
     palette_a: vec4<f32>,
     // Third gradient colour (rgb), and 1 when the bass sits on the left.
     palette_b: vec4<f32>,
-    // Visualiser style, background style, surface style (0 lens, 1 acrylic), unused.
+    // Visualiser style, background style, surface style (0 lens, 1 acrylic),
+    // and the light of the last beat (0..1).
     style: vec4<f32>,
     // The copied part of the frame, in pixels: x, y, width, height.
     region: vec4<f32>,

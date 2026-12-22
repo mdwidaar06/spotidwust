@@ -6,6 +6,7 @@ use librespot_playback::audio_backend::{Sink, SinkResult};
 use librespot_playback::convert::Converter;
 use librespot_playback::decoder::AudioPacket;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub struct TapSink {
     inner: Box<dyn Sink>,
@@ -28,14 +29,22 @@ impl Sink for TapSink {
         self.inner.start()
     }
     fn stop(&mut self) -> SinkResult<()> {
-        self.analyzer.silence();
-        self.inner.stop()
+        // It plays out what it has first.
+        let result = self.inner.stop();
+        self.analyzer.ended();
+        result
     }
     fn write(&mut self, mut packet: AudioPacket, converter: &mut Converter) -> SinkResult<()> {
         if let AudioPacket::Samples(samples) = &mut packet {
             self.eq_state.process(&self.eq, samples);
             self.analyzer.push(samples, (self.gain)());
         }
-        self.inner.write(packet, converter)
+        let asked = Instant::now();
+        let result = self.inner.write(packet, converter);
+        // Its queue was full: that tells how far it has got.
+        if asked.elapsed() > Duration::from_millis(5) {
+            self.analyzer.waited();
+        }
+        result
     }
 }

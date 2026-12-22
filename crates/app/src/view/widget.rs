@@ -5,7 +5,7 @@
 //! The window itself is transparent: only the card and the drawer are drawn,
 //! as floating glass (flat panels in the Clean look), with a little room
 //! around them for their shadows.
-use super::{bead, icon, icon_filled, key_of, time, tip_for, SCENE, SEMIBOLD};
+use super::{bead, icon, icon_filled, key_of, time, time_left, tip_for, SCENE, SEMIBOLD};
 use crate::app::panel::{self as p, Surface};
 use crate::app::saving::Save;
 use crate::app::widget::{self as w, Phase};
@@ -132,6 +132,7 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
     let step = if duration > 0 { 5000.0 / duration as f32 } else { 0.0 };
     let seek = slider(fraction, Message::SeekPreview)
         .on_release(Message::SeekCommit)
+        .playhead(app.seeking.is_none().then(|| app.playhead()))
         .step(step)
         .height(app.prefs.seek_style.height(!app.waveform.is_empty()))
         .color(album)
@@ -140,7 +141,7 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
         .wave_style(app.prefs.seek_style, app.player.playing, app.motion_on());
     // Right-click it to change its look, as in the bar.
     let seek = mouse_area(seek).on_right_press(Set::SeekStyle(app.prefs.seek_style.next()).into());
-    let remaining = if duration > 0 { format!("-{}", time(duration.saturating_sub(pos))) } else { time(0) };
+    let remaining = if duration > 0 { time_left(pos, duration) } else { time(0) };
     let seek_row = row![
         text(time(pos)).size(theme::T_CAPTION).color(theme::DIM).width(36).align_x(iced::alignment::Horizontal::Right),
         seek,
