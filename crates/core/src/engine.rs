@@ -95,6 +95,10 @@ pub struct Engine {
     stopped: AtomicBool,
     /// Songs in a row that wouldn't play.
     failures: AtomicU32,
+    /// Pause when the song playing has ended (the sleep timer).
+    pause_after: AtomicBool,
+    /// Not shut down: after that, nothing more is said about this player.
+    open: Arc<AtomicBool>,
     /// Songs whose whole-file waveform is being measured.
     measuring: Arc<Mutex<HashSet<String>>>,
 }
@@ -159,6 +163,15 @@ impl Engine {
             let gain = Box::new(move || volume.attenuation_factor());
             Box::new(TapSink::new(backend(None, AudioFormat::default()), tap.clone(), eq, gain))
         });
+        let open = Arc::new(AtomicBool::new(true));
+        let events: Events = {
+            let open = open.clone();
+            Arc::new(move |event| {
+                if open.load(Ordering::Relaxed) {
+                    events(event);
+                }
+            })
+        };
         let engine = Arc::new(Self {
             session: Mutex::new(session),
             reconnecting: tokio::sync::Mutex::new(()),
@@ -173,6 +186,8 @@ impl Engine {
             bitrate: kbps,
             stopped: AtomicBool::new(false),
             failures: AtomicU32::new(0),
+            pause_after: AtomicBool::new(false),
+            open,
             measuring: Arc::default(),
         });
         engine.clone().spawn_events();
@@ -225,7 +240,13 @@ impl Engine {
                     }
                 }
             }
-            PlayerEvent::EndOfTrack { .. } => self.advance(true),
+            PlayerEvent::EndOfTrack { .. } => {
+                let pause = self.pause_after.swap(false, Ordering::Relaxed);
+                self.advance(true, !pause);
+                if pause {
+                    (self.events)(Event::PausedAfterSong);
+                }
+            }
             PlayerEvent::Unavailable { track_id, .. } => self.unavailable(&uri_id(&track_id)),
             PlayerEvent::Stopped { .. } => {
                 self.set_clock(false, false, 0);
@@ -264,7 +285,7 @@ impl Engine {
             });
         } else {
             (self.events)(Event::PlayerError(format!("{} isn't available to play", item.name)));
-            self.advance(false);
+            self.advance(false, true);
         }
     }
 
@@ -290,10 +311,11 @@ impl Engine {
         });
     }
 
-    fn advance(&self, auto: bool) {
+    /// On to the next song, playing or waiting at its start.
+    fn advance(&self, auto: bool, play: bool) {
         let next = self.queue.lock().next(auto);
         match next {
-            Some(item) => self.load(&item, true, 0),
+            Some(item) => self.load(&item, play, 0),
             None => self.stop(),
         }
         self.emit_queue();
@@ -432,7 +454,12 @@ impl Engine {
     }
 
     pub fn next(&self) {
-        self.advance(false);
+        self.advance(false, true);
+    }
+
+    /// Pause when the song playing has ended (or don't).
+    pub fn pause_after_song(&self, on: bool) {
+        self.pause_after.store(on, Ordering::Relaxed);
     }
 
     pub fn previous(&self) {
@@ -477,6 +504,7 @@ impl Engine {
     }
 
     pub fn shutdown(&self) {
+        self.open.store(false, Ordering::Relaxed);
         self.analyzer.flush();
         self.player.stop();
         self.session.lock().shutdown();

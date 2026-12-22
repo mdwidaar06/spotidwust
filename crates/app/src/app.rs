@@ -303,6 +303,8 @@ pub struct App {
     pub maximized: bool,
     pub geometry: Option<Geometry>,
     pub toasts: Vec<String>,
+    /// How many toasts have gone: each new oldest one gets its own time.
+    toasts_gone: u64,
     /// The keyboard shortcuts sheet is open.
     pub shortcuts: bool,
     /// The sidebar opened by hand while the window is too narrow for it.
@@ -358,7 +360,12 @@ pub enum Message {
     Save(saving::Save),
     Cover(String, Option<covers::Loaded>),
     AlbumColor(String, Option<covers::Loaded>),
-    LikedCurrent(String, bool),
+    /// Read the account again, after a try that failed.
+    AskMe,
+    /// The window moved here; whether it's maximised.
+    Placed(Point, bool),
+    /// The window has this size; whether it's maximised.
+    Sized(Size, bool),
     // Playback
     Transport(Transport),
     Done(Result<(), String>),
@@ -459,6 +466,7 @@ impl App {
             settings: settings::State::default(),
             auth: AuthStatus::default(),
             busy: None,
+            toasts_gone: 0,
             player: PlayerState { volume: settings.volume, ..PlayerState::default() },
             anchor: Instant::now(),
             queue: Snapshot::default(),
@@ -653,10 +661,7 @@ impl App {
             Page::Artist(_) | Page::Show(_) | Page::Episodes | Page::Top => self.load_browse(page),
             Page::Home if self.home.items.is_empty() && !self.home.loading => {
                 self.home.loading = true;
-                let me = {
-                    let core = core.clone();
-                    Task::perform(async move { core.web.me().await.map_err(err) }, Message::Me)
-                };
+                let me = self.ask_me();
                 let recent = Task::perform(
                     async move {
                         let r = core.web.recently_played().await.map_err(err)?;
@@ -746,10 +751,26 @@ impl App {
     fn toast(&mut self, text: impl Into<String>) {
         let text = text.into();
         log::warn!("{text}");
+        if self.toasts.last() == Some(&text) {
+            return; // it's on screen already
+        }
         self.toasts.push(text);
         if self.toasts.len() > 3 {
-            self.toasts.remove(0);
+            self.drop_toasts(1);
         }
+    }
+
+    /// Takes the oldest toasts away.
+    fn drop_toasts(&mut self, n: usize) {
+        let n = n.min(self.toasts.len());
+        self.toasts.drain(..n);
+        self.toasts_gone += n as u64;
+    }
+
+    /// Who is signed in: playlists you can change depend on it.
+    fn ask_me(&self) -> Task<Message> {
+        let core = self.core.clone();
+        Task::perform(async move { core.web.me().await.map_err(err) }, Message::Me)
     }
 
     /// The main window was closed to the tray (where windows can't hide):
@@ -773,6 +794,10 @@ impl App {
 
     fn save_prefs(&mut self) {
         self.prefs.window = self.geometry.map(|g| Geometry { maximized: self.maximized, ..g });
+        if self.prefs.scroll.len() > 100 {
+            // Every playlist and album ever opened leaves its place here.
+            self.prefs.scroll.retain(|page, _| !page.contains(':'));
+        }
         let prefs = self.prefs.clone();
         if let Err(e) = self.core.update_settings(|s| prefs.store(&mut s.ui)) {
             log::warn!("couldn't save settings: {e}");
@@ -788,21 +813,14 @@ impl App {
                 let track = item.track_id().to_string();
                 self.waveform = self.core.waveform(&track);
                 self.waveform_full = self.core.waveform_full(&track);
-                self.waveform_track = track.clone();
+                self.waveform_track = track;
                 if let Some(url) = &item.image {
                     let small = covers::thumb_url(url);
                     let http = self.core.http.clone();
                     let key = small.clone();
                     tasks.push(Task::perform(covers::fetch(http, small, covers::THUMB_PX), move |l| Message::AlbumColor(key, l)));
                 }
-                if self.auth.web && item.uri.starts_with("spotify:track:") && !self.saving.known.contains_key(&item.uri) {
-                    let core = self.core.clone();
-                    let id = track.clone();
-                    tasks.push(Task::perform(
-                        async move { core.web.library_has(spotidwid_core::web::Kind::Track, &[id]).await.map(|v| v.first().copied().unwrap_or(false)) },
-                        move |r| Message::LikedCurrent(track, r.unwrap_or(false)),
-                    ));
-                }
+                tasks.push(self.ask_liked_now());
                 let artist = item.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
                 if let Some(tray) = &self.tray {
                     tray.set_tooltip(&format!("{} · {}", item.name, artist));
@@ -814,7 +832,6 @@ impl App {
             }
             tasks.push(self.panel_follow_song());
         }
-        tasks.push(self.controls_after_player(old));
         let shown = self.player.playing && self.prefs.visualiser.on() && self.prefs.performance.viz_fps() > 0;
         let motion = self.motion_on();
         for (spring, on) in [(&mut self.motion.viz, shown), (&mut self.motion.play_shape, self.player.playing)] {
@@ -1047,26 +1064,23 @@ impl App {
                 self.update_media();
             }
             Message::WindowEvent(event) => match event {
+                // The mini player keeps the big window's place for later.
                 window::Event::Moved(p) => {
-                    // The mini player keeps the big window's place for later.
-                    if !self.maximized && !self.mini.open {
-                        let g = self.geometry.get_or_insert(Geometry { x: p.x, y: p.y, width: 1280.0, height: 820.0, maximized: false });
-                        g.x = p.x;
-                        g.y = p.y;
+                    if let Some(id) = self.window.filter(|_| !self.mini.open) {
+                        return window::is_maximized(id).map(move |m| Message::Placed(p, m));
                     }
                 }
                 window::Event::Resized(size) => {
                     // A zero size is how Windows reports minimising.
                     self.visible = !self.in_tray && size.width > 1.0 && size.height > 1.0;
-                    if self.visible && !self.maximized && !self.mini.open {
-                        let g = self.geometry.get_or_insert(Geometry { x: 80.0, y: 60.0, width: size.width, height: size.height, maximized: false });
-                        g.width = size.width;
-                        g.height = size.height;
-                    }
                     self.window_size = size;
                     // Up to the bottom of the window: lists may run on under the player bar.
                     self.set_list_heights((size.height - 100.0).max(300.0));
-                    return self.lyrics_relayout();
+                    let lyrics = self.lyrics_relayout();
+                    return match self.window.filter(|_| self.visible && !self.mini.open) {
+                        Some(id) => Task::batch([lyrics, window::is_maximized(id).map(move |m| Message::Sized(size, m))]),
+                        None => lyrics,
+                    };
                 }
                 window::Event::Focused => {
                     self.focused = true;
@@ -1084,6 +1098,29 @@ impl App {
                 window::Event::Rescaled(os) => return self.mini_update(Mini::Rescaled(os)),
                 _ => {}
             },
+            // Snapping, a double click or a shortcut maximise the window without
+            // asking: its own place and size are the ones from before.
+            Message::Placed(p, maximized) => {
+                // Windows parks a minimised window far off the screen.
+                if !self.mini.open && (p.x > -6000.0 || p.y > -6000.0) {
+                    self.maximized = maximized;
+                    if !maximized {
+                        let g = self.geometry.get_or_insert(Geometry { x: p.x, y: p.y, width: 1280.0, height: 820.0, maximized: false });
+                        g.x = p.x;
+                        g.y = p.y;
+                    }
+                }
+            }
+            Message::Sized(size, maximized) => {
+                if !self.mini.open {
+                    self.maximized = maximized;
+                    if !maximized {
+                        let g = self.geometry.get_or_insert(Geometry { x: 80.0, y: 60.0, width: size.width, height: size.height, maximized: false });
+                        g.width = size.width;
+                        g.height = size.height;
+                    }
+                }
+            }
             Message::Minimized(m) => {
                 // Hidden in the tray isn't minimised, but it isn't on screen either:
                 // closing to the tray takes the focus away and asks this.
@@ -1263,9 +1300,8 @@ impl App {
                     tasks.push(self.load_page(self.page));
                     tasks.push(self.load_playlists());
                     if self.page != Page::Home {
-                        // The account (for playlist ownership) comes with Home.
-                        let core = self.core.clone();
-                        tasks.push(Task::perform(async move { core.web.me().await.map_err(err) }, Message::Me));
+                        // The account comes with Home otherwise.
+                        tasks.push(self.ask_me());
                     }
                 }
                 if engine {
@@ -1291,11 +1327,20 @@ impl App {
             Message::OpenUrl(url) => {
                 let _ = open::that_detached(url);
             }
-            Message::Me(r) => {
-                if let Ok(me) = r {
-                    self.user_name = me["display_name"].as_str().map(str::to_string);
-                    self.me_id = me["id"].as_str().map(str::to_string);
-                    return self.account_from_me(&me);
+            Message::Me(_) if !self.auth.web => {} // signed out meanwhile
+            Message::Me(Ok(me)) => {
+                self.user_name = me["display_name"].as_str().map(str::to_string);
+                self.me_id = me["id"].as_str().map(str::to_string);
+                self.mark_saved_playlists();
+                return self.account_from_me(&me);
+            }
+            Message::Me(Err(e)) => {
+                log::warn!("reading the account: {e}");
+                return Task::perform(tokio::time::sleep(Duration::from_secs(20)), |_| Message::AskMe);
+            }
+            Message::AskMe => {
+                if self.auth.web && self.me_id.is_none() {
+                    return self.ask_me();
                 }
             }
             Message::Recent(r) => {
@@ -1320,9 +1365,6 @@ impl App {
                     self.set_cover_colors(found);
                 }
                 self.covers.put(url, loaded);
-            }
-            Message::LikedCurrent(track, liked) => {
-                self.saving.known.insert(format!("spotify:track:{track}"), liked);
             }
             Message::Save(msg) => return self.save_update(msg),
             Message::Transport(action) => {
@@ -1351,10 +1393,11 @@ impl App {
                 }
                 return self.transport(action);
             }
-            Message::Done(r) => {
-                if let Err(e) = r {
-                    self.toast(e);
-                }
+            Message::Done(Ok(())) => {}
+            Message::Done(Err(e)) => {
+                self.toast(e);
+                // The buttons had already changed: back to what really plays.
+                return self.resync_player();
             }
             Message::SeekPreview(v) => self.seeking = Some(v),
             Message::SeekCommit(v) => {
@@ -1469,6 +1512,10 @@ impl App {
             Message::ToggleSidebar => self.toggle_sidebar(),
             Message::SignOut => {
                 let core = self.core.clone();
+                self.auth = AuthStatus { client_id: std::mem::take(&mut self.auth.client_id), ..AuthStatus::default() };
+                self.edit = None;
+                self.menu = None;
+                self.drag = None;
                 self.home = TrackList::default();
                 self.saving = saving::Saving::default();
                 self.library = Library::default();
@@ -1479,13 +1526,20 @@ impl App {
                 self.user_name = None;
                 self.account = account::Account::default();
                 self.friends_forget();
-                return Task::perform(
+                // The music stops with it.
+                self.ctl.devices = controls::DeviceMenu::default();
+                self.queue = Snapshot::default();
+                let quiet = PlayerState { volume: self.player.volume, ..PlayerState::default() };
+                let old = std::mem::replace(&mut self.player, quiet);
+                let after = self.after_player_change(&old);
+                let out = Task::perform(
                     async move {
                         let _ = core.sign_out().await;
                         core.auth_status().await
                     },
                     Message::Auth,
                 );
+                return Task::batch([after, out]);
             }
             Message::Key(key, mods) => return self.key(key, mods),
             Message::Mouse(button) => match button {
@@ -1507,7 +1561,7 @@ impl App {
             Message::Shortcuts(open) => self.shortcuts = open,
             Message::DismissToast => {
                 if !self.toasts.is_empty() {
-                    self.toasts.remove(0);
+                    self.drop_toasts(1);
                 }
             }
         }
@@ -1535,6 +1589,7 @@ impl App {
                     return self.queue_covers();
                 }
                 CoreEvent::PlayerError(e) => self.toast(e),
+                CoreEvent::PausedAfterSong => self.sleep_song_ended(),
                 CoreEvent::Waveform { track, peaks } => {
                     if track == self.waveform_track {
                         self.waveform = peaks;
@@ -1644,7 +1699,7 @@ impl App {
                 if self.panel.full {
                     return self.update(Message::Panel(Pnl::Full(false)));
                 }
-                self.toasts.clear();
+                self.drop_toasts(usize::MAX);
             }
             Key::Character(c) if ctrl => match c {
                 "s" => return self.update(Message::Transport(Transport::Shuffle(!self.player.shuffle))),
@@ -1702,7 +1757,9 @@ impl App {
                 event::listen_with(|event, _, window| match event {
                     // A finger that picked a song up (a long hold) moves it the same way.
                     Event::Mouse(mouse::Event::CursorMoved { position }) | Event::Touch(touch::Event::FingerMoved { position, .. }) => Some((window, Message::Lib(Lib::DragMove(position)))),
-                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) | Event::Touch(touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. }) => Some((window, Message::Lib(Lib::DragEnd))),
+                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) | Event::Touch(touch::Event::FingerLifted { .. }) => Some((window, Message::Lib(Lib::DragEnd))),
+                    // The system took the touch over (a palm, a gesture of its own).
+                    Event::Touch(touch::Event::FingerLost { .. }) => Some((window, Message::Lib(Lib::DragCancel))),
                     _ => None,
                 })
                 .with(from)
@@ -1760,7 +1817,7 @@ impl App {
             }
         }
         if !self.toasts.is_empty() {
-            subs.push(time::every(Duration::from_secs(6)).map(|_| Message::DismissToast));
+            subs.push(time::every(Duration::from_secs(6)).with(self.toasts_gone).map(|_| Message::DismissToast));
         }
         // Friend activity refreshes only while its panel is on screen.
         subs.extend(self.friends_subscription());
@@ -1771,10 +1828,12 @@ impl App {
 
 pub fn window_settings(prefs: &Prefs) -> window::Settings {
     let g = prefs.window;
+    // Not where a screen was that has been unplugged since.
+    let place = g.filter(|g| platform::on_a_screen(g.x, g.y, g.width));
     #[allow(unused_mut)]
     let mut settings = window::Settings {
         size: g.map(|g| Size::new(g.width, g.height)).unwrap_or(Size::new(1280.0, 820.0)),
-        position: g.map(|g| window::Position::Specific(Point::new(g.x, g.y))).unwrap_or(window::Position::Centered),
+        position: place.map(|g| window::Position::Specific(Point::new(g.x, g.y))).unwrap_or(window::Position::Centered),
         maximized: g.map(|g| g.maximized).unwrap_or(false),
         min_size: Some(Size::new(760.0, 520.0)),
         decorations: false,

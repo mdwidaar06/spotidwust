@@ -13,11 +13,12 @@
 //! 3 s (15 s while the window is hidden) and shown in the player bar; the
 //! built-in player's own state waits aside until playback comes back here.
 use super::{err, App, Message};
+use crate::platform::Ext;
 use iced::{Rectangle, Size, Task};
 use serde_json::{json, Value};
 use spotidwid_core::engine::PlayerState;
 use spotidwid_core::eq::{EqSettings, Preset};
-use spotidwid_core::Transport;
+use spotidwid_core::{Event as CoreEvent, Transport};
 use std::time::{Duration, Instant};
 
 /// How often a dragged band or preamp reaches the core.
@@ -248,8 +249,8 @@ impl SleepTimer {
         Wake::Again(next_wake(until - now))
     }
 
-    /// The song changed. True when the timer was waiting for that; it's off now.
-    pub fn song_changed(&mut self) -> bool {
+    /// The song ended. True when the timer was waiting for that; it's off now.
+    pub fn song_ended(&mut self) -> bool {
         if self.mode != Sleep::EndOfSong {
             return false;
         }
@@ -277,6 +278,16 @@ impl SleepTimer {
         self.mode = Sleep::Off;
         self.seq += 1;
     }
+}
+
+const SONG_ENDED: &str = "Sleep timer: paused at the end of the song";
+
+/// Whether the song in `old`, last seen `was_at` ms in, played to its end
+/// before `new` (rather than being skipped).
+fn song_over(old: &PlayerState, was_at: u32, new: &PlayerState) -> bool {
+    let (Some(then), Some(now)) = (&old.item, &new.item) else { return false };
+    let near_its_end = then.duration_ms > 0 && was_at + 2500 >= then.duration_ms;
+    old.playing && near_its_end && (then.uri != now.uri || new.position_ms + 5000 < was_at)
 }
 
 /// How long until the next wake-up: to the next whole minute of the
@@ -437,9 +448,14 @@ impl App {
                     SleepChoice::EndOfSong => self.toast("Pausing at the end of this song"),
                     SleepChoice::Minutes(m) => self.toast(format!("Pausing in {m} minutes")),
                 }
-                if let Some((seq, after)) = wake {
-                    return wake_after(seq, after);
-                }
+                // The built-in player does this one itself, so not a note of the
+                // next song is heard.
+                let core = self.core.clone();
+                let tell = Task::perform(async move { core.pause_after_song(choice == SleepChoice::EndOfSong).await }, |()| Message::Done(Ok(())));
+                return match wake {
+                    Some((seq, after)) => Task::batch([tell, wake_after(seq, after)]),
+                    None => tell,
+                };
             }
             Ctl::SleepWake(seq) => match self.ctl.sleep.wake(seq, Instant::now()) {
                 Wake::Stale => {}
@@ -479,21 +495,23 @@ impl App {
         self.ctl.popover.take().is_some()
     }
 
-    /// Called by `after_player_change` with the state before the change.
-    pub(super) fn controls_after_player(&mut self, old: &PlayerState) -> Task<Message> {
-        let uri = |p: &PlayerState| p.item.as_ref().map(|i| i.uri.clone());
-        let next_song = old.item.is_some() && self.player.item.is_some() && uri(old) != uri(&self.player);
-        if next_song && self.ctl.sleep.song_changed() {
-            self.toast("Sleep timer: paused at the end of the song");
-            if self.player.playing {
-                // `after_player_change` goes on to fade the visualiser out.
-                self.player.position_ms = self.position_ms();
-                self.player.playing = false;
-                self.anchor = Instant::now();
-                return self.transport(Transport::Pause);
-            }
+    /// The built-in player (or the demo's) paused at the end of a song, as asked.
+    pub(super) fn sleep_song_ended(&mut self) {
+        if self.ctl.sleep.song_ended() {
+            self.toast(SONG_ENDED);
         }
-        Task::none()
+    }
+
+    /// What plays really is, after something it was asked to do failed.
+    pub(super) fn resync_player(&self) -> Task<Message> {
+        if self.demo {
+            return Task::none();
+        }
+        if self.ctl.devices.remote.is_some() {
+            return self.poll_remote();
+        }
+        let core = self.core.clone();
+        Task::perform(async move { core.player_state().await }, |state| Message::Ext(Ext::Core(Box::new(CoreEvent::PlayerState(state)))))
     }
 
     fn fetch_devices(&mut self) -> Task<Message> {
@@ -679,9 +697,17 @@ impl App {
         }
         remote.volume = device["volume_percent"].as_u64().map(|v| v.min(100) as u32);
         d.remote_playing = state.playing;
+        // Another device only says what it plays every few seconds: its song
+        // ended if it was about to when something else (or it again) started.
+        let was_at = self.position_ms();
         let old = std::mem::replace(&mut self.player, state);
         self.anchor = Instant::now();
-        self.after_player_change(&old)
+        let ended = song_over(&old, was_at, &self.player);
+        let after = self.after_player_change(&old);
+        if ended && self.ctl.sleep.song_ended() {
+            return Task::batch([after, self.sleep_pause(SONG_ENDED)]);
+        }
+        after
     }
 
     /// Sends a transport action to the device in use (None: none is).
@@ -937,18 +963,36 @@ mod tests {
     }
 
     #[test]
-    fn end_of_song_pauses_once_when_the_song_changes() {
+    fn end_of_song_pauses_once_when_the_song_ends() {
         let mut timer = SleepTimer::default();
-        assert!(!timer.song_changed(), "off: nothing to do");
+        assert!(!timer.song_ended(), "off: nothing to do");
         assert_eq!(timer.set(SleepChoice::EndOfSong, Instant::now()), None);
         assert_eq!(timer.choice(), SleepChoice::EndOfSong);
-        assert!(timer.song_changed());
+        assert!(timer.song_ended());
         assert_eq!(timer.mode, Sleep::Off);
-        assert!(!timer.song_changed());
+        assert!(!timer.song_ended());
         // A countdown doesn't care about songs.
         let (seq, _) = timer.set(SleepChoice::Minutes(10), Instant::now()).unwrap();
-        assert!(!timer.song_changed());
+        assert!(!timer.song_ended());
         assert!(matches!(timer.wake(seq, Instant::now()), Wake::Again(_)));
+    }
+
+    #[test]
+    fn a_song_is_over_when_it_ran_out_not_when_it_was_skipped() {
+        let playing = |name: &str, position_ms: u32| PlayerState {
+            item: Some(spotidwid_core::queue::Item { uri: format!("spotify:track:{name}"), duration_ms: 200_000, ..Default::default() }),
+            playing: true,
+            position_ms,
+            ..PlayerState::default()
+        };
+        let old = playing("a", 197_000);
+        assert!(song_over(&old, 199_800, &playing("b", 900)));
+        assert!(song_over(&old, 199_800, &playing("a", 900)), "on repeat, it starts again");
+        assert!(!song_over(&old, 199_800, &playing("a", 199_900)), "still going");
+        assert!(!song_over(&playing("a", 60_000), 63_000, &playing("b", 0)), "skipped");
+        assert!(!song_over(&playing("a", 60_000), 63_000, &playing("a", 0)), "started over");
+        assert!(!song_over(&PlayerState { playing: false, ..old.clone() }, 199_800, &playing("b", 0)), "wasn't playing");
+        assert!(!song_over(&PlayerState::default(), 0, &playing("b", 0)));
     }
 
     #[test]

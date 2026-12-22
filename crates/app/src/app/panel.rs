@@ -1060,10 +1060,15 @@ impl App {
         self.queue = q.snapshot();
         Some(match next {
             Some(item) => {
-                // The sleep timer can stop at the end of the song in demo mode too.
-                let old = self.player.clone();
                 let play = self.demo_play(item);
-                Task::batch([play, self.controls_after_player(&old)])
+                // The sleep timer can stop at the end of the song in demo mode too.
+                if self.ctl.sleep.mode == super::controls::Sleep::EndOfSong {
+                    let old = self.player.clone();
+                    self.player.playing = false;
+                    self.sleep_song_ended();
+                    return Some(Task::batch([play, self.after_player_change(&old)]));
+                }
+                play
             }
             None => {
                 let old = self.player.clone();

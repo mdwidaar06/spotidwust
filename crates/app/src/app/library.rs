@@ -406,6 +406,9 @@ pub struct Collection {
     /// Every song, in playlist order; `list.items` is what is shown.
     pub all: Vec<Item>,
     pub added: Vec<String>,
+    /// The entries this page can't show (local files, songs that are gone), as
+    /// their places in the playlist: Spotify counts them.
+    pub hidden: Vec<usize>,
     pub list: TrackList,
     pub filter: String,
     pub sort: TrackSort,
@@ -413,6 +416,8 @@ pub struct Collection {
     pub error: Option<String>,
     /// In Your Library (followed playlist or saved album).
     pub saved: bool,
+    /// Spotify has said whether an album is saved.
+    pub saved_known: bool,
     pub finder: Option<Finder>,
     /// Liked Songs, shown and edited like a playlist of yours, saved through
     /// the library rather than playlist calls.
@@ -452,20 +457,31 @@ impl Collection {
             album_type: String::new(),
             all: Vec::new(),
             added: Vec::new(),
+            hidden: Vec::new(),
             list: TrackList { loading: true, height, ..TrackList::default() },
             filter: String::new(),
             sort: TrackSort::Custom,
             loading: true,
             error: None,
             saved: false,
+            saved_known: false,
             finder: None,
             liked: false,
         }
     }
 
+    /// A row's place in the playlist as Spotify counts it.
+    fn place(&self, row: usize) -> usize {
+        self.hidden.iter().fold(row, |place, &hidden| if hidden <= place { place + 1 } else { place })
+    }
+
     /// Takes songs off the page, and the dates they were added with them.
     pub fn take_out(&mut self, gone: impl Fn(&str) -> bool) {
         let keep: Vec<bool> = self.all.iter().map(|i| !gone(&i.uri)).collect();
+        for row in (0..keep.len()).rev().filter(|&row| !keep[row]) {
+            let place = self.place(row);
+            self.hidden.iter_mut().filter(|h| **h > place).for_each(|h| *h -= 1);
+        }
         let mut kept = keep.iter();
         self.all.retain(|_| *kept.next().unwrap_or(&true));
         let mut kept = keep.iter();
@@ -473,12 +489,54 @@ impl Collection {
         self.rebuild();
     }
 
-    /// Puts songs at the top of the page, added just now.
-    pub fn put_first(&mut self, items: Vec<Item>) {
+    /// The page's songs, from a playlist's entries as Spotify lists them.
+    fn fill(&mut self, entries: &[Value]) {
+        self.all.clear();
+        self.added.clear();
+        self.hidden.clear();
+        for (place, e) in entries.iter().enumerate() {
+            match to_item(web::entry_track(e), None) {
+                Some(item) => {
+                    self.all.push(item);
+                    self.added.push(e["added_at"].as_str().unwrap_or_default().to_string());
+                }
+                None => self.hidden.push(place),
+            }
+        }
+    }
+
+    /// Puts songs in before row `at`, added just now. Their place in the
+    /// playlist, as Spotify counts it.
+    pub fn put(&mut self, at: usize, items: Vec<Item>) -> usize {
+        let at = at.min(self.all.len());
+        let place = self.place(at);
+        self.hidden.iter_mut().filter(|h| **h >= place).for_each(|h| *h += items.len());
         let now = chrono::Utc::now().to_rfc3339();
-        self.added.splice(0..0, vec![now; items.len()]);
-        self.all.splice(0..0, items);
+        self.added.resize(self.all.len(), String::new());
+        self.added.splice(at..at, vec![now; items.len()]);
+        self.all.splice(at..at, items);
         self.rebuild();
+        place
+    }
+
+    /// Moves row `from` into the gap before row `to`. The same move as Spotify
+    /// counts it, or None when it would change nothing.
+    pub fn shift(&mut self, from: usize, to: usize) -> Option<(usize, usize)> {
+        if from >= self.all.len() || to > self.all.len() || from == to || from + 1 == to {
+            return None;
+        }
+        let places = (self.place(from), self.place(to));
+        self.added.resize(self.all.len(), String::new());
+        let (item, added) = (self.all.remove(from), self.added.remove(from));
+        self.hidden.iter_mut().filter(|h| **h > places.0).for_each(|h| *h -= 1);
+        let row = if to > from { to - 1 } else { to };
+        let place = self.place(row);
+        self.hidden.iter_mut().filter(|h| **h >= place).for_each(|h| *h += 1);
+        self.all.insert(row, item);
+        self.added.insert(row, added);
+        self.rebuild();
+        self.list.selected = Some(row);
+        Some(places)
     }
 
     /// Liked Songs, newest first.
@@ -652,7 +710,10 @@ pub enum Lib {
     CollSort(Page, TrackSort),
     PlayAll(Page, bool),
     ToggleSave(Page),
-    SavedState(Page, bool),
+    /// Whether an album is saved; None when Spotify didn't say.
+    SavedState(Page, Option<bool>),
+    /// Saving or removing a playlist or album failed: it was this before.
+    SaveFailed(Page, bool, String),
     CopyLink(String),
     FinderToggle(Page),
     FinderQuery(Page, String),
@@ -679,6 +740,8 @@ pub enum Lib {
     Crossing(Option<Point>, Option<Point>, Option<crate::ui::probe::Area>),
     DragMove(Point),
     DragEnd,
+    /// The system took the touch over: nothing is dropped.
+    DragCancel,
     DropEnter(Target),
     DropLeave(Target),
     /// A drop or menu action finished: a toast on success, or the error.
@@ -783,8 +846,9 @@ impl App {
             Page::Album(id) => (EntryKind::Album, id),
             _ => return Task::none(),
         };
+        self.forget_failed(page);
         if self.collections.contains_key(&page) {
-            return Task::batch([self.visible_covers(page), self.header_cover(page)]);
+            return Task::batch([self.visible_covers(page), self.header_cover(page), self.ask_saved(page)]);
         }
         let height = self.list_height;
         self.collections.insert(page, Collection::new(kind, id.as_str(), height));
@@ -813,6 +877,64 @@ impl App {
             },
             move |r| Message::Lib(Lib::Loaded(page, r)),
         )
+    }
+
+    /// Where a whole list starts to play: at its first song or, shuffled, at
+    /// any (a number to take modulo its length), with shuffle turned on.
+    pub(super) fn first_song(&mut self, shuffle: bool) -> (usize, Task<Message>) {
+        if !shuffle {
+            return (0, Task::none());
+        }
+        let any = self.started.elapsed().as_nanos() as usize;
+        let on = if self.player.shuffle { Task::none() } else { self.update(Message::Transport(spotidwid_core::Transport::Shuffle(true))) };
+        (any, on)
+    }
+
+    /// A page that didn't load is loaded again the next time it's opened.
+    pub(super) fn forget_failed(&mut self, page: Page) {
+        if self.collections.get(&page).is_some_and(|c| !c.loading && c.error.is_some()) {
+            self.collections.remove(&page);
+        }
+    }
+
+    /// Asks whether an album is saved, until Spotify has said.
+    fn ask_saved(&self, page: Page) -> Task<Message> {
+        let Some(c) = self.collections.get(&page).filter(|c| c.kind == EntryKind::Album && !c.loading && c.error.is_none() && !c.saved_known) else { return Task::none() };
+        if self.demo || !self.auth.web {
+            return Task::none();
+        }
+        let (core, id) = (self.core.clone(), c.id.clone());
+        Task::perform(async move { in_library(&core, Kind::Album, id).await }, move |saved| Message::Lib(Lib::SavedState(page, saved)))
+    }
+
+    /// Marks the playlist pages that are in Your Library, once both the list
+    /// and the account are known.
+    pub(super) fn mark_saved_playlists(&mut self) {
+        let me = self.me_id.clone();
+        for c in self.collections.values_mut().filter(|c| c.kind == EntryKind::Playlist && !c.liked) {
+            c.saved = c.owned(me.as_deref()) || self.library.lists[0].iter().any(|p| p.id == c.id);
+        }
+    }
+
+    /// Shows a playlist or album as in Your Library or not: on its page and in the lists.
+    fn show_saved(&mut self, page: Page, saved: bool) {
+        let Some(c) = self.collections.get_mut(&page) else { return };
+        c.saved = saved;
+        c.saved_known = true;
+        if c.kind != EntryKind::Playlist {
+            // The Albums tab reloads the next time it opens.
+            self.library.loaded[1] = false;
+            return;
+        }
+        let list = &mut self.library.lists[0];
+        list.retain(|p| p.id != c.id);
+        if saved {
+            let info = json!({ "id": c.id, "uri": c.uri, "name": c.name, "owner": { "id": c.owner_id, "display_name": c.owner }, "images": c.image.as_ref().map(|u| json!([{ "url": u, "width": 300 }])).unwrap_or(json!([])) });
+            if let Some(e) = Entry::from_playlist(&info) {
+                list.insert(0, e);
+            }
+        }
+        self.library.refresh();
     }
 
     fn header_cover(&mut self, page: Page) -> Task<Message> {
@@ -995,6 +1117,7 @@ impl App {
                 Ok(list) => {
                     self.library.lists[0] = list.iter().filter_map(Entry::from_playlist).collect();
                     self.library.refresh();
+                    self.mark_saved_playlists();
                     return self.entry_covers();
                 }
                 Err(e) => {
@@ -1172,18 +1295,15 @@ impl App {
                     return Task::none();
                 }
                 let context = format!("spotify:{}:{id}", kind.api().as_str());
-                let turn_on = shuffle && !self.player.shuffle;
-                let shuffled = if turn_on { self.update(Message::Transport(spotidwid_core::Transport::Shuffle(true))) } else { Task::none() };
+                let (first, shuffled) = self.first_song(shuffle);
                 if let Some(task) = self.remote_play(Vec::new(), 0, Some(context.clone()), 0) {
                     return Task::batch([shuffled, task]);
                 }
                 let core = self.core.clone();
-                let any = self.started.elapsed().as_nanos() as usize;
                 let play = Task::perform(
                     async move {
                         let items = App::collection_uris(&core, kind, &id).await?;
-                        // Shuffled, it starts anywhere.
-                        let first = if shuffle { any % items.len().max(1) } else { 0 };
+                        let first = first % items.len().max(1);
                         core.play_context(items, first, None, Some(context), 0).await.map_err(err)
                     },
                     Message::Done,
@@ -1193,8 +1313,6 @@ impl App {
 
             // --- Playlist and album pages --------------------------------------
             Lib::Loaded(page, r) => {
-                let me = self.me_id.clone();
-                let saved_lookup;
                 {
                     let Some(c) = self.collections.get_mut(&page) else { return Task::none() };
                     c.loading = false;
@@ -1218,12 +1336,7 @@ impl App {
                             } else {
                                 c.owner = info["owner"]["display_name"].as_str().or(info["owner"]["id"].as_str()).unwrap_or_default().to_string();
                                 c.owner_id = info["owner"]["id"].as_str().map(str::to_string);
-                                let rows: Vec<(Item, String)> = items
-                                    .iter()
-                                    .filter_map(|e| Some((to_item(web::entry_track(e), None)?, e["added_at"].as_str().unwrap_or_default().to_string())))
-                                    .collect();
-                                c.added = rows.iter().map(|r| r.1.clone()).collect();
-                                c.all = rows.into_iter().map(|r| r.0).collect();
+                                c.fill(&items);
                             }
                             c.list.name = Some(c.name.clone());
                             c.list.uri = Some(c.uri.clone()).filter(|u| !u.is_empty());
@@ -1234,26 +1347,12 @@ impl App {
                             c.list.error = Some(e);
                         }
                     }
-                    saved_lookup = (c.kind, c.id.clone(), c.owned(me.as_deref()));
                 }
-                let (kind, id, owned) = saved_lookup;
                 if page == Page::Liked {
                     return self.liked_loaded();
                 }
-                let mut tasks = vec![self.visible_covers(page), self.header_cover(page)];
-                if kind == EntryKind::Playlist {
-                    let following = owned || self.library.playlists().iter().any(|p| p.id == id);
-                    if let Some(c) = self.collections.get_mut(&page) {
-                        c.saved = following;
-                    }
-                } else if !self.demo && self.auth.web {
-                    let core = self.core.clone();
-                    tasks.push(Task::perform(
-                        async move { core.web.library_has(Kind::Album, &[id]).await.map(|v| v.first().copied().unwrap_or(false)).unwrap_or(false) },
-                        move |saved| Message::Lib(Lib::SavedState(page, saved)),
-                    ));
-                }
-                return Task::batch(tasks);
+                self.mark_saved_playlists();
+                return Task::batch([self.visible_covers(page), self.header_cover(page), self.ask_saved(page)]);
             }
             Lib::CollFilter(page, f) => {
                 if let Some(c) = self.collections.get_mut(&page) {
@@ -1279,44 +1378,36 @@ impl App {
                 if this && !shuffle {
                     return self.update(Message::Transport(spotidwid_core::Transport::Toggle));
                 }
-                let start = if shuffle { (self.started.elapsed().as_nanos() as usize) % c.all.len() } else { 0 };
-                let play = self.play_items(c.all.clone(), start, Some(c.name.clone()), Some(c.uri.clone()).filter(|u| !u.is_empty()));
-                if shuffle && !self.player.shuffle {
-                    return Task::batch([self.update(Message::Transport(spotidwid_core::Transport::Shuffle(true))), play]);
-                }
-                return play;
+                let (items, name, uri) = (c.all.clone(), c.name.clone(), Some(c.uri.clone()).filter(|u| !u.is_empty()));
+                let (first, shuffled) = self.first_song(shuffle);
+                let first = first % items.len();
+                return Task::batch([shuffled, self.play_items(items, first, Some(name), uri)]);
             }
             Lib::ToggleSave(page) => {
-                let Some(c) = self.collections.get_mut(&page) else { return Task::none() };
-                c.saved = !c.saved;
-                let (save, kind, id) = (c.saved, c.kind, c.id.clone());
-                if kind == EntryKind::Playlist {
-                    if save {
-                        let info = json!({ "id": id, "uri": c.uri, "name": c.name, "owner": { "id": c.owner_id, "display_name": c.owner }, "images": c.image.as_ref().map(|u| json!([{ "url": u, "width": 300 }])).unwrap_or(json!([])) });
-                        if let Some(e) = Entry::from_playlist(&info) {
-                            self.library.lists[0].insert(0, e);
-                        }
-                    } else {
-                        self.library.lists[0].retain(|p| p.id != id);
-                    }
-                    self.library.refresh();
-                } else {
-                    // Albums tab reloads next time it opens.
-                    self.library.loaded[1] = false;
-                }
+                let Some(c) = self.collections.get(&page) else { return Task::none() };
+                let (save, kind, id) = (!c.saved, c.kind.api(), c.id.clone());
+                self.show_saved(page, save);
                 if self.demo {
                     return Task::none();
                 }
                 let core = self.core.clone();
-                let k = kind.api();
                 let what = if save { "Saved to Your Library" } else { "Removed from Your Library" };
-                return Task::perform(async move { core.web.library_set(k, &[id], save).await.map(|_| what.to_string()).map_err(err) }, |r| {
-                    Message::Lib(Lib::Applied(None, r))
+                return Task::perform(async move { core.web.library_set(kind, &[id], save).await.map_err(err) }, move |r| {
+                    Message::Lib(match r {
+                        Ok(()) => Lib::Applied(None, Ok(what.to_string())),
+                        Err(e) => Lib::SaveFailed(page, !save, e),
+                    })
                 });
             }
+            Lib::SaveFailed(page, was, e) => {
+                self.show_saved(page, was);
+                self.toast(e);
+            }
             Lib::SavedState(page, saved) => {
-                if let Some(c) = self.collections.get_mut(&page) {
+                // What you clicked meanwhile counts for more than the answer.
+                if let (Some(c), Some(saved)) = (self.collections.get_mut(&page).filter(|c| !c.saved_known), saved) {
                     c.saved = saved;
+                    c.saved_known = true;
                 }
             }
             Lib::CopyLink(url) => {
@@ -1386,7 +1477,7 @@ impl App {
 
             // --- Editing ----------------------------------------------------------
             Lib::Edit(page) => {
-                if let Some(c) = self.collections.get(&page) {
+                if let Some(c) = self.collections.get(&page).filter(|c| !c.loading) {
                     self.edit = Some(Edit {
                         page,
                         name: c.name.clone(),
@@ -1402,6 +1493,7 @@ impl App {
                 // Not loaded yet (a brand-new playlist): edit once it arrives.
                 let name = self.library.playlists().iter().find(|p| Page::Playlist(Sid::new(&p.id).unwrap_or_default()) == page).map(|p| p.name.clone()).unwrap_or_default();
                 self.edit = Some(Edit { page, name, description: String::new(), public: false, collaborative: false, cover: None, picking: false, saving: false });
+                return op::focus(iced::widget::Id::new("edit-name"));
             }
             Lib::EditName(s) => {
                 if let Some(e) = &mut self.edit {
@@ -1579,8 +1671,21 @@ impl App {
                     return Task::none();
                 }
                 let me = self.me_id.clone();
-                let ok = match &target {
-                    Target::Row(page, _) => self.collections.get(page).is_some_and(|c| c.editable(me.as_deref()) && (c.reorderable(me.as_deref()) || !matches!(&self.drag, Some(Drag { payload: Payload::Tracks { from: Some((p, _)), .. }, .. }) if p == page))),
+                // A sorted or filtered list has no "before this row": songs from
+                // elsewhere go to the playlist, its own have nowhere to go.
+                let (target, ok) = match target {
+                    Target::Row(page, row) => match self.collections.get(&page).filter(|c| c.editable(me.as_deref())) {
+                        Some(c) if c.reorderable(me.as_deref()) => (Target::Row(page, row), true),
+                        Some(c) => {
+                            let own = matches!(&self.drag, Some(Drag { payload: Payload::Tracks { from: Some((p, _)), .. }, .. }) if *p == page);
+                            (if c.liked { Target::Liked } else { Target::Playlist(c.id.clone()) }, !own)
+                        }
+                        None => (Target::Row(page, row), false),
+                    },
+                    target => (target, true),
+                };
+                let ok = ok && match &target {
+                    Target::Row(..) => true,
                     Target::Playlist(id) => self.editable_playlists().any(|p| p.id == *id),
                     Target::Liked => true,
                     Target::Queue(..) => self.queue_editable(),
@@ -1602,6 +1707,7 @@ impl App {
                     }
                 }
             }
+            Lib::DragCancel => self.drag = None,
             Lib::DragEnd => {
                 let Some(drag) = self.drag.take() else { return Task::none() };
                 let Some(target) = drag.target else { return Task::none() };
@@ -1623,10 +1729,15 @@ impl App {
 
     /// The pointer left a playlist's rows while dragging: its drop place goes.
     pub(super) fn row_drop_leave(&mut self, page: Page) -> Task<Message> {
-        match self.drag.as_ref().and_then(|d| d.local.clone()) {
-            Some(target @ Target::Row(p, _)) if p == page => self.update(Message::Lib(Lib::DropLeave(target))),
-            _ => Task::none(),
-        }
+        let Some(target) = self.drag.as_ref().and_then(|d| d.local.clone()) else { return Task::none() };
+        let here = match &target {
+            Target::Row(p, _) => *p == page,
+            // Its rows stood for the whole playlist (see `DropEnter`).
+            Target::Playlist(id) => Sid::new(id).is_some_and(|id| page == Page::Playlist(id)),
+            Target::Liked => page == Page::Liked,
+            Target::Queue(..) => false,
+        };
+        if here { self.update(Message::Lib(Lib::DropLeave(target))) } else { Task::none() }
     }
 
     /// Adds songs to a playlist (at `position`, or the end), updating the page
@@ -1643,13 +1754,12 @@ impl App {
         let Page::Playlist(id) = page else { return Task::none() };
         let name = self.collections.get(&page).map(|c| c.name.clone()).or_else(|| self.library.playlists().iter().find(|p| p.id == id.as_str()).map(|p| p.name.clone())).unwrap_or_default();
         let uris: Vec<String> = items.iter().map(|i| i.uri.clone()).collect();
-        if let Some(c) = self.collections.get_mut(&page) {
-            let at = position.unwrap_or(c.all.len()).min(c.all.len());
-            for (k, item) in items.into_iter().enumerate() {
-                c.all.insert(at + k, item);
-                c.added.insert(at + k, chrono::Utc::now().to_rfc3339());
-            }
-            c.rebuild();
+        // The row says where only while rows are in the playlist's own order.
+        let mut position = position;
+        if let Some(c) = self.collections.get_mut(&page).filter(|c| !c.loading && c.error.is_none()) {
+            let row = position.filter(|_| c.reorderable(self.me_id.as_deref()));
+            let place = c.put(row.unwrap_or(c.all.len()), items);
+            position = row.map(|_| place);
         }
         self.songs_added(id.as_str(), &uris);
         let msg = match (toast, uris.len()) {
@@ -1684,17 +1794,8 @@ impl App {
         match (payload, target) {
             // Reordering inside one playlist.
             (Payload::Tracks { from: Some((from_page, from)), .. }, Target::Row(page, to)) if from_page == page => {
-                let Some(c) = self.collections.get_mut(&page) else { return Task::none() };
-                if !c.reorderable(me.as_deref()) || from == to || from + 1 == to {
-                    return Task::none();
-                }
-                let item = c.all.remove(from);
-                let added = c.added.remove(from);
-                let dest = if to > from { to - 1 } else { to };
-                c.all.insert(dest, item);
-                c.added.insert(dest, added);
-                c.rebuild();
-                c.list.selected = Some(dest);
+                let Some(c) = self.collections.get_mut(&page).filter(|c| c.reorderable(me.as_deref())) else { return Task::none() };
+                let Some((from, to)) = c.shift(from, to) else { return Task::none() };
                 if self.demo {
                     return Task::none();
                 }
@@ -1769,6 +1870,12 @@ impl App {
         }
         out
     }
+}
+
+/// Whether one thing is in Your Library (saved or followed). None when Spotify
+/// didn't answer, which isn't the same as no.
+pub(super) async fn in_library(core: &spotidwid_core::Core, kind: Kind, id: String) -> Option<bool> {
+    core.web.library_has(kind, &[id]).await.ok()?.first().copied()
 }
 
 /// Playlist descriptions come with a little HTML (links, entities).
@@ -1878,6 +1985,28 @@ mod tests {
     }
 
     #[test]
+    fn places_count_the_entries_a_page_cannot_show() {
+        let entry = |n: &str| json!({ "track": { "uri": format!("spotify:track:{n}"), "name": n, "id": n } });
+        let local = json!({ "track": { "uri": "spotify:local:x", "is_local": true, "id": null } });
+        let order = |c: &Collection| c.all.iter().map(|i| i.name.clone()).collect::<String>();
+        let mut c = Collection::new(EntryKind::Playlist, "x", 600.0);
+        c.fill(&[local.clone(), entry("a"), entry("b"), local, entry("c")]);
+        assert_eq!((order(&c).as_str(), c.hidden.as_slice()), ("abc", [0, 3].as_slice()));
+        // The last song to the top: Spotify's entry 4, before its entry 1.
+        assert_eq!(c.shift(2, 0), Some((4, 1)));
+        assert_eq!((order(&c).as_str(), c.hidden.as_slice()), ("cab", [0, 4].as_slice()));
+        // And back to the end, behind the second local file.
+        assert_eq!(c.shift(0, 3), Some((1, 5)));
+        assert_eq!((order(&c).as_str(), c.hidden.as_slice()), ("abc", [0, 3].as_slice()));
+        assert_eq!(c.put(1, vec![Item { name: "x".into(), uri: "spotify:track:x".into(), ..Item::default() }]), 2);
+        assert_eq!((order(&c).as_str(), c.hidden.as_slice()), ("axbc", [0, 4].as_slice()));
+        c.take_out(|uri| uri == "spotify:track:a");
+        assert_eq!((order(&c).as_str(), c.hidden.as_slice()), ("xbc", [0, 3].as_slice()));
+        // Dropped where it was: nothing to tell Spotify.
+        assert_eq!((c.shift(1, 1), c.shift(1, 2), c.shift(9, 0)), (None, None, None));
+    }
+
+    #[test]
     fn songs_come_and_go_with_the_dates_they_were_added() {
         let mut c = Collection::new(EntryKind::Playlist, "x", 600.0);
         let item = |name: &str| Item { name: name.into(), uri: format!("spotify:track:{name}"), ..Item::default() };
@@ -1887,7 +2016,7 @@ mod tests {
         c.take_out(|uri| uri == "spotify:track:a");
         assert_eq!(c.added, ["2", "4"]);
         assert_eq!(c.list.items.len(), 2);
-        c.put_first(vec![item("x"), item("y")]);
+        c.put(0, vec![item("x"), item("y")]);
         assert_eq!(c.all.iter().map(|i| i.name.as_str()).collect::<String>(), "xybc");
         assert_eq!((c.added.len(), c.added[2].as_str()), (4, "2"));
         // Dates that never came don't take the page down.

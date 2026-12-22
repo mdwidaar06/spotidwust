@@ -132,7 +132,7 @@ fn notice<'a>(i: Icon, heading: &'a str, body: String, action: Option<Element<'a
 }
 
 /// Something didn't load: what Spotify said, and a way to try again.
-fn failed<'a>(i: Icon, heading: &'a str, e: &str, page: Page) -> Element<'a, Message> {
+pub(super) fn failed<'a>(i: Icon, heading: &'a str, e: &str, page: Page) -> Element<'a, Message> {
     let retry = button(text("Try again").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::ghost).on_press(m(Browse::Retry(page)));
     notice(i, heading, e.to_string(), Some(retry.into()))
 }

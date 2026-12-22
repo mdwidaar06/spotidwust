@@ -12,6 +12,8 @@ pub enum Event {
     PlayerState(PlayerState),
     /// The queue changed.
     Queue(Snapshot),
+    /// The song ended and playback paused there, as `pause_after_song` asked.
+    PausedAfterSong,
     /// Something couldn't be played.
     PlayerError(String),
     /// A song's whole waveform, measured from its file: peaks 0..1 per 100 ms.

@@ -95,6 +95,8 @@ pub enum Save {
     Created(Result<Value, String>),
     /// Which of these songs are in Liked Songs.
     Known(Vec<String>, Result<Vec<bool>, String>),
+    /// Whether the song playing is in Liked Songs; None when Spotify didn't say.
+    Now(String, Option<bool>),
     LikedTotal(Result<u64, String>),
     /// Saving or removing these songs failed on Spotify.
     LikedFailed(Vec<String>, String),
@@ -122,6 +124,7 @@ impl App {
     /// Opens Liked Songs like a playlist: the newest first, with when each was saved.
     pub(super) fn load_liked(&mut self) -> Task<Message> {
         let page = Page::Liked;
+        self.forget_failed(page);
         if self.collections.contains_key(&page) {
             return self.visible_covers(page);
         }
@@ -151,7 +154,7 @@ impl App {
             let extra = self.items_for(&missing);
             if let Some(c) = self.collections.get_mut(&Page::Liked) {
                 c.take_out(|uri| unliked.contains(uri));
-                c.put_first(extra);
+                c.put(0, extra);
             }
         }
         if let Some(c) = self.collections.get(&Page::Liked).filter(|c| c.error.is_none()) {
@@ -182,7 +185,7 @@ impl App {
         if let Some(c) = self.collections.get_mut(&Page::Liked).filter(|c| !c.loading && c.error.is_none()) {
             if save {
                 let new = items.iter().filter(|i| !c.all.iter().any(|x| x.uri == i.uri)).cloned().collect();
-                c.put_first(new);
+                c.put(0, new);
             } else {
                 c.take_out(|uri| items.iter().any(|i| i.uri == uri));
             }
@@ -245,6 +248,29 @@ impl App {
         let core = self.core.clone();
         let ids: Vec<String> = uris.iter().map(|u| web::id_of(u).to_string()).collect();
         Task::perform(async move { core.web.library_has(Kind::Track, &ids).await.map_err(err) }, move |r| Message::Save(Save::Known(uris, r)))
+    }
+
+    /// Asks whether the song playing is in Liked Songs, for its heart.
+    pub(super) fn ask_liked_now(&self) -> Task<Message> {
+        let Some(uri) = self.player.item.as_ref().map(|i| i.uri.clone()).filter(|u| u.starts_with("spotify:track:") && !self.saving.known.contains_key(u)) else {
+            return Task::none();
+        };
+        if self.demo || !self.auth.web {
+            return Task::none();
+        }
+        let core = self.core.clone();
+        Task::perform(
+            async move {
+                let id = web::id_of(&uri).to_string();
+                let liked = super::library::in_library(&core, Kind::Track, id).await;
+                if liked.is_none() {
+                    // No answer isn't a no: ask again in a while.
+                    tokio::time::sleep(RETRY_AFTER).await;
+                }
+                (uri, liked)
+            },
+            |(uri, liked)| Message::Save(Save::Now(uri, liked)),
+        )
     }
 
     /// Opens the Save in picker for these songs, at `at`.
@@ -479,7 +505,8 @@ impl App {
                 match r {
                     Ok(flags) => {
                         for (uri, liked) in uris.into_iter().zip(flags) {
-                            self.saving.known.insert(uri, liked);
+                            // What you clicked meanwhile counts for more than the answer.
+                            self.saving.known.entry(uri).or_insert(liked);
                         }
                         // Rows may have scrolled into view meanwhile.
                         return self.ask_liked(self.page);
@@ -490,6 +517,12 @@ impl App {
                     }
                 }
             }
+            Save::Now(uri, Some(liked)) => {
+                self.saving.known.entry(uri).or_insert(liked);
+            }
+            // Another song has asked for itself by now.
+            Save::Now(uri, None) if self.player.item.as_ref().is_some_and(|i| i.uri == uri) => return self.ask_liked_now(),
+            Save::Now(_, None) => {}
             Save::LikedTotal(r) => match r {
                 Ok(n) if !self.collections.contains_key(&Page::Liked) => self.saving.total = Some(n),
                 Ok(_) => {}

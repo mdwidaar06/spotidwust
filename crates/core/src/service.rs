@@ -191,13 +191,6 @@ impl Core {
         Ok(state)
     }
 
-    pub async fn engine_restart(&self) -> Result<PlayerState> {
-        if let Some(engine) = self.engine.lock().await.take() {
-            engine.shutdown();
-        }
-        self.engine_start().await
-    }
-
     /// The built-in player as it is, connected or not.
     async fn player(&self) -> Result<Arc<Engine>> {
         let engine = self.engine.lock().await.clone();
@@ -305,6 +298,14 @@ impl Core {
             Transport::Repeat(r) => engine.set_repeat(r),
         }
         Ok(())
+    }
+
+    /// Pauses the built-in player when the song playing has ended, or
+    /// doesn't after all. It says so with `Event::PausedAfterSong`.
+    pub async fn pause_after_song(&self, on: bool) {
+        if let Some(engine) = self.engine.lock().await.as_ref() {
+            engine.pause_after_song(on);
+        }
     }
 
     // --- Analyser, lyrics, equalizer ---------------------------------------

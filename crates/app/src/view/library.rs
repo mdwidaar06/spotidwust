@@ -394,7 +394,7 @@ pub fn collection(app: &App, page: Page) -> Element<'_, Message> {
         return column![container(Space::new().height(152)).padding(PAGE), tracklist::skeleton()].into();
     }
     if let Some(e) = &c.error {
-        return empty(Icon::ListMusic, "This didn't load", e.clone());
+        return super::browse::failed(Icon::ListMusic, "This didn't load", e, page);
     }
     let me = app.me();
     let art: Element<'_, Message> = if c.liked { liked_art(152.0) } else { cover(app, c.image.clone(), 152.0, false, placeholder_icon(c.kind)) };

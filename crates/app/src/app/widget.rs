@@ -69,9 +69,9 @@ pub fn settings(prefs: &WidgetPrefs, height: f32) -> window::Settings {
     let mut settings = window::Settings {
         size: Size::new(WIDTH, height),
         position: match prefs.position {
-            Some((x, y)) => window::Position::Specific(Point::new(x, y)),
+            Some((x, y)) if crate::platform::on_a_screen(x, y, WIDTH) => window::Position::Specific(Point::new(x, y)),
             // The top right of the screen the main window is on.
-            None => window::Position::SpecificWith(|window, screen| Point::new((screen.width - window.width - 24.0).max(0.0), 64.0)),
+            _ => window::Position::SpecificWith(|window, screen| Point::new((screen.width - window.width - 24.0).max(0.0), 64.0)),
         },
         resizable: false,
         minimizable: false,

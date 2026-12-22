@@ -6,7 +6,7 @@
 //! saved is asked only for the rows on screen. Headers scroll with the rows;
 //! a sensor in the view reports their height, so virtualisation and keyboard
 //! navigation know where the rows start.
-use super::library::{strip_html, Entry, EntryKind};
+use super::library::{in_library, strip_html, Entry, EntryKind, Lib};
 use super::{err, App, Message, Page, Sid, TrackList};
 use iced::Task;
 use serde_json::{json, Value};
@@ -615,7 +615,8 @@ pub enum Browse {
     Pool(Page, Result<Vec<Item>, String>),
     // Artist and podcast pages
     Follow(Page),
-    Following(Page, bool),
+    /// Whether you follow this artist or podcast; None when Spotify didn't say.
+    Following(Page, Option<bool>),
     Followed(Page, bool, Result<(), String>),
     // Podcast pages and Your Episodes
     ShowLoaded(Page, Result<(Value, Vec<Value>), String>),
@@ -719,8 +720,9 @@ impl App {
     }
 
     fn load_artist(&mut self, page: Page, id: Sid) -> Task<Message> {
-        if self.browse.artists.contains_key(&page) {
-            return Task::batch([self.visible_covers(page), self.artist_covers(page)]);
+        if let Some(a) = self.browse.artists.get(&page) {
+            let following = if a.following.is_none() { self.ask_following(page, Kind::Artist, id) } else { Task::none() };
+            return Task::batch([self.visible_covers(page), self.artist_covers(page), following]);
         }
         let mut a = ArtistPage::new(id.as_str(), self.list_height, self.browse.heads[0]);
         if self.demo {
@@ -734,22 +736,30 @@ impl App {
             ]);
         }
         self.browse.artists.insert(page, a);
-        let id = id.as_str().to_string();
-        let (c1, c2, c3) = (self.core.clone(), self.core.clone(), self.core.clone());
-        let (i1, i2) = (id.clone(), id.clone());
+        let following = self.ask_following(page, Kind::Artist, id);
+        let (c1, c2) = (self.core.clone(), self.core.clone());
+        let (i1, i2) = (id.as_str().to_string(), id.as_str().to_string());
         Task::batch([
             Task::perform(async move { c1.web.artist(&i1).await.map_err(err) }, move |r| Message::Browse(Browse::ArtistInfo(page, r))),
             Task::perform(async move { c2.web.artist_albums(&i2).await.map_err(err) }, move |r| Message::Browse(Browse::ArtistReleases(page, r))),
-            Task::perform(
-                async move { c3.web.library_has(Kind::Artist, &[id]).await.map(|v| v.first().copied().unwrap_or(false)).unwrap_or(false) },
-                move |f| Message::Browse(Browse::Following(page, f)),
-            ),
+            following,
         ])
     }
 
+    /// Asks whether you follow an artist or a podcast. Without an answer its
+    /// button waits, and it's asked again when you come back.
+    fn ask_following(&self, page: Page, kind: Kind, id: Sid) -> Task<Message> {
+        if self.demo {
+            return Task::none();
+        }
+        let (core, id) = (self.core.clone(), id.as_str().to_string());
+        Task::perform(async move { in_library(&core, kind, id).await }, move |f| Message::Browse(Browse::Following(page, f)))
+    }
+
     fn load_show(&mut self, page: Page, id: Sid) -> Task<Message> {
-        if self.browse.shows.contains_key(&page) {
-            return Task::batch([self.show_covers(page), self.check_saved(page)]);
+        if let Some(s) = self.browse.shows.get(&page) {
+            let following = if s.following.is_none() { self.ask_following(page, Kind::Show, id) } else { Task::none() };
+            return Task::batch([self.show_covers(page), self.check_saved(page), following]);
         }
         let mut s = ShowPage::new(id.as_str(), self.list_height, self.browse.heads[1]);
         if self.demo {
@@ -759,9 +769,8 @@ impl App {
             return self.browse_update(Browse::ShowLoaded(page, Ok((info, episodes))));
         }
         self.browse.shows.insert(page, s);
-        let id = id.as_str().to_string();
-        let (c1, c2) = (self.core.clone(), self.core.clone());
-        let i1 = id.clone();
+        let following = self.ask_following(page, Kind::Show, id);
+        let (c1, i1) = (self.core.clone(), id.as_str().to_string());
         Task::batch([
             Task::perform(
                 async move {
@@ -770,10 +779,7 @@ impl App {
                 },
                 move |r| Message::Browse(Browse::ShowLoaded(page, r)),
             ),
-            Task::perform(
-                async move { c2.web.library_has(Kind::Show, &[id]).await.map(|v| v.first().copied().unwrap_or(false)).unwrap_or(false) },
-                move |f| Message::Browse(Browse::Following(page, f)),
-            ),
+            following,
         ])
     }
 
@@ -1056,9 +1062,8 @@ impl App {
         if count == 0 {
             return Task::none();
         }
-        let start = if shuffle { (self.started.elapsed().as_nanos() as usize) % count } else { 0 };
-        let shuffle_on = if shuffle && !self.player.shuffle { self.update(Message::Transport(Transport::Shuffle(true))) } else { Task::none() };
-        Task::batch([shuffle_on, self.update(Message::PlayRow(page, start))])
+        let (first, shuffled) = self.first_song(shuffle);
+        Task::batch([shuffled, self.update(Message::PlayRow(page, first % count))])
     }
 
     /// An artist shuffle: their popular songs and the songs of their newest
@@ -1176,8 +1181,8 @@ impl App {
                 let (name, uri) = (a.name.clone(), a.uri.clone());
                 match r {
                     Ok(items) if !items.is_empty() => {
-                        let start = (self.started.elapsed().as_nanos() as usize) % items.len();
-                        let shuffle_on = if self.player.shuffle { Task::none() } else { self.update(Message::Transport(Transport::Shuffle(true))) };
+                        let (first, shuffled) = self.first_song(true);
+                        let start = first % items.len();
                         let uris = items.iter().map(|i| i.uri.clone()).collect();
                         let play = match self.remote_play(uris, start, None, 0) {
                             Some(task) => task,
@@ -1186,7 +1191,7 @@ impl App {
                                 Task::perform(async move { core.play_context(items, start, Some(name), Some(uri), 0).await.map_err(err) }, Message::Done)
                             }
                         };
-                        return Task::batch([shuffle_on, play]);
+                        return Task::batch([shuffled, play]);
                     }
                     Ok(_) => self.toast(format!("There's nothing to shuffle for {name} yet.")),
                     Err(e) => self.toast(format!("Couldn't shuffle {name}: {e}")),
@@ -1195,19 +1200,17 @@ impl App {
 
             // --- Following -----------------------------------------------------
             Browse::Follow(page) => return self.toggle_follow(page),
-            Browse::Following(page, following) => match page {
-                Page::Artist(_) => {
-                    if let Some(a) = self.browse.artists.get_mut(&page) {
-                        a.following = Some(following);
-                    }
+            Browse::Following(page, following) => {
+                let known = match page {
+                    Page::Artist(_) => self.browse.artists.get_mut(&page).map(|a| &mut a.following),
+                    Page::Show(_) => self.browse.shows.get_mut(&page).map(|s| &mut s.following),
+                    _ => None,
+                };
+                if let Some(known) = known {
+                    // What you clicked meanwhile counts for more than the answer.
+                    *known = known.or(following);
                 }
-                Page::Show(_) => {
-                    if let Some(s) = self.browse.shows.get_mut(&page) {
-                        s.following = Some(following);
-                    }
-                }
-                _ => {}
-            },
+            }
             Browse::Followed(page, now, r) => {
                 if let Err(e) = r {
                     self.set_following(page, !now);
@@ -1411,7 +1414,7 @@ impl App {
                         let r = self.browse.top.range.index();
                         self.browse.top.ranges[r] = TopRange::default();
                     }
-                    _ => {}
+                    _ => return self.update(Message::Lib(Lib::Refresh(page))),
                 }
                 return self.load_browse(page);
             }

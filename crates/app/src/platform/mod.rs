@@ -49,6 +49,29 @@ pub fn send(event: Ext) {
     }
 }
 
+/// Whether the top edge of a window at this place (logical pixels) would be
+/// on a screen. Only Windows opens windows where there is none, for instance
+/// where a screen was before it was unplugged.
+#[cfg(windows)]
+pub fn on_a_screen(x: f32, y: f32, width: f32) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
+    use windows::Win32::UI::HiDpi::GetDpiForSystem;
+    // SAFETY: plain queries; the rectangle lives through the call.
+    unsafe {
+        let scale = GetDpiForSystem() as f32 / 96.0;
+        let px = |v: f32| (v * scale) as i32;
+        // Less than the whole edge: enough has to be there to take hold of.
+        let grip = RECT { left: px(x + 40.0), top: px(y + 8.0), right: px(x + width - 40.0), bottom: px(y + 40.0) };
+        !MonitorFromRect(&grip, MONITOR_DEFAULTTONULL).is_invalid()
+    }
+}
+
+#[cfg(not(windows))]
+pub fn on_a_screen(_x: f32, _y: f32, _width: f32) -> bool {
+    true
+}
+
 /// The windowing system really hides a window that asks to be hidden.
 /// Wayland has no such request (winit ignores it), so there a window
 /// "closed to the tray" stays on screen and has to keep drawing.
