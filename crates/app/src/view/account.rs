@@ -1,6 +1,7 @@
 //! The top right of the title bar, as in Spotify: the friend activity
 //! button and the account button (your profile picture), and the account
 //! menu that grows out of it.
+use super::anchor::anchor;
 use super::{icon, icon_button, tip_for, BOLD, GAP, SEMIBOLD};
 use crate::app::account::{initial, Acc};
 use crate::app::{App, Message, Pnl};
@@ -9,11 +10,9 @@ use crate::ui::icons::Icon;
 use crate::ui::line::one_line;
 use crate::ui::theme;
 use crate::ui::trail::trail;
-use iced::advanced::layout::{self, Layout};
-use iced::advanced::widget::{tree, Operation, Tree, Widget};
-use iced::advanced::{mouse, overlay, renderer, Clipboard, Shell};
+use iced::mouse;
 use iced::widget::{button, column, container, image, mouse_area, opaque, row, space, stack, text, Space};
-use iced::{window, Alignment, Background, Border, Color, ContentFit, Element, Event, Length, Padding, Point, Rectangle, Size, Vector};
+use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Point};
 
 /// The account menu's width.
 const MENU_WIDTH: f32 = 264.0;
@@ -46,7 +45,7 @@ fn account_button(app: &App) -> Element<'_, Message> {
     let name = display_name(app);
     let pic: Element<'_, Message> = if signed_in(app) { avatar(app, app.account.image.as_deref(), name, BUTTON_AVATAR) } else { icon(Icon::CircleUserRound, theme::ICON_PLAYER + 2.0, theme::DIM) };
     let content = container(pic).center(32);
-    let anchored = Element::new(Anchor { content: super::bead("account", 16.0, open, content), held: open, on_press: |b| Message::Account(Acc::Open(b)) });
+    let anchored = anchor(super::bead("account", 16.0, open, content), open, |bounds, _| Message::Account(Acc::Open(bounds)));
     tip_for(anchored, name)
 }
 
@@ -142,95 +141,6 @@ fn entry<'a>(i: Icon, label: &'a str, trailing: Option<Icon>, on: bool, msg: Acc
         line = line.push(icon(Icon::Check, 14.0, accent));
     }
     button(line).width(Length::Fill).padding([7.0, theme::S2]).style(theme::bare).on_press(Message::Account(msg)).into()
-}
-
-/// Wraps the account button, bead and all, and when it's pressed reports
-/// where it is in the window, so the menu opens under it.
-struct Anchor<'a> {
-    content: Element<'a, Message>,
-    /// The bead inside is held on (the menu is open).
-    held: bool,
-    on_press: fn(Rectangle) -> Message,
-}
-
-impl Widget<Message, iced::Theme, iced::Renderer> for Anchor<'_> {
-    fn tag(&self) -> tree::Tag {
-        self.content.as_widget().tag()
-    }
-
-    fn state(&self) -> tree::State {
-        self.content.as_widget().state()
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        self.content.as_widget().children()
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        self.content.as_widget().diff(tree);
-    }
-
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(tree, renderer, limits)
-    }
-
-    fn draw(&self, tree: &Tree, renderer: &mut iced::Renderer, theme: &iced::Theme, style: &renderer::Style, layout: Layout<'_>, cursor: mouse::Cursor, viewport: &Rectangle) {
-        self.content.as_widget().draw(tree, renderer, theme, style, layout, cursor, viewport);
-    }
-
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget_mut().operate(tree, layout, renderer, operation);
-    }
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &iced::Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) {
-        if !self.held && matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
-            // A held bead stops following the pointer, so once the menu
-            // closes it may still think the pointer is over it: look again.
-            let moved = Event::Mouse(mouse::Event::CursorMoved { position: cursor.position().unwrap_or(Point::ORIGIN) });
-            self.content.as_widget_mut().update(tree, &moved, layout, cursor, renderer, clipboard, shell, viewport);
-        }
-        self.content.as_widget_mut().update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
-        if shell.is_event_captured() {
-            return;
-        }
-        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
-            if cursor.is_over(layout.bounds()) {
-                // The title bar doesn't scroll: these are window coordinates.
-                shell.publish((self.on_press)(layout.bounds()));
-                shell.capture_event();
-            }
-        }
-    }
-
-    fn mouse_interaction(&self, tree: &Tree, layout: Layout<'_>, cursor: mouse::Cursor, viewport: &Rectangle, renderer: &iced::Renderer) -> mouse::Interaction {
-        if cursor.is_over(layout.bounds()) {
-            mouse::Interaction::Pointer
-        } else {
-            self.content.as_widget().mouse_interaction(tree, layout, cursor, viewport, renderer)
-        }
-    }
-
-    fn overlay<'b>(&'b mut self, tree: &'b mut Tree, layout: Layout<'b>, renderer: &iced::Renderer, viewport: &Rectangle, translation: Vector) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        self.content.as_widget_mut().overlay(tree, layout, renderer, viewport, translation)
-    }
 }
 
 #[cfg(test)]

@@ -92,10 +92,6 @@ fn message<'a>(i: Icon, body: impl text::IntoFragment<'a>) -> Element<'a, Messag
         .into()
 }
 
-fn accent_line<'a>() -> Element<'a, Message> {
-    container(Space::new().height(2)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::accent())), border: Border { radius: 1.0.into(), ..Border::default() }, ..Default::default() }).into()
-}
-
 // --- Queue ---------------------------------------------------------------------------
 
 /// The pieces of the queue, top to bottom; each has a fixed height.
@@ -124,7 +120,7 @@ impl Part<'_> {
 fn queue(app: &App) -> Element<'_, Message> {
     let q = &app.queue;
     let save: Option<Element<'_, Message>> = (q.current.is_some() || !q.upcoming.is_empty() || !q.queue.is_empty())
-        .then(|| tip_for(crate::ui::progress::progress_button(Icon::Plus, "Save as playlist", app.panel.save, m(Pnl::SaveAsPlaylist)), "Save the whole queue as a new playlist"));
+        .then(|| tip_for(crate::ui::progress::progress_button(Icon::Plus, "Save as playlist", app.panel.save, Some(m(Pnl::SaveAsPlaylist))), "Save the whole queue as a new playlist"));
     column![header("Queue", save), queue_body(app, Surface::Panel)].into()
 }
 
@@ -277,7 +273,7 @@ fn queue_part<'a>(app: &'a App, part: &Part<'a>, surface: Surface) -> Element<'a
         }
         Part::End(list, index) => {
             let over = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Queue(*list, *index)));
-            let body: Element<'a, Message> = if over { column![accent_line()].into() } else { Space::new().height(2).into() };
+            let body: Element<'a, Message> = if over { column![super::drop_line()].into() } else { Space::new().height(2).into() };
             let (l, i) = (*list, *index);
             mouse_area(container(body).padding([0.0, theme::S2]).height(16).width(Length::Fill)).on_enter(hover(surface, l, i, true)).on_exit(hover(surface, l, i, false)).into()
         }
@@ -340,7 +336,7 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
     });
     // While dragging, a line shows where the song will land.
     let over = app.drag.as_ref().is_some_and(|d| d.target == Some(Target::Queue(list, index)));
-    let body: Element<'a, Message> = if over { stack![body, column![accent_line()]].into() } else { body.into() };
+    let body: Element<'a, Message> = if over { stack![body, column![super::drop_line()]].into() } else { body.into() };
     let mut area = mouse_area(body).on_enter(hover(surface, list, index, true)).on_exit(hover(surface, list, index, false));
     if editable {
         area = area.on_double_click(m(Pnl::Jump(list, index)));
@@ -374,14 +370,18 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
 
 fn lyrics_panel(app: &App) -> Element<'_, Message> {
     let geom = app.lyrics_geom_in(false);
-    let source = &app.panel.lyrics.lyrics.source;
-    let foot: Element<'_, Message> = if source.is_empty() || app.panel.lyrics.uri.is_empty() {
-        Space::new().height(p::LYRICS_FOOT).into()
-    } else {
-        container(text(format!("Lyrics from {source}")).size(theme::T_CAPTION).color(theme::DIM)).padding(Padding { left: theme::S3, ..Padding::ZERO }).height(p::LYRICS_FOOT).center_y(p::LYRICS_FOOT).into()
-    };
+    let foot = lyrics_source(app, theme::S3, p::LYRICS_FOOT);
     column![header("Lyrics", None), container(lyrics_body(app, geom, Surface::Panel)).height(Length::Fill), foot, Space::new().height((super::under_bar() - super::GAP).max(0.0))].into()
 }
+/// Who the lyrics are from, on a line `height` px high under them.
+pub(super) fn lyrics_source(app: &App, left: f32, height: f32) -> Element<'_, Message> {
+    let source = &app.panel.lyrics.lyrics.source;
+    if source.is_empty() || app.panel.lyrics.uri.is_empty() {
+        return Space::new().height(height).into();
+    }
+    container(text(format!("Lyrics from {source}")).size(theme::T_CAPTION).color(theme::DIM)).padding(Padding { left, ..Padding::ZERO }).height(height).center_y(height).into()
+}
+
 
 /// The lyrics, or why there are none: in the panel or the full view, or in
 /// the pop-out player's drawer.

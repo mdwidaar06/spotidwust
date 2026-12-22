@@ -469,28 +469,14 @@ struct WheelGate<'a> {
 struct Engaged(bool);
 
 impl Widget<Message, Theme, Renderer> for WheelGate<'_> {
+    crate::ui::pass_on!(size, children, diff);
+
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<Engaged>()
     }
 
     fn state(&self) -> tree::State {
         tree::State::new(Engaged::default())
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
-
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
     }
 
     fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {

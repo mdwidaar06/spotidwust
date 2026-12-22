@@ -55,18 +55,13 @@ fn rows_pad() -> Padding {
     sides(PAGE.left - theme::S2, PAGE.right - theme::S2)
 }
 
-/// A section heading that isn't a fixed string.
-fn heading<'a>(t: String) -> Element<'a, Message> {
-    text(t).size(theme::T_HEADING + 2.0).font(BOLD).into()
-}
-
 /// How many cards fit across `width`.
 fn fit(width: f32) -> usize {
     (((width + theme::S1) / (CARD + theme::S1)).floor() as usize).max(1)
 }
 
 /// The big round play button of page headers.
-fn play_button<'a>(playing: bool, message: Option<Message>) -> Element<'a, Message> {
+pub(super) fn play_button<'a>(playing: bool, message: Option<Message>) -> Element<'a, Message> {
     let b = button(container(icon_filled(if playing { Icon::Pause } else { Icon::Play }, 20.0, theme::on(theme::accent()))).center(44))
         .padding(0)
         .style(|_, st| {
@@ -76,16 +71,6 @@ fn play_button<'a>(playing: bool, message: Option<Message>) -> Element<'a, Messa
         })
         .on_press_maybe(message);
     tip_for(b, if playing { "Pause" } else { "Play" })
-}
-
-/// The Play pill of Liked Songs, for its podcast twin, Your Episodes.
-fn play_pill<'a>(playing: bool, message: Option<Message>) -> Element<'a, Message> {
-    let (i, label) = if playing { (Icon::Pause, "Pause") } else { (Icon::Play, "Play") };
-    button(row![icon_filled(i, 14.0, theme::on(theme::accent())), text(label).size(theme::T_LABEL).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
-        .padding([theme::S2, theme::S4 + 2.0])
-        .style(theme::pill(theme::accent()))
-        .on_press_maybe(message)
-        .into()
 }
 
 /// Follow or Following: an outlined pill, waiting until Spotify says which.
@@ -402,7 +387,7 @@ pub fn episodes(app: &App) -> Element<'_, Message> {
             text(sub).size(theme::T_BODY).color(theme::DIM)
         ]
         .spacing(2),
-        play_pill(playing, (count > 0).then_some(m(Browse::Play(Page::Episodes, false)))),
+        super::pages::play_pill(playing, (count > 0).then_some(m(Browse::Play(Page::Episodes, false)))),
     ]
     .spacing(theme::S3);
     let top = row![episodes_art(112.0), info].spacing(theme::S5).align_y(Alignment::End);
@@ -493,7 +478,7 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
         .on_press(if current { Message::Transport(Transport::Toggle) } else { Message::PlayRow(page, index) });
     let mut foot = row![tip_for(play, if playing { "Pause" } else { "Play" })].spacing(theme::S3).align_y(Alignment::Center);
     if item.explicit {
-        foot = foot.push(container(text("E").size(9).color(Color::BLACK)).padding([1, 4]).style(theme::rounded(3.0, theme::DIM)));
+        foot = foot.push(tracklist::explicit());
     }
     let when = state::episode_date(&info.date, this_year);
     let length = long_duration(item.duration_ms as u64);
@@ -539,12 +524,7 @@ fn progress<'a>(p: f32) -> Element<'a, Message> {
 /// Save to (or remove from) Your Episodes.
 fn save_button<'a>(page: Page, index: usize, saved: bool) -> Element<'a, Message> {
     let (i, color, tip) = if saved { (Icon::CircleCheck, theme::accent(), "Remove from Your Episodes") } else { (Icon::Plus, theme::DIM, "Save to Your Episodes") };
-    let b = button(container(icon(i, theme::ICON_PLAYER, color)).center(Length::Fill))
-        .width(32)
-        .height(32)
-        .padding(0)
-        .style(|_, _| button::Style::default())
-        .on_press(m(Browse::SaveEpisode(page, index)));
+    let b = super::plain_button(icon(i, theme::ICON_PLAYER, color), 32).on_press(m(Browse::SaveEpisode(page, index)));
     // Each row's hover bead needs its own key.
     tip_for(bead(&format!("episode-save-{}-{index}", page.key()), 16.0, false, b), tip)
 }
@@ -579,10 +559,10 @@ fn top_body(app: &App, width: f32) -> Element<'_, Message> {
             let n = fit(width - PAGE.left - PAGE.right + theme::S2 * 2.0);
             let more = (r.artists.len() > n).then(|| (t.all_artists, m(Browse::AllArtists)));
             let cards = r.artists.iter().enumerate().take(if t.all_artists { GRID_MAX } else { n }).map(|(i, e)| artist_card(app, e, i + 1)).collect();
-            head = head.push(container(shelf(heading(format!("Top artists · {label}")), more, cards, t.all_artists)).padding(rows_pad()));
+            head = head.push(container(shelf(section_title(format!("Top artists · {label}")), more, cards, t.all_artists)).padding(rows_pad()));
         }
         if has_songs {
-            head = head.push(container(heading(format!("Top songs · {label}"))).padding(sides(PAGE.left, PAGE.right)));
+            head = head.push(container(section_title(format!("Top songs · {label}"))).padding(sides(PAGE.left, PAGE.right)));
         }
     }
     let measured = sensor(container(head).padding(Padding { top: PAGE.top, right: 0.0, bottom: theme::S2, left: 0.0 })).on_resize(|s| m(Browse::Measured(Page::Top, s.height)));

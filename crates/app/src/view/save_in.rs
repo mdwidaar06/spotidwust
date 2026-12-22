@@ -8,7 +8,7 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, mouse_area, row, scrollable, stack, svg, text, text_input, Space};
-use iced::{Alignment, Background, Color, Element, Length, Padding};
+use iced::{Alignment, Color, Element, Length, Padding};
 use spotidwid_core::queue::Item;
 
 fn m(s: Save) -> Message {
@@ -156,7 +156,6 @@ pub fn picker(app: &App) -> Option<Element<'_, Message>> {
         let clear = if shown > PICKER_ROWS { theme::S2 } else { 0.0 };
         scrollable(column(rows).padding(Padding { right: clear, ..Padding::ZERO })).style(theme::scroll).height(height).into()
     };
-    let divider = || container(Space::new().height(1)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::border())), ..Default::default() });
     let cancel = button(text("Cancel").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::chip(false)).on_press(m(Save::Close));
     // Done stands out once there is something to apply.
     let done = if p.changed() {
@@ -166,7 +165,7 @@ pub fn picker(app: &App) -> Option<Element<'_, Message>> {
     }
     .on_press(m(Save::Done));
     let footer = row![Space::new().width(Length::Fill), cancel, done].spacing(theme::S2).align_y(Alignment::Center);
-    let card = container(column![head, search, new, divider(), list, divider(), footer].spacing(theme::S2)).padding(theme::S3).width(PICKER_W);
+    let card = container(column![head, search, new, super::rule(), list, super::rule(), footer].spacing(theme::S2)).padding(theme::S3).width(PICKER_W);
     let card = super::floating("save-in", theme::radius(), card);
     let card = mouse_area(card).interaction(iced::mouse::Interaction::Idle);
 

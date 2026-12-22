@@ -12,14 +12,15 @@
 //! Redraws: the marquee ticks only while the title scrolls, music plays and
 //! the window is visible. The visualiser runs only while it's showing and
 //! music plays (see `App::pace`). Paused, nothing redraws.
-use super::{App, Message, Pnl};
+use super::controls::next_repeat;
+use super::{App, Message, Pnl, MIN_SIZE};
 use crate::prefs::Geometry;
 use crate::skin::Skin;
 use iced::keyboard::{key::Named, Key, Modifiers};
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::widget::scrollable::Viewport;
 use iced::{time, window, Point, Size, Subscription, Task};
-use spotidwid_core::queue::{Item, List, Repeat};
+use spotidwid_core::queue::{Item, List};
 use spotidwid_core::Transport;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -52,8 +53,6 @@ const _: () = assert!(MENU_H <= H);
 /// The marquee's width, and how far it moves at a time: a letter of a skin's.
 pub const MARQUEE_W: i32 = 154;
 const MARQUEE_STEP: i32 = 5;
-/// The window's smallest size outside mini mode (as in `window_settings`).
-const MIN_SIZE: Size = Size::new(760.0, 520.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VizMode {
@@ -660,11 +659,7 @@ impl App {
             }
             Control::Shuffle => return self.update(Message::Transport(Transport::Shuffle(!self.player.shuffle))),
             Control::Repeat => {
-                let next = match self.player.repeat {
-                    Repeat::Off => Repeat::Context,
-                    Repeat::Context => Repeat::Track,
-                    Repeat::Track => Repeat::Off,
-                };
+                let next = next_repeat(self.player.repeat);
                 return self.update(Message::Transport(Transport::Repeat(next)));
             }
             Control::Playlist => self.mini.playlist = !self.mini.playlist,

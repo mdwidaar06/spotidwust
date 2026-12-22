@@ -12,12 +12,14 @@
 //! repeat, playing a list and adding to its queue. Its state is polled every
 //! 3 s (15 s while the window is hidden) and shown in the player bar; the
 //! built-in player's own state waits aside until playback comes back here.
+use super::engine::Engine;
 use super::{err, App, Message};
 use crate::platform::Ext;
 use iced::{Rectangle, Size, Task};
 use serde_json::{json, Value};
 use spotidwid_core::engine::PlayerState;
 use spotidwid_core::eq::{EqSettings, Preset};
+use spotidwid_core::queue::{Item, Repeat};
 use spotidwid_core::{Event as CoreEvent, Transport};
 use std::time::{Duration, Instant};
 
@@ -758,6 +760,16 @@ impl App {
         ))
     }
 
+    /// Plays songs from `index` on, on the device in use or else right here.
+    /// `at` starts the first one part-way in.
+    pub(super) fn play_from(&self, items: Vec<Item>, index: usize, name: Option<String>, uri: Option<String>, at: u32) -> Task<Message> {
+        if let Some(task) = self.remote_play(items.iter().map(|i| i.uri.clone()).collect(), index, uri.clone(), at) {
+            return task;
+        }
+        let core = self.core.clone();
+        Task::perform(async move { core.play_context(items, index, name, uri, at).await.map_err(err) }, Message::Done)
+    }
+
     /// Plays songs on the device in use (None: none is). A playlist or album
     /// plays as itself, from the song picked; anything else as a list of songs.
     /// `at` starts the first one part-way in (an episode's resume point).
@@ -805,15 +817,21 @@ impl App {
         ))
     }
 
+    /// Shows the player as paused, right where it is. Returns how it was.
+    fn show_paused(&mut self) -> PlayerState {
+        let old = self.player.clone();
+        self.player.position_ms = self.position_ms();
+        self.player.playing = false;
+        self.anchor = Instant::now();
+        old
+    }
+
     /// Pauses the built-in player at once, as the play button would.
     fn pause_here(&mut self) -> Task<Message> {
         if !self.player.playing {
             return Task::none();
         }
-        let old = self.player.clone();
-        self.player.position_ms = self.position_ms();
-        self.player.playing = false;
-        self.anchor = Instant::now();
+        let old = self.show_paused();
         Task::batch([self.transport(Transport::Pause), self.after_player_change(&old)])
     }
 
@@ -825,10 +843,7 @@ impl App {
             }
             self.ctl.devices.remote_playing = false;
             self.toast(note);
-            let old = self.player.clone();
-            self.player.position_ms = self.position_ms();
-            self.player.playing = false;
-            self.anchor = Instant::now();
+            let old = self.show_paused();
             let pause = self.remote_transport(Transport::Pause).unwrap_or_else(Task::none);
             return Task::batch([pause, self.after_player_change(&old)]);
         }
@@ -841,7 +856,7 @@ impl App {
 
     /// Spotify Soloist plays its own audio: the equalizer can't reach it.
     fn eq_locked(&self) -> bool {
-        self.core.settings().engine == "soloist"
+        self.engine.engine == Engine::Soloist
     }
 
     /// After an edit: apply now when a drag ended or there was none,
@@ -893,9 +908,9 @@ pub fn remote_state(playback: &Value, shown: &PlayerState) -> Option<PlayerState
         volume: device["volume_percent"].as_f64().map(|v| (v / 100.0).clamp(0.0, 1.0)).unwrap_or(shown.volume),
         shuffle: playback["shuffle_state"].as_bool().unwrap_or(false),
         repeat: match playback["repeat_state"].as_str() {
-            Some("context") => spotidwid_core::queue::Repeat::Context,
-            Some("track") => spotidwid_core::queue::Repeat::Track,
-            _ => spotidwid_core::queue::Repeat::Off,
+            Some("context") => Repeat::Context,
+            Some("track") => Repeat::Track,
+            _ => Repeat::Off,
         },
         // The quality on another device isn't reported.
         bitrate: 0,
@@ -905,9 +920,18 @@ pub fn remote_state(playback: &Value, shown: &PlayerState) -> Option<PlayerState
 
 fn repeat_state(r: spotidwid_core::queue::Repeat) -> &'static str {
     match r {
-        spotidwid_core::queue::Repeat::Off => "off",
-        spotidwid_core::queue::Repeat::Context => "context",
-        spotidwid_core::queue::Repeat::Track => "track",
+        Repeat::Off => "off",
+        Repeat::Context => "context",
+        Repeat::Track => "track",
+    }
+}
+
+/// What the repeat button goes to next: off, the whole list, this song.
+pub fn next_repeat(repeat: Repeat) -> Repeat {
+    match repeat {
+        Repeat::Off => Repeat::Context,
+        Repeat::Context => Repeat::Track,
+        Repeat::Track => Repeat::Off,
     }
 }
 
@@ -1084,7 +1108,7 @@ mod tests {
         });
         let s = remote_state(&playback, &shown).expect("a device plays");
         assert!(s.playing && s.shuffle);
-        assert_eq!((s.position_ms, s.repeat), (61000, spotidwid_core::queue::Repeat::Context));
+        assert_eq!((s.position_ms, s.repeat), (61000, Repeat::Context));
         assert!((s.volume - 0.55).abs() < 1e-9);
         assert_eq!(s.item.as_ref().map(|i| i.name.as_str()), Some("Song"));
         // No volume reported: the one shown stays.

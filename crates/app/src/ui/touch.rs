@@ -20,11 +20,11 @@
 //! Which kind of place a finger lands on is asked of the widgets under it
 //! when it goes down: they [`claim`] the touch, the innermost one winning.
 use crate::ui::spring::Spring;
-use iced::advanced::layout::{self, Layout};
+use iced::advanced::layout::Layout;
 use iced::advanced::renderer::{self, Renderer as _};
-use iced::advanced::widget::{tree, Operation, Tree, Widget};
-use iced::advanced::{mouse, overlay, Clipboard, Shell};
-use iced::{keyboard, touch, window, Background, Border, Color, Element, Event, Length, Point, Rectangle, Size, Vector};
+use iced::advanced::widget::{tree, Tree, Widget};
+use iced::advanced::{mouse, Clipboard, Shell};
+use iced::{keyboard, touch, window, Background, Border, Color, Element, Event, Point, Rectangle, Vector};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -684,21 +684,7 @@ impl<Message> Layer<'_, Message> {
 }
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Layer<'_, Message> {
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
+    crate::ui::pass_on!(size, children, diff, layout, operate, overlay);
 
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State>()
@@ -706,10 +692,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Layer<'_, Message
 
     fn state(&self) -> tree::State {
         tree::State::new(State::default())
-    }
-
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
     }
 
     fn draw(
@@ -751,10 +733,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Layer<'_, Message
                 renderer.fill_quad(renderer::Quad { bounds, border, ..renderer::Quad::default() }, Background::Color(fill));
             }
         });
-    }
-
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
     }
 
     fn update(
@@ -843,17 +821,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Layer<'_, Message
     ) -> mouse::Interaction {
         self.content.as_widget().mouse_interaction(&tree.children[0], layout, self.cursor(tree, cursor), viewport, renderer)
     }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &iced::Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        self.content.as_widget_mut().overlay(&mut tree.children[0], layout, renderer, viewport, translation)
-    }
 }
 
 impl<'a, Message: 'a> From<Layer<'a, Message>> for Element<'a, Message> {
@@ -867,34 +834,15 @@ impl<'a, Message: 'a> From<Layer<'a, Message>> for Element<'a, Message> {
 /// A place where touches go straight through: `content` gets the press at
 /// once and every move (sliders, the seek bar, the player bar).
 pub fn direct<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    Element::new(Claim { content: content.into(), zone: Zone::Direct })
+    Element::new(Claim { content: content.into() })
 }
 
 struct Claim<'a, Message> {
     content: Element<'a, Message>,
-    zone: Zone,
 }
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Claim<'_, Message> {
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
-
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
-    }
+    crate::ui::pass_on!(size, children, diff, layout, operate, mouse_interaction, overlay);
 
     fn draw(
         &self,
@@ -909,10 +857,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Claim<'_, Message
         self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
     }
 
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
-    }
-
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -924,30 +868,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Claim<'_, Message
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        claim(self.zone, cursor, layout.bounds());
+        claim(Zone::Direct, cursor, layout.bounds());
         self.content.as_widget_mut().update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &iced::Renderer,
-    ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &iced::Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        self.content.as_widget_mut().overlay(&mut tree.children[0], layout, renderer, viewport, translation)
     }
 }
 
@@ -1002,21 +924,7 @@ fn swipe_offset(dx: f32) -> f32 {
 }
 
 impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Swipe<'_, Message> {
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
+    crate::ui::pass_on!(size, children, diff, layout, operate, mouse_interaction, overlay);
 
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<SwipeState>()
@@ -1024,10 +932,6 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Swipe<'_, 
 
     fn state(&self) -> tree::State {
         tree::State::new(SwipeState { token: TOKENS.fetch_add(1, Ordering::Relaxed), offset: Spring::with(0.0, 260.0, 26.0), last: None, following: false })
-    }
-
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
     }
 
     fn draw(
@@ -1055,10 +959,6 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Swipe<'_, 
             None if self.clip => {}
             None => draw(renderer),
         }
-    }
-
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
     }
 
     fn update(
@@ -1119,28 +1019,6 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Swipe<'_, 
         let offset = tree.state.downcast_ref::<SwipeState>().offset.value.round();
         let cursor = cursor + Vector::new(-offset, 0.0);
         self.content.as_widget_mut().update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &iced::Renderer,
-    ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &iced::Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        self.content.as_widget_mut().overlay(&mut tree.children[0], layout, renderer, viewport, translation)
     }
 }
 

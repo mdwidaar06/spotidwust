@@ -5,11 +5,11 @@
 //! clicks and double-clicks; with one, the click is its own, so the row
 //! around it neither selects nor plays. The app follows a drag from there
 //! with a global listener that exists only while something is being dragged.
-use iced::advanced::layout::{self, Layout};
+use iced::advanced::layout::Layout;
 use iced::advanced::renderer;
-use iced::advanced::widget::{tree, Operation, Tree, Widget};
-use iced::advanced::{mouse, overlay, Clipboard, Shell};
-use iced::{Element, Event, Length, Point, Rectangle, Size, Vector};
+use iced::advanced::widget::{tree, Tree, Widget};
+use iced::advanced::{mouse, Clipboard, Shell};
+use iced::{Element, Event, Point, Rectangle};
 
 /// How far the pointer must travel with the button held before it is a drag.
 const THRESHOLD: f32 = 6.0;
@@ -50,21 +50,7 @@ impl<'a, Message> Grab<'a, Message> {
 }
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grab<'_, Message> {
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
+    crate::ui::pass_on!(size, children, diff, layout, operate, overlay);
 
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State>()
@@ -72,10 +58,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grab<'_, Message>
 
     fn state(&self) -> tree::State {
         tree::State::new(State::default())
-    }
-
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
     }
 
     fn draw(
@@ -89,10 +71,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grab<'_, Message>
         viewport: &Rectangle,
     ) {
         self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
-    }
-
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
     }
 
     fn update(
@@ -174,17 +152,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grab<'_, Message>
             return mouse::Interaction::Pointer;
         }
         self.content.as_widget().mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &iced::Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        self.content.as_widget_mut().overlay(&mut tree.children[0], layout, renderer, viewport, translation)
     }
 }
 

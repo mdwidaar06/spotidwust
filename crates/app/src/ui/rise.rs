@@ -4,11 +4,11 @@
 //! the next song) and, if asked, when the content first shows (a toast).
 //! Layout and clicks use the content's final place. It asks for frames only
 //! while it rises, and with motion off it does nothing.
-use iced::advanced::layout::{self, Layout};
+use iced::advanced::layout::Layout;
 use iced::advanced::renderer::{self, Renderer as _};
-use iced::advanced::widget::{tree, Operation, Tree, Widget};
-use iced::advanced::{mouse, overlay, Clipboard, Shell};
-use iced::{window, Element, Event, Length, Point, Rectangle, Size, Transformation, Vector};
+use iced::advanced::widget::{tree, Tree, Widget};
+use iced::advanced::{mouse, Clipboard, Shell};
+use iced::{window, Element, Event, Point, Rectangle, Transformation, Vector};
 use std::time::Instant;
 
 /// How far below its place new content starts, in px.
@@ -68,17 +68,7 @@ impl<Message> Rise<'_, Message> {
 }
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Rise<'_, Message> {
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
+    crate::ui::pass_on!(size, children, layout, operate, mouse_interaction, overlay);
 
     fn diff(&self, tree: &mut Tree) {
         let state = tree.state.downcast_mut::<State>();
@@ -100,10 +90,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Rise<'_, Message>
 
     fn state(&self) -> tree::State {
         tree::State::new(State { key: self.key, changed: self.appear.then(Instant::now) })
-    }
-
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
     }
 
     fn draw(
@@ -135,10 +121,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Rise<'_, Message>
         });
     }
 
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
-    }
-
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -158,28 +140,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Rise<'_, Message>
         self.content
             .as_widget_mut()
             .update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-        renderer: &iced::Renderer,
-    ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer)
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &iced::Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        self.content.as_widget_mut().overlay(&mut tree.children[0], layout, renderer, viewport, translation)
     }
 }
 

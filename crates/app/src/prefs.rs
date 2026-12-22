@@ -565,39 +565,31 @@ impl BassAt {
     }
 }
 
-/// Older settings saved the visualiser as a switch: on meant behind the bar.
-fn visualiser_compat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Visualiser, D::Error> {
+/// Older settings saved some choices as a switch: `on` and `off` are what those meant.
+fn once_a_switch<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + Default>(d: D, on: T, off: T) -> Result<T, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
-    enum Saved {
+    enum Saved<T> {
         Switch(bool),
-        Choice(Visualiser),
+        Choice(T),
         Other(serde::de::IgnoredAny),
     }
     Ok(match Saved::deserialize(d)? {
-        Saved::Switch(true) => Visualiser::Behind,
-        Saved::Switch(false) => Visualiser::Off,
+        Saved::Switch(true) => on,
+        Saved::Switch(false) => off,
         Saved::Choice(v) => v,
-        Saved::Other(_) => Visualiser::default(),
+        Saved::Other(_) => T::default(),
     })
 }
 
-/// Older settings saved motion as a switch: on meant "unless the system
-/// asks for reduced motion".
+/// On meant behind the bar.
+fn visualiser_compat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Visualiser, D::Error> {
+    once_a_switch(d, Visualiser::Behind, Visualiser::Off)
+}
+
+/// On meant "unless the system asks for reduced motion".
 fn motion_compat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Motion, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Saved {
-        Switch(bool),
-        Choice(Motion),
-        Other(serde::de::IgnoredAny),
-    }
-    Ok(match Saved::deserialize(d)? {
-        Saved::Switch(true) => Motion::System,
-        Saved::Switch(false) => Motion::Off,
-        Saved::Choice(m) => m,
-        Saved::Other(_) => Motion::default(),
-    })
+    once_a_switch(d, Motion::System, Motion::Off)
 }
 
 /// How the seek bar in the player looks.

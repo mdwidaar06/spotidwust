@@ -20,7 +20,7 @@ use serde_json::Value;
 use spotidwid_core::auth::Kind;
 use spotidwid_core::color::Rgb;
 use spotidwid_core::engine::PlayerState;
-use spotidwid_core::queue::{Item, Repeat, Snapshot};
+use spotidwid_core::queue::{Item, Snapshot};
 use spotidwid_core::service::AuthStatus;
 use spotidwid_core::{Core, Event as CoreEvent, Transport};
 use std::sync::Arc;
@@ -561,7 +561,7 @@ impl App {
             updates: updates::Updates::default(),
             usage: Usage::default(),
         };
-        let auth = Task::perform(async move { core.auth_status().await }, Message::Auth);
+        let auth = app.ask_auth();
         let bus = Task::run(bus, Message::Ext);
         let mut app = app;
         if died {
@@ -743,11 +743,7 @@ impl App {
         let show = if news { self.scroll_to_updates() } else { Task::none() };
         self.prefs.last_page = Some(page.key());
         let search = if page == Page::Search { self.open_search() } else { Task::none() };
-        if self.motion_on() {
-            self.motion.nav.set(nav_index(page));
-        } else {
-            self.motion.nav.snap(nav_index(page));
-        }
+        glide(self.motion_on(), &mut self.motion.nav, nav_index(page));
         self.menu = None;
         let offset = self.prefs.scroll.get(&page.key()).copied().unwrap_or(0.0);
         let restore = op::scroll_to(page.scroll_id(), AbsoluteOffset { x: 0.0, y: offset });
@@ -763,14 +759,7 @@ impl App {
         let animate = self.motion_on() && self.visible && !self.mini.open;
         let targets = [(&mut self.motion.full, self.panel.full), (&mut self.motion.panel, self.prefs.panel.is_some())];
         for (spring, on) in targets {
-            let target = if on { 1.0 } else { 0.0 };
-            if spring.target != target || !animate {
-                if animate {
-                    spring.set(target);
-                } else {
-                    spring.snap(target);
-                }
-            }
+            glide(animate, spring, if on { 1.0 } else { 0.0 });
         }
         // MilkDrop goes with the full-screen view, once that is out of sight.
         if !self.panel.full && self.motion.full.settled() {
@@ -781,21 +770,13 @@ impl App {
     /// Opens the search pill to its full width and puts the cursor in it.
     fn open_search(&mut self) -> Task<Message> {
         self.search_open = true;
-        if self.motion_on() {
-            self.motion.search.set(1.0);
-        } else {
-            self.motion.search.snap(1.0);
-        }
+        glide(self.motion_on(), &mut self.motion.search, 1.0);
         op::focus(Search::input_id())
     }
 
     fn fold_search(&mut self) {
         self.search_open = false;
-        if self.motion_on() {
-            self.motion.search.set(0.0);
-        } else {
-            self.motion.search.snap(0.0);
-        }
+        glide(self.motion_on(), &mut self.motion.search, 0.0);
     }
 
     fn toast(&mut self, text: impl Into<String>) {
@@ -815,6 +796,12 @@ impl App {
         let n = n.min(self.toasts.len());
         self.toasts.drain(..n);
         self.toasts_gone += n as u64;
+    }
+
+    /// Whether you are signed in, and what for.
+    fn ask_auth(&self) -> Task<Message> {
+        let core = self.core.clone();
+        Task::perform(async move { core.auth_status().await }, Message::Auth)
     }
 
     /// Who is signed in: playlists you can change depend on it.
@@ -848,8 +835,7 @@ impl App {
             // Every playlist and album ever opened leaves its place here.
             self.prefs.scroll.retain(|page, _| !page.contains(':'));
         }
-        let prefs = self.prefs.clone();
-        if let Err(e) = self.core.update_settings(|s| prefs.store(&mut s.ui)) {
+        if let Err(e) = self.core.update_settings(|s| self.prefs.store(&mut s.ui)) {
             log::warn!("couldn't save settings: {e}");
         }
     }
@@ -883,13 +869,12 @@ impl App {
             tasks.push(self.panel_follow_song());
         } else {
             // Paused, no clock tells the lyrics that the song was moved.
-            tasks.push(self.follow_lyrics());
+            self.follow_lyrics();
         }
         let shown = self.player.playing && self.prefs.visualiser.on() && self.prefs.performance.visuals();
         let motion = self.motion_on();
         for (spring, on) in [(&mut self.motion.viz, shown), (&mut self.motion.play_shape, self.player.playing)] {
-            let target = if on { 1.0 } else { 0.0 };
-            if motion { spring.set(target) } else { spring.snap(target) }
+            glide(motion, spring, if on { 1.0 } else { 0.0 });
         }
         self.update_media();
         Task::batch(tasks)
@@ -966,11 +951,7 @@ impl App {
         let target = f(p[0]).into_iter().chain(f(p[1])).chain(f(p[2]));
         let motion = self.motion_on();
         for (s, t) in self.motion.album.iter_mut().chain(self.motion.palette.iter_mut()).zip(target) {
-            if motion {
-                s.set(t)
-            } else {
-                s.snap(t)
-            }
+            glide(motion, s, t);
         }
         self.sync_scene();
     }
@@ -1031,7 +1012,8 @@ impl App {
         self.set_list_heights((self.window_size.height - 100.0).max(300.0));
         platform::frame::set_maximize_button(Some(self.maximize_button()));
         // The smallest it may be is counted in its own pixels too.
-        Task::batch([window::set_min_size(id, Some(MIN_SIZE)), self.lyrics_relayout(), self.widget_rescaled()])
+        self.lyrics_relayout();
+        Task::batch([window::set_min_size(id, Some(MIN_SIZE)), self.widget_rescaled()])
     }
 
     pub fn pulse_on(&self) -> bool {
@@ -1149,14 +1131,7 @@ impl App {
             return task;
         }
         let Some(list) = self.list(page) else { return Task::none() };
-        let items = list.items.clone();
-        let name = list.name.clone();
-        let uri = list.uri.clone();
-        if let Some(task) = self.remote_play(items.iter().map(|i| i.uri.clone()).collect(), index, uri.clone(), 0) {
-            return task;
-        }
-        let core = self.core.clone();
-        Task::perform(async move { core.play_context(items, index, name, uri, 0).await.map_err(err) }, Message::Done)
+        self.play_from(list.items.clone(), index, list.name.clone(), list.uri.clone(), 0)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -1243,13 +1218,12 @@ impl App {
                     self.window_size = size;
                     // Up to the bottom of the window: lists may run on under the player bar.
                     self.set_list_heights((size.height - 100.0).max(300.0));
-                    let lyrics = self.lyrics_relayout();
-                    let more = match self.window.filter(|_| self.visible) {
+                    self.lyrics_relayout();
+                    return match self.window.filter(|_| self.visible) {
                         Some(_) if self.mini.open => self.mini_resized(size),
                         Some(id) => window::is_maximized(id).map(move |m| Message::Sized(size, m)),
                         None => Task::none(),
                     };
-                    return Task::batch([lyrics, more]);
                 }
                 window::Event::Focused => {
                     platform::screen::forget();
@@ -1364,7 +1338,7 @@ impl App {
                 }
                 self.fill_waveform();
                 self.update_media();
-                return self.follow_lyrics();
+                self.follow_lyrics();
             }
             Message::Milk(m) => return self.milk_update(m),
             Message::Go(page) => return self.go(page, true),
@@ -1394,8 +1368,7 @@ impl App {
                 if let Err(e) = self.core.set_client_id(&self.client_id_input) {
                     self.toast(e.to_string());
                 }
-                let core = self.core.clone();
-                return Task::perform(async move { core.auth_status().await }, Message::Auth);
+                return self.ask_auth();
             }
             Message::SignIn(kind) => {
                 self.busy = Some(if kind == Kind::Web { "Waiting for Spotify sign-in…" } else { "Setting up playback…" });
@@ -1416,8 +1389,7 @@ impl App {
                 if let Err(e) = result {
                     self.toast(e);
                 }
-                let core = self.core.clone();
-                let status = Task::perform(async move { core.auth_status().await }, Message::Auth);
+                let status = self.ask_auth();
                 if kind == Kind::Playback {
                     return Task::batch([status, self.start_engine()]);
                 }
@@ -1540,7 +1512,8 @@ impl App {
                     let ms = (v * item.duration_ms as f32) as u32;
                     self.player.position_ms = ms;
                     self.anchor = Instant::now();
-                    return Task::batch([self.follow_lyrics(), self.transport(Transport::Seek(ms))]);
+                    self.follow_lyrics();
+                    return self.transport(Transport::Seek(ms));
                 }
             }
             Message::VolumePreview(v) => self.volume_preview = Some(v),
@@ -1686,7 +1659,7 @@ impl App {
             Message::Menu(m) => return self.menu_update(m),
             Message::Ctl(c) => return self.controls_update(c),
             Message::Browse(b) => return self.browse_update(b),
-            Message::AddItems(page, items, position) => return self.add_items_message(page, items, position),
+            Message::AddItems(page, items, position) => return self.add_items(page, items, position),
             Message::Panel(p) => return self.panel_update(p),
             Message::Mini(m) => return self.mini_update(m),
             Message::Engine(e) => return self.engine_update(e),
@@ -1778,11 +1751,7 @@ impl App {
             // Alt Shift B saves the song playing, as in Spotify.
             Key::Character(c) if mods.alt() && mods.shift() && c.eq_ignore_ascii_case("b") => Message::ToggleLike,
             Key::Character("s") if ctrl => Message::Transport(Transport::Shuffle(!self.player.shuffle)),
-            Key::Character("r") if ctrl => Message::Transport(Transport::Repeat(match self.player.repeat {
-                Repeat::Off => Repeat::Context,
-                Repeat::Context => Repeat::Track,
-                Repeat::Track => Repeat::Off,
-            })),
+            Key::Character("r") if ctrl => Message::Transport(Transport::Repeat(controls::next_repeat(self.player.repeat))),
             Key::Character("m" | "M") if ctrl && mods.shift() => Message::ToggleMute,
             _ => return None,
         };
@@ -1955,6 +1924,15 @@ impl App {
         Subscription::batch(subs)
     }
 
+}
+
+/// Sends a spring to `target`, or puts it there at once with motion off.
+fn glide(motion: bool, spring: &mut Spring, target: f32) {
+    if motion {
+        spring.set(target);
+    } else {
+        spring.snap(target);
+    }
 }
 
 /// The smallest the main window gets, in its own pixels.

@@ -77,7 +77,7 @@ pub(super) fn title<'a>(t: impl text::IntoFragment<'a>) -> Element<'a, Message> 
     text(t).size(theme::T_TITLE).font(BOLD).into()
 }
 
-pub(super) fn section_title<'a>(t: &'a str) -> Element<'a, Message> {
+pub(super) fn section_title<'a>(t: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(t).size(theme::T_HEADING + 2.0).font(BOLD).into()
 }
 
@@ -245,11 +245,7 @@ fn liked_row(app: &App) -> Element<'_, Message> {
 /// A place to drop songs: outlined while something is dragged over it.
 fn drop_zone<'a>(app: &App, content: impl Into<Element<'a, Message>>, target: Target) -> Element<'a, Message> {
     let over = app.drag.as_ref().is_some_and(|d| d.target.as_ref() == Some(&target));
-    let body = container(content).style(move |_| container::Style {
-        border: Border { color: if over { theme::accent() } else { Color::TRANSPARENT }, width: if over { 1.5 } else { 0.0 }, radius: theme::radius_sm().into() },
-        background: over.then(|| Background::Color(theme::with_alpha(theme::accent(), 0.12))),
-        ..Default::default()
-    });
+    let body = container(content).style(move |_| super::drop_style(over));
     mouse_area(body).on_enter(m(Lib::DropEnter(target.clone()))).on_exit(m(Lib::DropLeave(target))).into()
 }
 
@@ -335,7 +331,7 @@ fn search_all(app: &App) -> Element<'_, Message> {
         Some(top_result(app, al.thumb(), false, al.name.clone(), al.sub.clone(), super::open(al), Some(m(Lib::PlayCollection(EntryKind::Album, al.id.clone(), false))), al.payload()))
     } else if let Some(t) = s.songs.items.first() {
         let open = t.album.as_ref().and_then(|a| Sid::new(&a.id)).map(|id| m(Lib::Open(Page::Album(id)))).unwrap_or(Message::PlayRow(Page::Search, 0));
-        let artists = t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+        let artists = crate::app::mini::artists(t);
         let payload = Payload::Tracks { uris: vec![t.uri.clone()], label: t.name.clone(), from: None };
         Some(top_result(app, t.image.as_deref().map(crate::covers::thumb_url), false, t.name.clone(), format!("Song · {artists}"), open, Some(Message::PlayRow(Page::Search, 0)), Some(payload)))
     } else {
@@ -407,15 +403,8 @@ pub fn collection(app: &App, page: Page) -> Element<'_, Message> {
     let header = row![art, info.width(Length::Fill)].spacing(theme::S5).align_y(Alignment::End);
 
     let playing_this = app.player.playing && !c.uri.is_empty() && app.queue.context_uri.as_deref() == Some(c.uri.as_str());
-    let play = button(container(icon_filled(if playing_this { Icon::Pause } else { Icon::Play }, 20.0, theme::on(theme::accent()))).center(44))
-        .padding(0)
-        .style(move |_, st| {
-            let mut s = theme::pill(theme::accent())(&iced::Theme::Dark, st);
-            s.border.radius = 22.0.into();
-            s
-        })
-        .on_press_maybe((count > 0).then(|| m(Lib::PlayAll(page, false))));
-    let mut actions = row![tip_for(play, if playing_this { "Pause" } else { "Play" }), icon_button(Icon::Shuffle, "Shuffle play", m(Lib::PlayAll(page, true)), false)].spacing(theme::S2).align_y(Alignment::Center);
+    let play = super::browse::play_button(playing_this, (count > 0).then(|| m(Lib::PlayAll(page, false))));
+    let mut actions = row![play, icon_button(Icon::Shuffle, "Shuffle play", m(Lib::PlayAll(page, true)), false)].spacing(theme::S2).align_y(Alignment::Center);
     if !c.owned(me) && !c.liked {
         let (i, tip) = if c.saved { (Icon::CircleCheck, "Remove from Your Library") } else { (Icon::Plus, "Save to Your Library") };
         actions = actions.push(icon_button(i, tip, m(Lib::ToggleSave(page)), c.saved));
@@ -480,7 +469,7 @@ fn finder<'a>(app: &'a App, page: Page, f: &'a crate::app::library::Finder) -> E
         .size(theme::T_BODY)
         .style(theme::input);
     let results = column(f.results.iter().enumerate().map(|(i, t)| {
-        let artists = t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+        let artists = crate::app::mini::artists(t);
         row![
             cover(app, t.image.as_deref().map(crate::covers::thumb_url), 36.0, false, Icon::Music),
             column![one_line(t.name.as_str()).size(theme::T_LABEL).font(SEMIBOLD), one_line(artists).size(theme::T_SMALL).color(theme::DIM)].width(Length::Fill).clip(true),

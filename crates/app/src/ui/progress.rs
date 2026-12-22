@@ -23,13 +23,9 @@ pub enum Progress {
     Failed,
 }
 
-/// A chip with an icon and a label that shows `phase`; it sends `on_press` only when idle.
-pub fn progress_button(glyph: Icon, label: &str, phase: Progress, on_press: Message) -> Element<'_, Message> {
-    progress_button_maybe(glyph, label, phase, Some(on_press))
-}
-
-/// As `progress_button`; without `on_press` it is greyed out and does nothing.
-pub fn progress_button_maybe(glyph: Icon, label: &str, phase: Progress, on_press: Option<Message>) -> Element<'_, Message> {
+/// A chip with an icon and a label that shows `phase`; it sends `on_press` only
+/// when idle. Without `on_press` it is greyed out and does nothing.
+pub fn progress_button(glyph: Icon, label: &str, phase: Progress, on_press: Option<Message>) -> Element<'_, Message> {
     let idle = phase == Progress::Idle;
     let enabled = on_press.is_some();
     // SVG tints ignore alpha, so a hidden icon is an empty space of its size.

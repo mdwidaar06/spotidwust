@@ -100,7 +100,7 @@ fn group<'a>(title: &'a str, rows: &'a [(&'a str, &'a str)]) -> Element<'a, Mess
     let mut col = column![text(title.to_uppercase()).size(theme::T_SMALL).font(BOLD).color(theme::accent())].spacing(theme::S2);
     for (k, what) in rows {
         let line = row![text(*what).size(theme::T_BODY).color(theme::DIM).width(Length::Fill), keys(k, words)].spacing(theme::S3).align_y(Alignment::Center);
-        col = col.push(column![container(line).padding([5.0, 0.0]), container(Space::new().height(1)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::border())), ..Default::default() })]);
+        col = col.push(column![container(line).padding([5.0, 0.0]), super::rule()]);
     }
     col.width(Length::Fill).into()
 }

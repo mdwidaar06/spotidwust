@@ -108,8 +108,8 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
         Message::Transport(Transport::Repeat(next_repeat)),
         app.player.repeat != Repeat::Off,
     );
-    let prev = transport_button(Icon::SkipBack, "Previous (Ctrl ←)", Message::Transport(Transport::Previous));
-    let next = transport_button(Icon::SkipForward, "Next (Ctrl →)", Message::Transport(Transport::Next));
+    let prev = super::player::transport_button(Icon::SkipBack, "Previous (Ctrl ←)", Message::Transport(Transport::Previous));
+    let next = super::player::transport_button(Icon::SkipForward, "Next (Ctrl →)", Message::Transport(Transport::Next));
     // The same add button as the player bar. A saved song's tick opens Save
     // in, which lives in the main window: the pop-out player brings it up there.
     let save = super::player::save_button(app).map(|message| match message {
@@ -170,22 +170,17 @@ fn play_button(app: &App, album: Color) -> Element<'_, Message> {
     )
 }
 
-fn transport_button<'a>(i: Icon, tip: &'a str, message: Message) -> Element<'a, Message> {
-    let b = button(container(icon_filled(i, theme::ICON_PLAYER, theme::TEXT)).center(Length::Fill)).width(32).height(32).padding(0).style(|_, _| button::Style::default()).on_press(message);
-    tip_for(bead(tip, 16.0, false, b), tip)
-}
-
 /// Shuffle and repeat: a little smaller than in the bar, lit while on.
 fn toggle_button<'a>(i: Icon, tip: &'a str, message: Message, on: bool) -> Element<'a, Message> {
     let color = if on { theme::TEXT } else { theme::DIM };
-    let b = button(container(icon(i, 16.0, color)).center(Length::Fill)).width(30).height(30).padding(0).style(|_, _| button::Style::default()).on_press(message);
+    let b = super::plain_button(icon(i, 16.0, color), 30).on_press(message);
     tip_for(bead(tip, 15.0, on, b), tip)
 }
 
 /// Open the main window, keep on top, close: small, at the top right.
 fn chrome_button<'a>(i: Icon, tip: &'a str, message: Message, on: bool) -> Element<'a, Message> {
     let color = if on { theme::TEXT } else { theme::DIM };
-    let b = button(container(icon(i, 14.0, color)).center(Length::Fill)).width(28).height(28).padding(0).style(|_, _| button::Style::default()).on_press(message);
+    let b = super::plain_button(icon(i, 14.0, color), 28).on_press(message);
     // Below: above the top of the window there is no room.
     super::tip_at(bead(tip, 12.0, on, b), super::keyed(tip), tooltip::Position::Bottom)
 }
@@ -199,7 +194,7 @@ fn volume(app: &App) -> Element<'_, Message> {
     let fill = container(Space::new().width(LINE * v).height(2)).style(theme::rounded(1.0, theme::DIM));
     let line = container(fill).width(LINE).height(2).style(theme::rounded(1.0, theme::with_alpha(theme::FAINT, 0.25)));
     let glyph = column![icon(i, 16.0, theme::DIM), line].spacing(3).align_x(Alignment::Center);
-    let b = button(container(glyph).center(Length::Fill)).width(32).height(32).padding(0).style(|_, _| button::Style::default()).on_press(Message::ToggleMute);
+    let b = super::plain_button(glyph, 32).on_press(Message::ToggleMute);
     let area = mouse_area(bead("widget-volume", 16.0, false, b)).on_middle_press(Message::ToggleMute).on_scroll(|delta| m(Wgt::Volume(delta)));
     super::controls::tip_owned(area, super::player::volume_tip(v))
 }
@@ -246,16 +241,7 @@ fn drawer(app: &App, scene: Scene) -> Element<'_, Message> {
     let body: Element<'_, Message> = match app.widget.drawer.tab {
         DrawerTab::Queue => super::panel::queue_body(app, Surface::Drawer),
         DrawerTab::Lyrics => {
-            let source = &app.panel.lyrics.lyrics.source;
-            let foot: Element<'_, Message> = if source.is_empty() || app.panel.lyrics.uri.is_empty() {
-                Space::new().height(w::DRAWER_FOOT).into()
-            } else {
-                container(text(format!("Lyrics from {source}")).size(theme::T_CAPTION).color(theme::DIM))
-                    .padding(Padding { left: p::LINE_PAD_X, ..Padding::ZERO })
-                    .height(w::DRAWER_FOOT)
-                    .center_y(w::DRAWER_FOOT)
-                    .into()
-            };
+            let foot = super::panel::lyrics_source(app, p::LINE_PAD_X, w::DRAWER_FOOT);
             column![container(super::panel::lyrics_body(app, w::lyrics_geom(&app.prefs), Surface::Drawer)).height(Length::Fill), foot].into()
         }
     };

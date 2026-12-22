@@ -11,7 +11,7 @@
 //! one request at a time. Which songs are in a playlist comes from that
 //! playlist's songs, read when the picker needs them (a few playlists at a
 //! time) and kept until the playlist changes on Spotify (its snapshot id).
-use super::library::{Collection, EntryKind, Lib};
+use super::library::{applied_to, demo_playlist, Collection, EntryKind, Lib};
 use super::{err, App, Message, Page, Sid};
 use futures::StreamExt;
 use iced::{Point, Task};
@@ -66,10 +66,15 @@ pub struct Picker {
     pub creating: bool,
 }
 
+/// A song, not an episode: Liked Songs takes only those.
+pub fn is_song(uri: &str) -> bool {
+    uri.starts_with("spotify:track:")
+}
+
 impl Picker {
     /// Liked Songs takes songs, not episodes.
     pub fn can_like(&self) -> bool {
-        self.items.iter().all(|i| i.uri.starts_with("spotify:track:"))
+        self.items.iter().all(|i| is_song(&i.uri))
     }
     /// Done would change something.
     pub fn changed(&self) -> bool {
@@ -174,7 +179,7 @@ impl App {
     /// buttons, the list if it has loaded, its count, and Spotify.
     pub(super) fn set_liked(&mut self, items: Vec<Item>, save: bool, toast: bool) -> Task<Message> {
         let mut seen = HashSet::new();
-        let items: Vec<Item> = items.into_iter().filter(|i| i.uri.starts_with("spotify:track:") && seen.insert(i.uri.clone())).collect();
+        let items: Vec<Item> = items.into_iter().filter(|i| is_song(&i.uri) && seen.insert(i.uri.clone())).collect();
         if items.is_empty() {
             return Task::none();
         }
@@ -230,7 +235,7 @@ impl App {
         let mut seen = HashSet::new();
         let uris: Vec<String> = list.items[list.window()]
             .iter()
-            .filter(|i| i.uri.starts_with("spotify:track:") && !self.saving.known.contains_key(&i.uri) && seen.insert(i.uri.as_str()))
+            .filter(|i| is_song(&i.uri) && !self.saving.known.contains_key(&i.uri) && seen.insert(i.uri.as_str()))
             .take(ASK_AT_ONCE)
             .map(|i| i.uri.clone())
             .collect();
@@ -252,7 +257,7 @@ impl App {
 
     /// Asks whether the song playing is in Liked Songs, for its heart.
     pub(super) fn ask_liked_now(&self) -> Task<Message> {
-        let Some(uri) = self.player.item.as_ref().map(|i| i.uri.clone()).filter(|u| u.starts_with("spotify:track:") && !self.saving.known.contains_key(u)) else {
+        let Some(uri) = self.player.item.as_ref().map(|i| i.uri.clone()).filter(|u| is_song(u) && !self.saving.known.contains_key(u)) else {
             return Task::none();
         };
         if self.demo || !self.auth.web {
@@ -281,7 +286,7 @@ impl App {
         }
         self.menu = None;
         let uris: Vec<String> = items.iter().map(|i| i.uri.clone()).collect();
-        let liked = uris.iter().all(|u| u.starts_with("spotify:track:") && self.is_liked(u) == Some(true));
+        let liked = uris.iter().all(|u| is_song(u) && self.is_liked(u) == Some(true));
         let mut had = HashSet::new();
         let mut read = Vec::new();
         for p in self.editable_playlists() {
@@ -371,10 +376,7 @@ impl App {
         }
         let core = self.core.clone();
         let (id, uris) = (id.to_string(), uris.to_vec());
-        Task::perform(async move { core.web.remove_from_playlist(&id, &uris, snapshot.as_deref()).await.map(|_| String::new()).map_err(err) }, move |r| {
-            let failed = r.is_err();
-            Message::Lib(Lib::Applied(failed.then_some(page), r))
-        })
+        Task::perform(async move { core.web.remove_from_playlist(&id, &uris, snapshot.as_deref()).await.map(|_| String::new()).map_err(err) }, applied_to(page))
     }
 
     /// Done: applies what changed in the picker, with one toast for all of it.
@@ -411,7 +413,7 @@ impl App {
         match msg {
             Save::Button(item, at) => {
                 // Not saved yet: the add button saves it. Saved: it opens the picker.
-                if item.uri.starts_with("spotify:track:") && self.is_liked(&item.uri) != Some(true) {
+                if is_song(&item.uri) && self.is_liked(&item.uri) != Some(true) {
                     return self.set_liked(vec![item], true, true);
                 }
                 return self.open_save_in(vec![item], at);
@@ -467,14 +469,13 @@ impl App {
                 let name = p.items.first().map(|i| i.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "New playlist".into());
                 if self.demo {
                     let n = self.library.playlists().len() + 1;
-                    let v = json!({ "id": format!("demonew{n:015}"), "uri": "", "name": name, "owner": { "id": "demo", "display_name": "Demo" }, "images": [] });
+                    let v = demo_playlist(format!("demonew{n:015}"), &name);
                     return self.save_update(Save::Created(Ok(v)));
                 }
-                let Some(me) = self.me_id.clone() else {
-                    self.toast("Still loading your account, try again in a moment.");
-                    return Task::none();
-                };
-                p.creating = true;
+                let Some(me) = self.known_me() else { return Task::none() };
+                if let Some(p) = &mut self.saving.picker {
+                    p.creating = true;
+                }
                 let core = self.core.clone();
                 return Task::perform(async move { core.web.create_playlist(&me, &name, "", false).await.map_err(err) }, |r| Message::Save(Save::Created(r)));
             }

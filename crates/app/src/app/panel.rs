@@ -523,7 +523,7 @@ impl App {
                 let max = (v.content_bounds().height - v.bounds().height).max(0.0);
                 self.panel.lyrics.follow_mut(s).scrolled(y, max);
             }
-            Pnl::LineDue => return self.follow_lyrics(),
+            Pnl::LineDue => self.follow_lyrics(),
             Pnl::SeekLine(ms) => {
                 self.player.position_ms = ms;
                 self.anchor = Instant::now();
@@ -664,10 +664,10 @@ impl App {
 
     /// On every clock or visualiser tick while playing, and as a line
     /// starts: light up the line being sung and move it to the middle.
-    pub(super) fn follow_lyrics(&mut self) -> Task<Message> {
+    pub(super) fn follow_lyrics(&mut self) {
         let shown = Surface::ALL.map(|s| self.lyrics_on_screen(s));
         if !shown.contains(&true) || !self.panel.lyrics.lyrics.synced() {
-            return Task::none();
+            return;
         }
         let active = self.panel.lyrics.lyrics.active(self.position_ms());
         self.panel.lyrics.active = active;
@@ -682,28 +682,25 @@ impl App {
                 self.scroll_lyrics(s, snap);
             }
         }
-        Task::none()
     }
 
     /// The window changed size: lines wrap differently, so centre again.
-    pub(super) fn lyrics_relayout(&mut self) -> Task<Message> {
+    pub(super) fn lyrics_relayout(&mut self) {
         let geom = self.lyrics_geom();
         let l = &self.panel.lyrics;
         if !self.lyrics_visible() || l.lyrics.lines.is_empty() || l.panel.measured == (geom.size, geom.text_width) {
-            return Task::none();
+            return;
         }
         self.scroll_lyrics(Surface::Panel, true);
-        Task::none()
     }
 
     /// Their style, size or place changed in Settings: lay the lyrics out
     /// again and centre them, wherever they show.
-    pub(super) fn lyrics_restyle(&mut self) -> Task<Message> {
+    pub(super) fn lyrics_restyle(&mut self) {
         for s in Surface::ALL {
             self.panel.lyrics.follow_mut(s).reset();
         }
         self.recentre_lyrics(true);
-        Task::none()
     }
 
     /// Sets where the lyrics scroll to on `s`: the active line in the middle.
@@ -875,15 +872,12 @@ impl App {
         let name = format!("Queue · {}", chrono::Local::now().format("%b %-d"));
         let n = uris.len();
         if self.demo {
-            let v = serde_json::json!({ "id": format!("demoqueue{:013}", self.library.lists[0].len()), "uri": "", "name": name, "owner": { "id": "demo", "display_name": "Demo" }, "images": [] });
+            let v = super::library::demo_playlist(format!("demoqueue{:013}", self.library.lists[0].len()), &name);
             // As long as a real save takes, so the button shows its spinner.
             self.panel.save = Progress::Busy;
             return Task::perform(tokio::time::sleep(Duration::from_millis(900)), move |_| Message::Panel(Pnl::Saved(Ok((v.clone(), n)))));
         }
-        let Some(me) = self.me_id.clone() else {
-            self.toast("Still loading your account, try again in a moment.");
-            return Task::none();
-        };
+        let Some(me) = self.known_me() else { return Task::none() };
         self.panel.save = Progress::Busy;
         let core = self.core.clone();
         Task::perform(

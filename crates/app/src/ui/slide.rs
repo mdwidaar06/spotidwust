@@ -24,7 +24,7 @@ pub fn slide<'a, Message>(content: impl Into<Element<'a, Message>>, hidden: f32)
 }
 
 /// The cursor for the content: none outside the visible part.
-fn inside(cursor: mouse::Cursor, bounds: Rectangle) -> mouse::Cursor {
+pub(super) fn inside(cursor: mouse::Cursor, bounds: Rectangle) -> mouse::Cursor {
     if cursor.is_over(bounds) {
         cursor
     } else {

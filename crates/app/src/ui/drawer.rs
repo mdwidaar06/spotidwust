@@ -3,6 +3,7 @@
 //! it, so the main panel beside it narrows and widens in step, while the
 //! content keeps its full width and is cut off where the drawer ends. (A
 //! new panel in the same drawer rises into place: see `rise`.)
+use super::slide::inside;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Renderer as _};
 use iced::advanced::widget::{Operation, Tree, Widget};
@@ -52,7 +53,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Drawer<'_, Messag
     ) {
         let Some(clip) = layout.bounds().intersection(viewport) else { return };
         let child = layout.children().next().unwrap();
-        let cursor = if cursor.is_over(clip) { cursor } else { mouse::Cursor::Unavailable };
+        let cursor = inside(cursor, clip);
         if self.shown >= 1.0 {
             self.content.as_widget().draw(&tree.children[0], renderer, theme, style, child, cursor, viewport);
         } else {
@@ -79,7 +80,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Drawer<'_, Messag
         viewport: &Rectangle,
     ) {
         let child = layout.children().next().unwrap();
-        let cursor = if cursor.is_over(layout.bounds()) { cursor } else { mouse::Cursor::Unavailable };
+        let cursor = inside(cursor, layout.bounds());
         self.content.as_widget_mut().update(&mut tree.children[0], event, child, cursor, renderer, clipboard, shell, viewport);
     }
 
@@ -92,7 +93,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Drawer<'_, Messag
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
         let child = layout.children().next().unwrap();
-        let cursor = if cursor.is_over(layout.bounds()) { cursor } else { mouse::Cursor::Unavailable };
+        let cursor = inside(cursor, layout.bounds());
         self.content.as_widget().mouse_interaction(&tree.children[0], child, cursor, viewport, renderer)
     }
 

@@ -1,5 +1,6 @@
 //! The sleep timer and devices buttons of the player bar, the popovers they
 //! open, and the "Playing on" line under the song's title.
+use super::anchor::anchor;
 use super::{icon, BAR_ROOM, GAP, SEMIBOLD};
 use crate::app::controls::{Ctl, Device, Output, Popover, PopoverKind, Sleep, SleepChoice, SLEEP_MINUTES};
 use crate::app::engine::Engine;
@@ -8,11 +9,9 @@ use crate::ui::icons::Icon;
 use crate::ui::line::one_line;
 use crate::ui::theme;
 use crate::ui::trail::trail;
-use iced::advanced::layout::{self, Layout};
-use iced::advanced::widget::{tree, Operation, Tree, Widget};
-use iced::advanced::{mouse, overlay, renderer, Clipboard, Shell};
+use iced::mouse;
 use iced::widget::{button, column, container, mouse_area, opaque, row, space, stack, text, tooltip, Space};
-use iced::{window, Alignment, Background, Element, Event, Font, Length, Padding, Point, Rectangle, Size, Vector};
+use iced::{Alignment, Element, Font, Length, Padding};
 use std::time::Instant;
 
 const DEVICES_WIDTH: f32 = 320.0;
@@ -21,13 +20,18 @@ const PRESETS_WIDTH: f32 = 340.0;
 
 /// The moon: sets the sleep timer, and lights up while it runs.
 pub fn sleep_button(app: &App) -> Element<'_, Message> {
+    let tip = stops(app).unwrap_or_else(|| "Sleep timer".to_string());
+    bar_button(app, PopoverKind::Sleep, Icon::Moon, "Sleep timer", tip, app.ctl.sleep.mode != Sleep::Off)
+}
+
+/// When the sleep timer stops the music, if it runs.
+fn stops(app: &App) -> Option<String> {
     let timer = &app.ctl.sleep;
-    let tip = match timer.mode {
-        Sleep::Off => "Sleep timer".to_string(),
-        Sleep::At { .. } => format!("Stops in {} min", timer.minutes_left(Instant::now()).unwrap_or(0)),
-        Sleep::EndOfSong => "Stops at the end of the song".to_string(),
-    };
-    bar_button(app, PopoverKind::Sleep, Icon::Moon, "Sleep timer", tip, timer.mode != Sleep::Off)
+    match timer.mode {
+        Sleep::Off => None,
+        Sleep::At { .. } => Some(format!("Stops in {} min", timer.minutes_left(Instant::now()).unwrap_or(0))),
+        Sleep::EndOfSong => Some("Stops at the end of the song".to_string()),
+    }
 }
 
 /// Spotify Connect: lights up while another device plays.
@@ -45,9 +49,10 @@ pub fn devices_button(app: &App) -> Element<'_, Message> {
 pub(super) fn bar_button<'a>(app: &App, kind: PopoverKind, i: Icon, key: &str, tip: String, lit: bool) -> Element<'a, Message> {
     let open = app.ctl.popover.is_some_and(|p| p.kind == kind);
     let color = if lit { theme::accent() } else if open { theme::TEXT } else { theme::DIM };
-    let b = button(container(icon(i, theme::ICON_PLAYER, color)).center(Length::Fill)).width(32).height(32).padding(0).style(|_, _| button::Style::default());
+    let b = super::plain_button(icon(i, theme::ICON_PLAYER, color), 32);
     let held = lit || open;
-    tip_owned(Element::new(Anchor { content: super::bead(key, 16.0, held, b), kind, held }), tip)
+    let anchored = anchor(super::bead(key, 16.0, held, b), held, move |bounds, window| Message::Ctl(Ctl::Open(Popover::above(kind, bounds, window))));
+    tip_owned(anchored, tip)
 }
 
 pub(super) fn tip_owned<'a>(content: impl Into<Element<'a, Message>>, tip: String) -> Element<'a, Message> {
@@ -97,8 +102,7 @@ fn heading<'a>(title: &'a str) -> Element<'a, Message> {
 }
 
 pub(super) fn divider<'a>() -> Element<'a, Message> {
-    let line = container(Space::new().width(Length::Fill).height(1)).style(|_| container::Style { background: Some(Background::Color(theme::border())), ..container::Style::default() });
-    container(line).padding([0.0, theme::S2]).into()
+    container(super::rule()).padding([0.0, theme::S2]).into()
 }
 
 fn devices_card(app: &App) -> Element<'_, Message> {
@@ -180,15 +184,9 @@ fn device_row<'a>(i: Icon, name: String, sub: String, status: Option<&'static st
 }
 
 fn sleep_card(app: &App) -> Element<'_, Message> {
-    let timer = &app.ctl.sleep;
-    let chosen = timer.choice();
+    let chosen = app.ctl.sleep.choice();
     let mut col = column![container(heading("Sleep timer")).padding(Padding { top: theme::S1, right: theme::S2, bottom: 0.0, left: theme::S2 })].spacing(2);
-    let status = match timer.mode {
-        Sleep::Off => None,
-        Sleep::At { .. } => Some(format!("Stops in {} min", timer.minutes_left(Instant::now()).unwrap_or(0))),
-        Sleep::EndOfSong => Some("Stops at the end of the song".to_string()),
-    };
-    if let Some(s) = status {
+    if let Some(s) = stops(app) {
         col = col.push(container(text(s).size(theme::T_SMALL).color(theme::accent())).padding([0.0, theme::S2]));
     }
     col = col.push(container(divider()).padding([theme::S1, 0.0]));
@@ -241,111 +239,6 @@ pub fn device_label(kind: &str) -> &'static str {
         "gameconsole" => "Game console",
         "automobile" => "Car",
         _ => "Device",
-    }
-}
-
-/// Wraps a bar button, bead and all, and when it's pressed reports where
-/// it is on screen.
-struct Anchor<'a> {
-    content: Element<'a, Message>,
-    kind: PopoverKind,
-    /// The bead inside is held on (lit, or its popover is open).
-    held: bool,
-}
-
-impl Widget<Message, iced::Theme, iced::Renderer> for Anchor<'_> {
-    fn tag(&self) -> tree::Tag {
-        self.content.as_widget().tag()
-    }
-
-    fn state(&self) -> tree::State {
-        self.content.as_widget().state()
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        self.content.as_widget().children()
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        self.content.as_widget().diff(tree);
-    }
-
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(tree, renderer, limits)
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut iced::Renderer,
-        theme: &iced::Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        self.content.as_widget().draw(tree, renderer, theme, style, layout, cursor, viewport);
-    }
-
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget_mut().operate(tree, layout, renderer, operation);
-    }
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        renderer: &iced::Renderer,
-        clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        viewport: &Rectangle,
-    ) {
-        if !self.held && matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
-            // A held bead stops following the pointer, so once let go it may
-            // still think the pointer is over it: have it look again.
-            let moved = Event::Mouse(mouse::Event::CursorMoved { position: cursor.position().unwrap_or(Point::ORIGIN) });
-            self.content.as_widget_mut().update(tree, &moved, layout, cursor, renderer, clipboard, shell, viewport);
-        }
-        self.content.as_widget_mut().update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
-        if shell.is_event_captured() {
-            return;
-        }
-        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
-            if cursor.is_over(layout.bounds()) {
-                // The viewport here is the window.
-                shell.publish(Message::Ctl(Ctl::Open(Popover::above(self.kind, layout.bounds(), viewport.size()))));
-                shell.capture_event();
-            }
-        }
-    }
-
-    fn mouse_interaction(&self, tree: &Tree, layout: Layout<'_>, cursor: mouse::Cursor, viewport: &Rectangle, renderer: &iced::Renderer) -> mouse::Interaction {
-        if cursor.is_over(layout.bounds()) {
-            mouse::Interaction::Pointer
-        } else {
-            self.content.as_widget().mouse_interaction(tree, layout, cursor, viewport, renderer)
-        }
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &iced::Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        self.content.as_widget_mut().overlay(tree, layout, renderer, viewport, translation)
     }
 }
 

@@ -143,7 +143,7 @@ pub fn radius_cover() -> f32 {
 }
 
 /// An option in a segmented control.
-pub fn radius_segment() -> f32 {
+fn radius_segment() -> f32 {
     corner([8.0, 4.0, 14.0, 7.0])
 }
 
@@ -226,8 +226,7 @@ pub fn tones() -> Tones {
 
 /// How light the eye sees a colour (CIE L*, 0..100).
 fn lightness(c: Color) -> f32 {
-    let linear = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-    let y = 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
+    let y = luminance(c);
     if y <= 0.008_856 { y * 903.3 } else { 116.0 * y.cbrt() - 16.0 }
 }
 
@@ -444,7 +443,7 @@ pub fn active() -> Color {
 }
 
 /// The brightest a colour behind the window gets (its luminance).
-pub const BEHIND: f32 = 0.28;
+const BEHIND: f32 = 0.28;
 
 /// A colour for behind the window: as it is, unless it is so bright that
 /// the text on the panels over it would be hard to read. Then the same
@@ -457,7 +456,7 @@ pub fn calmed(c: [f32; 3]) -> [f32; 3] {
     // Scaled in linear light, where luminance is counted.
     let k = BEHIND / l;
     let deeper = |v: f32| {
-        let lin = if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } * k;
+        let lin = linear(v) * k;
         if lin <= 0.0031308 { lin * 12.92 } else { 1.055 * lin.powf(1.0 / 2.4) - 0.055 }
     };
     c.map(deeper)
@@ -501,17 +500,21 @@ fn over(base: Color, wash: Color) -> Color {
 
 /// What is drawn on bright colours: all but black, so it reads on every
 /// colour that white doesn't.
-pub const INK: Color = Color::from_rgb(0.02, 0.02, 0.024);
+const INK: Color = Color::from_rgb(0.02, 0.02, 0.024);
+
+/// One channel of an sRGB colour in linear light.
+fn linear(v: f32) -> f32 {
+    if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+}
 
 /// How bright a colour is, as the contrast rules count it (0 to 1).
 pub fn luminance(c: Color) -> f32 {
-    let linear = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
     0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
 }
 
 /// How far apart two solid colours are, from 1 (the same) to 21 (black on
 /// white). Text wants 4.5, icons and the edges of controls 3 (WCAG).
-pub fn contrast(a: Color, b: Color) -> f32 {
+fn contrast(a: Color, b: Color) -> f32 {
     let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
     (a / b).max(b / a)
 }

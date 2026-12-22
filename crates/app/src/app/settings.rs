@@ -272,12 +272,7 @@ impl App {
         let before = laid_out(&self.prefs);
         let scale = self.interface_scale();
         match set {
-            Set::Tab(tab) => {
-                self.settings.find.clear();
-                self.settings.tab = tab;
-                self.settings.sample = Sample::default();
-                return op::scroll_to(Page::Settings.scroll_id(), AbsoluteOffset { x: 0.0, y: 0.0 });
-            }
+            Set::Tab(tab) => return self.settings_update(Set::Found(tab, None)),
             Set::Fold(fold, open) => {
                 self.settings.folds.retain(|f| *f != fold);
                 if open {
@@ -524,10 +519,10 @@ impl App {
                 self.toast("That font has no Latin letters. Those are set in your computer's font.");
             }
         }
-        if laid_out(&self.prefs) == before {
-            return restyled;
+        if laid_out(&self.prefs) != before {
+            self.lyrics_restyle();
         }
-        Task::batch([restyled, self.lyrics_restyle()])
+        restyled
     }
 
     /// Points the palette editor at one of the colours of the palette in

@@ -6,7 +6,7 @@ use super::settings::setting;
 use crate::app::engine::{self, Eng, Engine, KeyDraft};
 use crate::app::{App, Message};
 use crate::ui::icons::Icon;
-use crate::ui::progress::{progress_button, progress_button_maybe, Progress};
+use crate::ui::progress::{progress_button, Progress};
 use crate::ui::theme;
 use iced::widget::{button, row, text, text_input, Space};
 use iced::{Alignment, Element, Theme};
@@ -63,9 +63,9 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
 
     // A start under way (or its tick or cross) shows on the Start button; then Stop, while it runs.
     let action = if e.start == Progress::Idle && e.status.running {
-        progress_button(Icon::Square, "Stop", Progress::Idle, Eng::Stop.into())
+        progress_button(Icon::Square, "Stop", Progress::Idle, Some(Eng::Stop.into()))
     } else {
-        progress_button_maybe(Icon::Play, "Start", e.start, e.ready().then_some(Eng::Start.into()))
+        progress_button(Icon::Play, "Start", e.start, e.ready().then_some(Eng::Start.into()))
     };
     rows.push(setting("Soloist", e.status_line(), action));
     rows.push(setting("First time", engine::pairing_hint(&e.device_saved), Space::new().into()));

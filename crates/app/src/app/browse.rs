@@ -43,31 +43,25 @@ pub fn grouped(n: u64) -> String {
     out
 }
 
+/// "1 song", "12 songs", from a number already written out.
+fn counted(n: String, word: &str) -> String {
+    let s = if n == "1" { "" } else { "s" };
+    format!("{n} {word}{s}")
+}
+
 /// "1,234,567 followers", "1 follower".
 pub fn followers(n: u64) -> String {
-    if n == 1 {
-        "1 follower".into()
-    } else {
-        format!("{} followers", grouped(n))
-    }
+    counted(grouped(n), "follower")
 }
 
 /// "1 song", "12 songs".
 pub fn songs(n: u32) -> String {
-    if n == 1 {
-        "1 song".into()
-    } else {
-        format!("{n} songs")
-    }
+    counted(n.to_string(), "song")
 }
 
 /// "1 episode", "86 episodes".
 pub fn episode_count(n: u64) -> String {
-    if n == 1 {
-        "1 episode".into()
-    } else {
-        format!("{} episodes", grouped(n))
-    }
+    counted(grouped(n), "episode")
 }
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1041,12 +1035,7 @@ impl App {
         }
         let e = self.episodes(page)?;
         let at = e.info.get(index).map(EpisodeInfo::start_ms).unwrap_or(0);
-        let (items, name, uri) = (e.list.items.clone(), e.list.name.clone(), e.list.uri.clone());
-        if let Some(task) = self.remote_play(items.iter().map(|i| i.uri.clone()).collect(), index, uri.clone(), at) {
-            return Some(task);
-        }
-        let core = self.core.clone();
-        Some(Task::perform(async move { core.play_context(items, index, name, uri, at).await.map_err(err) }, Message::Done))
+        Some(self.play_from(e.list.items.clone(), index, e.list.name.clone(), e.list.uri.clone(), at))
     }
 
     /// The header play button: plays the page from the top (or pauses it when
@@ -1328,13 +1317,7 @@ impl App {
                     if let Some(show) = e["show"]["id"].as_str().and_then(Sid::new) {
                         tasks.push(self.go(Page::Show(show), true));
                     }
-                    match self.remote_play(vec![item.uri.clone()], 0, None, at) {
-                        Some(task) => tasks.push(task),
-                        None => {
-                            let core = self.core.clone();
-                            tasks.push(Task::perform(async move { core.play_context(vec![item], 0, name, None, at).await.map_err(err) }, Message::Done));
-                        }
-                    }
+                    tasks.push(self.play_from(vec![item], 0, name, None, at));
                     return Task::batch(tasks);
                 }
                 Err(e) => self.toast(format!("That episode didn't open: {e}")),

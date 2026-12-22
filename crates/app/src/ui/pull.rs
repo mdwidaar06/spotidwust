@@ -2,11 +2,11 @@
 //! which way (once per press); pressed and let go without that, it is a
 //! click. The press is its own, so the window behind it doesn't start moving.
 use crate::ui::theme;
-use iced::advanced::layout::{self, Layout};
+use iced::advanced::layout::Layout;
 use iced::advanced::renderer;
 use iced::advanced::widget::{tree, Tree, Widget};
 use iced::advanced::{mouse, Clipboard, Shell};
-use iced::{Border, Element, Event, Length, Point, Rectangle, Size};
+use iced::{Border, Element, Event, Point, Rectangle};
 
 /// How far the pointer moves before a press becomes a pull.
 const THRESHOLD: f32 = 8.0;
@@ -47,21 +47,7 @@ pub fn direction(from: Point, to: Point) -> Option<bool> {
 }
 
 impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Pull<'_, Message> {
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
+    crate::ui::pass_on!(size, children, diff, layout);
 
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State>()
@@ -69,10 +55,6 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Pull<'_, M
 
     fn state(&self) -> tree::State {
         tree::State::new(State::default())
-    }
-
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
     }
 
     fn draw(

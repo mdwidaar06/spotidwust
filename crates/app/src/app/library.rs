@@ -5,7 +5,7 @@
 //! lists are virtualised, covers load only for the rows on screen, search
 //! waits for typing to pause, and the global pointer listener for drag and
 //! drop exists only while something is being dragged.
-use super::{err, App, Message, Page, Sid, TrackList};
+use super::{err, glide, App, Message, Page, Sid, TrackList};
 use crate::prefs::Prefs;
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{Point, Task};
@@ -1034,11 +1034,7 @@ impl App {
             return None;
         }
         let was = self.sidebar_narrow();
-        if self.motion_on() {
-            self.motion.side.set(target);
-        } else {
-            self.motion.side.snap(target);
-        }
+        glide(self.motion_on(), &mut self.motion.side, target);
         (self.sidebar_narrow() != was).then(|| self.sidebar_relayout(was))
     }
 
@@ -1151,11 +1147,7 @@ impl App {
         if self.demo || items.is_empty() {
             return Task::none();
         }
-        if let Some(task) = self.remote_play(items.iter().map(|i| i.uri.clone()).collect(), index, uri.clone(), 0) {
-            return task;
-        }
-        let core = self.core.clone();
-        Task::perform(async move { core.play_context(items, index, name, uri, 0).await.map_err(err) }, Message::Done)
+        self.play_from(items, index, name, uri, 0)
     }
 
     /// Songs of a playlist or album, for dropping or playing it whole.
@@ -1237,13 +1229,10 @@ impl App {
                 let n = self.editable_playlists().count() + 1;
                 let name = format!("My Playlist #{n}");
                 if self.demo {
-                    let v = json!({ "id": format!("demonew{n:015}"), "uri": "", "name": name, "owner": { "id": "demo", "display_name": "Demo" }, "images": [] });
+                    let v = demo_playlist(format!("demonew{n:015}"), &name);
                     return self.update(Message::Lib(Lib::Created(Ok(v))));
                 }
-                let Some(me) = self.me_id.clone() else {
-                    self.toast("Still loading your account, try again in a moment.");
-                    return Task::none();
-                };
+                let Some(me) = self.known_me() else { return Task::none() };
                 let core = self.core.clone();
                 return Task::perform(async move { core.web.create_playlist(&me, &name, "", false).await.map_err(err) }, |r| Message::Lib(Lib::Created(r)));
             }
@@ -1789,7 +1778,7 @@ impl App {
 
     /// Adds songs to a playlist (at `position`, or the end), updating the page
     /// when it is open.
-    fn add_items(&mut self, page: Page, items: Vec<Item>, position: Option<usize>) -> Task<Message> {
+    pub(super) fn add_items(&mut self, page: Page, items: Vec<Item>, position: Option<usize>) -> Task<Message> {
         if page == Page::Liked {
             return self.set_liked(items, true, true);
         }
@@ -1822,10 +1811,7 @@ impl App {
         }
         let core = self.core.clone();
         let id = id.as_str().to_string();
-        Task::perform(async move { core.web.add_to_playlist(&id, &uris, position).await.map(|_| msg).map_err(err) }, move |r| {
-            let failed = r.is_err();
-            Message::Lib(Lib::Applied(failed.then_some(page), r))
-        })
+        Task::perform(async move { core.web.add_to_playlist(&id, &uris, position).await.map(|_| msg).map_err(err) }, applied_to(page))
     }
 
     fn drop_on(&mut self, payload: Payload, target: Target) -> Task<Message> {
@@ -1848,10 +1834,7 @@ impl App {
                 }
                 let core = self.core.clone();
                 let id = c.id.clone();
-                Task::perform(async move { core.web.reorder_playlist(&id, from, to).await.map(|_| String::new()).map_err(err) }, move |r| {
-                    let failed = r.is_err();
-                    Message::Lib(Lib::Applied(failed.then_some(page), r))
-                })
+                Task::perform(async move { core.web.reorder_playlist(&id, from, to).await.map(|_| String::new()).map_err(err) }, applied_to(page))
             }
             (Payload::Tracks { uris, .. }, Target::Row(page, to)) => {
                 let items = self.items_for(&uris);
@@ -1940,9 +1923,23 @@ pub(super) fn strip_html(s: &str) -> String {
     out.replace("&amp;", "&").replace("&quot;", "\"").replace("&#x27;", "'").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
 }
 
+/// What a change to the playlist on `page` came to: if it failed, the page is read again.
+pub(super) fn applied_to(page: Page) -> impl FnOnce(Result<String, String>) -> Message + Send + 'static {
+    move |r| Message::Lib(Lib::Applied(r.is_err().then_some(page), r))
+}
+
+/// A playlist made in the demo, as Spotify would answer.
+pub(super) fn demo_playlist(id: String, name: &str) -> Value {
+    json!({ "id": id, "uri": "", "name": name, "owner": { "id": "demo", "display_name": "Demo" }, "images": [] })
+}
+
 impl App {
-    pub(super) fn add_items_message(&mut self, page: Page, items: Vec<Item>, position: Option<usize>) -> Task<Message> {
-        self.add_items(page, items, position)
+    /// Your id, for making a playlist: until it's known, a toast says so.
+    pub(super) fn known_me(&mut self) -> Option<String> {
+        if self.me_id.is_none() {
+            self.toast("Still loading your account, try again in a moment.");
+        }
+        self.me_id.clone()
     }
 
     /// The window height a new list starts with, before its first scroll.

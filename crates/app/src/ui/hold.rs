@@ -18,6 +18,8 @@ const GAP: f32 = 8.0;
 const LABEL: f32 = theme::T_BODY;
 const HINT: f32 = 11.0;
 const CHIP_PAD: f32 = 7.0;
+/// How long to hold it.
+const HOLD: Duration = Duration::from_millis(1100);
 /// Seconds the fill takes to spring back after an early release.
 const RELEASE: f32 = 0.28;
 /// How long "Done" shows before the button is ready again.
@@ -28,13 +30,12 @@ const SEMIBOLD: Font = Font { weight: iced::font::Weight::Semibold, ..Font::DEFA
 pub struct Hold<Message> {
     label: String,
     on_confirm: Message,
-    duration: Duration,
     danger: bool,
 }
 
 /// A button you hold for about a second; `on_confirm` is sent when the hold completes.
 pub fn hold<Message>(label: impl Into<String>, on_confirm: Message) -> Hold<Message> {
-    Hold { label: label.into(), on_confirm, duration: Duration::from_millis(1100), danger: false }
+    Hold { label: label.into(), on_confirm, danger: false }
 }
 
 impl<Message> Hold<Message> {
@@ -71,11 +72,11 @@ impl Phase {
     }
 
     /// How full the button is (0..1) at `now`.
-    fn fill(self, duration: Duration, now: Instant) -> f32 {
+    fn fill(self, now: Instant) -> f32 {
         match self {
             Phase::Idle => 0.0,
             // Slow in, fast finish, so the last stretch feels decisive.
-            Phase::Holding(start) => smoothstep(progress(start, duration, now)),
+            Phase::Holding(start) => smoothstep(progress(start, now)),
             Phase::Releasing { from, at } => {
                 let t = (now.saturating_duration_since(at).as_secs_f32() / RELEASE).min(1.0);
                 from * (1.0 - t).powi(3)
@@ -85,8 +86,8 @@ impl Phase {
     }
 }
 
-fn progress(start: Instant, duration: Duration, now: Instant) -> f32 {
-    (now.saturating_duration_since(start).as_secs_f32() / duration.as_secs_f32()).min(1.0)
+fn progress(start: Instant, now: Instant) -> f32 {
+    (now.saturating_duration_since(start).as_secs_f32() / HOLD.as_secs_f32()).min(1.0)
 }
 
 fn smoothstep(p: f32) -> f32 {
@@ -172,7 +173,7 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Hold<Messa
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 if let Phase::Holding(_) = state.phase {
                     let now = Instant::now();
-                    state.phase = Phase::Releasing { from: state.phase.fill(self.duration, now), at: now };
+                    state.phase = Phase::Releasing { from: state.phase.fill(now), at: now };
                     shell.request_redraw();
                 }
             }
@@ -184,7 +185,7 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Hold<Messa
                 }
             }
             Event::Window(window::Event::RedrawRequested(now)) => match state.phase {
-                Phase::Holding(start) if progress(start, self.duration, *now) >= 1.0 => {
+                Phase::Holding(start) if progress(start, *now) >= 1.0 => {
                     state.phase = Phase::Done(*now);
                     shell.publish(self.on_confirm.clone());
                     shell.request_redraw_at(*now + DONE_FOR);
@@ -222,7 +223,7 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Hold<Messa
         let border = if self.danger { Border { radius: Radius::new(radius), width: 1.0, color: theme::with_alpha(danger_red, 0.5) } } else { Border { radius: Radius::new(radius), ..Border::default() } };
         renderer.fill_quad(Quad { bounds: b, border, ..Quad::default() }, background);
 
-        let fill = state.phase.fill(self.duration, Instant::now());
+        let fill = state.phase.fill(Instant::now());
         if fill > 0.001 {
             let w = b.width * fill;
             // Round on the left like the pill; the right edge stays straight until it reaches the end.
@@ -266,16 +267,15 @@ mod tests {
 
     #[test]
     fn the_fill_follows_the_hold_and_springs_back() {
-        let d = Duration::from_millis(1000);
         let t0 = Instant::now();
         let holding = Phase::Holding(t0);
-        assert_eq!(holding.fill(d, t0), 0.0);
-        assert!((holding.fill(d, t0 + Duration::from_millis(500)) - 0.5).abs() < 1e-6, "halfway is half full");
-        assert!(holding.fill(d, t0 + Duration::from_millis(250)) < 0.25, "slow in");
-        assert_eq!(holding.fill(d, t0 + Duration::from_secs(3)), 1.0);
+        assert_eq!(holding.fill(t0), 0.0);
+        assert!((holding.fill(t0 + HOLD / 2) - 0.5).abs() < 1e-6, "halfway is half full");
+        assert!(holding.fill(t0 + HOLD / 4) < 0.25, "slow in");
+        assert_eq!(holding.fill(t0 + Duration::from_secs(3)), 1.0);
         let back = Phase::Releasing { from: 0.6, at: t0 };
-        assert!((back.fill(d, t0) - 0.6).abs() < 1e-6);
-        assert_eq!(back.fill(d, t0 + Duration::from_secs(1)), 0.0);
+        assert!((back.fill(t0) - 0.6).abs() < 1e-6);
+        assert_eq!(back.fill(t0 + Duration::from_secs(1)), 0.0);
         assert_eq!(Phase::Done(t0).hint(), "Done");
         assert_eq!(Phase::Idle.hint(), "Hold");
     }

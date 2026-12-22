@@ -27,7 +27,6 @@ pub struct Slider<'a, Message> {
     color: Color,
     /// What the part played runs through, from the bar's start to its end.
     ramp: Option<[Color; 3]>,
-    track: Color,
     wave: Option<&'a [f32]>,
     /// How many 100 ms slots the song has, so a partly measured wave lines
     /// up with the playhead instead of being stretched across the bar.
@@ -60,6 +59,9 @@ const WAVE_SPEED: f32 = 3.2;
 /// along with that and asks for none of its own.
 const WAVE_FRAME: Duration = Duration::from_millis(33);
 
+/// The part not played.
+const TRACK: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.18);
+
 pub fn slider<'a, Message>(value: f32, on_change: impl Fn(f32) -> Message + 'a) -> Slider<'a, Message> {
     Slider {
         value: value.clamp(0.0, 1.0),
@@ -72,7 +74,6 @@ pub fn slider<'a, Message>(value: f32, on_change: impl Fn(f32) -> Message + 'a) 
         vertical: false,
         color: Color::WHITE,
         ramp: None,
-        track: Color::from_rgba(1.0, 1.0, 1.0, 0.18),
         wave: None,
         wave_len: 0,
         wave_style: SeekStyle::Wave,
@@ -101,7 +102,7 @@ impl<Message> Slider<'_, Message> {
         let rest = Rectangle::new(Point::new(b.x + at + CLEAR, b.y + middle - LINE / 2.0), Size::new((b.width - at - CLEAR).max(0.0), LINE));
         let round = Border { radius: (LINE / 2.0).into(), ..Border::default() };
         if rest.width > 0.0 {
-            renderer.fill_quad(Quad { bounds: rest, border: round, ..Quad::default() }, Background::Color(self.track));
+            renderer.fill_quad(Quad { bounds: rest, border: round, ..Quad::default() }, Background::Color(TRACK));
         }
         let end = at - CLEAR - LINE / 2.0;
         if end > LINE / 2.0 {
@@ -423,7 +424,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
             (track, fill, Point::new(b.x + v * b.width, b.center_y()))
         };
         let round = Border { radius: (thickness / 2.0).into(), ..Border::default() };
-        renderer.fill_quad(Quad { bounds: track, border: round, ..Quad::default() }, Background::Color(self.track));
+        renderer.fill_quad(Quad { bounds: track, border: round, ..Quad::default() }, Background::Color(TRACK));
         let paint = match self.ramp {
             // The colours of the whole bar, as far as the part played goes.
             Some(_) if !self.vertical && fill.width > 0.0 => {

@@ -146,7 +146,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     let volume = app.volume();
     let vol_icon = if volume < 0.001 { Icon::VolumeX } else if volume < 0.5 { Icon::Volume1 } else { Icon::Volume2 };
     let fit = Fit::of(super::bar_rect(app.window_size).width);
-    let mute = mouse_area(super::bead("mute", 16.0, false, button(container(icon(vol_icon, theme::ICON_PLAYER, theme::DIM)).center(Length::Fill)).width(32).height(32).padding(0).style(|_, _| button::Style::default()).on_press(Message::ToggleMute)))
+    let mute = mouse_area(super::bead("mute", 16.0, false, super::plain_button(icon(vol_icon, theme::ICON_PLAYER, theme::DIM), 32).on_press(Message::ToggleMute)))
         .on_middle_press(Message::ToggleMute);
     let mute = match fit.slider {
         Some(_) => tip_for(mute, "Mute (Ctrl Shift M, or middle-click)"),
@@ -298,11 +298,9 @@ fn skip_button(glyph: Icon, tip: &'static str, ms: i64) -> Element<'static, Mess
     tip_for(super::bead(tip, 16.0, false, b), tip)
 }
 
-fn transport_button<'a>(i: Icon, tip: &'a str, message: Message) -> Element<'a, Message> {
-    tip_for(
-        super::bead(tip, 16.0, false, button(container(icon_filled(i, theme::ICON_PLAYER, theme::TEXT)).center(Length::Fill)).width(32).height(32).padding(0).style(|_, _| button::Style::default()).on_press(message)),
-        tip,
-    )
+pub(super) fn transport_button<'a>(i: Icon, tip: &'a str, message: Message) -> Element<'a, Message> {
+    let b = super::plain_button(icon_filled(i, theme::ICON_PLAYER, theme::TEXT), 32).on_press(message);
+    tip_for(super::bead(tip, 16.0, false, b), tip)
 }
 
 /// The tooltip of a volume icon the wheel turns.

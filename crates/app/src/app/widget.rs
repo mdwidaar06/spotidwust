@@ -12,7 +12,8 @@
 //! slides back and the window shrinks after.
 use super::library::{Crossing, Lib, Payload, Target};
 use super::panel::LyricsGeom;
-use super::{App, Message};
+use super::saving::is_song;
+use super::{glide, App, Message};
 use crate::platform::Ext;
 use crate::prefs::{DrawerTab, InterfaceSize, Prefs, WidgetPrefs};
 use crate::ui::probe::{self, Area};
@@ -187,7 +188,7 @@ impl Drawer {
             // The window is still big: just turn around.
             Phase::Closing => {
                 self.phase = Phase::Open;
-                self.slide_to(1.0, motion);
+                glide(motion, &mut self.slide, 1.0);
                 Effect::None
             }
             Phase::Growing | Phase::Open => Effect::None,
@@ -234,7 +235,7 @@ impl Drawer {
             return false;
         }
         self.phase = Phase::Open;
-        self.slide_to(1.0, motion);
+        glide(motion, &mut self.slide, 1.0);
         true
     }
 
@@ -266,14 +267,6 @@ impl Drawer {
     /// How far the drawer is pushed up out of sight, in px.
     pub fn hidden(&self) -> f32 {
         (1.0 - self.slide.value.clamp(0.0, 1.0)) * (DRAWER + GAP)
-    }
-
-    fn slide_to(&mut self, v: f32, motion: bool) {
-        if motion {
-            self.slide.set(v);
-        } else {
-            self.slide.snap(v);
-        }
     }
 }
 
@@ -664,7 +657,7 @@ impl App {
     /// the main window, above its player bar's add button.
     fn widget_save(&mut self) -> Task<Message> {
         let Some(item) = self.player.item.clone() else { return Task::none() };
-        if item.uri.starts_with("spotify:track:") && !self.liked_now() {
+        if is_song(&item.uri) && !self.liked_now() {
             return self.set_liked(vec![item], true, false);
         }
         if self.mini.open {

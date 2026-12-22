@@ -1,6 +1,7 @@
 //! The window: backdrop, title bar, sidebar, the current page, the floating
 //! player bar, toasts and the invisible resize edges of the frameless window.
 mod account;
+mod anchor;
 mod browse;
 mod choice;
 mod controls;
@@ -81,18 +82,17 @@ pub fn under_bar() -> f32 {
 
 /// A Lucide icon, snapped to whole pixels, one stroke width everywhere.
 pub fn icon<'a>(i: Icon, size: f32, color: iced::Color) -> Element<'a, Message> {
-    let size = size.round();
-    svg(icons::handle(i, false, theme::STROKE))
-        .width(size)
-        .height(size)
-        .style(move |_, _| svg::Style { color: Some(color) })
-        .into()
+    glyph(i, false, size, color)
 }
 
 /// Filled icons: only play, pause, skip and the liked heart.
 pub fn icon_filled<'a>(i: Icon, size: f32, color: iced::Color) -> Element<'a, Message> {
+    glyph(i, true, size, color)
+}
+
+fn glyph<'a>(i: Icon, filled: bool, size: f32, color: iced::Color) -> Element<'a, Message> {
     let size = size.round();
-    svg(icons::handle(i, true, theme::STROKE))
+    svg(icons::handle(i, filled, theme::STROKE))
         .width(size)
         .height(size)
         .style(move |_, _| svg::Style { color: Some(color) })
@@ -165,16 +165,27 @@ pub fn bead<'a>(key: &str, radius: f32, active: bool, content: impl Into<Element
         .into()
 }
 
+/// A button of `size` px a side with nothing of its own to see: `content` in
+/// the middle, usually in a bead.
+fn plain_button<'a>(content: impl Into<Element<'a, Message>>, size: u32) -> button::Button<'a, Message> {
+    button(container(content).center(Length::Fill)).width(size).height(size).padding(0).style(|_, _| button::Style::default())
+}
+
 /// A round icon button with a bead on hover and a hover tooltip.
 pub fn icon_button<'a>(i: Icon, tip: &'a str, message: Message, active: bool) -> Element<'a, Message> {
     let color = if active { theme::TEXT } else { theme::DIM };
-    let b = button(container(icon(i, theme::ICON_PLAYER, color)).center(Length::Fill))
-        .width(32)
-        .height(32)
-        .padding(0)
-        .style(|_, _| iced::widget::button::Style::default())
-        .on_press(message);
+    let b = plain_button(icon(i, theme::ICON_PLAYER, color), 32).on_press(message);
     tip_for(bead(tip, 16.0, active, b), tip)
+}
+
+/// A hairline between the parts of a card.
+fn rule<'a>() -> Element<'a, Message> {
+    container(Space::new().height(1)).width(Length::Fill).style(|_| container::Style { background: Some(iced::Background::Color(theme::border())), ..Default::default() }).into()
+}
+
+/// The line that shows where dragged songs will land.
+fn drop_line<'a>() -> Element<'a, Message> {
+    container(Space::new().height(2)).width(Length::Fill).style(theme::rounded(1.0, theme::accent())).into()
 }
 
 pub fn tip_for<'a>(content: impl Into<Element<'a, Message>>, tip: &'a str) -> Element<'a, Message> {
@@ -307,11 +318,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
             .width(32)
             .height(32)
             .padding(0)
-            .style(|_, st| button::Style {
-                background: Some(iced::Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::active() } else { theme::well() })),
-                border: iced::Border { radius: 16.0.into(), ..iced::Border::default() },
-                ..button::Style::default()
-            })
+            .style(title_button)
             .on_press(Message::Go(Page::Home)),
         "Home",
     );
@@ -335,7 +342,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     let search: Element<'_, Message> = if open {
         let mut search = stack![field, glass_icon];
         if !app.search.query.is_empty() {
-            let clear = button(container(icon(Icon::X, 14.0, theme::DIM)).center(Length::Fill)).width(28).height(28).padding(0).style(|_, _| button::Style::default()).on_press(Message::SearchClear);
+            let clear = plain_button(icon(Icon::X, 14.0, theme::DIM), 28).on_press(Message::SearchClear);
             search = search.push(container(clear).align_right(Length::Fill).center_y(Length::Fill).padding(Padding { right: 4.0, ..Padding::ZERO }));
         }
         container(search).width(width).height(32).clip(true).into()
@@ -351,11 +358,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
         .width(width)
         .height(32)
         .padding(Padding { left: 12.0, right: theme::S3, top: 0.0, bottom: 0.0 })
-        .style(|_, st| button::Style {
-            background: Some(iced::Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::active() } else { theme::well() })),
-            border: iced::Border { radius: 16.0.into(), ..iced::Border::default() },
-            ..button::Style::default()
-        })
+        .style(title_button)
         .on_press(Message::SearchPill(true));
         tip_for(container(pill).clip(true), "Search (Ctrl K)")
     };
@@ -384,6 +387,15 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     .height(TITLE_BAR);
     // Nothing scrolls up here: a finger presses at once, and drags the window by its empty space.
     crate::ui::touch::direct(bar)
+}
+
+/// Home and the folded search pill.
+fn title_button(_: &iced::Theme, status: button::Status) -> button::Style {
+    button::Style {
+        background: Some(iced::Background::Color(if matches!(status, button::Status::Hovered | button::Status::Pressed) { theme::active() } else { theme::well() })),
+        border: iced::Border { radius: 16.0.into(), ..iced::Border::default() },
+        ..button::Style::default()
+    }
 }
 
 /// The folded search pill's width.
@@ -518,6 +530,7 @@ fn tip_side<'a>(content: impl Into<Element<'a, Message>>, tip: &'a str) -> Eleme
     tip_at(content, keyed(tip), tooltip::Position::Right)
 }
 
+/// A place to drop songs: outlined while something is dragged over it.
 fn drop_style(target: bool) -> iced::widget::container::Style {
     iced::widget::container::Style {
         border: iced::Border { color: if target { theme::accent() } else { iced::Color::TRANSPARENT }, width: if target { 1.5 } else { 0.0 }, radius: theme::radius_sm().into() },

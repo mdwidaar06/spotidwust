@@ -9,7 +9,7 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Tree, Widget};
 use iced::advanced::{mouse, renderer};
 use iced::widget::{button, column, container, row, text, Space};
-use iced::{Alignment, Background, Border, Element, Font, Length, Rectangle, Renderer, Size, Theme};
+use iced::{Alignment, Background, Border, Element, Font, Length, Rectangle, Renderer, Theme};
 
 /// A segmented control; the chosen option sits on a pill in the look's own
 /// material (`theme::segment_pill`).
@@ -105,21 +105,7 @@ struct Still<'a> {
 }
 
 impl Widget<Message, Theme, Renderer> for Still<'_> {
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
+    crate::ui::pass_on!(size, children, diff);
 
     fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
         let child = self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits);

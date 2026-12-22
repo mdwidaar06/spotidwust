@@ -25,14 +25,14 @@ fn header<'a>(eyebrow: &'a str, title: String, short: &'a str, subtitle: String)
     .into()
 }
 
-fn play_pill<'a>(label: &'a str, message: Option<Message>) -> Element<'a, Message> {
-    let mut b = button(row![icon_filled(Icon::Play, 14.0, theme::on(theme::accent())), text(label).size(theme::T_LABEL).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
+/// The Play pill beside a page's title.
+pub fn play_pill<'a>(playing: bool, message: Option<Message>) -> Element<'a, Message> {
+    let (i, label) = if playing { (Icon::Pause, "Pause") } else { (Icon::Play, "Play") };
+    button(row![icon_filled(i, 14.0, theme::on(theme::accent())), text(label).size(theme::T_LABEL).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
         .padding([theme::S2, theme::S4 + 2.0])
-        .style(theme::pill(theme::accent()));
-    if let Some(m) = message {
-        b = b.on_press(m);
-    }
-    b.into()
+        .style(theme::pill(theme::accent()))
+        .on_press_maybe(message)
+        .into()
 }
 
 pub fn home(app: &App) -> Element<'_, Message> {
@@ -48,7 +48,7 @@ pub fn home(app: &App) -> Element<'_, Message> {
     };
     let top = row![
         header("HOME", title, greeting, "Jump back in: what you played recently.".into()),
-        play_pill("Play", (!app.home.items.is_empty()).then_some(Message::PlayRow(Page::Home, 0))),
+        play_pill(false, (!app.home.items.is_empty()).then_some(Message::PlayRow(Page::Home, 0))),
     ]
     .spacing(theme::S3)
     .align_y(Alignment::End);

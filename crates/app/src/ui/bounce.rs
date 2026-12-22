@@ -5,12 +5,12 @@
 //! each wheel step (through a widget operation), so it only stretches when
 //! the list really is at an end. Frames are asked for only while it moves,
 //! and with motion off it is just the list.
-use iced::advanced::layout::{self, Layout};
+use iced::advanced::layout::Layout;
 use iced::advanced::renderer::{self, Renderer as _};
 use iced::advanced::widget::operation::Scrollable;
 use iced::advanced::widget::{tree, Id, Operation, Tree, Widget};
-use iced::advanced::{mouse, overlay, Clipboard, Shell};
-use iced::{window, Element, Event, Length, Rectangle, Size, Vector};
+use iced::advanced::{mouse, Clipboard, Shell};
+use iced::{window, Element, Event, Rectangle, Vector};
 use std::time::Instant;
 
 /// A critically damped spring: out and back without wobbling.
@@ -85,6 +85,16 @@ struct Scroll {
     max: f32,
 }
 
+/// How many of the `want` pixels asked for were left over at an end of the
+/// list, given where it was `before` and is `after`. None where it had room.
+fn left_over(want: f32, before: Option<Scroll>, after: Option<Scroll>) -> Option<f32> {
+    let (before, after) = (before?, after?);
+    let leftover = want - (after.y - before.y);
+    let at_top = leftover < 0.0 && after.y <= 0.5;
+    let at_bottom = leftover > 0.0 && after.y >= after.max - 0.5;
+    ((at_top || at_bottom) && leftover.abs() > 0.5).then_some(leftover)
+}
+
 #[derive(Default)]
 struct Probe(Option<Scroll>);
 
@@ -145,15 +155,10 @@ impl<Message> Bounce<'_, Message> {
         let offset = tree.state.downcast_ref::<(State, bool)>().0.offset;
         self.content.as_widget_mut().update(&mut tree.children[0], &event, layout, shifted(cursor, offset), renderer, clipboard, shell, viewport);
         let after = self.probe(tree, layout, renderer);
-        if let (Some(before), Some(after)) = (before, after) {
-            let leftover = want - (after.y - before.y);
-            let at_top = leftover < 0.0 && after.y <= 0.5;
-            let at_bottom = leftover > 0.0 && after.y >= after.max - 0.5;
-            if (at_top || at_bottom) && leftover.abs() > 0.5 {
-                let pulled = tree.state.downcast_ref::<(State, bool)>().0.pulled + leftover;
-                tree.state.downcast_mut::<(State, bool)>().0.hold(pulled);
-                shell.request_redraw();
-            }
+        if let Some(leftover) = left_over(want, before, after) {
+            let pulled = tree.state.downcast_ref::<(State, bool)>().0.pulled + leftover;
+            tree.state.downcast_mut::<(State, bool)>().0.hold(pulled);
+            shell.request_redraw();
         }
     }
 }
@@ -181,21 +186,7 @@ fn wanted(delta: &mouse::ScrollDelta, shift: bool) -> f32 {
 }
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Bounce<'_, Message> {
-    fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
-    }
-
-    fn size_hint(&self) -> Size<Length> {
-        self.content.as_widget().size_hint()
-    }
-
-    fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
-    }
-
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
-    }
+    crate::ui::pass_on!(size, children, diff, layout, operate, overlay);
 
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<(State, bool)>()
@@ -204,10 +195,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Bounce<'_, Messag
     fn state(&self) -> tree::State {
         // The state, and whether Shift is held.
         tree::State::new((State::default(), false))
-    }
-
-    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
-        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
     }
 
     fn draw(
@@ -233,10 +220,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Bounce<'_, Messag
                 self.content.as_widget().draw(content, renderer, theme, style, layout, cursor, &viewport);
             });
         });
-    }
-
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn Operation) {
-        self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
     }
 
     fn update(
@@ -280,17 +263,12 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Bounce<'_, Messag
                     .as_widget_mut()
                     .update(&mut tree.children[0], event, layout, shifted(cursor, state.offset), renderer, clipboard, shell, viewport);
                 let after = self.probe(tree, layout, renderer);
-                if let (Some(before), Some(after)) = (before, after) {
-                    let leftover = want - (after.y - before.y);
-                    let at_top = leftover < 0.0 && after.y <= 0.5;
-                    let at_bottom = leftover > 0.0 && after.y >= after.max - 0.5;
-                    if (at_top || at_bottom) && leftover.abs() > 0.5 {
-                        let mut next = state;
-                        next.pull(leftover);
-                        next.last = None;
-                        tree.state.downcast_mut::<(State, bool)>().0 = next;
-                        shell.request_redraw();
-                    }
+                if let Some(leftover) = left_over(want, before, after) {
+                    let mut next = state;
+                    next.pull(leftover);
+                    next.last = None;
+                    tree.state.downcast_mut::<(State, bool)>().0 = next;
+                    shell.request_redraw();
                 }
                 return;
             }
@@ -311,17 +289,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Bounce<'_, Messag
     ) -> mouse::Interaction {
         let offset = tree.state.downcast_ref::<(State, bool)>().0.offset;
         self.content.as_widget().mouse_interaction(&tree.children[0], layout, shifted(cursor, offset), viewport, renderer)
-    }
-
-    fn overlay<'b>(
-        &'b mut self,
-        tree: &'b mut Tree,
-        layout: Layout<'b>,
-        renderer: &iced::Renderer,
-        viewport: &Rectangle,
-        translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
-        self.content.as_widget_mut().overlay(&mut tree.children[0], layout, renderer, viewport, translation)
     }
 }
 

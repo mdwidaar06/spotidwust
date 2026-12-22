@@ -89,7 +89,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     }
     let mut title_row = iced::widget::row![one_line(item.name.as_str()).size(theme::T_LABEL).color(accent).font(SEMIBOLD).spare(if item.explicit { BADGE } else { 0.0 })].spacing(theme::S2 - 2.0).align_y(Alignment::Center);
     if item.explicit {
-        title_row = title_row.push(container(text("E").size(9).color(Color::BLACK)).padding([1, 4]).style(theme::rounded(3.0, theme::DIM)));
+        title_row = title_row.push(explicit());
     }
     let mut content = iced::widget::row![
         container(number).width(24).align_x(Alignment::Center),
@@ -119,11 +119,10 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     // below the last one.
     let target = app.drag.as_ref().and_then(|d| d.target.as_ref());
     let last = list.is_some_and(|l| index + 1 == l.items.len());
-    let line = || container(Space::new().height(2)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::accent())), border: Border { radius: 1.0.into(), ..Border::default() }, ..Default::default() });
     let body: Element<'a, Message> = if target == Some(&Target::Row(page, index)) {
-        stack![body, column![line()]].into()
+        stack![body, column![super::drop_line()]].into()
     } else if last && target == Some(&Target::Row(page, index + 1)) {
-        stack![body, column![Space::new().height(Length::Fill), line()]].into()
+        stack![body, column![Space::new().height(Length::Fill), super::drop_line()]].into()
     } else {
         body.into()
     };
@@ -140,6 +139,11 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
         .on_drag(move |p| Message::Lib(Lib::DragBegin(Payload::Tracks { uris: vec![item.uri.clone()], label: item.name.clone(), from: Some((page, index)) }, p)))
         .on_context(move |p| Mnu::Open(On::Row(page, index), p).into())
         .into()
+}
+
+/// The "E" of an explicit song or episode.
+pub fn explicit<'a>() -> Element<'a, Message> {
+    container(text("E").size(9).color(Color::BLACK)).padding([1, 4]).style(theme::rounded(3.0, theme::DIM)).into()
 }
 
 /// A name that opens its page (an artist or a podcast): dim, brighter on hover.
