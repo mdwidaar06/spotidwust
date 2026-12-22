@@ -1,9 +1,8 @@
-# Spotidwid native: a Cargo workspace with a UI-free core and the iced app.
-# The Tauri app in src-tauri/ is kept separately until the port catches up.
+# Spotidwid: the player without an interface (crates/core), and the app.
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/app"]
-exclude = ["src-tauri", "vendor"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.7.0"

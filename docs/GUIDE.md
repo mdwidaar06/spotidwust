@@ -1,0 +1,122 @@
+# Everything Spotidwid can do
+
+New here? [Install it and connect your Spotify](../SETUP-WINDOWS.md) first. Everything below can also be found from
+inside the app: right-click almost anything, press **?** for the shortcuts, or type into **Find a setting** in Settings.
+
+## Playing music
+
+- Plays on this computer at up to 320 kbps.
+- Shows and controls your other devices too: phone, speakers, the Spotify app. The devices button in the player bar
+  moves the music between them.
+- **Queue:** drag songs to where you want them, remove them, clear it, or save it as a playlist.
+- **Seek bar** with the song's real waveform. It fills in while a song plays for the first time, and is remembered.
+- **Equalizer** with ten bands and 15 presets (Settings, Sound).
+- **Sleep timer:** 5 to 90 minutes, or the end of the song.
+- Media keys, headset buttons, the volume flyout and the lock screen work, and Windows shows play buttons on the
+  taskbar's preview.
+
+## Your library
+
+- Liked Songs, playlists, albums, artists, podcasts and saved episodes, with filter and sort.
+- **Search** for all of them, or paste a Spotify link.
+- **Playlists:** make them, rename them, change the cover, sort and reorder them. Drag a song onto a playlist in the
+  sidebar to add it, or click the **+** beside a song to save it and again to pick playlists.
+- **Artists** with their popular songs and everything they've released. **Podcasts** that go on where you stopped.
+- Your top songs and artists of the last 4 weeks, 6 months or year.
+
+## Making it yours
+
+Everything is in Settings, in tabs. The settings that most people never need are folded away under **Fine-tune**.
+
+- **Look:** seven themes that set everything at once, a **Surprise me** button, and a place for your own mix. Four kinds
+  of surface: *Liquid Glass* bends and blurs what is under it, *Acrylic* is frosted like Windows' own, *Material* is
+  round and takes its shades from the cover, and *Clean* is flat.
+- **Colours:** those of the cover, one colour of your own, or a palette of several. Make as many palettes as you like.
+- **Text:** the font (also your own font files), its weight, and the size of everything.
+- **Player:** the seek bar's style, which buttons the player bar has, and how the cover looks and changes.
+- **Visualisers:** where they are and how they look, how strongly they react, whether they light up with the beat, and how
+  many pictures a second they draw.
+- **Lyrics:** how they move, their size, and where they come from.
+- **App:** what the close button does, notifications, motion, performance, and how much of the processor and the memory
+  Spotidwid uses right now.
+
+<img src="pictures/settings-look.webp" width="800" alt="Settings: the themes">
+
+<img src="pictures/settings-colours.webp" width="800" alt="Settings: the palettes">
+
+## Visualisers
+
+There's one in the player bar and one under the big cover. In the full-screen view (Ctrl Shift F) they get all the space:
+*Spectrum* in nine styles, *Oscilloscope*, and *MilkDrop*.
+
+<img src="pictures/settings-visualisers.webp" width="800" alt="Settings: the visualisers' styles">
+
+**MilkDrop** is the famous visualiser from Winamp. Spotidwid comes with eight presets of its own and plays others, too:
+click the list button below the picture, then **Add your own…**, and put `.milk` files into the folder that opens. The
+older ones look as they should. Newer ones often bring programs for the graphics card along, which Spotidwid leaves out:
+these are marked, because they look simpler here.
+
+<img src="pictures/milkdrop.webp" width="800" alt="The MilkDrop preset Neon Canyon in the full-screen view">
+
+**Too much for your computer?** Fewer pictures a second (*Settings → Visualisers*) or Performance on Low
+(*Settings → App*) make it lighter at once.
+
+## Lyrics
+
+They come from Spotify, or else from LRCLIB, a free library of lyrics. Click a line to jump to it. Words light up one by
+one when the lyrics say when each is sung; otherwise the whole line does.
+
+## Small players
+
+<p>
+  <img src="pictures/popout.webp" width="49%" alt="The pop-out player with the queue">
+  <img src="pictures/winamp.webp" width="49%" alt="The Winamp player">
+</p>
+
+- **Pop-out player** (Ctrl Shift P): stays on top of your other windows. The queue and the lyrics pull down from it.
+- **Winamp player** (Ctrl M): the classic, with `.wsz` skins. Its text uses the skin's own letters.
+
+## Updates
+
+Spotidwid asks once whether it should look for new versions by itself. You can also do it in Settings, App, Updates. It
+shows what's new, downloads the new version, checks the file, and installs it when you say so.
+
+## Shortcuts
+
+On a Mac, Ctrl is ⌘ and Alt is ⌥.
+
+| Keys | What they do |
+|---|---|
+| Space | Play or pause |
+| Ctrl → and Ctrl ← | Next and previous song |
+| Shift → and Shift ← | 10 seconds on or back |
+| Ctrl ↑ and Ctrl ↓ | Louder and quieter |
+| Ctrl Shift M | Mute |
+| Ctrl S, Ctrl R | Shuffle, repeat |
+| Alt Shift B | Save the song to Liked Songs |
+| Ctrl K or Ctrl L | Search |
+| Alt ← and Alt → | Back and forward |
+| Ctrl Shift Q, Ctrl Shift L | Queue, lyrics |
+| Ctrl Shift F | Full screen |
+| Ctrl B | Narrow or wide sidebar |
+| Ctrl Shift P, Ctrl M | Pop-out player, Winamp player |
+| Ctrl , | Settings |
+| ? | All shortcuts |
+
+## What it can't do
+
+- **Play without Premium.** Browsing works, playing doesn't: that's Spotify's rule for every other player.
+- **Lossless.** Spotify only sends it to its own apps. 320 kbps is the most any other player gets.
+- **Spotify's own playlists** such as Discover Weekly and Daily Mix, recommendations and related artists. Spotify closed
+  them to new apps. Where something is missing, Spotidwid finds another way or leaves the section out.
+- **Change the queue of another device.** Spotify only lets other players add songs to it.
+- **Show up in your phone's list of devices,** unless you play through
+  [Spotify Soloist](../SETUP-WINDOWS.md#spotify-soloist-optional). With Soloist, the waveform, the visualisers, the
+  equalizer and moving songs in the queue don't work yet.
+
+## If something isn't right
+
+[Troubleshooting](../SETUP-WINDOWS.md#if-something-goes-wrong) has the usual causes. If yours isn't there,
+[tell us about it](https://github.com/mdwidaar06/spotidwust/issues), and add the log: `spotidwid.log` in
+`%LOCALAPPDATA%\com.dwidar.spotidwid` on Windows, `~/Library/Caches/com.dwidar.spotidwid` on a Mac,
+`~/.cache/com.dwidar.spotidwid` on Linux. It never holds passwords or keys.
