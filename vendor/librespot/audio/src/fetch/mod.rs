@@ -181,7 +181,7 @@ impl AudioFileHead {
                     });
                 }
                 Err(e) => {
-                    warn!("Fetching the head of {file_id} from {url} failed with error {e:?}");
+                    warn!("Fetching the head of {file_id} failed with error {e:?}");
                     last_error = Some(e);
                 }
             }
@@ -638,11 +638,12 @@ impl AudioFileStreaming {
                     response_streamer_url = Some((r, streamer, url));
                     break;
                 }
+                // Spotidwid: without the address, which lets anyone who reads the log have the file.
                 Ok(r) => warn!(
-                    "Fetching {url} returned {} (expected 206 Partial Content), trying next",
+                    "Fetching {file_id} returned {} (expected 206 Partial Content), trying next",
                     r.status()
                 ),
-                Err(e) => warn!("Fetching {url} failed with error {e:?}, trying next"),
+                Err(e) => warn!("Fetching {file_id} failed with error {e:?}, trying next"),
             }
         }
 

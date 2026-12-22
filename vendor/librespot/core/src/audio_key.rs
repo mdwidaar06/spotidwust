@@ -90,7 +90,8 @@ impl AudioKeyManager {
     /// Requests go out one at a time, at least 200 ms apart. When Spotify
     /// refuses a key, the session waits 3, then 5, then 10 seconds before it
     /// asks for any key again, and this key is asked for again after each
-    /// wait, up to three times, before the refusal is returned. A key that
+    /// wait, up to three times, before the refusal is returned. After that
+    /// many refusals in a row, a key is asked for just once. A key that
     /// arrives ends the wait.
     pub async fn request(&self, track: SpotifyId, file: FileId) -> Result<AudioKey, Error> {
         let pacer = self.pacer();
@@ -127,7 +128,8 @@ impl AudioKeyManager {
         });
 
         self.send_key_request(seq, track, file)?;
-        const KEY_RESPONSE_TIMEOUT: Duration = Duration::from_millis(1500);
+        // Spotidwid: long enough for a slow network. Without its key a song doesn't play.
+        const KEY_RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
         match tokio::time::timeout(KEY_RESPONSE_TIMEOUT, rx).await {
             Err(_) => {
                 error!("Audio key response timeout");
@@ -212,12 +214,12 @@ impl KeyPacer {
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<AudioKey, Error>>,
     {
-        let mut retries = 0;
         loop {
             match self.ask(true, &mut ask).await {
-                Err(e) if is_refusal(&e) && retries < REFUSAL_RETRIES => {
-                    retries += 1;
-                    debug!("Asking again for a refused audio key ({retries}/{REFUSAL_RETRIES})");
+                // Spotidwid: counted over all of the session's keys, so that an
+                // account that gets none hears so soon the next time.
+                Err(e) if is_refusal(&e) && self.backoff().refusals <= REFUSAL_RETRIES => {
+                    debug!("Asking again for a refused audio key");
                 }
                 result => return result,
             }
@@ -372,6 +374,18 @@ mod tests {
             server.asked_at.lock().unwrap().last().unwrap(),
             &(start + REFUSAL_BACKOFF[2])
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_account_that_gets_no_key_is_asked_once_from_then_on() {
+        let pacer = KeyPacer::default();
+        let server = KeyServer::new(&[]);
+
+        for asked in [REFUSAL_RETRIES + 1, REFUSAL_RETRIES + 2] {
+            let result = pacer.request(|| server.clone().ask()).await;
+            assert!(result.is_err_and(|e| is_refusal(&e)));
+            assert_eq!(server.asked_at_ms().len(), asked);
+        }
     }
 
     #[tokio::test(start_paused = true)]

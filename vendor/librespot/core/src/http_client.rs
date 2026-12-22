@@ -40,6 +40,10 @@ pub const RATE_LIMIT_INTERVAL: Duration = Duration::from_secs(30);
 pub const RATE_LIMIT_MAX_WAIT: Duration = Duration::from_secs(10);
 pub const RATE_LIMIT_CALLS_PER_INTERVAL: u32 = 300;
 
+/// How long a server may take to answer, and then to send it all. Songs
+/// themselves don't come this way.
+const ANSWER_LIMIT: Duration = Duration::from_secs(15);
+
 #[derive(Debug, Error)]
 pub enum HttpClientError {
     #[error("Response status code: {0}")]
@@ -186,6 +190,7 @@ impl HttpClient {
         // As correct as that may be technically, we now need all this boilerplate to clone it
         // ourselves, as any `Request` is moved in the loop.
         let (parts, body_as_bytes) = req.into_parts();
+        let mut waited = Duration::ZERO;
 
         loop {
             let mut req = Request::builder()
@@ -196,13 +201,21 @@ impl HttpClient {
             *req.headers_mut() = parts.headers.clone();
 
             let request = self.request_fut(req)?;
-            let response = request.await;
+            // Spotidwid: not for ever, and no long waits in between.
+            let response = tokio::time::timeout(ANSWER_LIMIT, request)
+                .await
+                .map_err(|_| Error::deadline_exceeded("no answer"))?;
 
             if let Ok(response) = &response {
                 let code = response.status();
 
                 if code == StatusCode::TOO_MANY_REQUESTS {
-                    if let Some(duration) = Self::get_retry_after(response.headers()) {
+                    if let Some(duration) = Self::get_retry_after(response.headers())
+                        .filter(|wait| waited + *wait <= RATE_LIMIT_MAX_WAIT)
+                    {
+                        // At least a second, so that a server that says 0 isn't asked without end.
+                        let duration = duration.max(Duration::from_secs(1));
+                        waited += duration;
                         warn!(
                             "Rate limited by service, retrying in {} seconds...",
                             duration.as_secs()
@@ -224,7 +237,10 @@ impl HttpClient {
 
     pub async fn request_body(&self, req: Request<Bytes>) -> Result<Bytes, Error> {
         let response = self.request(req).await?;
-        Ok(response.into_body().collect().await?.to_bytes())
+        match tokio::time::timeout(ANSWER_LIMIT, response.into_body().collect()).await {
+            Ok(body) => Ok(body?.to_bytes()),
+            Err(_) => Err(Error::deadline_exceeded("the answer stopped halfway")),
+        }
     }
 
     pub fn request_stream(&self, req: Request<Bytes>) -> Result<IntoStream<ResponseFuture>, Error> {
@@ -298,5 +314,77 @@ impl HttpClient {
         }
 
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    use super::*;
+    use crate::error::ErrorKind;
+
+    /// Asks a server that gives each request `answer` and then keeps the
+    /// connection open. How that ends, and how many requests there were.
+    async fn ask(answer: &'static str) -> (Result<Bytes, Error>, usize) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}/", listener.local_addr().unwrap());
+        let (tx, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let mut request = [0; 1024];
+                    while socket.read(&mut request).await.is_ok_and(|read| read > 0) {
+                        tx.send(()).unwrap();
+                        socket.write_all(answer.as_bytes()).await.unwrap();
+                    }
+                });
+            }
+        });
+        let request = Request::builder().uri(uri).body(Bytes::new()).unwrap();
+        let result = HttpClient::new(None).request_body(request).await;
+        server.abort();
+        let mut requests = 0;
+        while asked.try_recv().is_ok() {
+            requests += 1;
+        }
+        (result, requests)
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_read() {
+        let (body, _) = ask("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi").await;
+        assert_eq!(body.unwrap().as_ref(), b"hi");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_ends_without_an_answer_and_without_all_of_it() {
+        for answer in ["", "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhalf"] {
+            let (body, _) = ask(answer).await;
+            assert_eq!(body.unwrap_err().kind, ErrorKind::DeadlineExceeded);
+        }
+    }
+
+    #[tokio::test]
+    async fn waits_a_server_asks_for_are_bounded() {
+        for (answer, asked) in [
+            (
+                "HTTP/1.1 429 No\r\nRetry-After: 6\r\nContent-Length: 0\r\n\r\n",
+                2,
+            ),
+            (
+                "HTTP/1.1 429 No\r\nRetry-After: 60\r\nContent-Length: 0\r\n\r\n",
+                1,
+            ),
+        ] {
+            let (body, requests) = ask(answer).await;
+            assert_eq!(body.unwrap_err().kind, ErrorKind::ResourceExhausted);
+            assert_eq!(requests, asked);
+        }
     }
 }

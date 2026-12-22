@@ -3,7 +3,6 @@ use std::{
     future::Future,
     io,
     pin::Pin,
-    process::exit,
     sync::{Arc, OnceLock, RwLock, Weak},
     task::{Context, Poll},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -243,7 +242,7 @@ impl Session {
             .username
             .as_ref()
             .map_or("UNKNOWN", |s| s.as_str());
-        info!("Authenticated as '{username}' !");
+        info!("Authenticated!");
         self.set_username(username);
         self.set_auth_data(&reusable_credentials.auth_data);
         if let Some(cache) = self.cache() {
@@ -367,8 +366,7 @@ impl Session {
                 error!("librespot does not support {account_type:?} accounts.");
                 info!("Please support Spotify and your artists and sign up for a premium account.");
 
-                // TODO: logout instead of exiting
-                exit(1);
+                // Spotidwid: the app says so itself, instead of closing.
             }
         }
     }

@@ -62,6 +62,9 @@ impl From<APLoginFailed> for AuthenticationError {
     }
 }
 
+/// How long a server may take to answer a sign-in.
+const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+
 pub async fn connect(host: &str, port: u16, proxy: Option<&Url>) -> io::Result<Transport> {
     const TIMEOUT: Duration = Duration::from_secs(5);
     tokio::time::timeout(TIMEOUT, async {
@@ -164,9 +167,10 @@ pub async fn authenticate(
 
     debug!("Authenticating with AP using {:?}", credentials.auth_type);
     transport.send((cmd as u8, data)).await?;
-    let (cmd, data) = transport
-        .next()
+    // Spotidwid: not for ever.
+    let (cmd, data) = tokio::time::timeout(ANSWER_LIMIT, transport.next())
         .await
+        .map_err(|_| Error::deadline_exceeded("no answer to the sign-in"))?
         .ok_or(AuthenticationError::Transport)??;
     let packet_type = FromPrimitive::from_u8(cmd);
     let result = match packet_type {
@@ -231,6 +235,21 @@ mod tests {
             .expect("connection unexpectedly succeeded");
         assert_ne!(error.kind(), io::ErrorKind::TimedOut);
         server.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sign_in_nobody_answers_ends() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (client, server) = tokio::join!(TcpStream::connect(address), listener.accept());
+        let _silent = server.unwrap();
+        let codec = ApCodec::new(&[1; 32], &[2; 32]);
+        let mut transport = Framed::new(client.unwrap(), codec);
+        let credentials = Credentials::with_access_token("dummy-token");
+        let error = authenticate(&mut transport, credentials, "device")
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, crate::error::ErrorKind::DeadlineExceeded);
     }
 
     #[tokio::test]

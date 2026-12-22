@@ -19,7 +19,6 @@ use tokio::sync::{
 };
 use url::ParseError;
 
-
 #[derive(Debug)]
 pub struct Error {
     pub kind: ErrorKind,
