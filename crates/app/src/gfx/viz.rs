@@ -1,13 +1,14 @@
 //! The visualisers: the spectrum and the oscilloscope of the Now Playing
 //! views, the one over the player bar, and their pictures in Settings. Each
-//! is one quad drawn by one shader (`viz.wgsl`, which says how they look);
-//! the one behind the player bar is drawn by the same shader text inside the
-//! glass (`glass.rs`).
+//! is one quad, drawn by a program for its style alone (the texts in `viz/`
+//! say how they look); the one behind the player bar is drawn by the same text
+//! inside the glass (`glass.rs`).
 //!
 //! Here the music is laid out for the shader, once for each picture and
 //! without allocating: which heights the bars or the curve's points have,
 //! how much room they get, the colours of the moment. That is done as the
 //! renderer prepares the picture, from what [`live`] has heard by then.
+use super::programs::Programs;
 use crate::app::Message;
 use crate::live;
 use crate::prefs::{Reaction, VisualiserStyle, VizStyle};
@@ -82,6 +83,31 @@ impl Kind {
     fn curve(self) -> bool {
         matches!(self, Kind::Liquid | Kind::Line | Kind::Ribbon)
     }
+
+    /// The shader's text that says how it looks.
+    fn text(self) -> &'static str {
+        match self {
+            Kind::Liquid => include_str!("viz/liquid.wgsl"),
+            Kind::Bars | Kind::Mirror => include_str!("viz/bars.wgsl"),
+            Kind::Line => include_str!("viz/line.wgsl"),
+            Kind::Flat => include_str!("viz/flat.wgsl"),
+            Kind::Blocks => include_str!("viz/blocks.wgsl"),
+            Kind::Ribbon => include_str!("viz/ribbon.wgsl"),
+            Kind::Beams => include_str!("viz/beams.wgsl"),
+            Kind::Steps => include_str!("viz/steps.wgsl"),
+            Kind::Needles => include_str!("viz/needles.wgsl"),
+            Kind::Radial => include_str!("viz/radial.wgsl"),
+            Kind::Scope => include_str!("viz/scope.wgsl"),
+        }
+    }
+}
+
+/// The text of a program that draws a visualiser of this kind, or none: what
+/// all have in common, then the one style. A program that knew them all took
+/// DirectX many seconds to make, at every start.
+pub fn shapes(kind: Option<Kind>, rest: &str) -> String {
+    let style = kind.map_or("fn vz_style(at: VzAt) -> vec4<f32> { return vec4<f32>(0.0); }\n", Kind::text);
+    [include_str!("viz/shared.wgsl"), style, rest].concat()
 }
 
 /// How the visualisers take the music, as chosen in Settings.
@@ -125,7 +151,7 @@ pub enum Place {
     Behind { reach: f32, strength: f32 },
 }
 
-/// What the shader is given: `Viz` in `viz.wgsl`, where each field is explained.
+/// What the shader is given: `Viz` in `viz/shared.wgsl`, where each field is explained.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Block {
@@ -145,6 +171,11 @@ impl Block {
     /// One that draws nothing.
     pub fn none() -> Self {
         bytemuck::Zeroable::zeroed()
+    }
+
+    /// Whether anything of it is lit.
+    pub fn shows(&self) -> bool {
+        self.shape[2] > 0.0
     }
 
     fn set(&mut self, layer: usize, i: usize, v: f32) {
@@ -571,20 +602,39 @@ struct Slot {
 const KEEP_FRAMES: u8 = 8;
 
 pub struct Pipeline {
-    pipeline: wgpu::RenderPipeline,
+    programs: Programs<Kind>,
     layout: wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
     slots: HashMap<u64, Slot>,
 }
 
-/// The shader's text: the shapes, then what draws them by themselves.
-pub const SHAPES: &str = include_str!("viz.wgsl");
+/// The program that draws a visualiser of this kind by itself.
+fn program(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, format: wgpu::TextureFormat, kind: Kind) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("spotidwid visualiser"),
+        source: wgpu::ShaderSource::Wgsl(shapes(Some(kind), include_str!("viz/stage.wgsl")).into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("spotidwid visualiser"), bind_group_layouts: &[layout], push_constant_ranges: &[] });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("spotidwid visualiser"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
 
 impl shader::Pipeline for Pipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("spotidwid visualiser"),
-            source: wgpu::ShaderSource::Wgsl([SHAPES, include_str!("viz_stage.wgsl")].concat().into()),
-        });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("spotidwid visualiser uniforms"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -594,24 +644,7 @@ impl shader::Pipeline for Pipeline {
                 count: None,
             }],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("spotidwid visualiser"), bind_group_layouts: &[&layout], push_constant_ranges: &[] });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("spotidwid visualiser"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
-        Self { pipeline, layout, slots: HashMap::new() }
+        Self { programs: Programs::default(), layout, format, slots: HashMap::new() }
     }
 
     fn trim(&mut self) {
@@ -628,6 +661,10 @@ impl Primitive for VizPrimitive {
     fn prepare(&self, pipeline: &mut Pipeline, device: &wgpu::Device, queue: &wgpu::Queue, bounds: &Rectangle, viewport: &Viewport) {
         let scale = viewport.scale_factor();
         let uniforms = Uniforms { rect: [bounds.x, bounds.y, bounds.width, bounds.height], frame: [scale, 0.0, 0.0, 0.0], viz: self.show.block(*bounds, scale) };
+        if uniforms.viz.shows() {
+            let (device, layout, format, kind) = (device.clone(), pipeline.layout.clone(), pipeline.format, self.show.kind);
+            pipeline.programs.want(kind, move || program(&device, &layout, format, kind));
+        }
         match pipeline.slots.get_mut(&self.key) {
             Some(slot) => {
                 slot.idle = 0;
@@ -655,10 +692,9 @@ impl Primitive for VizPrimitive {
     }
 
     fn draw(&self, pipeline: &Pipeline, render_pass: &mut wgpu::RenderPass<'_>) -> bool {
-        if let Some(slot) = pipeline.slots.get(&self.key) {
-            // Nothing lit: nothing to draw.
-            if slot.holds.viz.shape[2] > 0.0 {
-                render_pass.set_pipeline(&pipeline.pipeline);
+        if let (Some(slot), Some(program)) = (pipeline.slots.get(&self.key), pipeline.programs.get(&self.show.kind)) {
+            if slot.holds.viz.shows() {
+                render_pass.set_pipeline(program);
                 render_pass.set_bind_group(0, &slot.bind_group, &[]);
                 render_pass.draw(0..4, 0..1);
             }
@@ -776,7 +812,7 @@ impl Show {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn bands(f: impl Fn(usize) -> f32) -> [f32; BANDS] {
@@ -792,6 +828,42 @@ mod tests {
     }
 
     const NORMAL: Options = Options { reaction: Reaction::Normal, beat: true, colours: true };
+
+    pub const KINDS: [Kind; 12] =
+        [Kind::Liquid, Kind::Bars, Kind::Line, Kind::Flat, Kind::Blocks, Kind::Ribbon, Kind::Mirror, Kind::Beams, Kind::Steps, Kind::Needles, Kind::Radial, Kind::Scope];
+
+    /// Checks a shader's text with the compiler wgpu uses, and that each of its
+    /// programs is made in a moment. Returns how large its structures are.
+    pub fn checked(text: &str) -> HashMap<String, usize> {
+        use iced::wgpu::naga::{self, Function, Module, Statement};
+        let module = naga::front::wgsl::parse_str(text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(text)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default()).validate(&module).expect("valid WGSL");
+        // What a compiler has before it once every call is replaced by what it
+        // calls. The time it takes grows with the square of that.
+        fn whole(module: &Module, f: &Function) -> usize {
+            fn calls(module: &Module, block: &naga::Block) -> usize {
+                let inside = |s: &Statement| match s {
+                    Statement::Call { function, .. } => whole(module, &module.functions[*function]),
+                    Statement::Block(b) => calls(module, b),
+                    Statement::If { accept, reject, .. } => calls(module, accept) + calls(module, reject),
+                    Statement::Loop { body, continuing, .. } => calls(module, body) + calls(module, continuing),
+                    Statement::Switch { cases, .. } => cases.iter().map(|c| calls(module, &c.body)).sum(),
+                    _ => 0,
+                };
+                block.iter().map(inside).sum()
+            }
+            f.expressions.len() + calls(module, &f.body)
+        }
+        for entry in &module.entry_points {
+            let size = whole(&module, &entry.function);
+            assert!(size < 4000, "{} is too large a program: {size}", entry.name);
+        }
+        let sizes = module.types.iter().filter_map(|(_, t)| match (&t.name, &t.inner) {
+            (Some(name), naga::TypeInner::Struct { span, .. }) => Some((name.clone(), *span as usize)),
+            _ => None,
+        });
+        sizes.collect()
+    }
 
     #[test]
     fn the_bar_is_mirrored_round_the_bass_or_runs_from_it() {
@@ -819,9 +891,8 @@ mod tests {
     fn every_style_is_laid_out_in_every_place() {
         let levels = bands(|i| 0.9 - i as f32 / 90.0);
         let (trail, scope) = ([levels; 2], [0.5; SCOPE]);
-        let kinds = [Kind::Liquid, Kind::Bars, Kind::Line, Kind::Flat, Kind::Blocks, Kind::Ribbon, Kind::Mirror, Kind::Beams, Kind::Steps, Kind::Needles, Kind::Radial, Kind::Scope];
         let places = [Place::Strip, Place::Full, Place::Tile, Place::Front { radius: 20.0, strength: 1.0 }, Place::BarTile, Place::Behind { reach: 60.0, strength: 1.0 }];
-        for kind in kinds {
+        for kind in KINDS {
             for place in places {
                 for (w, h) in [(300.0, 60.0), (1100.0, 700.0), (140.0, 40.0), (2.0, 2.0)] {
                     let stage = Rectangle { x: 30.0, y: 40.0, width: w, height: h };
@@ -930,17 +1001,9 @@ mod tests {
     /// here, by the one wgpu uses.
     #[test]
     fn the_shader_compiles_and_matches_the_uniforms() {
-        use iced::wgpu::naga;
-        let text = [SHAPES, include_str!("viz_stage.wgsl")].concat();
-        let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default()).validate(&module).expect("valid WGSL");
-        let size = |of: &str| {
-            module.types.iter().find_map(|(_, t)| match (&t.name, &t.inner) {
-                (Some(name), naga::TypeInner::Struct { span, .. }) if name == of => Some(*span as usize),
-                _ => None,
-            })
-        };
-        assert_eq!(size("Viz"), Some(std::mem::size_of::<Block>()));
-        assert_eq!(size("Uniforms"), Some(std::mem::size_of::<Uniforms>()));
+        for kind in KINDS {
+            let sizes = checked(&shapes(Some(kind), include_str!("viz/stage.wgsl")));
+            assert_eq!((sizes["Viz"], sizes["Uniforms"]), (std::mem::size_of::<Block>(), std::mem::size_of::<Uniforms>()), "{kind:?}");
+        }
     }
 }

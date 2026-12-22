@@ -1,5 +1,5 @@
 // A visualiser by itself: one quad over the part of its box where something
-// shows, every pixel worked out by `viz.wgsl`, whose text comes before this.
+// shows, every pixel worked out by `viz_light` (`shared.wgsl`).
 
 struct Uniforms {
     // The box handed to the renderer, in logical px: x, y, width, height.

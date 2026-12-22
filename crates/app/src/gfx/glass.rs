@@ -10,6 +10,7 @@
 //! and draws itself from that. The window's texture has to allow copying,
 //! which stock iced doesn't ask for (`vendor/iced_wgpu` does, where the system
 //! supports it); elsewhere a surface is a plain piece of the backdrop.
+use super::programs::Programs;
 use super::viz;
 use crate::live::{self, Values};
 use crate::prefs::{Background, Look, VisualiserStyle};
@@ -267,11 +268,6 @@ impl GlassPrimitive {
     }
 }
 
-/// The shader's text: the visualiser's shapes, then the glass.
-pub fn shader_text() -> String {
-    [viz::SHAPES, include_str!("glass.wgsl")].concat()
-}
-
 /// Whether the window's frame can be copied. Cleared for good the first time
 /// it turns out not to be (OpenGL, some drivers).
 static COPIES: AtomicBool = AtomicBool::new(true);
@@ -296,6 +292,7 @@ struct Slot {
     buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     copied: Option<Copied>,
+    program: Program,
     /// Frames drawn since this element was last in one.
     idle: u8,
 }
@@ -305,30 +302,76 @@ struct Slot {
 /// open the main window's surfaces sit out its frames, and the other way round.
 const KEEP_FRAMES: u8 = 8;
 
-pub struct Pipeline {
+/// What a program draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Part {
     /// The backdrop, and surfaces that don't see what is under them.
-    plain: wgpu::RenderPipeline,
-    slab: wgpu::RenderPipeline,
-    down: wgpu::RenderPipeline,
-    up: wgpu::RenderPipeline,
+    Plain,
+    Lens,
+    Acrylic,
+    /// A blur pass to half the size, and one back up.
+    Down,
+    Up,
+}
+
+/// What tells the programs apart: the part, and the visualiser in it.
+type Program = (Part, Option<viz::Kind>);
+
+/// What it takes to make a program, wherever that is done.
+#[derive(Clone)]
+struct Maker {
+    device: wgpu::Device,
     uniforms: wgpu::BindGroupLayout,
     /// One texture for a blur pass; two for a surface.
     one: wgpu::BindGroupLayout,
     two: wgpu::BindGroupLayout,
-    sampler: wgpu::Sampler,
     format: wgpu::TextureFormat,
+}
+
+pub struct Pipeline {
+    programs: Programs<Program>,
+    maker: Maker,
+    sampler: wgpu::Sampler,
     slots: HashMap<u64, Slot>,
 }
 
 /// The blurred steps keep more than 8 bits a channel, so soft dark gradients don't band.
 const BLUR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+impl Maker {
+    fn make(&self, (part, viz): Program) -> wgpu::RenderPipeline {
+        let (label, fragment, textures, format, blend) = match part {
+            Part::Plain => ("spotidwid backdrop", "fs_main", None, self.format, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
+            Part::Lens => ("spotidwid glass", "fs_lens", Some(&self.two), self.format, None),
+            Part::Acrylic => ("spotidwid acrylic", "fs_acrylic", Some(&self.two), self.format, None),
+            Part::Down => ("spotidwid blur down", "fs_down", Some(&self.one), BLUR_FORMAT, None),
+            Part::Up => ("spotidwid blur up", "fs_up", Some(&self.one), BLUR_FORMAT, None),
+        };
+        let label = Some(label);
+        let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label, source: wgpu::ShaderSource::Wgsl(viz::shapes(viz, include_str!("glass.wgsl")).into()) });
+        let groups: Vec<_> = std::iter::once(&self.uniforms).chain(textures).collect();
+        let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label, bind_group_layouts: &groups, push_constant_ranges: &[] });
+        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label,
+            layout: Some(&layout),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(fragment),
+                targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        })
+    }
+}
+
 impl shader::Pipeline for Pipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("spotidwid glass"),
-            source: wgpu::ShaderSource::Wgsl(shader_text().into()),
-        });
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
         let texture = wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -341,33 +384,14 @@ impl shader::Pipeline for Pipeline {
         let uniforms = layout("spotidwid glass uniforms", &[entry(0, uniform)]);
         let one = layout("spotidwid glass blur", &[entry(0, texture), entry(1, sampler)]);
         let two = layout("spotidwid glass surface", &[entry(0, texture), entry(1, sampler), entry(2, texture)]);
-
-        let pipeline = |label, fragment, groups: &[&wgpu::BindGroupLayout], format, blend| {
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: groups, push_constant_ranges: &[] });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some(fragment),
-                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview: None,
-                cache: None,
-            })
-        };
-        let plain = pipeline("spotidwid backdrop", "fs_main", &[&uniforms], format, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
+        let maker = Maker { device: device.clone(), uniforms, one, two, format };
+        let mut programs = Programs::default();
         // An old OpenGL driver may not draw into the blur's format. Then
         // surfaces go without a copy of what is under them.
         device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let slab = pipeline("spotidwid glass", "fs_slab", &[&uniforms, &two], format, None);
-        let down = pipeline("spotidwid blur down", "fs_down", &[&uniforms, &one], BLUR_FORMAT, None);
-        let up = pipeline("spotidwid blur up", "fs_up", &[&uniforms, &one], BLUR_FORMAT, None);
+        for part in [Part::Down, Part::Up] {
+            programs.need((part, None), || maker.make((part, None)));
+        }
         if let Some(e) = device.pop_error_scope().now_or_never().flatten() {
             log::warn!("no blur on this graphics card: glass shows the backdrop only ({e})");
             COPIES.store(false, Ordering::Relaxed);
@@ -378,7 +402,7 @@ impl shader::Pipeline for Pipeline {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        Self { plain, slab, down, up, uniforms, one, two, sampler, format, slots: HashMap::new() }
+        Self { programs, maker, sampler, slots: HashMap::new() }
     }
 
     fn trim(&mut self) {
@@ -419,7 +443,7 @@ impl Pipeline {
             let view = texture.create_view(&Default::default());
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("spotidwid glass blur"),
-                layout: &self.one,
+                layout: &self.maker.one,
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
@@ -427,7 +451,7 @@ impl Pipeline {
             });
             (view, bind_group)
         };
-        let copy = texture("spotidwid glass copy", size, self.format, wgpu::TextureUsages::COPY_DST);
+        let copy = texture("spotidwid glass copy", size, self.maker.format, wgpu::TextureUsages::COPY_DST);
         let mut steps = vec![step(&copy)];
         for i in 1..=halvings {
             let size = Size::new(size.width >> i, size.height >> i);
@@ -435,7 +459,7 @@ impl Pipeline {
         }
         let both = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("spotidwid glass surface"),
-            layout: &self.two,
+            layout: &self.maker.two,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&steps[0].0) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
@@ -446,8 +470,18 @@ impl Pipeline {
         Copied { texture: copy, size, region, reach, steps, both }
     }
 
+    /// The program to draw `part` with: without the visualiser while the one
+    /// with it is still being made.
+    fn program(&mut self, part: Part, viz: Option<viz::Kind>) -> Program {
+        let (plain, whole) = ((part, None), (part, viz));
+        self.programs.need(plain, || self.maker.make(plain));
+        let maker = self.maker.clone();
+        if viz.is_some() && self.programs.want(whole, move || maker.make(whole)) { whole } else { plain }
+    }
+
     /// One pass over the top left `width` × `height` px of `target`, or over `clip` of it.
-    fn pass(&self, encoder: &mut wgpu::CommandEncoder, pipeline: &wgpu::RenderPipeline, groups: &[&wgpu::BindGroup], target: &wgpu::TextureView, clip: Rectangle<u32>, keep: bool) {
+    fn pass(&self, encoder: &mut wgpu::CommandEncoder, program: Program, groups: &[&wgpu::BindGroup], target: &wgpu::TextureView, clip: Rectangle<u32>, keep: bool) {
+        let Some(program) = self.programs.get(&program) else { return };
         let load = if keep { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("spotidwid glass"),
@@ -461,7 +495,7 @@ impl Pipeline {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        pass.set_pipeline(pipeline);
+        pass.set_pipeline(program);
         for (i, group) in groups.iter().enumerate() {
             pass.set_bind_group(i as u32, *group, &[]);
         }
@@ -504,7 +538,7 @@ impl Primitive for GlassPrimitive {
                 });
                 let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("spotidwid glass bind group"),
-                    layout: &pipeline.uniforms,
+                    layout: &pipeline.maker.uniforms,
                     entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
                 });
                 (buffer, bind_group, None)
@@ -518,8 +552,15 @@ impl Primitive for GlassPrimitive {
             let (halvings, reach) = blur_passes(spread);
             pipeline.copied(device, last, region, halvings, reach)
         });
-        queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&self.uniforms(viewport, bounds, copied.as_ref())));
-        pipeline.slots.insert(self.key, Slot { buffer, bind_group, copied, idle: 0 });
+        let uniforms = self.uniforms(viewport, bounds, copied.as_ref());
+        let part = match copied {
+            None => Part::Plain,
+            Some(_) if self.scene.look == Look::Acrylic => Part::Acrylic,
+            Some(_) => Part::Lens,
+        };
+        let program = pipeline.program(part, uniforms.viz.shows().then(|| self.scene.viz_style.into()));
+        queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniforms));
+        pipeline.slots.insert(self.key, Slot { buffer, bind_group, copied, program, idle: 0 });
     }
 
     fn draw(&self, pipeline: &Pipeline, render_pass: &mut wgpu::RenderPass<'_>) -> bool {
@@ -528,20 +569,22 @@ impl Primitive for GlassPrimitive {
             // It needs what has been drawn so far: see `render`.
             return false;
         }
-        render_pass.set_pipeline(&pipeline.plain);
-        render_pass.set_bind_group(0, &slot.bind_group, &[]);
-        render_pass.draw(0..3, 0..1);
+        if let Some(program) = pipeline.programs.get(&slot.program) {
+            render_pass.set_pipeline(program);
+            render_pass.set_bind_group(0, &slot.bind_group, &[]);
+            render_pass.draw(0..3, 0..1);
+        }
         true
     }
 
     fn render(&self, pipeline: &Pipeline, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, clip: &Rectangle<u32>) {
-        let Some(Slot { bind_group, copied: Some(copied), .. }) = pipeline.slots.get(&self.key) else { return };
+        let Some(Slot { bind_group, copied: Some(copied), program, .. }) = pipeline.slots.get(&self.key) else { return };
         let frame = target.texture();
         if !frame.usage().contains(wgpu::TextureUsages::COPY_SRC) || !copied.fits(frame) {
             if !frame.usage().contains(wgpu::TextureUsages::COPY_SRC) && COPIES.swap(false, Ordering::Relaxed) {
                 log::info!("this window's frame can't be copied: glass shows the backdrop only");
             }
-            pipeline.pass(encoder, &pipeline.plain, &[bind_group], target, *clip, true);
+            pipeline.pass(encoder, (Part::Plain, None), &[bind_group], target, *clip, true);
             return;
         }
         let from = copied.region;
@@ -553,12 +596,12 @@ impl Primitive for GlassPrimitive {
         // Down to the smallest step, then back up to the half-size one.
         let steps = &copied.steps;
         for i in 1..steps.len() {
-            pipeline.pass(encoder, &pipeline.down, &[bind_group, &steps[i - 1].1], &steps[i].0, copied.used(i), false);
+            pipeline.pass(encoder, (Part::Down, None), &[bind_group, &steps[i - 1].1], &steps[i].0, copied.used(i), false);
         }
         for i in (1..steps.len().saturating_sub(1)).rev() {
-            pipeline.pass(encoder, &pipeline.up, &[bind_group, &steps[i + 1].1], &steps[i].0, copied.used(i), false);
+            pipeline.pass(encoder, (Part::Up, None), &[bind_group, &steps[i + 1].1], &steps[i].0, copied.used(i), false);
         }
-        pipeline.pass(encoder, &pipeline.slab, &[bind_group, &copied.both], target, *clip, true);
+        pipeline.pass(encoder, *program, &[bind_group, &copied.both], target, *clip, true);
     }
 }
 
@@ -861,15 +904,10 @@ mod tests {
     /// by the one wgpu uses.
     #[test]
     fn the_shader_compiles_and_matches_the_uniforms() {
-        use iced::wgpu::naga;
-        let text = shader_text();
-        let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default()).validate(&module).expect("valid WGSL");
-        let size = module.types.iter().find_map(|(_, t)| match (&t.name, &t.inner) {
-            (Some(name), naga::TypeInner::Struct { span, .. }) if name == "Uniforms" => Some(*span as usize),
-            _ => None,
-        });
-        assert_eq!(size, Some(std::mem::size_of::<Uniforms>()));
+        for kind in viz::tests::KINDS.map(Some).into_iter().chain([None]) {
+            let sizes = viz::tests::checked(&viz::shapes(kind, include_str!("glass.wgsl")));
+            assert_eq!(sizes["Uniforms"], std::mem::size_of::<Uniforms>(), "{kind:?}");
+        }
     }
 
     #[test]

@@ -419,6 +419,8 @@ pub enum Message {
     DismissToast,
     /// Time to look at what the app uses.
     Usage,
+    /// The graphics card has something it lacked for the last picture.
+    DrawAgain,
     /// Something without a page was clicked.
     CantOpen,
     /// Your Library, Search, playlist pages, drag and drop.
@@ -1698,6 +1700,8 @@ impl App {
                 }
             }
             Message::Usage => self.usage.look(),
+            // Any message does that.
+            Message::DrawAgain => {}
         }
         Task::none()
     }
@@ -1915,6 +1919,7 @@ impl App {
                 .filter_map(|(main, (window, message))| (Some(window) == main).then_some(message)),
             );
         }
+        subs.push(Subscription::run(crate::gfx::programs::ready).map(|()| Message::DrawAgain));
         subs.extend(self.widget_subscription());
         subs.extend(self.engine_subscription());
         if self.ctl.devices.remote.is_some() && !self.demo {

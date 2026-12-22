@@ -56,7 +56,7 @@ fn main() -> iced::Result {
     // A daemon rather than a one-window application: besides the main window
     // (opened in `App::boot`, where the saved geometry puts it) there is the
     // pop-out player's.
-    iced::daemon(
+    let ended = iced::daemon(
         move || {
             let (core, bus) = start.borrow_mut().take().expect("the app boots once");
             App::boot(core, bus, died)
@@ -70,5 +70,7 @@ fn main() -> iced::Result {
     .subscription(App::subscription)
     .scale_factor(App::scale_factor)
     .antialiasing(true)
-    .run()
+    .run();
+    gfx::programs::close();
+    ended
 }

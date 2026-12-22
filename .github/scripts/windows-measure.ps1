@@ -16,12 +16,15 @@ using System.Text;
 
 public static class Look {
     public delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
-    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder s, int n);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref POINT p);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -37,21 +40,22 @@ public static class Look {
         }, IntPtr.Zero);
         return found;
     }
-    // Different colours along the window's diagonal: one while it's still empty.
-    public static int Colours(IntPtr h) {
-        RECT r; GetWindowRect(h, out r); int w = r.Right - r.Left, t = r.Bottom - r.Top;
-        if (w < 20 || t < 20) return 0;
-        System.Collections.Generic.Dictionary<int, bool> seen = new System.Collections.Generic.Dictionary<int, bool>(); int light = 0;
+    // Whether the app's name stands in its title bar: light letters on a dark
+    // ground. Before the first picture the window is empty, or the desktop
+    // shows through.
+    public static bool Drawn(IntPtr h) {
+        double k = GetDpiForWindow(h) / 96.0; int w = (int)(65 * k), t = (int)(18 * k);
+        POINT p = new POINT(); p.X = (int)(42 * k); p.Y = (int)(10 * k);
+        if (!ClientToScreen(h, ref p) || GetAncestor(WindowFromPoint(p), 2) != h) return false;
+        int letters = 0, ground = 0;
         using (System.Drawing.Bitmap b = new System.Drawing.Bitmap(w, t)) {
-            using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen(r.Left, r.Top, 0, 0, b.Size);
-            for (int i = 0; i < 200; i++) {
-                System.Drawing.Color c = b.GetPixel(i * (w - 1) / 199, i * (t - 1) / 199);
-                seen[c.ToArgb()] = true;
-                if (c.GetBrightness() > 0.5f) light++;
+            using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen(p.X, p.Y, 0, 0, b.Size);
+            for (int x = 0; x < w; x++) for (int y = 0; y < t; y++) {
+                float light = b.GetPixel(x, y).GetBrightness();
+                if (light > 0.8f) letters++; else if (light < 0.5f) ground++;
             }
         }
-        // Mostly light: that's still the desktop behind it.
-        return light < 60 ? seen.Count : 0;
+        return letters >= 30 && ground > 3 * letters;
     }
 }
 '@
@@ -60,19 +64,23 @@ function Cpu($p, $seconds) {
   $p.Refresh(); $a = $p.TotalProcessorTime.TotalSeconds; Start-Sleep -Seconds $seconds
   $p.Refresh(); return 100 * ($p.TotalProcessorTime.TotalSeconds - $a) / $seconds
 }
+# Only the desktop behind the app: its light picture shows through an empty window.
+(New-Object -ComObject Shell.Application).MinimizeAll()
+$log = Join-Path $env:RUNNER_TEMP "measure-$Name.log"
+$env:RUST_LOG = 'warn,spotidwid::gfx::programs=debug'
 $starts = @()
 foreach ($round in 1..3) {
   $env:SPOTIDWID_HOME = Join-Path $env:RUNNER_TEMP "measure-$Name"
   $env:SPOTIDWID_DEMO = '1'
   $env:SPOTIDWID_DEMO_OPEN = ''
   $clock = [Diagnostics.Stopwatch]::StartNew()
-  $p = Start-Process -FilePath $Exe -PassThru
+  $p = Start-Process -FilePath $Exe -PassThru -RedirectStandardError $log
   $null = $p.Handle
   do { Start-Sleep -Milliseconds 20; $h = [Look]::MainWindow([uint32]$p.Id) } until ($h -ne [IntPtr]::Zero -or $p.HasExited -or $clock.Elapsed.TotalSeconds -gt 60)
   $window = $clock.Elapsed.TotalSeconds
   if ($h -eq [IntPtr]::Zero) { throw "$Name showed no window" }
   $null = [Look]::SetForegroundWindow($h)
-  while ([Look]::Colours($h) -lt 12 -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 20 }
+  while (-not [Look]::Drawn($h) -and $clock.Elapsed.TotalSeconds -lt 120) { Start-Sleep -Milliseconds 20 }
   $starts += , @($window, $clock.Elapsed.TotalSeconds)
   if ($round -lt 3) { Start-Sleep -Seconds 1; Stop-Process -Id $p.Id -Force; $p.WaitForExit() }
 }
@@ -87,5 +95,8 @@ $paused = Cpu $p $Seconds
 $null = [Look]::ShowWindowAsync($h, 6); Start-Sleep -Seconds 3
 $hidden = Cpu $p $Seconds
 $size = (Get-Item $Exe).Length / 1MB
-Write-Host ("MEASURE {0}: first start {1:n2} s, later {2:n2} s (window) {3:n2} s (drawn); memory {4:n0} MB private, {5:n0} MB in use; processor {6:n1} % playing, {7:n1} % paused, {8:n1} % minimised (100 % = one core); program {9:n1} MB" -f $Name, $starts[0][1], $last[0], $last[1], $private, $working, $playing, $paused, $hidden, $size)
+Write-Host ("MEASURE {0}: first picture after {1:n2} s, later {3:n2} s (window {2:n2} s); memory {4:n0} MB private, {5:n0} MB in use; processor {6:n1} % playing, {7:n1} % paused, {8:n1} % minimised (100 % = one core); program {9:n1} MB" -f $Name, $starts[0][1], $last[0], $last[1], $private, $working, $playing, $paused, $hidden, $size)
 Stop-Process -Id $p.Id -Force
+# How long the graphics card's programs took to make, where the app says so.
+$made = @(Get-Content $log -Encoding UTF8 | Where-Object { $_ -match '\] (.+ took \d+ ms) to make' } | ForEach-Object { $Matches[1] })
+if ($made) { Write-Host ("  made: {0}" -f ($made -join ', ')) }

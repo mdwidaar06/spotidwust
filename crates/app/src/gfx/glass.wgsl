@@ -2,16 +2,20 @@
 //
 // `ground(p)` paints what the window stands on: the dark base and a slowly
 // flowing field of the cover's colours (which can swell with the bass). The
-// visualiser along the bottom comes from `viz.wgsl`. The window background
-// draws both (`fs_main`).
+// visualiser along the bottom comes from `viz/`. The window background draws
+// both (`fs_main`).
 //
 // Floating surfaces (the player bar, menus, dialogs) are drawn over a copy of
 // the frame as it is so far, so they show what really lies under them: lists,
 // covers, text. `fs_down` and `fs_up` blur the copy, a few passes on ever
-// smaller textures, and `fs_slab` draws the surface: a lens that bends what is
-// under its rim (Glass), or an even blur with a tint and a fine grain, like
-// Windows' own (Acrylic). Where the frame can't be copied, or with blur off,
-// `fs_main` draws them as a plain tinted piece of the backdrop.
+// smaller textures, and the surface is drawn from it: `fs_lens`, a lens that
+// bends what is under its rim (Glass), or `fs_acrylic`, an even blur with a
+// tint and a fine grain, like Windows' own. Where the frame can't be copied, or
+// with blur off, `fs_main` draws them as a plain tinted piece of the backdrop.
+//
+// Each of them calls `ground` and `viz_light` in one place only. A compiler puts
+// a copy of the function wherever it is called, and what it makes of a large
+// one takes it seconds.
 
 struct Uniforms {
     // Window size in logical px, scale factor, time in seconds.
@@ -44,7 +48,7 @@ struct Uniforms {
     // out once on the CPU rather than for every pixel.
     centres: array<vec4<f32>, 2>,
     // The visualiser along the player bar, or along the window's bottom
-    // (`viz.wgsl`, whose text comes before this one).
+    // (`viz/`, whose text comes before this one).
     viz: Viz,
 };
 
@@ -214,42 +218,51 @@ fn rim_light(n: vec2<f32>, d: f32) -> f32 {
     return rim * (0.12 + 0.62 * front + 0.34 * back) + sheen * (0.09 * front + 0.05 * back);
 }
 
+// The hairline round an acrylic surface, `d` px inside its edge.
+fn hairline(d: f32) -> f32 {
+    return (1.0 - smoothstep(0.5, 1.5, d)) * 0.085;
+}
+
 fn luminance(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
 // --- What is drawn --------------------------------------------------------------------
 
-// The window's background, or a surface that doesn't show what is under it.
+// The window's background, a picture of one, or a surface that doesn't show
+// what is under it.
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let p = in.position.xy / u.viewport.z;
-    if u.params.y < 0.5 {
-        var col = visualiser(ground(p), p) + dither(p);
-        if u.style.z > 0.5 {
-            col += vec3<f32>((hash(floor(in.position.xy)) - 0.5) * 0.018);
-        }
-        return vec4<f32>(col * u.base.a, u.base.a);
-    }
+    let backdrop = u.params.y < 0.5;
+    let picture = u.params.y > 1.5;
     let half_size = u.rect.zw * 0.5;
     let local = p - u.rect.xy - half_size;
-    let sd = sd_round_rect(local, half_size, u.params.x);
+    // Everything but the window's background ends at its rounded edge.
+    let sd = select(sd_round_rect(local, half_size, u.params.x), -1e3, backdrop);
     let cover = clamp(0.5 - sd * u.viewport.z, 0.0, 1.0);
-    if u.params.y > 1.5 {
-        // A picture of a whole window: `viewport` is that window's size.
-        let at = (p - u.rect.xy) * u.viewport.x / max(u.rect.z, 1.0);
-        return vec4<f32>((visualiser(ground(at), at) + dither(p)) * cover, cover);
+    var dark = 0.0;
+    if !(backdrop || picture) {
+        dark = shadow(local, half_size, u.params.x) * (1.0 - cover);
     }
-    let dark = shadow(local, half_size, u.params.x) * (1.0 - cover);
     if cover <= 0.0 {
         return vec4<f32>(0.0, 0.0, 0.0, dark);
     }
-    var col = visualiser(ground(p), p) + dither(p);
-    col = mix(col, u.tint.rgb, u.params.w) * 1.04 + vec3<f32>(0.015);
+    // In a picture of a whole window `viewport` is that window's size.
+    let at = select(p, (p - u.rect.xy) * u.viewport.x / max(u.rect.z, 1.0), picture);
+    var col = visualiser(ground(at), at) + dither(p);
+    let grain = (hash(floor(in.position.xy)) - 0.5) * u.style.z;
+    if backdrop {
+        return vec4<f32>((col + grain * 0.018) * u.base.a, u.base.a);
+    }
+    if picture {
+        return vec4<f32>(col * cover, cover);
+    }
+    col = mix(col, u.tint.rgb, u.params.w) * 1.04 + 0.015;
     if u.style.z > 0.5 {
-        col += vec3<f32>((hash(floor(in.position.xy)) - 0.5) * 0.028 + (1.0 - smoothstep(0.5, 1.5, -sd)) * 0.085);
+        col += grain * 0.028 + hairline(-sd);
     } else {
-        col += vec3<f32>(rim_light(outward(local, half_size, u.params.x), -sd) * 0.6);
+        col += rim_light(outward(local, half_size, u.params.x), -sd) * 0.6;
     }
     return vec4<f32>(col * cover, cover + dark);
 }
@@ -260,83 +273,108 @@ fn copied(at: vec2<f32>) -> vec2<f32> {
     return clamp(at - u.region.xy, vec2<f32>(0.5), max(used - vec2<f32>(0.5), vec2<f32>(0.5))) / u.capture.xy;
 }
 
-// A floating surface over the copy of what is under it. It replaces the
-// pixels it covers, so it mixes its own edge and shadow with the copy.
-@fragment
-fn fs_slab(in: VsOut) -> @location(0) vec4<f32> {
-    let at = in.position.xy;
-    let scale = u.viewport.z;
-    let p = at / scale;
+// A pixel in or beside a floating surface over the copy of what is under it.
+struct Edge {
+    // From the surface's middle, in px, and how far inside its edge.
+    local: vec2<f32>,
+    inside: f32,
+    // How much of the pixel the surface covers, how solid it is there (mostly,
+    // over a see-through window), and what shows beside it.
+    cover: f32,
+    solid: f32,
+    beside: vec4<f32>,
+};
+
+fn edge(at: vec2<f32>) -> Edge {
+    let half_size = u.rect.zw * 0.5;
+    let local = at / u.viewport.z - u.rect.xy - half_size;
+    let sd = sd_round_rect(local, half_size, u.params.x);
     let under = textureSampleLevel(source, smooth_sampler, copied(at), 0.0);
+    let dark = shadow(local, half_size, u.params.x);
+    return Edge(
+        local,
+        max(-sd, 0.0),
+        clamp(0.5 - sd * u.viewport.z, 0.0, 1.0),
+        max(under.a, 0.86),
+        vec4<f32>(under.rgb * (1.0 - dark), under.a + dark * (1.0 - under.a)),
+    );
+}
+
+// The surface in the colour `col` there. It replaces the pixels it covers, so
+// it mixes its own edge and shadow with the copy.
+fn laid(on: Edge, col: vec3<f32>) -> vec4<f32> {
+    return mix(on.beside, vec4<f32>(col, on.solid), on.cover);
+}
+
+// Acrylic: an even blur, livelier colours, a tint, a fine grain and a hairline
+// round it.
+@fragment
+fn fs_acrylic(in: VsOut) -> @location(0) vec4<f32> {
+    let at = in.position.xy;
+    let on = edge(at);
+    if on.cover <= 0.0 {
+        return on.beside;
+    }
+    var col = textureSampleLevel(blurred, smooth_sampler, copied(at), 0.0).rgb;
+    col = max(mix(vec3<f32>(luminance(col)), col, 1.35), vec3<f32>(0.0));
+    col = visualiser(col, at / u.viewport.z);
+    col = mix(col, u.tint.rgb, u.params.w);
+    col += (hash(floor(at)) - 0.5) * 0.028 + hairline(on.inside);
+    return laid(on, col);
+}
+
+// The lens: flat in the middle, with a rounded bezel. Under the bezel the
+// picture is pulled in from further inside and stretched, more and more
+// towards the rim, as under the edge of a thick glass. The pull never grows
+// faster than the bezel is wide, so nothing is turned over into a jumble.
+@fragment
+fn fs_lens(in: VsOut) -> @location(0) vec4<f32> {
+    let at = in.position.xy;
+    let on = edge(at);
+    if on.cover <= 0.0 {
+        return on.beside;
+    }
+    let scale = u.viewport.z;
     let half_size = u.rect.zw * 0.5;
     let radius = u.params.x;
-    let local = p - u.rect.xy - half_size;
-    let sd = sd_round_rect(local, half_size, radius);
-    let cover = clamp(0.5 - sd * scale, 0.0, 1.0);
-    let dark = shadow(local, half_size, radius);
-    let outside = vec4<f32>(under.rgb * (1.0 - dark), under.a + dark * (1.0 - under.a));
-    if cover <= 0.0 {
-        return outside;
-    }
-    let d = max(-sd, 0.0);
-    let n = outward(local, half_size, radius);
-
-    var col: vec3<f32>;
-    if u.style.z > 0.5 {
-        // Acrylic: an even blur, livelier colours, a tint, a fine grain and a
-        // hairline round it.
-        col = textureSampleLevel(blurred, smooth_sampler, copied(at), 0.0).rgb;
-        col = max(mix(vec3<f32>(luminance(col)), col, 1.35), vec3<f32>(0.0));
-        col = visualiser(col, p);
-        col = mix(col, u.tint.rgb, u.params.w);
-        col += vec3<f32>((hash(floor(at)) - 0.5) * 0.028);
-        col += vec3<f32>((1.0 - smoothstep(0.5, 1.5, d)) * 0.085);
-    } else {
-        // The lens: flat in the middle, with a rounded bezel. Under the bezel
-        // the picture is pulled in from further inside and stretched, more
-        // and more towards the rim, as under the edge of a thick glass. The
-        // pull never grows faster than the bezel is wide, so nothing is
-        // turned over into a jumble.
-        let bezel = min(clamp(radius * 1.3, 14.0, 34.0), min(half_size.x, half_size.y));
-        let t = clamp(1.0 - d / bezel, 0.0, 1.0);
-        let bend = t * t * (1.6 - 0.6 * t);
-        let reach = min(u.tint.a, bezel * 0.72);
-        let shift = -n * bend * reach * scale;
-        // Red bends least and blue most, as in real glass.
-        let mid = copied(at + shift);
-        let soft = textureSampleLevel(blurred, smooth_sampler, mid, 0.0).rgb;
-        let sharp = vec3<f32>(
-            textureSampleLevel(source, smooth_sampler, copied(at + shift * 0.95), 0.0).r,
-            textureSampleLevel(source, smooth_sampler, mid, 0.0).g,
-            textureSampleLevel(source, smooth_sampler, copied(at + shift * 1.05), 0.0).b,
-        );
-        // Frosted in the middle, clearest half way up the bezel, and soft
-        // again at the very rim, where the stretch would show every pixel.
-        let clear = smoothstep(0.05, 0.55, t) * (1.0 - 0.85 * smoothstep(0.55, 1.0, t));
-        col = mix(soft, sharp, clear * 0.75);
-        col = max(mix(vec3<f32>(luminance(col)), col, 1.25), vec3<f32>(0.0));
-        // Bright things under it are held back, so text on it stays readable:
-        // nothing comes through lighter than a mid grey, whatever the cover.
-        let light = luminance(col);
-        col *= min(1.0, (0.08 + 0.14 * light) / max(light, 1e-3));
-        col = mix(col, u.tint.rgb, u.params.w) + vec3<f32>(0.012);
-        // The visualiser, in the glass rather than under it, with a limit of
-        // its own: its bodies stay dark enough for the text over them, in
-        // their full colour, and only the line along a surface and the tips
-        // of bars, a few pixels wide, are let through as light.
-        let music = viz_light(p + shift / scale * 0.5);
-        let allowed = 0.1 * music.a + 0.5 * vz_spark.a;
-        let held = min(1.0, allowed / max(luminance(music.rgb), 1e-3));
-        col = col * (1.0 - music.a * 0.8) + music.rgb * held;
-        // The bezel is a little brighter where it gathers light, then dark
-        // just inside the rim, which gives the glass its thickness.
-        col *= 1.0 + 0.22 * bend * (1.0 - bend);
-        col *= 1.0 - 0.2 * (smoothstep(0.6, 2.2, d) - smoothstep(2.2, 6.0, d));
-        col += vec3<f32>(rim_light(n, d));
-    }
-    // Over a see-through window the surface itself is mostly solid.
-    let solid = vec4<f32>(col, max(under.a, 0.86));
-    return mix(outside, solid, cover);
+    let d = on.inside;
+    let n = outward(on.local, half_size, radius);
+    let bezel = min(clamp(radius * 1.3, 14.0, 34.0), min(half_size.x, half_size.y));
+    let t = clamp(1.0 - d / bezel, 0.0, 1.0);
+    let bend = t * t * (1.6 - 0.6 * t);
+    let reach = min(u.tint.a, bezel * 0.72);
+    let shift = -n * bend * reach * scale;
+    // Red bends least and blue most, as in real glass.
+    let mid = copied(at + shift);
+    let soft = textureSampleLevel(blurred, smooth_sampler, mid, 0.0).rgb;
+    let sharp = vec3<f32>(
+        textureSampleLevel(source, smooth_sampler, copied(at + shift * 0.95), 0.0).r,
+        textureSampleLevel(source, smooth_sampler, mid, 0.0).g,
+        textureSampleLevel(source, smooth_sampler, copied(at + shift * 1.05), 0.0).b,
+    );
+    // Frosted in the middle, clearest half way up the bezel, and soft again at
+    // the very rim, where the stretch would show every pixel.
+    let clear = smoothstep(0.05, 0.55, t) * (1.0 - 0.85 * smoothstep(0.55, 1.0, t));
+    var col = mix(soft, sharp, clear * 0.75);
+    col = max(mix(vec3<f32>(luminance(col)), col, 1.25), vec3<f32>(0.0));
+    // Bright things under it are held back, so text on it stays readable:
+    // nothing comes through lighter than a mid grey, whatever the cover.
+    let light = luminance(col);
+    col *= min(1.0, (0.08 + 0.14 * light) / max(light, 1e-3));
+    col = mix(col, u.tint.rgb, u.params.w) + 0.012;
+    // The visualiser, in the glass rather than under it, with a limit of its
+    // own: its bodies stay dark enough for the text over them, in their full
+    // colour, and only the line along a surface and the tips of bars, a few
+    // pixels wide, are let through as light.
+    let music = viz_light(at / scale + shift / scale * 0.5);
+    let allowed = 0.1 * music.a + 0.5 * vz_spark.a;
+    let held = min(1.0, allowed / max(luminance(music.rgb), 1e-3));
+    col = col * (1.0 - music.a * 0.8) + music.rgb * held;
+    // The bezel is a little brighter where it gathers light, then dark just
+    // inside the rim, which gives the glass its thickness.
+    col *= 1.0 + 0.22 * bend * (1.0 - bend);
+    col *= 1.0 - 0.2 * (smoothstep(0.6, 2.2, d) - smoothstep(2.2, 6.0, d));
+    return laid(on, col + rim_light(n, d));
 }
 
 // The blur (dual Kawase): each pass down halves the size, each pass up
