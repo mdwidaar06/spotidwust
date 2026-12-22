@@ -63,6 +63,7 @@ pub const INDEX: &[Entry] = &[
     at(Tab::App, "Collapse Your Library", "sidebar narrow icons"),
     at(Tab::App, "Motion", "animation reduce spring"),
     at(Tab::App, "Performance", "fps frame rate low rich battery cpu smooth"),
+    at(Tab::App, "In use now", "cpu processor ram memory resources"),
     at(Tab::App, "Pop-out player", "widget mini small window"),
     at(Tab::App, "Winamp player", "classic skin mini wsz"),
     at(Tab::App, "Sign out", "account spotify log out"),

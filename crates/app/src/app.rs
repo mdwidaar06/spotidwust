@@ -10,7 +10,7 @@
 use crate::covers::{self, Covers};
 use crate::gfx::glass::Scene;
 use crate::live::{self, Pace, Playhead};
-use crate::platform::{self, media, Ext};
+use crate::platform::{self, media, usage::Usage, Ext};
 use crate::prefs::{FrameRate, Geometry, Look, Prefs, Styles};
 use crate::ui::spring::{Clock, Spring};
 use iced::keyboard::{self, key::Named, Key, Modifiers};
@@ -326,6 +326,8 @@ pub struct App {
     pub engine: engine::EngineState,
     /// New versions: the card, the check and the download.
     pub updates: updates::Updates,
+    /// What the app uses of the computer, while Settings show it.
+    pub usage: Usage,
 }
 
 #[derive(Debug, Clone)]
@@ -413,7 +415,8 @@ pub enum Message {
     /// The keyboard shortcuts sheet open or closed.
     Shortcuts(bool),
     DismissToast,
-    /// A control whose screen hasn't been ported yet.
+    /// Time to look at what the app uses.
+    Usage,
     /// Something without a page was clicked.
     CantOpen,
     /// Your Library, Search, playlist pages, drag and drop.
@@ -552,6 +555,7 @@ impl App {
             widget,
             engine: engine::EngineState::new(&settings, crate::demo::enabled()),
             updates: updates::Updates::default(),
+            usage: Usage::default(),
         };
         let auth = Task::perform(async move { core.auth_status().await }, Message::Auth);
         let bus = Task::run(bus, Message::Ext);
@@ -1673,6 +1677,7 @@ impl App {
                     self.drop_toasts(1);
                 }
             }
+            Message::Usage => self.usage.look(),
         }
         Task::none()
     }
@@ -1913,6 +1918,15 @@ impl App {
         }
         // Friend activity refreshes only while its panel is on screen.
         subs.extend(self.friends_subscription());
+        if self.page == Page::Settings && self.settings.tab == settings::Tab::App && !mini {
+            // A first look at once, to compare the next one with.
+            subs.push(Subscription::run(|| {
+                futures::stream::unfold(Duration::ZERO, |wait| async move {
+                    tokio::time::sleep(wait).await;
+                    Some((Message::Usage, Usage::EVERY))
+                })
+            }));
+        }
         Subscription::batch(subs)
     }
 
