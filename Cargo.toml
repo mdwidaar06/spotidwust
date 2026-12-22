@@ -3,7 +3,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/app"]
-exclude = ["src-tauri"]
+exclude = ["src-tauri", "vendor"]
 
 [workspace.package]
 version = "0.6.0"
@@ -28,3 +28,8 @@ strip = true
 # Keep debug builds usable: optimise dependencies (audio decoding, wgpu, image).
 [profile.dev.package."*"]
 opt-level = 2
+
+# iced's renderer with one change: the window's frame can be copied, which the
+# glass needs to show what is under it. See vendor/iced_wgpu/README.md.
+[patch.crates-io]
+iced_wgpu = { path = "vendor/iced_wgpu" }
