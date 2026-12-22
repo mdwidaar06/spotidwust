@@ -1112,6 +1112,7 @@ impl App {
         // The spring fades both places in and out; the shader draws only the one behind.
         self.scene.viz = if self.prefs.visualiser.behind() { self.motion.viz.value.clamp(0.0, 1.0) } else { 0.0 };
         self.scene.viz_style = self.prefs.visualiser_style;
+        self.scene.viz_soft = self.prefs.viz_soft;
         self.scene.pulse = self.pulse_on();
         self.scene.bass_left = self.prefs.visualiser_bass == crate::prefs::BassAt::Left;
         // With motion off they are as calm as they get.

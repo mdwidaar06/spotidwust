@@ -47,6 +47,7 @@ pub const INDEX: &[Entry] = &[
     at(Tab::Player, "Album cover", "art tilted flat now playing"),
     at(Tab::Player, "Cover change", "art animation flip slide"),
     at(Tab::Visualisers, "Visualiser", "viz bars liquid player bar music"),
+    at(Tab::Visualisers, "Blurred behind the app", "viz visualiser blur soft sharp glow equalizer background"),
     at(Tab::Visualisers, "Bass", "viz left middle treble"),
     at(Tab::Visualisers, "Spectrum", "viz bars now playing full screen"),
     at(Tab::Visualisers, "Change presets", "milkdrop viz visualiser full screen timer seconds"),

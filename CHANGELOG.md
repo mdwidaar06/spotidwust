@@ -4,6 +4,29 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.2] - 2026-12-22
+
+The look of 0.7.0 is back: the music glows behind the app again, soft and
+blurred, and rises and sinks with what you hear. The new visualisers stay.
+For Windows and Linux; the Mac version follows later.
+
+### New
+- **Blurred behind the app** (Settings → Visualisers). On, as in 0.7.0, the
+  visualiser is soft light behind the player bar, the lists and the panels.
+  Off, it has the sharp shapes of 0.7.1. Every style and every look has both.
+
+### Fixed
+- In 0.7.1 the visualiser behind the app had become sharp lines that ran
+  through the lists and the player bar. It is blurred again, in the new colours
+  that run along with the pitch.
+- With Liquid Glass and Acrylic the light stayed inside the player bar. Now it
+  glows behind the rest of the window, too, a little weaker there.
+
+### Good to know
+- The sharp new styles are where they were: under the big cover, in the
+  full-screen view, and in the player bar with Visualiser set to "In front" or
+  "Both".
+
 ## [0.7.1] - 2026-12-22
 
 Visualisers that move with what you hear, MilkDrop, colours and fonts of your

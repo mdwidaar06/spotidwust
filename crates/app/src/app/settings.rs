@@ -219,6 +219,7 @@ pub enum Set {
     Pulse(bool),
     Reaction(Reaction),
     BeatLight(bool),
+    SoftVisualiser(bool),
     MovingColours(bool),
     FrameRate(FrameRate),
     /// What can be set of MilkDrop, here as well as in its own bar.
@@ -416,6 +417,7 @@ impl App {
             Set::Pulse(on) => self.prefs.pulse = on,
             Set::Reaction(reaction) => self.prefs.viz_reaction = reaction,
             Set::BeatLight(on) => self.prefs.viz_beat = on,
+            Set::SoftVisualiser(on) => self.prefs.viz_soft = on,
             Set::MovingColours(on) => self.prefs.viz_colours = on,
             Set::FrameRate(rate) => self.prefs.frame_rate = rate,
             Set::Milk(message) => return self.milk_update(message),

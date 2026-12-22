@@ -42,6 +42,8 @@ pub enum Kind {
     Needles = 9,
     Radial = 10,
     Scope = 11,
+    /// Any of them, blurred: only `Show::drawn` says it.
+    Soft = 12,
 }
 
 impl From<VisualiserStyle> for Kind {
@@ -98,6 +100,7 @@ impl Kind {
             Kind::Needles => include_str!("viz/needles.wgsl"),
             Kind::Radial => include_str!("viz/radial.wgsl"),
             Kind::Scope => include_str!("viz/scope.wgsl"),
+            Kind::Soft => include_str!("viz/soft.wgsl"),
         }
     }
 }
@@ -147,8 +150,9 @@ pub enum Place {
     /// A small picture of one of the bar's styles in Settings.
     BarTile,
     /// Under the player bar's glass, or along the bottom of the window:
-    /// `reach` is how high full level stands.
-    Behind { reach: f32, strength: f32 },
+    /// `reach` is how high full level stands. `soft`: blurred, like light
+    /// behind frosted glass.
+    Behind { reach: f32, strength: f32, soft: bool },
 }
 
 /// What the shader is given: `Viz` in `viz/shared.wgsl`, where each field is explained.
@@ -243,6 +247,11 @@ struct Music<'a> {
 }
 
 impl Show {
+    /// What draws it: blurred, all styles are drawn by one program.
+    pub fn drawn(&self) -> Kind {
+        if matches!(self.place, Place::Behind { soft: true, .. }) { Kind::Soft } else { self.kind }
+    }
+
     /// The shader's block for this visualiser in the box `stage` (logical px
     /// in the window), at `px` pixels a px.
     pub fn block(&self, stage: Rectangle, px: f32) -> Block {
@@ -265,7 +274,12 @@ impl Show {
     fn laid_out(&self, music: &Music, options: Options, stage: Rectangle, px: f32) -> Block {
         let mut block = Block::none();
         let mut lay = Lay::of(self.kind, self.place, stage);
-        if self.kind == Kind::Liquid && lay.span == Span::Bar {
+        let soft = self.drawn() == Kind::Soft;
+        if soft {
+            // All of it rises and sinks with how loud it is: it breathes.
+            lay.lift = lay.reach * (0.08 + 0.22 * music.level.clamp(0.0, 1.0));
+            lay.more = [if self.kind == Kind::Ribbon { 2.0 } else if self.kind.curve() { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0];
+        } else if self.kind == Kind::Liquid && lay.span == Span::Bar {
             // Along the bar the liquid stands a little higher the louder it
             // is, so it's a body of liquid and not a line on the floor.
             lay.lift += lay.reach * 0.2 * music.level.clamp(0.0, 1.0);
@@ -306,7 +320,7 @@ impl Show {
                 }
             }
         }
-        if kind.curve() || matches!(kind, Kind::Steps | Kind::Scope) {
+        if soft || kind.curve() || matches!(kind, Kind::Steps | Kind::Scope) {
             block.calm(n);
         }
         let beat = if options.beat { (music.beat * options.reaction.light()).clamp(0.0, 1.0) } else { 0.0 };
@@ -318,10 +332,11 @@ impl Show {
             stage.y
         } else {
             let highest = lay.lift + if kind == Kind::Ribbon { 1.0 } else { most.min(1.0) } * lay.reach;
-            (stage.y + stage.height - highest - lay.reach * 0.4 - 28.0).max(stage.y)
+            let glow = if soft { lay.reach } else { lay.reach * 0.4 + 28.0 };
+            (stage.y + stage.height - highest - glow).max(stage.y)
         };
         block.lit = [stage.x, top, stage.x + stage.width, stage.y + stage.height];
-        block.shape = [kind as u8 as f32, n as f32, lay.strength, px];
+        block.shape = [self.drawn() as u8 as f32, n as f32, lay.strength, px];
         block.music = [beat, music.bass, music.level, music.flow];
         (block.low, block.mid, block.high) = (rgb(low, lay.ink), rgb(mid, lay.glow), rgb(high, if self.bass_middle && lay.span != Span::Whole { 1.0 } else { 0.0 }));
         block.opts = [lay.fade, lay.taper, lay.reach, lay.lift];
@@ -424,7 +439,7 @@ impl Lay {
                 (20.0, h * 0.47, h * 0.03, strength, 0.3, 0.5, 0.0, radius.max(1.0), Span::Bar)
             }
             Place::BarTile => (7.0, h * 0.86, h * 0.06, 1.0, 1.0, 0.7, 0.0, 0.0, Span::Bar),
-            Place::Behind { reach, strength } => (20.0, reach, reach * 0.08, strength, 0.8, 1.0, 0.0, 0.0, Span::Bar),
+            Place::Behind { reach, strength, .. } => (20.0, reach, reach * 0.08, strength, 0.8, 1.0, 0.0, 0.0, Span::Bar),
         };
         let w = stage.width;
         let mut more = [0.0; 4];
@@ -891,7 +906,7 @@ pub mod tests {
     fn every_style_is_laid_out_in_every_place() {
         let levels = bands(|i| 0.9 - i as f32 / 90.0);
         let (trail, scope) = ([levels; 2], [0.5; SCOPE]);
-        let places = [Place::Strip, Place::Full, Place::Tile, Place::Front { radius: 20.0, strength: 1.0 }, Place::BarTile, Place::Behind { reach: 60.0, strength: 1.0 }];
+        let places = [Place::Strip, Place::Full, Place::Tile, Place::Front { radius: 20.0, strength: 1.0 }, Place::BarTile, Place::Behind { reach: 60.0, strength: 1.0, soft: false }, Place::Behind { reach: 60.0, strength: 1.0, soft: true }];
         for kind in KINDS {
             for place in places {
                 for (w, h) in [(300.0, 60.0), (1100.0, 700.0), (140.0, 40.0), (2.0, 2.0)] {
@@ -907,6 +922,10 @@ pub mod tests {
                     assert!(block.opts[2] > 0.0 && (given || block.opts[2] + block.opts[3] <= block.stage[3] + 0.01), "{kind:?} {place:?} {w}x{h}: it fits in the box");
                     assert!(block.lit[1] >= stage.y && block.lit[3] <= stage.y + h + 0.01 && block.lit[0] >= stage.x && block.lit[2] <= stage.x + w + 0.01);
                     assert!(block.data.iter().flatten().all(|v| (-1.0..=1.0).contains(v)));
+                    if block.shape[0] == Kind::Soft as u8 as f32 {
+                        assert!(matches!(place, Place::Behind { soft: true, .. }) && block.lit[1] <= block.lit[3]);
+                        continue;
+                    }
                     if kind == Kind::Blocks {
                         let rows = (block.opts[2] + block.opts[3]) / block.more[0];
                         assert!((rows - rows.round()).abs() < 1e-3 && rows >= 2.0, "whole blocks: {rows}");
@@ -1001,7 +1020,7 @@ pub mod tests {
     /// here, by the one wgpu uses.
     #[test]
     fn the_shader_compiles_and_matches_the_uniforms() {
-        for kind in KINDS {
+        for kind in KINDS.into_iter().chain([Kind::Soft]) {
             let sizes = checked(&shapes(Some(kind), include_str!("viz/stage.wgsl")));
             assert_eq!((sizes["Viz"], sizes["Uniforms"]), (std::mem::size_of::<Block>(), std::mem::size_of::<Uniforms>()), "{kind:?}");
         }

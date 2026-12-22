@@ -1,0 +1,52 @@
+// Any of the styles as light behind frosted glass: the same heights and the
+// same colours, blurred, with no line or edge anywhere. It lies behind text, so
+// it stays dim. The blur is worked out with the shape, not made afterwards, and
+// costs less than the sharp styles do.
+
+// How far inside a soft edge a pixel is, `d` px beyond its middle: 0..1.
+fn vz_within(d: f32, soft: f32) -> f32 {
+    return 1.0 - smoothstep(-soft, soft, d);
+}
+
+fn vz_style(at: VzAt) -> vec4<f32> {
+    let form = u.viz.more.x;
+    let c = vz_tone(vz_pitch(at.x / at.width));
+    let soft = at.reach * 0.2;
+    let calm = max(vz_height(at, CALM, 0.0).x, 1.0);
+    var inside = 0.0;
+    var depth = 0.0;
+    // How far the pixel is above the light, where its glow begins.
+    var above = max(at.up - calm, 0.0);
+    if form > 1.5 {
+        // Round a middle line.
+        let half_h = calm * 0.5;
+        let off = abs(at.up - at.lift - at.reach * 0.5);
+        inside = vz_within(off - half_h, soft);
+        depth = clamp(off / max(half_h, 1.0), 0.0, 1.0) * 0.5;
+        above = max(off - half_h, 0.0);
+    } else if form > 0.5 {
+        // Columns that run into one another. The nearest three reach the pixel.
+        let slot = at.width / at.count;
+        let i = floor(at.x / slot);
+        for (var k = -1; k <= 1; k = k + 1) {
+            let j = i + f32(k);
+            if j < 0.0 || j > at.count - 1.0 {
+                continue;
+            }
+            let h = at.lift + vz(0, i32(j)) * at.reach;
+            inside += vz_within(abs(at.x - (j + 0.5) * slot) - slot * 0.4, slot * 0.45) * vz_within(at.up - h, soft);
+        }
+        inside = min(inside, 1.0);
+        depth = clamp(1.0 - at.up / calm, 0.0, 1.0);
+    } else {
+        inside = vz_within(at.up - calm, soft);
+        depth = clamp(1.0 - at.up / calm, 0.0, 1.0);
+    }
+    var out = vec4<f32>(c * mix(1.1, 0.4, depth), 1.0) * inside * 0.62 * at.ink;
+    // The glow over it, a little wider on a beat.
+    let glow = exp(-above / (at.reach * (0.3 + 0.06 * at.beat))) * (1.0 - inside);
+    out += vec4<f32>(c * glow * (0.22 + 0.08 * at.beat) * at.glow, 0.0);
+    // Under the lens a part of it is let through as light.
+    vz_spark = vec4<f32>(c, 1.0) * inside * (0.1 + 0.06 * at.beat);
+    return out;
+}

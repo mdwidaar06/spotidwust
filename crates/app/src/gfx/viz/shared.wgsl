@@ -186,7 +186,7 @@ fn viz_light(p: vec2<f32>) -> vec4<f32> {
     // A glow that reaches the top of the stage thins out there rather than ending in a line.
     let edge = min(12.0, at.height * 0.15);
     var sides = smoothstep(0.0, edge, at.height - at.up);
-    if u.viz.shape.x > 8.5 && u.viz.shape.x < 9.5 || u.viz.shape.x > 10.5 {
+    if u.viz.shape.x > 8.5 && u.viz.shape.x < 9.5 || u.viz.shape.x > 10.5 && u.viz.shape.x < 11.5 {
         // What grows both ways from the middle comes as near the floor.
         sides *= smoothstep(0.0, edge, at.up);
     }

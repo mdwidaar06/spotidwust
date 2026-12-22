@@ -1061,6 +1061,8 @@ pub struct Prefs {
     pub visualiser_bass: BassAt,
     /// The backdrop swells and brightens with the bass.
     pub pulse: bool,
+    /// The visualiser behind the app is blurred (else sharp).
+    pub viz_soft: bool,
     /// How strongly the visualisers take the music.
     #[serde(deserialize_with = "known_or_default")]
     pub viz_reaction: Reaction,
@@ -1163,6 +1165,7 @@ impl Default for Prefs {
             visualiser_style: VisualiserStyle::Liquid,
             visualiser_bass: BassAt::Middle,
             pulse: true,
+            viz_soft: true,
             viz_reaction: Reaction::Normal,
             viz_beat: true,
             viz_colours: true,
@@ -1812,7 +1815,7 @@ mod tests {
     fn how_the_visualisers_take_the_music_is_kept() {
         // From before there was a choice: as it was meant to look.
         let old = Prefs::from_ui(&serde_json::json!({ "native": { "look": "glass" } }));
-        assert_eq!((old.viz_reaction, old.viz_beat, old.viz_colours), (Reaction::Normal, true, true));
+        assert_eq!((old.viz_reaction, old.viz_beat, old.viz_colours, old.viz_soft), (Reaction::Normal, true, true, true));
         let mut ui = serde_json::json!({});
         Prefs { viz_reaction: Reaction::Calm, viz_beat: false, viz_colours: false, ..Prefs::default() }.store(&mut ui);
         assert_eq!(ui["native"]["viz_reaction"], "calm");

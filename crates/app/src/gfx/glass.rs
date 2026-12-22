@@ -42,6 +42,8 @@ pub struct Scene {
     /// 0 hides the visualiser behind the player bar.
     pub viz: f32,
     pub viz_style: VisualiserStyle,
+    /// It is blurred, like light behind frosted glass (else sharp).
+    pub viz_soft: bool,
     /// The visualiser runs from the bass on the left (else mirrored, bass in the middle).
     pub bass_left: bool,
     /// A picture of a moment in some song, rather than what plays.
@@ -71,6 +73,7 @@ impl Default for Scene {
             background: Background::Flow,
             viz: 0.0,
             viz_style: VisualiserStyle::Liquid,
+            viz_soft: true,
             bass_left: false,
             still: false,
             blur: true,
@@ -225,16 +228,29 @@ impl GlassPrimitive {
             _ => (0.0, 0.0, [0.0; 3], 0.0, 0.0),
         };
         // Where surfaces show what is under them, the visualiser is drawn in
-        // the player bar itself rather than on the backdrop, behind the lists.
-        let strength = if self.visualiser || picture || (mode < 0.5 && !s.look.floats()) { s.viz } else { 0.0 };
+        // the player bar itself. Blurred it also glows behind the whole app,
+        // a little weaker there; its sharp shapes would cut across the lists.
+        let strength = match self.mode {
+            _ if self.visualiser => s.viz,
+            Mode::Picture { .. } => s.viz,
+            Mode::Backdrop if !s.look.floats() => s.viz,
+            Mode::Backdrop if s.viz_soft => s.viz * 0.7,
+            _ => 0.0,
+        };
         let px = viewport.scale_factor() * if picture { rect.width / PICTURED } else { 1.0 };
         let viz = if strength > 0.001 {
             // In the bar it stays inside the bar; in the window, and in a
             // picture of one, it runs along the bottom edge.
-            let (stage, reach) = if self.visualiser { (rect, rect.height * 0.62) } else { (Rectangle::new(iced::Point::new(0.0, size.height - 240.0), Size::new(size.width, 240.0)), 150.0) };
+            let (stage, reach) = if self.visualiser {
+                (rect, rect.height * if s.viz_soft { 0.8 } else { 0.62 })
+            } else {
+                // The blurred one glows on far above its highest point.
+                let high = if s.viz_soft { 400.0 } else { 240.0 };
+                (Rectangle::new(iced::Point::new(0.0, size.height - high), Size::new(size.width, high)), if s.viz_soft { 170.0 } else { 150.0 })
+            };
             // A picture of a theme is in that theme's colours, not in the ones in use.
             let ramp = if picture { [theme::rgb(s.album); 3] } else { theme::ramp(theme::key(s.album)) };
-            viz::Show { kind: s.viz_style.into(), place: viz::Place::Behind { reach, strength }, ramp, bass_middle: !s.bass_left, still: s.still }.block(stage, px)
+            viz::Show { kind: s.viz_style.into(), place: viz::Place::Behind { reach, strength, soft: s.viz_soft }, ramp, bass_middle: !s.bass_left, still: s.still }.block(stage, px)
         } else {
             viz::Block::none()
         };
@@ -558,7 +574,7 @@ impl Primitive for GlassPrimitive {
             Some(_) if self.scene.look == Look::Acrylic => Part::Acrylic,
             Some(_) => Part::Lens,
         };
-        let program = pipeline.program(part, uniforms.viz.shows().then(|| self.scene.viz_style.into()));
+        let program = pipeline.program(part, uniforms.viz.shows().then(|| if self.scene.viz_soft { viz::Kind::Soft } else { self.scene.viz_style.into() }));
         queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniforms));
         pipeline.slots.insert(self.key, Slot { buffer, bind_group, copied, program, idle: 0 });
     }
@@ -904,7 +920,7 @@ mod tests {
     /// by the one wgpu uses.
     #[test]
     fn the_shader_compiles_and_matches_the_uniforms() {
-        for kind in viz::tests::KINDS.map(Some).into_iter().chain([None]) {
+        for kind in viz::tests::KINDS.map(Some).into_iter().chain([Some(viz::Kind::Soft), None]) {
             let sizes = viz::tests::checked(&viz::shapes(kind, include_str!("glass.wgsl")));
             assert_eq!(sizes["Uniforms"], std::mem::size_of::<Uniforms>(), "{kind:?}");
         }

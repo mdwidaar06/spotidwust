@@ -17,11 +17,14 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     let width = width - ROW_SIDES;
     let color = theme::key(app.scene.album);
 
-    let mut bar = vec![setting("Visualiser", "Moves with the music, in the player bar.", one_of(&Visualiser::ALL, p.visualiser, Visualiser::label, Set::Visualiser))];
+    let mut bar = vec![setting("Visualiser", "Moves with the music: behind the app, in front of the player bar, or both.", one_of(&Visualiser::ALL, p.visualiser, Visualiser::label, Set::Visualiser))];
     if p.visualiser.on() {
         let left = p.visualiser_bass == BassAt::Left;
         let styles = VisualiserStyle::ALL.into_iter().map(|style| Tile { picture: viz::bar_picture(style, color, left).into(), label: style.label(), on: style == p.visualiser_style, message: Set::VisualiserStyle(style).into() });
         bar.push(under("Style", "", tiles(width, styles.collect())));
+        if p.visualiser.behind() {
+            bar.push(setting("Blurred behind the app", "Soft light that rises with the music. Off: sharp shapes.", switch(app, p.viz_soft, Set::SoftVisualiser)));
+        }
         bar.push(setting("Bass", "In the middle, or on the left with the treble on the right.", one_of(&BassAt::ALL, p.visualiser_bass, BassAt::label, Set::Bass)));
     }
 
