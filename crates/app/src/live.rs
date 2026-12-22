@@ -105,12 +105,12 @@ pub fn lasting(wanted: Option<f32>, screen: Option<f32>) -> Duration {
 
 /// The time that passes for something that moves only now and then.
 #[derive(Default)]
-struct Steps(Option<Instant>);
+pub struct Steps(Option<Instant>);
 
 impl Steps {
     /// Seconds since the last step. After a stop it goes on from where it
     /// stood, so none have passed. `None`: that step was this same moment.
-    fn to(&mut self, now: Instant) -> Option<f32> {
+    pub fn to(&mut self, now: Instant) -> Option<f32> {
         let passed = self.0.map(|last| now.saturating_duration_since(last).as_secs_f32());
         if passed.is_some_and(|dt| dt < SAME) {
             return None;
@@ -278,6 +278,11 @@ pub fn sample() -> Values {
 /// Looks at the meters of this moment.
 pub fn meters<R>(look: impl FnOnce(&Meters) -> R) -> R {
     LIVE.with_borrow(|l| look(&l.meters))
+}
+
+/// Listens to the sound of this moment.
+pub fn moment<R>(listen: impl FnOnce(&Moment) -> R) -> R {
+    LIVE.with_borrow(|l| listen(&l.moment))
 }
 
 /// How many pictures a second there have been lately, while something moves

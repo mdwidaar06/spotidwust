@@ -1,7 +1,8 @@
 //! The Visualisers tab: everything that moves with the music, in one place.
 //! One section for each place a visualiser lives in.
-use super::rows::{one_of, section, setting, switch, under};
+use super::rows::{action, one_of, section, setting, switch, under};
 use super::ROW_SIDES;
+use crate::app::milk::{Mlk, EVERY};
 use crate::app::settings::Set;
 use crate::app::{App, Message, Pnl};
 use crate::live;
@@ -32,6 +33,18 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     });
     let playing = vec![under("Spectrum", "Under the big cover, and in the full-screen view.", tiles(width, spectra.collect()))];
 
+    let seconds = |every| match every {
+        15 => "15 s",
+        30 => "30 s",
+        60 => "60 s",
+        _ => "Never",
+    };
+    let milk = vec![
+        setting("Change presets", "By themselves, in the full-screen view.", one_of(&EVERY, p.milk.every, seconds, |every| Set::Milk(Mlk::Every(every)))),
+        setting("Shuffle presets", "Otherwise one after the other, as in the list.", switch(app, p.milk.shuffle, |on| Set::Milk(Mlk::Shuffle(on)))),
+        setting("Your own presets", "Put .milk files in the folder that opens.", action("Open folder", Message::Milk(Mlk::Folder))),
+    ];
+
     let pulse = if p.performance.visuals() { "The background swells and glows with the bass." } else { "Off for now: Performance is set to Low." };
     let reaction = match p.viz_reaction {
         Reaction::Calm => "A little behind the music, and never jumpy.",
@@ -55,5 +68,5 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     };
     let now = live::rate().map(|rate| format!(" Right now: {rate:.0}.")).unwrap_or_default();
     let smooth = vec![setting("Frames per second", format!("{rate}{now}"), one_of(&FrameRate::ALL, p.frame_rate, FrameRate::label, Set::FrameRate))];
-    column![section("In the player bar", bar), section("In Now Playing", playing), section("With the music", music), section("How smooth", smooth)]
+    column![section("In the player bar", bar), section("In Now Playing", playing), section("MilkDrop", milk), section("With the music", music), section("How smooth", smooth)]
 }

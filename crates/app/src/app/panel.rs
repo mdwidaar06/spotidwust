@@ -144,15 +144,17 @@ pub enum Tab {
     Lyrics,
     Spectrum,
     Scope,
+    MilkDrop,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Lyrics, Tab::Spectrum, Tab::Scope];
+    pub const ALL: [Tab; 4] = [Tab::Lyrics, Tab::Spectrum, Tab::Scope, Tab::MilkDrop];
     pub fn label(self) -> &'static str {
         match self {
             Tab::Lyrics => "Lyrics",
             Tab::Spectrum => "Spectrum",
             Tab::Scope => "Oscilloscope",
+            Tab::MilkDrop => "MilkDrop",
         }
     }
 }
@@ -175,6 +177,8 @@ pub struct PanelState {
     /// Demo mode keeps a real queue here and edits it in place.
     pub demo_queue: Option<Queue>,
     pub tab: Tab,
+    /// MilkDrop, while the full-screen view shows it.
+    pub milk: Option<super::milk::Milk>,
 }
 
 impl Default for PanelState {
@@ -190,6 +194,7 @@ impl Default for PanelState {
             quality: String::new(),
             demo_queue: None,
             tab: Tab::Lyrics,
+            milk: None,
         }
     }
 }
@@ -433,7 +438,7 @@ impl App {
             Pnl::Full(on) => {
                 let was_full = std::mem::replace(&mut self.panel.full, on);
                 let restore = if was_full && !on { self.restore_scroll() } else { Task::none() };
-                return Task::batch([self.panel_follow_song(), restore]);
+                return Task::batch([self.panel_follow_song(), restore, self.milk_open()]);
             }
             Pnl::Jump(list, index) => {
                 if let Some(q) = &mut self.panel.demo_queue {
@@ -531,8 +536,9 @@ impl App {
             }
             Pnl::Tab(tab) => {
                 self.panel.tab = tab;
+                self.panel.milk = None;
                 // Back on the lyrics: fetch them if the song changed meanwhile, and centre the line.
-                return self.panel_follow_song();
+                return Task::batch([self.panel_follow_song(), self.milk_open()]);
             }
             Pnl::VizStyle(style) => {
                 self.prefs.viz_style = style;

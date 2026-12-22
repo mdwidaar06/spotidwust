@@ -33,6 +33,7 @@ pub mod engine;
 pub mod friends;
 pub mod library;
 pub mod menu;
+pub mod milk;
 pub mod mini;
 pub mod panel;
 pub mod saving;
@@ -346,6 +347,7 @@ pub enum Message {
     ResizeFrom(window::Direction),
     /// The pop-out player (its window and everything in it).
     Widget(Wgt),
+    Milk(milk::Mlk),
     // Animation and timers
     Frame(Instant),
     /// The clock shows another second (what moves in between is in `live`).
@@ -768,6 +770,10 @@ impl App {
                 }
             }
         }
+        // MilkDrop goes with the full-screen view, once that is out of sight.
+        if !self.panel.full && self.motion.full.settled() {
+            self.panel.milk = None;
+        }
     }
 
     /// Opens the search pill to its full width and puts the cursor in it.
@@ -1036,8 +1042,14 @@ impl App {
             return self.mini.viz_showing();
         }
         let window = self.prefs.visualiser.on() || self.pulse_on() || self.panel_spectrum_showing();
+        let opened = match self.panel.tab {
+            panel::Tab::Lyrics => false,
+            // Without a graphics card there's only a note about that.
+            panel::Tab::MilkDrop => self.panel.milk.is_some(),
+            _ => true,
+        };
         // At the Low performance setting only a visualiser you open does.
-        window && self.prefs.performance.visuals() || self.panel.full && self.panel.tab != panel::Tab::Lyrics
+        window && self.prefs.performance.visuals() || self.panel.full && opened
     }
 
     /// What moves by itself in the main window or the pop-out player's, and
@@ -1352,6 +1364,7 @@ impl App {
                 self.update_media();
                 return self.follow_lyrics();
             }
+            Message::Milk(m) => return self.milk_update(m),
             Message::Go(page) => return self.go(page, true),
             Message::Back => {
                 if let Some(page) = self.back.pop() {

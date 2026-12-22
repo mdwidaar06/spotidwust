@@ -1,0 +1,101 @@
+; Flowers of light at night: petals in the order a sunflower grows them. Beats run outwards through them, and fireflies drift by.
+[preset00]
+fDecay=0.93
+fGammaAdj=1.6
+bTexWrap=0
+fWaveAlpha=0
+warp=0
+per_frame_init_1=age = 1;
+per_frame_1=k = 30/fps;
+per_frame_2=decay = .92^k;
+per_frame_3=low = low + (min(2, bass_att) - low)*.1*k;
+per_frame_4=// Up at once with a beat, and slowly down again.
+per_frame_5=kick = max(kick*.88^k, min(1, max(0, bass_att - 1)*1.4));
+per_frame_6=beat = above(bass, 1.2)*above(bass, low*1.12)*above(age, .3);
+per_frame_7=age = if(beat, 0, age + k/30);
+per_frame_8=turn = turn + (.05 + .1*mid_att)*k/30;
+per_frame_9=q1 = turn;
+per_frame_10=q2 = .9 + .8*kick;
+per_frame_11=gamma = 1.4 + .5*kick;
+per_frame_12=q3 = min(2.5, treb_att);
+per_frame_13=q4 = time*.02;
+per_frame_14=q5 = 1/aspecty;
+per_frame_15=q6 = k;
+per_frame_16=q7 = age;
+per_frame_17=q8 = 1/aspectx;
+per_frame_18=q9 = time;
+per_frame_19=q10 = .006*k;
+per_frame_20=q11 = .0035*k*sin(time*.17);
+per_pixel_1=// Only the big flower leaves trails.
+per_pixel_2=n = min(1, max(0, (.66 - rad)*8));
+per_pixel_3=zoom = 1 + q10*n;
+per_pixel_4=rot = q11*n;
+shapecode_0_enabled=1
+shapecode_0_num_inst=216
+shapecode_0_sides=12
+shapecode_0_additive=1
+shapecode_0_border_a=0
+shape_0_per_frame1=j = floor(instance/36);
+shape_0_per_frame2=f = (instance - j*36 + 1)/36;
+shape_0_per_frame3=d = sqrt(f)*(.13 + .04*sin(j*2.3 + 1));
+shape_0_per_frame4=t = instance*2.39996 - q1*1.3;
+shape_0_per_frame5=s = j%2*2 - 1;
+shape_0_per_frame6=x = .5 + s*(.37 + .05*sin(j*2.3 + q1*.7)) + d*cos(t)*q5;
+shape_0_per_frame7=y = .16 + .33*floor(j/2) + .05*sin(j*1.7 + q1*.9) + d*sin(t)*q8;
+shape_0_per_frame8=p = (f - (q7 - .12*(j%3))*1.6)*4;
+shape_0_per_frame9=p = exp(-p*p);
+shape_0_per_frame10=rad = (.012 + .02*f)*(.8 + .2*q2 + .8*p);
+shape_0_per_frame11=h = q4 + .5 + j*.09 + f*.2;
+shape_0_per_frame12=r = .6 + .4*cos(6.2832*h);
+shape_0_per_frame13=g = .3 + .3*cos(6.2832*(h - .4));
+shape_0_per_frame14=b = .6 + .4*cos(6.2832*(h - .7));
+shape_0_per_frame15=a = min(1, q6*(.05 + .11*p));
+shape_0_per_frame16=r2 = r; g2 = g*.4; b2 = b; a2 = 0;
+shapecode_1_enabled=1
+shapecode_1_sides=60
+shapecode_1_additive=1
+shapecode_1_x=0.5
+shapecode_1_y=0.5
+shapecode_1_border_a=0
+shape_1_per_frame1=rad = .9 + .25*q2;
+shape_1_per_frame2=h = q4 + .3;
+shape_1_per_frame3=r = .5 + .4*cos(6.2832*h); g = .1; b = .55 + .4*cos(6.2832*(h - .7));
+shape_1_per_frame4=a = min(1, q6*.02*q2);
+shape_1_per_frame5=r2 = r; g2 = g; b2 = b; a2 = 0;
+shapecode_2_enabled=1
+shapecode_2_num_inst=220
+shapecode_2_sides=14
+shapecode_2_additive=1
+shapecode_2_border_a=0
+shape_2_per_frame1=f = (instance + 1)/220;
+shape_2_per_frame2=d = sqrt(f)*(.4 + .03*q2);
+shape_2_per_frame3=t = instance*2.39996 + q1;
+shape_2_per_frame4=x = .5 + d*cos(t)*q5;
+shape_2_per_frame5=y = .5 + d*sin(t)*q8;
+shape_2_per_frame6=p = (f - q7*1.1)*7;
+shape_2_per_frame7=p = exp(-p*p);
+shape_2_per_frame8=rad = (.012 + .05*f)*(.75 + .25*q2 + .7*p);
+shape_2_per_frame9=h = q4 + f*.33;
+shape_2_per_frame10=l = .55 + .5*p;
+shape_2_per_frame11=r = min(1, l*(.62 + .38*cos(6.2832*h)));
+shape_2_per_frame12=g = min(1, l*(.36 + .36*cos(6.2832*(h - .4))));
+shape_2_per_frame13=b = min(1, l*(.62 + .38*cos(6.2832*(h - .7))));
+shape_2_per_frame14=a = min(1, q6*(.11 + .07*q3*(1 - f) + .3*p));
+shape_2_per_frame15=r2 = r; g2 = g*.4; b2 = b; a2 = 0;
+shapecode_3_enabled=1
+shapecode_3_num_inst=40
+shapecode_3_sides=12
+shapecode_3_additive=1
+shapecode_3_border_a=0
+shape_3_per_frame1=i = instance;
+shape_3_per_frame2=h = sin(i*91.7 + 2)*427.31;
+shape_3_per_frame3=j = sin(i*47.3 + 5)*291.77;
+shape_3_per_frame4=v = .012 + .02*(j - floor(j));
+shape_3_per_frame5=t = q9*v + h - floor(h);
+shape_3_per_frame6=t = t - floor(t);
+shape_3_per_frame7=x = j - floor(j) + .03*sin(q9*.3 + i*1.7);
+shape_3_per_frame8=y = t*1.1 - .05;
+shape_3_per_frame9=rad = .014 + .008*(i%3);
+shape_3_per_frame10=r = 1; g = .8; b = .4;
+shape_3_per_frame11=a = min(1, q6*(.02 + .1*min(2, q3))*(.5 + .5*sin(q9*1.7 + i*2.9))^2);
+shape_3_per_frame12=r2 = 1; g2 = .5; b2 = .1; a2 = 0;

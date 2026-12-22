@@ -1,0 +1,145 @@
+; Northern lights over dark mountains. The curtains are upright strokes, bright at the foot and gone at the top.
+[preset00]
+fDecay=0.9
+fGammaAdj=1.6
+bTexWrap=0
+fWaveAlpha=0
+warp=0
+per_frame_1=k = 30/fps;
+per_frame_2=decay = .9^k;
+per_frame_3=flow = flow + (.2 + .3*mid_att)*k/30;
+per_frame_4=glow = glow + (min(2, bass_att) - glow)*.15*k;
+per_frame_5=// Up at once with a beat, and slowly down again.
+per_frame_6=kick = max(kick*.9^k, min(1, max(0, bass_att - 1)*1.4));
+per_frame_7=q1 = flow;
+per_frame_8=q2 = .55 + .3*glow + .35*kick;
+per_frame_9=q3 = min(2.5, treb_att);
+per_frame_10=gamma = 1.4 + .35*kick;
+per_frame_11=q4 = .16*sin(time*.07);
+per_frame_12=q5 = 1/aspecty;
+per_frame_13=q6 = k;
+per_frame_14=// Strokes are as wide on small pictures, and would be too bright there.
+per_frame_15=q8 = k*min(1.2, pixelsx/1024);
+per_frame_16=q7 = (frame*.618 - floor(frame*.618))/479;
+per_frame_17=dx = (frame%2 - .5)/1024;
+shapecode_0_enabled=1
+shapecode_0_num_inst=70
+shapecode_0_sides=5
+shapecode_0_additive=1
+shapecode_0_border_a=0
+shape_0_per_frame1=i = instance;
+shape_0_per_frame2=h = sin(i*127.1 + 3)*437.585;
+shape_0_per_frame3=x = h - floor(h);
+shape_0_per_frame4=h = sin(i*311.7 + 1)*246.346;
+shape_0_per_frame5=y = .3 + .7*(h - floor(h));
+shape_0_per_frame6=rad = .0025 + .002*(i%3);
+shape_0_per_frame7=r = .85; g = .92; b = 1; r2 = r; g2 = g; b2 = b;
+shape_0_per_frame8=a = min(1, (.04 + .18*q3*(.5 + .5*sin(i*2.7 + q1*5)))*q6);
+shape_0_per_frame9=a2 = a*.3;
+shapecode_1_enabled=1
+shapecode_1_sides=60
+shapecode_1_additive=1
+shapecode_1_x=0.5
+shapecode_1_y=-1.1
+shapecode_1_border_a=0
+shape_1_per_frame1=rad = 2.9 + .1*q2;
+shape_1_per_frame2=r = .04 + max(0, q4); g = .34; b = .32 + q4; a = min(1, .4*q6*q2);
+shape_1_per_frame3=r2 = 0; g2 = .2; b2 = .26; a2 = 0;
+shapecode_2_enabled=1
+shapecode_2_num_inst=63
+shapecode_2_border_a=0
+shape_2_per_frame1=// Three ranges of twenty peaks, the farthest first, each with some mist in front of it.
+shape_2_per_frame2=i = instance;
+shape_2_per_frame3=n = floor(i/21);
+shape_2_per_frame4=mist = equal(i%21, 20);
+shape_2_per_frame5=h = sin(i*12.9 + 2)*437.5;
+shape_2_per_frame6=h = h - floor(h);
+shape_2_per_frame7=lean = .3*sin(i*5.3);
+shape_2_per_frame8=additive = mist;
+shape_2_per_frame9=sides = if(mist, 60, 6);
+shape_2_per_frame10=rad = if(mist, 2.7, 1);
+shape_2_per_frame11=ang = .7854 + lean;
+shape_2_per_frame12=x = if(mist, .5, (i%21 + .5)/20 + .03*sin(i*3) - .5*sin(lean)*q5);
+shape_2_per_frame13=y = if(mist, -1.05 - .085*n, .25 - .085*n + .12*h*h - .5*cos(lean));
+shape_2_per_frame14=r = if(mist, max(0, q4), .012 - .006*n);
+shape_2_per_frame15=g = if(mist, .32, .036 - .016*n);
+shape_2_per_frame16=b = if(mist, .4 + q4, .06 - .024*n);
+shape_2_per_frame17=r2 = if(mist, 0, r); g2 = g; b2 = b;
+shape_2_per_frame18=a = if(mist, min(1, q2*(.9 - .3*n)), 1);
+shape_2_per_frame19=a2 = 1 - mist;
+wavecode_0_enabled=1
+wavecode_0_samples=480
+wavecode_0_bAdditive=1
+wavecode_0_bDrawThick=1
+wavecode_0_a=1
+wave_0_per_point1=i = floor(sample*479 + .5); e = i%2;
+wave_0_per_point2=// Worked out at the foot of a stroke, and still good at its top.
+wave_0_per_point3=if(e, 0, (
+wave_0_per_point4=u = floor(i/2)/239.5 + q7;
+wave_0_per_point5=f = u*6 + 1.6*sin(u*4 - q1*.6) + 5;
+wave_0_per_point6=w = u*1.16 - .08 + .04*sin(f*2.1 + q1);
+wave_0_per_point7=n = .5 + .3*sin(u*43 + 4*sin(u*9 - q1) + q1*2.3) + .2*sin(u*97 - q1*3);
+wave_0_per_point8=m = .5 + .5*sin(u*7 - q1*.9 + 2*sin(u*3 + q1*.4));
+wave_0_per_point9=h = .64 + .1*sin(f) + .05*sin(f*2.3 - q1*1.1);
+wave_0_per_point10=l = (.16 + .26*m)*(.6 + .4*q2);
+wave_0_per_point11=o = min(1, .09*q8*q2*(.25 + .75*n*n)*(.12 + .88*m*m))));
+wave_0_per_point12=x = w; y = .5 + (h + e*l - .5)*q5;
+wave_0_per_point13=r = .5 + .15*sin(q1*.2 + u*2); g = .16; b = .72;
+wave_0_per_point14=a = (1 - e)*o;
+wavecode_1_enabled=1
+wavecode_1_samples=480
+wavecode_1_bAdditive=1
+wavecode_1_bDrawThick=1
+wavecode_1_a=1
+wave_1_per_point1=i = floor(sample*479 + .5); e = i%2;
+wave_1_per_point2=// Worked out at the foot of a stroke, and still good at its top.
+wave_1_per_point3=if(e, 0, (
+wave_1_per_point4=u = (floor(i/2) + .5)/239.5 + q7;
+wave_1_per_point5=f = u*6 + 1.6*sin(u*4 - q1*.6) + 5;
+wave_1_per_point6=w = u*1.16 - .08 + .04*sin(f*2.1 + q1);
+wave_1_per_point7=n = .5 + .3*sin(u*43 + 4*sin(u*9 - q1) + q1*2.3) + .2*sin(u*97 - q1*3);
+wave_1_per_point8=m = .5 + .5*sin(u*7 - q1*.9 + 2*sin(u*3 + q1*.4));
+wave_1_per_point9=h = .64 + .1*sin(f) + .05*sin(f*2.3 - q1*1.1);
+wave_1_per_point10=l = (.16 + .26*m)*(.6 + .4*q2);
+wave_1_per_point11=o = min(1, .09*q8*q2*(.25 + .75*n*n)*(.12 + .88*m*m))));
+wave_1_per_point12=x = w; y = .5 + (h + e*l - .5)*q5;
+wave_1_per_point13=r = .5 + .15*sin(q1*.2 + u*2); g = .16; b = .72;
+wave_1_per_point14=a = (1 - e)*o;
+wavecode_2_enabled=1
+wavecode_2_samples=480
+wavecode_2_bAdditive=1
+wavecode_2_bDrawThick=1
+wavecode_2_a=1
+wave_2_per_point1=i = floor(sample*479 + .5); e = i%2;
+wave_2_per_point2=// Worked out at the foot of a stroke, and still good at its top.
+wave_2_per_point3=if(e, 0, (
+wave_2_per_point4=u = floor(i/2)/239.5 + q7;
+wave_2_per_point5=f = u*7 + 1.5*sin(u*5 + q1*.7) + q1*.4;
+wave_2_per_point6=w = u*1.16 - .08 + .04*sin(f*1.7 - q1);
+wave_2_per_point7=n = .5 + .3*sin(u*61 + 5*sin(u*11 + q1) - q1*3) + .2*sin(u*137 + q1*4);
+wave_2_per_point8=m = .5 + .5*sin(u*8 + q1*1.1 + 2*sin(u*4 - q1*.5));
+wave_2_per_point9=h = .46 + .1*sin(f) + .045*sin(f*2.3 + q1*1.3);
+wave_2_per_point10=l = (.14 + .34*m)*(.6 + .4*q2);
+wave_2_per_point11=o = min(1, .14*q8*q2*(.25 + .75*n*n)*(.12 + .88*m*m))));
+wave_2_per_point12=x = w; y = .5 + (h + e*l - .5)*q5;
+wave_2_per_point13=r = .1 + max(0, q4)*(.4 + .6*u) + e*.35; g = .8 - e*.55; b = .4 + q4 + e*.25;
+wave_2_per_point14=a = (1 - e)*o;
+wavecode_3_enabled=1
+wavecode_3_samples=480
+wavecode_3_bAdditive=1
+wavecode_3_bDrawThick=1
+wavecode_3_a=1
+wave_3_per_point1=i = floor(sample*479 + .5); e = i%2;
+wave_3_per_point2=// Worked out at the foot of a stroke, and still good at its top.
+wave_3_per_point3=if(e, 0, (
+wave_3_per_point4=u = (floor(i/2) + .5)/239.5 + q7;
+wave_3_per_point5=f = u*7 + 1.5*sin(u*5 + q1*.7) + q1*.4;
+wave_3_per_point6=w = u*1.16 - .08 + .04*sin(f*1.7 - q1);
+wave_3_per_point7=n = .5 + .3*sin(u*61 + 5*sin(u*11 + q1) - q1*3) + .2*sin(u*137 + q1*4);
+wave_3_per_point8=m = .5 + .5*sin(u*8 + q1*1.1 + 2*sin(u*4 - q1*.5));
+wave_3_per_point9=h = .46 + .1*sin(f) + .045*sin(f*2.3 + q1*1.3);
+wave_3_per_point10=l = (.14 + .34*m)*(.6 + .4*q2);
+wave_3_per_point11=o = min(1, .14*q8*q2*(.25 + .75*n*n)*(.12 + .88*m*m))));
+wave_3_per_point12=x = w; y = .5 + (h + e*l - .5)*q5;
+wave_3_per_point13=r = .1 + max(0, q4)*(.4 + .6*u) + e*.35; g = .8 - e*.55; b = .4 + q4 + e*.25;
+wave_3_per_point14=a = (1 - e)*o;

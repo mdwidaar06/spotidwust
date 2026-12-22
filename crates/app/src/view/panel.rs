@@ -563,19 +563,22 @@ pub fn full(app: &App) -> Element<'_, Message> {
     .width(p::full_art_width(inner));
     let left = container(left).center_y(Length::Fill);
     let tabs = super::choice::segmented(Tab::ALL.iter().map(|t| (t.label(), m(Pnl::Tab(*t)))).collect(), Tab::ALL.iter().position(|t| *t == app.panel.tab).unwrap_or(0));
+    // Over the right column, but not in it: in a small window that is too narrow for some typefaces.
+    let place = Padding { left: p::FULL_PAD + p::full_art_width(inner) + p::FULL_GAP, top: p::FULL_PAD, ..Padding::ZERO };
+    let close = icon_button(Icon::ChevronDown, "Close (Esc)", m(Pnl::Full(false)), false);
+    if app.panel.milk.is_some() {
+        return super::milk::page(app, tabs, place, close);
+    }
     let content = match app.panel.tab {
         Tab::Lyrics => lyrics_body(app, geom, Surface::Panel),
         // These two have the space to themselves, out to the window's edge and down to the bar.
         Tab::Spectrum => viz::spectrum(viz::Place::Full, app.prefs.viz_style, theme::accent()).past(FULL_PAST).into(),
         Tab::Scope => viz::scope(viz::Place::Full, theme::accent()).past(FULL_PAST).into(),
+        Tab::MilkDrop => message(Icon::Sparkles, "MilkDrop needs a graphics card, and Spotidwid is drawing without one here"),
     };
-    let right = column![container(tabs).height(p::FULL_TABS - theme::S3).center_y(p::FULL_TABS - theme::S3), container(content).width(Length::Fill).height(Length::Fill)]
-        .spacing(theme::S3)
-        .width(Length::Fill)
-        .height(Length::Fill);
+    let right = container(content).padding(Padding { top: p::FULL_TABS, ..Padding::ZERO }).width(Length::Fill).height(Length::Fill);
     let body = container(row![left, right].spacing(p::FULL_GAP)).padding(p::FULL_PAD).width(Length::Fill).height(Length::Fill);
-    let close = container(icon_button(Icon::ChevronDown, "Close (Esc)", m(Pnl::Full(false)), false)).padding(theme::S3);
-    let shade = container(stack![body, close]).width(Length::Fill).height(Length::Fill).style(|_| container::Style {
+    let shade = container(stack![body, container(tabs).padding(place), container(close).padding(theme::S3)]).width(Length::Fill).height(Length::Fill).style(|_| container::Style {
         // A light shade keeps white lyrics readable on bright gradients.
         background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.16))),
         border: Border { radius: theme::radius().into(), ..Border::default() },

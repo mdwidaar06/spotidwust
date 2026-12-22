@@ -9,6 +9,7 @@ mod eq;
 mod friends;
 mod library;
 mod menu;
+mod milk;
 mod mini;
 mod pages;
 mod help;

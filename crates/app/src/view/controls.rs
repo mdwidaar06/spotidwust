@@ -16,6 +16,7 @@ use std::time::Instant;
 
 const DEVICES_WIDTH: f32 = 320.0;
 const SLEEP_WIDTH: f32 = 220.0;
+const PRESETS_WIDTH: f32 = 340.0;
 
 /// The moon: sets the sleep timer, and lights up while it runs.
 pub fn sleep_button(app: &App) -> Element<'_, Message> {
@@ -40,7 +41,7 @@ pub fn devices_button(app: &App) -> Element<'_, Message> {
 
 /// Built like the other player bar buttons. The press goes through an
 /// anchor, so the popover knows where to open.
-fn bar_button<'a>(app: &App, kind: PopoverKind, i: Icon, key: &str, tip: String, lit: bool) -> Element<'a, Message> {
+pub(super) fn bar_button<'a>(app: &App, kind: PopoverKind, i: Icon, key: &str, tip: String, lit: bool) -> Element<'a, Message> {
     let open = app.ctl.popover.is_some_and(|p| p.kind == kind);
     let color = if lit { theme::accent() } else if open { theme::TEXT } else { theme::DIM };
     let b = button(container(icon(i, theme::ICON_PLAYER, color)).center(Length::Fill)).width(32).height(32).padding(0).style(|_, _| button::Style::default());
@@ -74,6 +75,7 @@ pub fn popover(app: &App) -> Option<Element<'_, Message>> {
     let (content, width, key) = match p.kind {
         PopoverKind::Devices => (devices_card(app), DEVICES_WIDTH, "popover-devices"),
         PopoverKind::Sleep => (sleep_card(app), SLEEP_WIDTH, "popover-sleep"),
+        PopoverKind::Presets => (super::milk::card(app), PRESETS_WIDTH, "popover-presets"),
     };
     let card = container(content).padding(theme::S2).width(width);
     let card = super::floating(key, theme::radius(), card);

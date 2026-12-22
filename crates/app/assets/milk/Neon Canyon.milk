@@ -1,0 +1,129 @@
+; A ride through a valley of light towards a low sun. The hills are rows and columns in perspective; every beat runs down the valley as a wave of light.
+[preset00]
+fDecay=0.8
+fGammaAdj=1.5
+bTexWrap=0
+fWaveAlpha=0
+warp=0
+per_frame_init_1=age = 9;
+per_frame_1=k = 30/fps;
+per_frame_2=decay = .78^k;
+per_frame_3=low = low + (min(2, bass_att) - low)*.25*k;
+per_frame_4=// Up at once with a beat, and slowly down again.
+per_frame_5=kick = max(kick*.88^k, min(1, max(0, bass_att - 1)*1.4));
+per_frame_6=beat = above(bass, 1.2)*above(bass, low*1.1)*above(age, .28);
+per_frame_7=age = if(beat, 0, age + k/30);
+per_frame_8=way = way + (.09 + .1*low)*k;
+per_frame_9=q1 = floor(way);
+per_frame_10=q2 = way - q1;
+per_frame_11=q3 = min(2, low);
+per_frame_12=q4 = age*26;
+per_frame_13=q5 = 1/aspecty;
+per_frame_14=q6 = k;
+per_frame_15=q7 = .54;
+per_frame_16=q8 = time*.02;
+per_frame_17=q9 = min(2.5, treb_att);
+per_frame_18=q11 = kick;
+per_frame_19=q12 = (frame%2)/2;
+per_frame_20=gamma = 1.35 + .4*kick;
+per_frame_21=q10 = .28 - .28*cos(time*.04);
+shapecode_0_enabled=1
+shapecode_0_sides=60
+shapecode_0_additive=1
+shapecode_0_x=0.5
+shapecode_0_border_a=0
+shape_0_per_frame1=y = q7;
+shape_0_per_frame2=rad = .95 + .1*q3;
+shape_0_per_frame3=c = q8;
+shape_0_per_frame4=r = .5; g = .1; b = .42 + .1*sin(c*6.28); a = .13*q6*q3;
+shape_0_per_frame5=r2 = .1; g2 = .02; b2 = .3; a2 = 0;
+shapecode_1_enabled=1
+shapecode_1_num_inst=40
+shapecode_1_sides=4
+shapecode_1_additive=1
+shapecode_1_border_a=0
+shape_1_per_frame1=i = instance;
+shape_1_per_frame2=h = sin(i*127.1 + 3)*437.585;
+shape_1_per_frame3=x = h - floor(h);
+shape_1_per_frame4=h = sin(i*311.7 + 1)*246.346;
+shape_1_per_frame5=y = q7 + .1 + .5*(h - floor(h));
+shape_1_per_frame6=rad = .003;
+shape_1_per_frame7=r = .9; g = .85; b = 1; a = min(1, .3*q6*(.3 + q9*(.5 + .5*sin(i*3 + time*3)))); a2 = 0;
+wavecode_0_enabled=1
+wavecode_0_samples=440
+wavecode_0_bAdditive=0
+wavecode_0_bDrawThick=1
+wavecode_0_a=1
+wave_0_per_point1=i = floor(sample*439 + .5);
+wave_0_per_point2=u = (floor(i/2) + q12)/219.5;
+wave_0_per_point3=e = i%2*2 - 1;
+wave_0_per_point4=v = 1 - 2*u;
+wave_0_per_point5=l = .098 + .01*q11;
+wave_0_per_point6=x = .5 + l*sqrt(1 - v*v)*e;
+wave_0_per_point7=y = .5 + (q7 - .5)*q5 + l*(.82 + v);
+wave_0_per_point8=r = 1;
+wave_0_per_point9=g = .82 - .72*u;
+wave_0_per_point10=b = .25 + .4*u;
+wave_0_per_point11=a = below(u, .92)*if(above(u, .42), above(sin((u - .42)*62 + 1), -.75 + 1.5*(u - .42)), 1);
+wavecode_1_enabled=1
+wavecode_1_samples=480
+wavecode_1_bAdditive=1
+wavecode_1_bDrawThick=0
+wavecode_1_a=1
+wave_1_per_point1=i = floor(sample*479 + .5);
+wave_1_per_point2=c = floor(i/24);
+wave_1_per_point3=j = i - c*24;
+wave_1_per_point4=j = if(c%2, 23 - j, j)*2;
+wave_1_per_point5=z = .3 + (j - q2 + 1)*.5;
+wave_1_per_point6=n = j + q1;
+wave_1_per_point7=s = c/19*2 - 1;
+wave_1_per_point8=w = max(0, abs(s) - .16)/.84;
+wave_1_per_point9=h = w*w*(3.4 + 1.1*sin(n*1.7 + c*2.3) + .9*sin(n*.61 - c*1.3))*(.75 + .3*q3);
+wave_1_per_point10=x = .5 + .3*s*5.5/z;
+wave_1_per_point11=y = .5 + (q7 - .5)*q5 + .3*(h - 1)/z;
+wave_1_per_point12=p = exp(-(z - q4)*(z - q4)*.25);
+wave_1_per_point13=f = min(1, z/14);
+wave_1_per_point14=r = q10 + (1 - q10)*f; g = .8 - q10 - (.6 - q10)*f; b = 1 - .25*f;
+wave_1_per_point15=a = min(1, q6*(.2 + .5*p)*(1 - f*.75));
+wavecode_2_enabled=1
+wavecode_2_samples=480
+wavecode_2_bAdditive=1
+wavecode_2_bDrawThick=1
+wavecode_2_a=1
+wave_2_per_point1=i = floor(sample*479 + .5);
+wave_2_per_point2=j = floor(i/20);
+wave_2_per_point3=c = i - j*20;
+wave_2_per_point4=c = if(j%2, 19 - c, c);
+wave_2_per_point5=j = j*2;
+wave_2_per_point6=z = .3 + (j - q2 + 1)*.5;
+wave_2_per_point7=n = j + q1;
+wave_2_per_point8=s = c/19*2 - 1;
+wave_2_per_point9=w = max(0, abs(s) - .16)/.84;
+wave_2_per_point10=h = w*w*(3.4 + 1.1*sin(n*1.7 + c*2.3) + .9*sin(n*.61 - c*1.3))*(.75 + .3*q3);
+wave_2_per_point11=x = .5 + .3*s*5.5/z;
+wave_2_per_point12=y = .5 + (q7 - .5)*q5 + .3*(h - 1)/z;
+wave_2_per_point13=p = exp(-(z - q4)*(z - q4)*.25);
+wave_2_per_point14=f = min(1, z/14);
+wave_2_per_point15=r = q10 + (1 - q10)*f; g = .8 - q10 - (.6 - q10)*f; b = 1 - .25*f;
+wave_2_per_point16=a = min(1, q6*(.2 + .8*p)*(1 - f*.75));
+wavecode_3_enabled=1
+wavecode_3_samples=480
+wavecode_3_bAdditive=1
+wavecode_3_bDrawThick=1
+wavecode_3_a=1
+wave_3_per_point1=i = floor(sample*479 + .5);
+wave_3_per_point2=j = floor(i/20);
+wave_3_per_point3=c = i - j*20;
+wave_3_per_point4=c = if(j%2, 19 - c, c);
+wave_3_per_point5=j = j*2 + 1;
+wave_3_per_point6=z = .3 + (j - q2 + 1)*.5;
+wave_3_per_point7=n = j + q1;
+wave_3_per_point8=s = c/19*2 - 1;
+wave_3_per_point9=w = max(0, abs(s) - .16)/.84;
+wave_3_per_point10=h = w*w*(3.4 + 1.1*sin(n*1.7 + c*2.3) + .9*sin(n*.61 - c*1.3))*(.75 + .3*q3);
+wave_3_per_point11=x = .5 + .3*s*5.5/z;
+wave_3_per_point12=y = .5 + (q7 - .5)*q5 + .3*(h - 1)/z;
+wave_3_per_point13=p = exp(-(z - q4)*(z - q4)*.25);
+wave_3_per_point14=f = min(1, z/14);
+wave_3_per_point15=r = q10 + (1 - q10)*f; g = .8 - q10 - (.6 - q10)*f; b = 1 - .25*f;
+wave_3_per_point16=a = min(1, q6*(.2 + .8*p)*(1 - f*.75));

@@ -14,6 +14,7 @@ pub mod friends;
 pub mod listen;
 pub mod lyrics;
 pub mod meters;
+pub mod milk;
 pub mod playout;
 pub mod queue;
 pub mod secrets;

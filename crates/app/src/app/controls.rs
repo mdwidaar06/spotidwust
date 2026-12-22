@@ -86,6 +86,8 @@ impl Controls {
 pub enum PopoverKind {
     Devices,
     Sleep,
+    /// MilkDrop's presets, from their bar in the full-screen view.
+    Presets,
 }
 
 /// An open popover, above the button that opened it.
@@ -396,8 +398,10 @@ impl App {
                 }
                 self.ctl.popover = Some(p);
                 self.menu = None;
-                if p.kind == PopoverKind::Devices {
-                    return self.fetch_devices();
+                match p.kind {
+                    PopoverKind::Devices => return self.fetch_devices(),
+                    PopoverKind::Presets => return self.milk_list(),
+                    PopoverKind::Sleep => {}
                 }
             }
             Ctl::Close => self.ctl.popover = None,

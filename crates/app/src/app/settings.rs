@@ -1,4 +1,5 @@
 //! Settings: which tab is open, and what its controls change.
+use super::milk::Mlk;
 use super::panel::LyricsView;
 use super::{App, Message, Page};
 use crate::prefs::{
@@ -220,6 +221,8 @@ pub enum Set {
     BeatLight(bool),
     MovingColours(bool),
     FrameRate(FrameRate),
+    /// What can be set of MilkDrop, here as well as in its own bar.
+    Milk(Mlk),
     AlbumColors(bool),
     /// Colours from the album or your own.
     ColorSource(ColorSource),
@@ -420,6 +423,7 @@ impl App {
             Set::BeatLight(on) => self.prefs.viz_beat = on,
             Set::MovingColours(on) => self.prefs.viz_colours = on,
             Set::FrameRate(rate) => self.prefs.frame_rate = rate,
+            Set::Milk(message) => return self.milk_update(message),
             Set::AlbumColors(on) => self.prefs.album_colors = on,
             Set::ColorSource(source) => {
                 self.prefs.color_source = source;

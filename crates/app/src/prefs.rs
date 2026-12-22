@@ -1149,6 +1149,7 @@ pub struct Prefs {
     pub sidebar_collapsed: bool,
     /// The pop-out player (Ctrl Shift P).
     pub widget: WidgetPrefs,
+    pub milk: MilkPrefs,
     /// Looking for new versions.
     pub updates: UpdatePrefs,
 }
@@ -1207,6 +1208,7 @@ impl Default for Prefs {
             panel: Some(Panel::Queue),
             sidebar_collapsed: false,
             widget: WidgetPrefs::default(),
+            milk: MilkPrefs::default(),
             updates: UpdatePrefs::default(),
         }
     }
@@ -1395,6 +1397,23 @@ impl Default for WidgetPrefs {
     }
 }
 
+/// MilkDrop, in the full-screen view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MilkPrefs {
+    /// The last preset: the name of one of ours, or a file in the folder.
+    pub preset: String,
+    /// Seconds until the next one comes by itself (0: never).
+    pub every: u32,
+    pub shuffle: bool,
+}
+
+impl Default for MilkPrefs {
+    fn default() -> Self {
+        Self { preset: String::new(), every: 30, shuffle: false }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1402,7 +1421,8 @@ mod tests {
     #[test]
     fn round_trips_through_ui_json() {
         let mut ui = serde_json::json!({ "theme": "keep me" });
-        let prefs = Prefs { performance: Performance::Rich, last_page: Some("liked".into()), panel: Some(Panel::NowPlaying), ..Prefs::default() };
+        let milk = MilkPrefs { preset: "pack/One.milk".into(), every: 0, shuffle: true };
+        let prefs = Prefs { performance: Performance::Rich, last_page: Some("liked".into()), panel: Some(Panel::NowPlaying), milk, ..Prefs::default() };
         prefs.store(&mut ui);
         assert_eq!(ui["theme"], "keep me");
         assert_eq!(Prefs::from_ui(&ui), prefs);

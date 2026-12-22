@@ -1,0 +1,58 @@
+; Colours folded into each other like silk under water: soft paint, stirred by a flow without sources or drains.
+[preset00]
+fDecay=1
+fGammaAdj=1.3
+bTexWrap=1
+fWaveAlpha=0
+warp=0
+per_frame_1=k = 30/fps;
+per_frame_2=decay = 1;
+per_frame_3=swell = swell + (bass_att - swell)*.06*k;
+per_frame_4=// Up at once with a beat, and slowly down again.
+per_frame_5=kick = max(kick*.92^k, min(1, max(0, bass_att - 1)*1.4));
+per_frame_6=gleam = gleam + (treb_att - gleam)*.1*k;
+per_frame_7=tide = tide + (.12 + .2*swell)*k/30;
+per_frame_8=q1 = tide;
+per_frame_9=q2 = swell;
+per_frame_10=q3 = gleam;
+per_frame_11=q4 = .55 + .12*sin(time*.05) + time*.004;
+per_frame_12=q5 = 1/aspecty;
+per_frame_13=q6 = k;
+per_frame_14=gamma = 1.12 + .36*kick;
+per_frame_15=q7 = kick;
+per_frame_16=zoom = (1.001 + .006*kick)^k;
+per_pixel_1=u = 5.2*x + 1.7*sin(q1*.7);
+per_pixel_2=v = 5.2*y*q5 + 1.9*cos(q1*.5);
+per_pixel_3=dx = q6*(.0036*cos(v*1.3 + q1) - .0026*sin(u + 2*v - q1*.8) + .0014*cos(3*v + u + q1*1.4));
+per_pixel_4=dy = q6*(-.0044*sin(u*1.1 - q1*.9) + .003*cos(1.7*u + 1.2*v + q1*.6) - .0016*sin(2.6*u - v - q1*1.2));
+shapecode_0_enabled=1
+shapecode_0_num_inst=9
+shapecode_0_sides=40
+shapecode_0_additive=0
+shapecode_0_border_a=0
+shape_0_per_frame1=i = instance;
+shape_0_per_frame2=h = q4 + .16*sin(i*2.4 + q1*.3);
+shape_0_per_frame3=l = .5 + .5*sin(i*4.4 + q1*.6);
+shape_0_per_frame4=l = .12 + .88*l*l;
+shape_0_per_frame5=x = .5 + .55*sin(q1*(.31 + .05*i) + i*1.9);
+shape_0_per_frame6=y = .5 + .55*cos(q1*(.27 + .04*i) + i*2.7);
+shape_0_per_frame7=rad = (.62 + .22*sin(i*3.3 + q1*.4))*(.85 + .2*q2);
+shape_0_per_frame8=r = min(1, l*(.5 + .5*cos(6.2832*h)) + .25*l*l*l);
+shape_0_per_frame9=g = min(1, l*(.4 + .4*cos(6.2832*(h - .36))) + .25*l*l*l);
+shape_0_per_frame10=b = min(1, .06 + l*(.55 + .45*cos(6.2832*(h - .66))));
+shape_0_per_frame11=r2 = r; g2 = g; b2 = b;
+shape_0_per_frame12=a = if(below(frame, 45), .25, .045*q6);
+shape_0_per_frame13=a2 = 0;
+wavecode_0_enabled=1
+wavecode_0_samples=240
+wavecode_0_bAdditive=1
+wavecode_0_bDrawThick=1
+wavecode_0_smoothing=0.9
+wavecode_0_scaling=1
+wavecode_0_a=1
+wave_0_per_point1=s = sample;
+wave_0_per_point2=w = s*6.2832;
+wave_0_per_point3=x = .5 + (.4 + .1*sin(w*2 + q1))*cos(w + q1*.4) + .3*value1;
+wave_0_per_point4=y = .5 + ((.34 + .12*cos(w*3 - q1*.8))*sin(w + q1*.3) + .3*value2)*q5*1.4;
+wave_0_per_point5=r = 1; g = .86; b = .78;
+wave_0_per_point6=a = q6*(.01 + .03*q3 + .05*q7)*(.5 + .5*sin(w*3 + q1*2))^2;
