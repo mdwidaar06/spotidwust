@@ -251,6 +251,9 @@ pub struct Lines<'a, Message> {
     pub active: Option<usize>,
     /// Where the list is scrolled to (none: scrolled by hand, wherever it is).
     pub at: Option<f32>,
+    /// Another view, with other places for its lines, has taken over: this one
+    /// stays where it is while it leaves the screen.
+    pub leaving: bool,
     /// When the lyrics last went straight to their place. Another time here,
     /// and they do it again rather than move there.
     pub placed: Option<Instant>,
@@ -430,14 +433,15 @@ impl<Message> Lines<'_, Message> {
     fn advance(&self, state: &mut State, now: Instant, offset: f32) -> bool {
         let dt = state.last.map_or(1.0 / 60.0, |last| now.saturating_duration_since(last).as_secs_f32()).min(0.05);
         let still = !self.moving || state.at.is_nan() || state.placed != self.placed;
-        let at = self.at.map_or(offset, f32::round);
+        let to = if self.leaving && !state.at.is_nan() { Some(state.at) } else { self.at };
+        let at = to.map_or(offset, f32::round);
         let turned = !still && state.active != self.active;
         if still || self.stage() {
             for line in &mut state.lines {
                 line.next = None;
                 line.place.snap(at);
             }
-        } else if self.at.is_none() {
+        } else if to.is_none() {
             // The hand moves every line; one on its way gets there all the same.
             for line in &mut state.lines {
                 line.place.value += at - state.offset;
@@ -448,12 +452,12 @@ impl<Message> Lines<'_, Message> {
             self.send(state, now, at);
         }
         if self.motion == LyricsMotion::Fade {
-            if turned || !still && self.at.is_some() && at != state.at {
+            if turned || !still && to.is_some() && at != state.at {
                 state.cross = Some(Cross { start: now, active: state.active, at: state.at });
                 state.lines.iter_mut().for_each(|line| line.place.snap(at));
             }
             // Scrolled by hand meanwhile, both go along.
-            if let Some(cross) = state.cross.as_mut().filter(|_| self.at.is_none()) {
+            if let Some(cross) = state.cross.as_mut().filter(|_| to.is_none()) {
                 cross.at = at;
             }
         }
@@ -1075,6 +1079,7 @@ mod tests {
             align: LyricsAlign::Left,
             active: Some(4),
             at: Some(400.0),
+            leaving: false,
             placed: None,
             clock: Clock { ms: 17_000, at: Instant::now(), playing: true, end: 90_000 },
             blur: true,
@@ -1197,6 +1202,27 @@ mod tests {
         assert!((8..24).contains(&at), "largest about when it's sung: frame {at}");
         assert_eq!((state.lines[5].swell.value, state.lines[4].swell.value), (SUNG, 0.0));
         assert_eq!((state.lines[5].focus.value, state.lines[4].focus.value), (1.0, 0.0));
+    }
+
+    #[test]
+    fn a_view_that_is_leaving_stays_where_it_is() {
+        let song = song(false);
+        for motion in LyricsMotion::ALL {
+            let mut lines = lines(&song, motion);
+            let mut state = state(&lines);
+            run(&lines, &mut state, Instant::now(), |_| {});
+            // The full-screen view opens over it: its lines are elsewhere, and its list goes there.
+            (lines.leaving, lines.placed) = (true, Some(Instant::now()));
+            go(&mut lines, 4, 900.0);
+            run(&lines, &mut state, Instant::now(), |state| {
+                assert!(state.lines.iter().all(|line| line.place.value == 400.0), "{motion:?} moved");
+                assert_eq!(state.offset, 900.0);
+            });
+            // Back on its own.
+            (lines.leaving, lines.placed) = (false, Some(Instant::now()));
+            run(&lines, &mut state, Instant::now(), |_| {});
+            assert!(state.lines.iter().all(|line| line.place.value == 900.0));
+        }
     }
 
     #[test]

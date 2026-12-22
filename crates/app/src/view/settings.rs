@@ -199,13 +199,15 @@ fn sample(app: &App, width: f32) -> Element<'_, Message> {
         align: p.lyrics_align,
         active: Some(sung),
         at: Some(lyric::middle(&SAMPLE, geom, sung)),
+        leaving: false,
         placed: None,
         clock: lyric::Clock { ms: app.settings.sample.ms, at: app.settings.sample.since, playing: app.visible, end: u32::MAX },
         blur: p.lyrics_blur,
         rich: p.performance != Performance::Low,
         moving: app.motion_on(),
         scale: app.lyrics_scale(Surface::Panel),
-        on_seek: |ms| Set::Sample(ms).into(),
+        // The closing line is the first one again.
+        on_seek: |ms| Set::Sample(ms % ((SAMPLE.lines.len() as u32 - 1) * SAMPLE_LINE)).into(),
         on_next: Set::Sample(next as u32 * SAMPLE_LINE).into(),
     };
     container(lines).width(Length::Fill).height(SAMPLE_HEIGHT).into()

@@ -422,9 +422,24 @@ pub struct Collection {
     /// Liked Songs, shown and edited like a playlist of yours, saved through
     /// the library rather than playlist calls.
     pub liked: bool,
+    /// Details saved while it was still loading: newer than what is on its way.
+    edited: Option<Value>,
 }
 
 impl Collection {
+    /// Shows changed details: what `Edit::changes` sends.
+    fn apply(&mut self, changes: &Value) {
+        if let Some(name) = changes["name"].as_str() {
+            self.name = name.to_string();
+            self.list.name = Some(self.name.clone());
+        }
+        if let Some(description) = changes["description"].as_str() {
+            self.description = description.to_string();
+        }
+        self.public = changes["public"].as_bool().unwrap_or(self.public);
+        self.collaborative = changes["collaborative"].as_bool().unwrap_or(self.collaborative);
+    }
+
     /// What the header calls it, as Spotify does: a single of more than
     /// three songs is an EP.
     pub fn eyebrow(&self) -> &'static str {
@@ -467,6 +482,7 @@ impl Collection {
             saved_known: false,
             finder: None,
             liked: false,
+            edited: None,
         }
     }
 
@@ -602,10 +618,46 @@ pub struct Edit {
     pub description: String,
     pub public: bool,
     pub collaborative: bool,
+    /// The rest is the playlist's own by now. Until it has loaded, only what
+    /// was typed is saved.
+    pub known: bool,
     /// A new cover: a preview and the JPEG for Spotify, base64.
     pub cover: Option<(iced::widget::image::Handle, String)>,
     pub picking: bool,
     pub saving: bool,
+}
+
+impl Edit {
+    fn new(page: Page) -> Self {
+        Edit { page, name: String::new(), description: String::new(), public: false, collaborative: false, known: false, cover: None, picking: false, saving: false }
+    }
+
+    /// The playlist is here: it fills in what wasn't typed yet.
+    fn fill(&mut self, c: &Collection) {
+        if self.known {
+            return;
+        }
+        for (field, own) in [(&mut self.name, &c.name), (&mut self.description, &c.description)] {
+            if field.is_empty() {
+                field.clone_from(own);
+            }
+        }
+        (self.public, self.collaborative, self.known) = (c.public, c.collaborative, true);
+    }
+
+    /// What to tell Spotify. Its other two settings are only yours to change.
+    fn changes(&self, owned: bool) -> Value {
+        let mut changes = json!({ "name": self.name.trim() });
+        if self.known || !self.description.trim().is_empty() {
+            changes["description"] = json!(self.description.trim());
+        }
+        if self.known && owned {
+            // Collaborative playlists can't be public.
+            changes["public"] = json!(self.public && !self.collaborative);
+            changes["collaborative"] = json!(self.collaborative);
+        }
+        changes
+    }
 }
 
 // --- Drag and drop -------------------------------------------------------------
@@ -1337,6 +1389,13 @@ impl App {
                                 c.owner = info["owner"]["display_name"].as_str().or(info["owner"]["id"].as_str()).unwrap_or_default().to_string();
                                 c.owner_id = info["owner"]["id"].as_str().map(str::to_string);
                                 c.fill(&items);
+                                if let Some(changes) = c.edited.take() {
+                                    c.apply(&changes);
+                                }
+                                // Its editor may have opened before it was here.
+                                if let Some(e) = self.edit.as_mut().filter(|e| e.page == page) {
+                                    e.fill(c);
+                                }
                             }
                             c.list.name = Some(c.name.clone());
                             c.list.uri = Some(c.uri.clone()).filter(|u| !u.is_empty());
@@ -1477,22 +1536,13 @@ impl App {
 
             // --- Editing ----------------------------------------------------------
             Lib::Edit(page) => {
-                if let Some(c) = self.collections.get(&page).filter(|c| !c.loading) {
-                    self.edit = Some(Edit {
-                        page,
-                        name: c.name.clone(),
-                        description: c.description.clone(),
-                        public: c.public,
-                        collaborative: c.collaborative,
-                        cover: None,
-                        picking: false,
-                        saving: false,
-                    });
-                    return op::focus(iced::widget::Id::new("edit-name"));
+                let mut edit = Edit::new(page);
+                match self.collections.get(&page).filter(|c| !c.loading && c.error.is_none()) {
+                    Some(c) => edit.fill(c),
+                    // Not here yet (a brand-new one, or picked in a menu): its name for now.
+                    None => edit.name = self.library.playlists().iter().find(|p| p.page() == Some(page)).map(|p| p.name.clone()).unwrap_or_default(),
                 }
-                // Not loaded yet (a brand-new playlist): edit once it arrives.
-                let name = self.library.playlists().iter().find(|p| Page::Playlist(Sid::new(&p.id).unwrap_or_default()) == page).map(|p| p.name.clone()).unwrap_or_default();
-                self.edit = Some(Edit { page, name, description: String::new(), public: false, collaborative: false, cover: None, picking: false, saving: false });
+                self.edit = Some(edit);
                 return op::focus(iced::widget::Id::new("edit-name"));
             }
             Lib::EditName(s) => {
@@ -1557,23 +1607,14 @@ impl App {
                 e.saving = true;
                 let page = e.page;
                 let owned = self.collections.get(&page).is_some_and(|c| c.owned(me.as_deref()));
-                let mut body = json!({ "name": e.name.trim(), "description": e.description.trim() });
-                if owned {
-                    body["public"] = json!(e.public && !e.collaborative);
-                    body["collaborative"] = json!(e.collaborative);
-                }
+                let body = e.changes(owned);
                 let cover = e.cover.as_ref().map(|c| c.1.clone());
                 // Show the change at once; a failure reloads.
-                let (name, description, public, collaborative) = (e.name.trim().to_string(), e.description.trim().to_string(), e.public, e.collaborative);
+                let name = e.name.trim().to_string();
                 let cover_handle = e.cover.as_ref().map(|c| c.0.clone());
                 if let Some(c) = self.collections.get_mut(&page) {
-                    c.name = name.clone();
-                    c.list.name = Some(name.clone());
-                    c.description = description;
-                    if owned {
-                        c.public = public && !collaborative;
-                        c.collaborative = collaborative;
-                    }
+                    c.apply(&body);
+                    c.edited = c.loading.then(|| body.clone());
                     if let (Some(h), Some(_)) = (cover_handle, &cover) {
                         let key = format!("local://cover/{}", c.id);
                         self.covers.put_handle(key.clone(), h);
@@ -1933,6 +1974,25 @@ mod tests {
         let mut p = Collection::new(EntryKind::Playlist, "p", 600.0);
         p.public = true;
         assert_eq!(p.eyebrow(), "PUBLIC PLAYLIST");
+    }
+
+    #[test]
+    fn editing_a_playlist_that_is_still_loading_keeps_what_it_has() {
+        let mut playlist = Collection::new(EntryKind::Playlist, "p", 600.0);
+        (playlist.name, playlist.description, playlist.public) = ("Old".into(), "Songs for the road".into(), true);
+        // Saved before it is here: only the new name.
+        let mut edit = Edit { name: "New ".into(), ..Edit::new(Page::Liked) };
+        assert_eq!(edit.changes(true), json!({ "name": "New" }));
+        // It arrives while its editor is open: the rest is filled in, what was typed stays.
+        edit.fill(&playlist);
+        assert_eq!(edit.changes(true), json!({ "name": "New", "description": "Songs for the road", "public": true, "collaborative": false }));
+        assert_eq!(edit.changes(false), json!({ "name": "New", "description": "Songs for the road" }));
+        // It arrives again, after a change: that stays too.
+        (edit.public, edit.description) = (false, String::new());
+        edit.fill(&playlist);
+        assert_eq!(edit.changes(true), json!({ "name": "New", "description": "", "public": false, "collaborative": false }));
+        playlist.apply(&edit.changes(true));
+        assert_eq!((playlist.name.as_str(), playlist.description.as_str(), playlist.public), ("New", "", false));
     }
 
     #[test]

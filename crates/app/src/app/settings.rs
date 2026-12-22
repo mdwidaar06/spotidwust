@@ -81,15 +81,6 @@ pub struct State {
     pub colour: Option<String>,
     /// The lyrics that show what the Lyrics tab's settings do.
     pub sample: Sample,
-    /// The last mix from "Surprise me", which isn't worth keeping as yours.
-    surprise: Option<Styles>,
-}
-
-impl State {
-    /// A mix someone made: not a theme, and not one that "Surprise me" made.
-    fn worth_keeping(&self, styles: &Styles) -> bool {
-        styles.preset().is_none() && self.surprise != Some(*styles)
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -163,14 +154,14 @@ impl App {
                 return Task::none();
             }
             Set::Styles(styles) => {
-                self.keep_mix();
+                self.prefs.keep_mix();
                 self.prefs.set_styles(styles);
             }
             Set::Surprise => {
-                self.keep_mix();
+                self.prefs.keep_mix();
                 let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_nanos() as u64);
                 let styles = Styles::random(seed);
-                self.settings.surprise = Some(styles);
+                self.prefs.surprise = Some(styles);
                 self.prefs.set_styles(styles);
             }
             Set::Look(look) => self.prefs.look = look,
@@ -262,14 +253,6 @@ impl App {
         Task::batch([restyled, self.lyrics_restyle()])
     }
 
-    /// Before a theme replaces them: remembers styles of your own.
-    fn keep_mix(&mut self) {
-        let now = self.prefs.styles();
-        if self.settings.worth_keeping(&now) {
-            self.prefs.mine = Some(now);
-        }
-    }
-
     fn own_color(&mut self, hex: &str) {
         if let Some(c) = Rgb::parse(hex) {
             self.prefs.custom_color = c.hex();
@@ -298,7 +281,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::prefs::PRESETS;
 
     #[test]
     fn the_lyrics_source_is_saved_as_the_core_reads_it() {
@@ -306,18 +288,5 @@ mod tests {
         assert!(LyricsFrom::ALL.into_iter().all(|from| LyricsFrom::saved(&from.label().to_lowercase()) == from));
         assert_eq!(LyricsFrom::saved("genius"), LyricsFrom::Auto);
         assert_eq!(LyricsFrom::saved(&spotidwid_core::config::Settings::default().lyrics_source), LyricsFrom::Auto);
-    }
-
-    #[test]
-    fn a_theme_only_replaces_a_mix_after_keeping_it() {
-        let mut state = State::default();
-        assert!(!state.worth_keeping(&PRESETS[2].styles), "themes are always there");
-        let mix = Styles { look: Look::Clean, ..PRESETS[2].styles };
-        assert!(state.worth_keeping(&mix));
-        // A surprise replaced by the next one doesn't push out your own mix,
-        // unless you changed something about it.
-        state.surprise = Some(mix);
-        assert!(!state.worth_keeping(&mix));
-        assert!(state.worth_keeping(&Styles { seek_style: SeekStyle::Dots, ..mix }));
     }
 }

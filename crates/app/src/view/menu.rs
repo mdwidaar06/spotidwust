@@ -167,7 +167,7 @@ impl<'a> Card<'a> {
                 if opens {
                     content = content.push(icon(Icon::ChevronRight, 14.0, theme::FAINT));
                 }
-                button(container(content).height(Length::Fill).align_y(Alignment::Center)).width(Length::Fill).height(ROW).padding([0.0, theme::S2 + 2.0]).style(theme::bare).on_press(m(Mnu::Act(act))).into()
+                button(container(content).height(Length::Fill).align_y(Alignment::Center).clip(true)).width(Length::Fill).height(ROW).padding([0.0, theme::S2 + 2.0]).style(theme::bare).on_press(m(Mnu::Act(act))).into()
             }
             // The line starts where the labels do.
             Line::Rule => container(super::controls::divider()).height(RULE).center_y(RULE).padding(Padding { left: theme::S2 + 2.0 + theme::ICON_ROW + theme::S3, right: theme::S2 + 2.0, ..Padding::ZERO }).into(),

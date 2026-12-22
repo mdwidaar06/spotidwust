@@ -833,6 +833,8 @@ pub struct Prefs {
     pub lyrics_blur: bool,
     /// Styles of your own that a theme took the place of, to go back to.
     pub mine: Option<Styles>,
+    /// The last styles from "Surprise me", which aren't worth keeping as yours.
+    pub surprise: Option<Styles>,
     pub window: Option<Geometry>,
     /// The mini player's size: 1×, 2× or 3× the classic 275×116.
     pub mini_scale: u8,
@@ -882,6 +884,7 @@ impl Default for Prefs {
             lyrics_align: LyricsAlign::Left,
             lyrics_blur: true,
             mine: None,
+            surprise: None,
             window: None,
             mini_scale: 2,
             mini_skin: None,
@@ -926,6 +929,15 @@ impl Prefs {
         self.viz_style = s.viz_style;
         self.cover_style = s.cover_style;
         self.lyrics_motion = s.lyrics_motion;
+    }
+
+    /// Keeps a mix someone made, before a theme or a surprise takes its place:
+    /// not a theme, and not what "Surprise me" made.
+    pub fn keep_mix(&mut self) {
+        let now = self.styles();
+        if now.preset().is_none() && self.surprise != Some(now) {
+            self.mine = Some(now);
+        }
     }
 
     /// The custom colour (the house rose if what's saved doesn't parse).
@@ -1013,6 +1025,31 @@ mod tests {
         ui["native"]["mine"]["look"] = "holo".into();
         assert_eq!(Prefs::from_ui(&ui).mine, Some(Styles { look: Look::default(), ..own }));
         assert_eq!(Styles::default(), PRESETS[0].styles);
+    }
+
+    #[test]
+    fn a_theme_only_replaces_a_mix_after_keeping_it() {
+        let mut prefs = Prefs::default();
+        prefs.set_styles(PRESETS[2].styles);
+        prefs.keep_mix();
+        assert_eq!(prefs.mine, None, "themes are always there");
+        let mix = Styles { look: Look::Clean, ..PRESETS[2].styles };
+        prefs.set_styles(mix);
+        prefs.keep_mix();
+        assert_eq!(prefs.mine, Some(mix));
+        // A surprise doesn't push out your own mix, not even after a restart...
+        let surprise = Styles { seek_style: SeekStyle::Dots, ..mix };
+        prefs.set_styles(surprise);
+        prefs.surprise = Some(surprise);
+        let mut ui = serde_json::Value::Null;
+        prefs.store(&mut ui);
+        let mut prefs = Prefs::from_ui(&ui);
+        prefs.keep_mix();
+        assert_eq!(prefs.mine, Some(mix));
+        // ...unless you changed something about it.
+        prefs.look = Look::Acrylic;
+        prefs.keep_mix();
+        assert_eq!(prefs.mine, Some(Styles { look: Look::Acrylic, ..surprise }));
     }
 
     #[test]

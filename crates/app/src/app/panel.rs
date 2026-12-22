@@ -650,9 +650,16 @@ impl App {
         }
     }
 
-    /// Leaving the full-screen view, or a new main window after closing to
-    /// the tray, builds the window's lists again, scrolled to the top: put
-    /// them back where they were (their rows are virtualised by those offsets).
+    /// The whole window is built again, after the mini player or the tray:
+    /// its lists and the lyrics go back to where they were.
+    pub(super) fn back_in_place(&mut self) -> Task<Message> {
+        let lyrics = self.want_lyrics_on(&[Surface::Panel]);
+        Task::batch([self.restore_scroll(), lyrics])
+    }
+
+    /// Leaving the full-screen view (see also `back_in_place`) builds the
+    /// window's lists again, scrolled to the top: put them back where they
+    /// were (their rows are virtualised by those offsets).
     pub(super) fn restore_scroll(&self) -> Task<Message> {
         let page = self.page;
         let y = match page {

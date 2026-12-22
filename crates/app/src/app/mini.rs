@@ -541,7 +541,7 @@ impl App {
         if saved.is_some_and(|s| s.maximized) {
             task = task.chain(window::maximize(id, true));
         }
-        task
+        Task::batch([task, self.back_in_place()])
     }
 
     /// The mini player's window level (on top of other windows, but under dialogs).

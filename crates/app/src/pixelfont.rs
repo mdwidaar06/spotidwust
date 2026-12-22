@@ -19,6 +19,8 @@ const X: usize = 4;
 /// The gap after a letter, and a space's width without it.
 pub const GAP: i32 = 1;
 const SPACE: u8 = 3;
+/// The dots a row has room for.
+const WIDEST: u8 = 8;
 
 /// A letter's dots, a row a byte, the leftmost dot in the highest bit.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -72,8 +74,12 @@ impl Glyph {
                 g
             }
             Mark::Horn => {
-                let mut g = Glyph { w: self.w + 1, ..self };
                 let top = self.top();
+                // There has to be a letter, and room above and beside it.
+                if !(1..HEIGHT).contains(&top) || self.w == WIDEST {
+                    return self;
+                }
+                let mut g = Glyph { w: self.w + 1, ..self };
                 g.rows[top] |= 0x80 >> (self.w - 1);
                 g.rows[top - 1] |= 0x80 >> self.w;
                 g
@@ -107,7 +113,7 @@ impl Glyph {
                 g.rows[CAP] = 0;
                 0
             }
-            1 => {
+            1 if self.w < WIDEST => {
                 x = self.w - 1;
                 g.w = self.w + 1;
                 0
@@ -557,6 +563,18 @@ mod tests {
             assert_eq!(accented(glyph(letter).expect("a letter"), accent), glyph(both).expect("a glyph"), "{both}");
         }
         assert_eq!(accented(e, '\u{489}'), e);
+        // Any of them on anything, over and over: the dots stay in the letter.
+        let mut seen: HashSet<Glyph> = GLYPHS.values().copied().collect();
+        let mut new: Vec<Glyph> = seen.iter().copied().collect();
+        while let Some(letter) = new.pop() {
+            assert!((1..=WIDEST).contains(&letter.w), "{letter:?}");
+            for (accent, _) in COMBINING {
+                let g = accented(letter, *accent);
+                if seen.insert(g) {
+                    new.push(g);
+                }
+            }
+        }
         assert_eq!(['é', 'É', 'ệ', 'ø', 'ł', 'x', 'я'].map(plain), ['e', 'E', 'e', 'o', 'l', 'x', 'я']);
     }
 }

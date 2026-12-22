@@ -427,6 +427,8 @@ pub fn lyrics_body<'a>(app: &'a App, geom: LyricsGeom, surface: Surface) -> Elem
         align: prefs.lyrics_align,
         active: l.active,
         at: follow.at(),
+        // The panel under the full-screen view while that rises, or that view while it sinks.
+        leaving: surface == Surface::Panel && geom != app.lyrics_geom(),
         placed: follow.placed,
         clock: lyric::Clock {
             ms: app.player.position_ms,

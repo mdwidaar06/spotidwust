@@ -1060,7 +1060,7 @@ impl App {
                 let platform = Task::batch([platform, scale]);
                 // Opened again after closing to the tray: back where it was.
                 if self.tray.is_some() {
-                    return Task::batch([platform, self.restore_scroll(), if std::mem::take(&mut self.reopen_mini) { self.mini_update(Mini::Open) } else { Task::none() }]);
+                    return Task::batch([platform, self.back_in_place(), if std::mem::take(&mut self.reopen_mini) { self.mini_update(Mini::Open) } else { Task::none() }]);
                 }
                 return platform;
             }
