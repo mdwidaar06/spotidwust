@@ -441,15 +441,17 @@ impl Lay {
         let (w, h) = (area.width.max(1.0), area.height.max(1.0));
         // How wide a bar and its gap are, how much of the height full level
         // takes, how solid and how bright, and how far the sides fade out.
-        let (mut each, mut reach, mut lift, mut strength, mut ink, mut glow, fade, mut taper, span) = match place {
+        let (mut each, mut reach, mut lift, mut strength, mut ink, mut glow, fade, taper, span) = match place {
             Place::Strip => (9.5, h * 0.8, 2.0, 1.0, 1.0, 1.0, 0.0, 0.0, Span::Whole),
             Place::Full => ((w / 46.0).clamp(11.0, 24.0), h * 0.66, 3.0, 1.0, 1.0, 1.0, w * 0.07, 0.0, Span::Whole),
             Place::Tile => (7.0, h * 0.84, 1.5, 1.0, 1.0, 0.7, 0.0, 0.0, Span::Whole),
             Place::Front { radius, strength } => {
-                // Between the rounded corners.
-                stage.x += radius;
-                stage.width = (w - 2.0 * radius).max(1.0);
-                (20.0, h * 0.47, h * 0.03, strength, 0.3, 0.5, 0.0, radius.max(1.0), Span::Bar)
+                // Clear of the rounded corners: it runs on level and fades out
+                // before them, rather than sinking to the floor in a cliff.
+                let clear = radius * 0.3;
+                stage.x += clear;
+                stage.width = (w - 2.0 * clear).max(1.0);
+                (20.0, h * 0.47, h * 0.03, strength, 0.3, 0.5, (radius * 3.5).min(w * 0.12), 0.0, Span::Bar)
             }
             Place::BarTile => (7.0, h * 0.86, h * 0.06, 1.0, 1.0, 0.7, 0.0, 0.0, Span::Bar),
             Place::Behind { reach, strength, .. } => (20.0, reach, reach * 0.08, strength, 0.8, 1.0, 0.0, 0.0, Span::Bar),
@@ -476,7 +478,6 @@ impl Lay {
                 (reach, lift) = (rows * block - block * 0.6, block * 0.6);
                 more[0] = block;
             }
-            Kind::Line if matches!(place, Place::Front { .. }) => taper *= 3.0,
             Kind::Radial => {
                 // A whole ring where there's room for one, half a ring over the floor of a wide strip.
                 if w > h * 2.2 {

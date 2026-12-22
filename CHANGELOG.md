@@ -17,6 +17,8 @@ later.
 - **The top bar works everywhere.** The part around the search did nothing. Now
   you can drag the window by any free spot up there, and double-click it to
   maximise, right up to the buttons.
+- **No more drop at the sides.** With the visualiser in front of the player bar,
+  its line fell to the floor at both ends. Now it fades out softly.
 - On Windows a click on the maximise button was sometimes lost after the menu
   of window layouts had opened.
 
