@@ -160,7 +160,7 @@ pub fn picker(app: &App) -> Option<Element<'_, Message>> {
     let cancel = button(text("Cancel").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::chip(false)).on_press(m(Save::Close));
     // Done stands out once there is something to apply.
     let done = if p.changed() {
-        button(text("Done").size(theme::T_BODY).font(SEMIBOLD).color(theme::on(theme::accent()))).padding([6.0, theme::S4]).style(theme::pill(theme::accent()))
+        button(text("Done").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::pill(theme::accent()))
     } else {
         button(text("Done").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::chip(false))
     }

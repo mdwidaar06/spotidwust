@@ -6,6 +6,7 @@ use crate::prefs::{
 };
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::Task;
+use crate::ui::picker::Hsv;
 use spotidwid_core::color::Rgb;
 use std::time::Instant;
 
@@ -13,6 +14,7 @@ use std::time::Instant;
 pub enum Tab {
     #[default]
     Look,
+    Colours,
     Player,
     Lyrics,
     Sound,
@@ -20,10 +22,11 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Look, Tab::Player, Tab::Lyrics, Tab::Sound, Tab::App];
+    pub const ALL: [Tab; 6] = [Tab::Look, Tab::Colours, Tab::Player, Tab::Lyrics, Tab::Sound, Tab::App];
     pub fn label(self) -> &'static str {
         match self {
             Tab::Look => "Look",
+            Tab::Colours => "Colours",
             Tab::Player => "Player",
             Tab::Lyrics => "Lyrics",
             Tab::Sound => "Sound",
@@ -71,6 +74,17 @@ impl Default for Sample {
     }
 }
 
+/// The colour of a palette that is being changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Editing {
+    /// Which of the palette's colours.
+    pub slot: usize,
+    /// It, as the picker holds it.
+    pub hsv: Hsv,
+    /// What is typed in its code field so far.
+    pub code: Option<String>,
+}
+
 /// The page's own state.
 #[derive(Debug, Default)]
 pub struct State {
@@ -79,6 +93,8 @@ pub struct State {
     pub fine: bool,
     /// What is typed in the colour field so far.
     pub colour: Option<String>,
+    /// The colour being changed in the palette of yours that is in use.
+    pub editing: Option<Editing>,
     /// The lyrics that show what the Lyrics tab's settings do.
     pub sample: Sample,
 }
@@ -118,6 +134,18 @@ pub enum Set {
     /// Typing in the colour field (applied as soon as it's a whole colour).
     ColorDraft(String),
     GradientColors(GradientColors),
+    /// A palette: one that comes with the app, or one of yours (its key).
+    Palette(String),
+    /// A palette of your own, starting from the colours in use.
+    PaletteNew,
+    /// Which of its colours to change.
+    PaletteSlot(usize),
+    /// The picker moved (applied live, saved by `Save` on release).
+    PalettePick(Hsv),
+    /// Typing in the code field (applied as soon as it's a whole colour).
+    PaletteCode(String),
+    PaletteName(String),
+    PaletteDelete,
     /// Sliders: applied live while dragging, saved by `Save` on release.
     ColorStrength(f32),
     Blur(f32),
@@ -209,6 +237,53 @@ impl App {
             Set::AlbumColors(on) => self.prefs.album_colors = on,
             Set::ColorSource(source) => {
                 self.prefs.color_source = source;
+                self.settings.editing = None;
+                self.apply_colors();
+            }
+            Set::Palette(key) => {
+                self.prefs.palette = key;
+                self.prefs.color_source = ColorSource::Palette;
+                self.edit_slot(0);
+                self.apply_colors();
+            }
+            Set::PaletteNew => {
+                if self.prefs.add_palette(self.colours_now()).is_none() {
+                    self.toast(format!("That's the most palettes there is room for ({}). Delete one to make another.", prefs::PALETTES_MOST));
+                    return Task::none();
+                }
+                self.edit_slot(0);
+                self.apply_colors();
+            }
+            Set::PaletteSlot(slot) => {
+                self.edit_slot(slot);
+                return Task::none();
+            }
+            Set::PalettePick(hsv) => {
+                let Some(slot) = self.settings.editing.as_ref().map(|e| e.slot) else { return Task::none() };
+                self.settings.editing = Some(Editing { slot, hsv, code: None });
+                self.palette_color(slot, hsv.rgb());
+                // Saved when the knob is let go.
+                return Task::none();
+            }
+            Set::PaletteCode(text) => {
+                let Some(editing) = self.settings.editing.as_mut() else { return Task::none() };
+                let slot = editing.slot;
+                editing.code = Some(text.chars().take(7).collect());
+                match Rgb::parse(&text) {
+                    Some(c) => {
+                        editing.hsv = editing.hsv.following(c);
+                        self.palette_color(slot, c);
+                    }
+                    None => return Task::none(),
+                }
+            }
+            Set::PaletteName(name) => match self.prefs.own_palette() {
+                Some(i) => self.prefs.palettes[i].name = name.chars().take(prefs::PALETTE_NAME).collect(),
+                None => return Task::none(),
+            },
+            Set::PaletteDelete => {
+                self.prefs.delete_palette();
+                self.settings.editing = None;
                 self.apply_colors();
             }
             Set::Color(hex) => {
@@ -239,7 +314,7 @@ impl App {
             Set::ResetFine => {
                 let start = Prefs::default();
                 let p = &mut self.prefs;
-                (p.color_strength, p.blur, p.panel_opacity, p.flow_speed) = (start.color_strength, start.blur, start.panel_opacity, start.flow_speed);
+                (p.blur, p.panel_opacity, p.flow_speed) = (start.blur, start.panel_opacity, start.flow_speed);
             }
             Set::CloseToTray(on) => return self.set_core(|s| s.close_to_tray = on),
             Set::Notifications(on) => return self.set_core(|s| s.notifications = on),
@@ -254,6 +329,37 @@ impl App {
             return restyled;
         }
         Task::batch([restyled, self.lyrics_restyle()])
+    }
+
+    /// Points the palette editor at one of the colours of the palette in
+    /// use, if that is one of yours.
+    fn edit_slot(&mut self, slot: usize) {
+        let slot = slot.min(prefs::BUTTONS);
+        self.settings.editing = self.prefs.own_palette().map(|i| {
+            let now = self.prefs.palettes[i].colours()[slot];
+            // The hue the picker was at stays, if this colour has none.
+            let hsv = self.settings.editing.as_ref().map_or(Hsv::of(now), |e| e.hsv.following(now));
+            Editing { slot, hsv, code: None }
+        });
+    }
+
+    /// Changes one colour of the palette in use, and shows it.
+    fn palette_color(&mut self, slot: usize, c: Rgb) {
+        if let Some(i) = self.prefs.own_palette() {
+            self.prefs.palettes[i].colours[slot.min(prefs::BUTTONS)] = c.hex();
+            self.apply_colors();
+        }
+    }
+
+    /// The colours in use, as a palette: what a new one starts from.
+    fn colours_now(&self) -> prefs::Colours {
+        if let Some(colours) = self.prefs.colours() {
+            return colours;
+        }
+        let [a, b, c] = self.backdrop_colors();
+        let accent = crate::ui::theme::accent();
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        [a, b, c, Rgb(byte(accent.r), byte(accent.g), byte(accent.b))]
     }
 
     fn own_color(&mut self, hex: &str) {

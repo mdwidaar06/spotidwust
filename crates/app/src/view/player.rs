@@ -116,6 +116,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         .step(step)
         .height(app.prefs.seek_style.height(!app.waveform.is_empty()))
         .color(album)
+        .ramp(theme::ramp(album))
         .wave(&app.waveform, duration as usize / 100)
         .wave_style(app.prefs.seek_style, app.player.playing, app.motion_on());
     // Right-click the seek bar to change its look.

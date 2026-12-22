@@ -7,6 +7,7 @@ pub mod hold;
 pub mod icons;
 pub mod lyric;
 pub mod probe;
+pub mod picker;
 pub mod progress;
 pub mod pull;
 pub mod rise;

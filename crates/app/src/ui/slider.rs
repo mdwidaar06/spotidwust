@@ -22,6 +22,8 @@ pub struct Slider<'a, Message> {
     height: f32,
     vertical: bool,
     color: Color,
+    /// What the part played runs through, from the bar's start to its end.
+    ramp: Option<[Color; 3]>,
     track: Color,
     wave: Option<&'a [f32]>,
     /// How many 100 ms slots the song has, so a partly measured wave lines
@@ -65,6 +67,7 @@ pub fn slider<'a, Message>(value: f32, on_change: impl Fn(f32) -> Message + 'a) 
         height: 18.0,
         vertical: false,
         color: Color::WHITE,
+        ramp: None,
         track: Color::from_rgba(1.0, 1.0, 1.0, 0.18),
         wave: None,
         wave_len: 0,
@@ -108,7 +111,7 @@ impl<Message> Slider<'_, Message> {
             for k in 0..=steps as usize {
                 let x = LINE / 2.0 + (end - LINE / 2.0) * k as f32 / steps;
                 let bounds = Rectangle::new(Point::new(b.x + x - LINE / 2.0, b.y + y(x) - LINE / 2.0), Size::new(LINE, LINE));
-                renderer.fill_quad(Quad { bounds, border: round, snap: false, ..Quad::default() }, Background::Color(self.color));
+                renderer.fill_quad(Quad { bounds, border: round, snap: false, ..Quad::default() }, Background::Color(self.at(x / b.width)));
             }
         }
         let (w, h) = if active { (3.0, b.height) } else { (4.0, (b.height - 2.0).min(16.0)) };
@@ -118,7 +121,7 @@ impl<Message> Slider<'_, Message> {
                 border: Border { radius: (w / 2.0).into(), ..Border::default() },
                 ..Quad::default()
             },
-            Background::Color(self.color),
+            Background::Color(self.at(self.value)),
         );
     }
 }
@@ -145,6 +148,18 @@ impl<'a, Message> Slider<'a, Message> {
         self.vertical = true;
         self
     }
+    /// The part played runs through these colours along the bar, starting
+    /// with its own; a ramp of one colour changes nothing.
+    pub fn ramp(mut self, ramp: [Color; 3]) -> Self {
+        self.ramp = (ramp[0] != ramp[1] || ramp[1] != ramp[2]).then_some(ramp);
+        self
+    }
+
+    /// The colour of the part played, `x` of the way along the bar.
+    fn at(&self, x: f32) -> Color {
+        self.ramp.map_or(self.color, |ramp| super::theme::along(ramp, x))
+    }
+
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self
@@ -338,7 +353,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
                 let h = (peak * max_h).max(2.0);
                 let x = b.x + i as f32 * (bar_w + gap);
                 let played = (i as f32 + 0.5) / n as f32 <= v;
-                let color = if played { self.color } else { Color::from_rgba(1.0, 1.0, 1.0, if active { 0.34 } else { 0.24 }) };
+                let color = if played { self.at((i as f32 + 0.5) / n as f32) } else { Color::from_rgba(1.0, 1.0, 1.0, if active { 0.34 } else { 0.24 }) };
                 if style == SeekStyle::Blocks {
                     // Whole blocks, stacked from the bottom.
                     let rows = ((b.height + 1.5) / BLOCK).floor().max(1.0);
@@ -393,7 +408,19 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
         };
         let round = Border { radius: (thickness / 2.0).into(), ..Border::default() };
         renderer.fill_quad(Quad { bounds: track, border: round, ..Quad::default() }, Background::Color(self.track));
-        renderer.fill_quad(Quad { bounds: fill, border: round, ..Quad::default() }, Background::Color(self.color));
+        let paint = match self.ramp {
+            // The colours of the whole bar, as far as the part played goes.
+            Some(_) if !self.vertical && fill.width > 0.0 => {
+                let (from, to) = ((fill.x - b.x) / b.width, (fill.x + fill.width - b.x) / b.width);
+                let mut line = iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2)).add_stop(0.0, self.at(from)).add_stop(1.0, self.at(to));
+                if from < 0.5 && to > 0.5 {
+                    line = line.add_stop((0.5 - from) / (to - from), self.at(0.5));
+                }
+                Background::Gradient(line.into())
+            }
+            _ => Background::Color(self.color),
+        };
+        renderer.fill_quad(Quad { bounds: fill, border: round, ..Quad::default() }, paint);
         if active {
             let r = 7.0;
             renderer.fill_quad(

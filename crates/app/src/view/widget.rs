@@ -134,6 +134,7 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
         .step(step)
         .height(app.prefs.seek_style.height(!app.waveform.is_empty()))
         .color(album)
+        .ramp(theme::ramp(album))
         .wave(&app.waveform, duration as usize / 100)
         .wave_style(app.prefs.seek_style, app.player.playing, app.motion_on());
     // Right-click it to change its look, as in the bar.

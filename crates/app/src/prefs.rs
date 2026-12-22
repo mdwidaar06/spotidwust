@@ -1,6 +1,7 @@
 //! Interface preferences of the native app, kept inside settings.json under
 //! `ui.native` (the core keeps `ui` as free-form JSON for the interface).
 use serde::{Deserialize, Serialize};
+use spotidwid_core::color::Rgb;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -164,17 +165,72 @@ pub enum ColorSource {
     Album,
     /// A colour you choose.
     Custom,
+    /// A palette of several colours: `Prefs::palette`.
+    Palette,
 }
 
-impl ColorSource {
-    pub const ALL: [ColorSource; 2] = [ColorSource::Album, ColorSource::Custom];
-    pub fn label(self) -> &'static str {
-        match self {
-            ColorSource::Album => "Album",
-            ColorSource::Custom => "Custom",
-        }
+/// The colours of a palette: three for the background, the strongest first,
+/// and one for buttons and highlights.
+pub type Colours = [Rgb; 4];
+
+/// Which of a palette's colours is the one for buttons and highlights.
+pub const BUTTONS: usize = 3;
+
+/// A palette that comes with the app.
+#[derive(Debug)]
+pub struct Swatch {
+    /// How it is saved.
+    pub key: &'static str,
+    pub name: &'static str,
+    pub colours: Colours,
+}
+
+const fn swatch(key: &'static str, name: &'static str, c: [u32; 4]) -> Swatch {
+    const fn rgb(v: u32) -> Rgb {
+        Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+    }
+    Swatch { key, name, colours: [rgb(c[0]), rgb(c[1]), rgb(c[2]), rgb(c[3])] }
+}
+
+/// Each a mood of its own, told apart at a glance. The colour for buttons
+/// reads on dark panels and under text (see the tests).
+pub const PALETTES: [Swatch; 10] = [
+    swatch("ember", "Ember", [0xf2542d, 0x9e1b32, 0xf5a65b, 0xff7a4d]),
+    swatch("tide", "Tide", [0x1380c4, 0x1b2f7a, 0x2ec4b6, 0x4cc2ff]),
+    swatch("moss", "Moss", [0x3d8b5a, 0x16482c, 0xc2a85a, 0x7ed39a]),
+    swatch("orchid", "Orchid", [0x9a4df0, 0x43208f, 0xe0559f, 0xc79bff]),
+    swatch("dusk", "Dusk", [0xef6f5e, 0x6a2fc4, 0x2345a8, 0xff9a8b]),
+    swatch("citrus", "Citrus", [0xe9b10c, 0xe5681a, 0x7fb41c, 0xf7c948]),
+    swatch("blossom", "Blossom", [0xe8748a, 0xe9b89a, 0x8f5a86, 0xffa8b8]),
+    swatch("velvet", "Velvet", [0x8c1c2c, 0x4a0f4f, 0xb5491c, 0xf0546c]),
+    swatch("neon", "Neon", [0x16c5dc, 0xc93be0, 0xe8c020, 0x5ee6f5]),
+    swatch("graphite", "Graphite", [0x6c7480, 0x343b46, 0x9aa3ad, 0xe4e7eb]),
+];
+
+/// A palette of your own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Palette {
+    /// Tells it from the others, whatever it is called.
+    pub id: u32,
+    pub name: String,
+    /// As #rrggbb, in the order of `Colours`.
+    pub colours: [String; 4],
+}
+
+impl Palette {
+    /// Its colours (the house rose where one doesn't parse).
+    pub fn colours(&self) -> Colours {
+        [0, 1, 2, 3].map(|i| Rgb::parse(&self.colours[i]).unwrap_or(Rgb::ROSE))
+    }
+    /// How it is saved as the chosen one.
+    pub fn key(&self) -> String {
+        format!("own-{}", self.id)
     }
 }
+
+/// The most palettes of your own that are kept, and the longest a name gets.
+pub const PALETTES_MOST: usize = 24;
+pub const PALETTE_NAME: usize = 24;
 
 /// How many colours the background gradient uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -798,6 +854,11 @@ pub struct Prefs {
     pub color_source: ColorSource,
     /// The colour you chose, as #rrggbb.
     pub custom_color: String,
+    /// The palette chosen: a `Swatch`'s key, or `Palette::key` of one of yours.
+    pub palette: String,
+    /// Palettes of your own.
+    #[serde(deserialize_with = "known_or_default")]
+    pub palettes: Vec<Palette>,
     /// How many colours the gradient uses.
     #[serde(deserialize_with = "known_or_default")]
     pub gradient_colors: GradientColors,
@@ -871,6 +932,8 @@ impl Default for Prefs {
             album_colors: false,
             color_source: ColorSource::Album,
             custom_color: SWATCHES[0].to_string(),
+            palette: String::new(),
+            palettes: Vec::new(),
             gradient_colors: GradientColors::Auto,
             color_strength: 0.85,
             blur: 0.5,
@@ -944,8 +1007,51 @@ impl Prefs {
     }
 
     /// The custom colour (the house rose if what's saved doesn't parse).
-    pub fn custom(&self) -> spotidwid_core::color::Rgb {
-        spotidwid_core::color::Rgb::parse(&self.custom_color).unwrap_or(spotidwid_core::color::Rgb::ROSE)
+    pub fn custom(&self) -> Rgb {
+        Rgb::parse(&self.custom_color).unwrap_or(Rgb::ROSE)
+    }
+
+    /// The palette in use, if the colours come from one: one of yours, or
+    /// one that comes with the app. A key that names neither (a palette from
+    /// a newer version, or one deleted by hand) gives none, and the colours
+    /// come from the cover as they do at first.
+    pub fn colours(&self) -> Option<Colours> {
+        if self.color_source != ColorSource::Palette {
+            return None;
+        }
+        let own = self.palettes.iter().find(|p| p.key() == self.palette).map(Palette::colours);
+        own.or_else(|| PALETTES.iter().find(|p| p.key == self.palette).map(|p| p.colours))
+    }
+
+    /// Which of your palettes is in use (its place in `palettes`).
+    pub fn own_palette(&self) -> Option<usize> {
+        (self.color_source == ColorSource::Palette).then(|| self.palettes.iter().position(|p| p.key() == self.palette)).flatten()
+    }
+
+    /// Adds a palette of your own with these colours and puts it in use.
+    /// Nothing happens once there are `PALETTES_MOST`.
+    pub fn add_palette(&mut self, colours: Colours) -> Option<usize> {
+        if self.palettes.len() >= PALETTES_MOST {
+            return None;
+        }
+        let id = self.palettes.iter().map(|p| p.id).max().map_or(1, |id| id.wrapping_add(1));
+        // "My palette", then "My palette 2" and so on.
+        let name = (1..).map(|n| if n == 1 { "My palette".to_string() } else { format!("My palette {n}") }).find(|name| self.palettes.iter().all(|p| p.name != *name)).unwrap_or_default();
+        let palette = Palette { id, name, colours: colours.map(Rgb::hex) };
+        self.palette = palette.key();
+        self.color_source = ColorSource::Palette;
+        self.palettes.push(palette);
+        Some(self.palettes.len() - 1)
+    }
+
+    /// Deletes the palette of yours that is in use. The colours come from
+    /// the cover again.
+    pub fn delete_palette(&mut self) {
+        if let Some(i) = self.own_palette() {
+            self.palettes.remove(i);
+            self.palette.clear();
+            self.color_source = ColorSource::Album;
+        }
     }
 
     pub fn store(&self, ui: &mut serde_json::Value) {
@@ -1050,6 +1156,119 @@ mod tests {
         let closed = Prefs { panel: None, ..Prefs::default() };
         closed.store(&mut ui);
         assert_eq!(Prefs::from_ui(&ui).panel, None);
+    }
+
+    /// What 0.7.0 wrote for someone who had changed a few things.
+    fn saved_by_0_7_0() -> serde_json::Value {
+        serde_json::json!({ "native": {
+            "look": "acrylic", "typeface": "rounded", "background": "aurora", "performance": "rich", "motion": "on",
+            "visualiser": "both", "visualiser_style": "ribbon", "visualiser_bass": "left", "pulse": false, "album_colors": true,
+            "color_source": "custom", "custom_color": "#1ed760", "gradient_colors": "two", "color_strength": 0.6, "blur": 0.3,
+            "panel_opacity": 0.7, "flow_speed": 1.5, "seek_style": "dots", "remaining_time": true, "viz_style": "wave",
+            "cover_style": "tilted", "cover_change": "cube", "lyrics_motion": "stage", "lyrics_size": "large", "lyrics_align": "centre",
+            "lyrics_blur": false, "mine": null, "surprise": null, "window": { "x": 10.0, "y": 20.0, "width": 1000.0, "height": 700.0, "maximized": false },
+            "mini_scale": 3, "mini_skin": null, "last_page": "liked", "scroll": {}, "volume_before_mute": 0.5, "recent_searches": ["a"],
+            "panel": "lyrics", "sidebar_collapsed": true
+        } })
+    }
+
+    #[test]
+    fn settings_saved_by_0_7_0_load_as_they_were() {
+        let prefs = Prefs::from_ui(&saved_by_0_7_0());
+        let expected = Prefs {
+            look: Look::Acrylic,
+            typeface: Typeface::Rounded,
+            background: Background::Aurora,
+            performance: Performance::Rich,
+            motion: Motion::On,
+            visualiser: Visualiser::Both,
+            visualiser_style: VisualiserStyle::Ribbon,
+            visualiser_bass: BassAt::Left,
+            pulse: false,
+            album_colors: true,
+            color_source: ColorSource::Custom,
+            custom_color: "#1ed760".into(),
+            gradient_colors: GradientColors::Two,
+            color_strength: 0.6,
+            blur: 0.3,
+            panel_opacity: 0.7,
+            flow_speed: 1.5,
+            seek_style: SeekStyle::Dots,
+            remaining_time: true,
+            viz_style: VizStyle::Wave,
+            cover_style: CoverStyle::Tilted,
+            cover_change: CoverChange::Cube,
+            lyrics_motion: LyricsMotion::Stage,
+            lyrics_size: LyricsSize::Large,
+            lyrics_align: LyricsAlign::Centre,
+            lyrics_blur: false,
+            window: Some(Geometry { x: 10.0, y: 20.0, width: 1000.0, height: 700.0, maximized: false }),
+            mini_scale: 3,
+            last_page: Some("liked".into()),
+            volume_before_mute: 0.5,
+            recent_searches: vec!["a".into()],
+            panel: Some(Panel::Lyrics),
+            sidebar_collapsed: true,
+            // Everything newer starts where 0.7.0 had it: no palette, and so on.
+            ..Prefs::default()
+        };
+        assert_eq!(prefs, expected);
+        assert_eq!(prefs.colours(), None, "one colour, as before");
+        // And one that had touched nothing gets the same as a new user.
+        assert_eq!(Prefs::from_ui(&serde_json::json!({ "native": {} })), Prefs::default());
+    }
+
+    #[test]
+    fn palettes_are_kept_and_unknown_ones_fall_back() {
+        let mut prefs = Prefs::default();
+        assert_eq!(prefs.colours(), None, "from the cover at first");
+        // One that comes with the app.
+        prefs.color_source = ColorSource::Palette;
+        prefs.palette = "tide".into();
+        assert_eq!(prefs.colours(), Some(PALETTES[1].colours));
+        assert_eq!(prefs.own_palette(), None);
+        // A copy of it is yours, in use at once, and can be changed.
+        let i = prefs.add_palette(prefs.colours().unwrap()).unwrap();
+        assert_eq!((prefs.own_palette(), prefs.palettes[i].name.as_str()), (Some(i), "My palette"));
+        prefs.palettes[i].colours[BUTTONS] = "#102030".into();
+        assert_eq!(prefs.colours().unwrap()[BUTTONS], Rgb(0x10, 0x20, 0x30));
+        let second = prefs.add_palette(PALETTES[0].colours).unwrap();
+        assert_eq!(prefs.palettes[second].name, "My palette 2");
+        assert_ne!(prefs.palettes[i].key(), prefs.palettes[second].key());
+        // They come back from the file as they went in.
+        let mut ui = serde_json::Value::Null;
+        prefs.store(&mut ui);
+        assert_eq!(Prefs::from_ui(&ui), prefs);
+        assert_eq!(ui["native"]["color_source"], "palette");
+        // Deleting the one in use goes back to the cover and keeps the other.
+        prefs.delete_palette();
+        assert_eq!((prefs.color_source, prefs.palettes.len(), prefs.colours()), (ColorSource::Album, 1, None));
+        // A palette this version doesn't have, a colour that isn't one, and
+        // a list that isn't a list: none of them loses the other settings.
+        ui["native"]["palette"] = "holo".into();
+        ui["native"]["look"] = "clean".into();
+        let loaded = Prefs::from_ui(&ui);
+        assert_eq!((loaded.colours(), loaded.look), (None, Look::Clean));
+        ui["native"]["palette"] = prefs.palettes[0].key().into();
+        ui["native"]["palettes"][0]["colours"][0] = "nope".into();
+        assert_eq!(Prefs::from_ui(&ui).colours().unwrap()[0], Rgb::ROSE);
+        ui["native"]["palettes"] = "many".into();
+        let loaded = Prefs::from_ui(&ui);
+        assert_eq!((loaded.palettes.len(), loaded.look), (0, Look::Clean));
+        ui["native"]["color_source"] = "rainbow".into();
+        assert_eq!(Prefs::from_ui(&ui).color_source, ColorSource::Album);
+        // There is an end to them.
+        let mut many = Prefs::default();
+        while many.add_palette(PALETTES[0].colours).is_some() {}
+        assert_eq!(many.palettes.len(), PALETTES_MOST);
+    }
+
+    #[test]
+    fn palettes_that_come_with_the_app_are_told_apart() {
+        for (i, a) in PALETTES.iter().enumerate() {
+            assert!(PALETTES.iter().skip(i + 1).all(|b| a.key != b.key && a.name != b.name && a.colours != b.colours), "{}", a.name);
+            assert_eq!(a.key, a.name.to_lowercase());
+        }
     }
 
     #[test]

@@ -51,6 +51,9 @@ const CLEAN_DIVIDER: Color = Color::from_rgb(0x2a as f32 / 255.0, 0x2a as f32 / 
 /// they lift off the page even where the shadow has little dark to show on.
 const CLEAN_POPUP: Color = Color::from_rgb(0x28 as f32 / 255.0, 0x28 as f32 / 255.0, 0x2d as f32 / 255.0);
 
+/// What Material's palette is made from: the source colour, and a palette's other two.
+type Sources = (Color, Option<[Color; 2]>);
+
 thread_local! {
     static LOOK: Cell<Look> = const { Cell::new(Look::Glass) };
     static ACCENT: Cell<Color> = const { Cell::new(ROSE) };
@@ -58,8 +61,10 @@ thread_local! {
     /// The colour the accent was made from, as it is on the cover.
     static SOURCE: Cell<Color> = const { Cell::new(ROSE) };
     static PANEL_ALPHA: Cell<f32> = const { Cell::new(0.5) };
-    /// Material's palette, and the colour it was made from.
-    static TONES: Cell<Option<(Color, Tones)>> = const { Cell::new(None) };
+    /// A palette's second and third colour, light enough to draw with (none: one colour).
+    static OTHERS: Cell<Option<[Color; 2]>> = const { Cell::new(None) };
+    /// Material's palette, and the colours it was made from.
+    static TONES: Cell<Option<(Sources, Tones)>> = const { Cell::new(None) };
     static SOFTWARE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -144,6 +149,9 @@ pub struct Tones {
     pub container: Color,
     pub on_container: Color,
     pub secondary: Color,
+    /// What is chosen among a few: a chip, an option. The palette's third colour.
+    pub tertiary: Color,
+    pub on_tertiary: Color,
     pub surface: Color,
     low: Color,
     mid: Color,
@@ -158,17 +166,28 @@ impl Tones {
         mix(self.outline, self.on_container, 0.42)
     }
 
-    fn from(source: Color) -> Self {
-        let (hue, saturation) = hue_of(source);
+    /// One source colour makes them all. A palette's second colour gives
+    /// the secondary tones and its third the tertiary ones, as in Google's
+    /// schemes; without a palette they are the source's own.
+    fn from(source: Color, others: Option<[Color; 2]>) -> Self {
         // A grey cover makes a grey scheme.
-        let k = if saturation < 0.06 { 0.12 } else { (0.55 + saturation * 0.6).min(1.0) };
+        let strength = |saturation: f32| if saturation < 0.06 { 0.12 } else { (0.55 + saturation * 0.6).min(1.0) };
+        let (hue, saturation) = hue_of(source);
+        let k = strength(saturation);
+        let of = |c: Color| {
+            let (hue, saturation) = hue_of(c);
+            (hue, strength(saturation))
+        };
+        let (second, third) = others.map_or(((hue, k), (hue, k)), |[b, c]| (of(b), of(c)));
         let tone = |s: f32, t: f32| tone(hue, s * k, t);
         Self {
             primary: tone(0.72, 80.0),
             on_primary: tone(0.6, 16.0),
             container: tone(0.55, 32.0),
             on_container: tone(0.7, 91.0),
-            secondary: tone(0.3, 29.0),
+            secondary: self::tone(second.0, 0.3 * second.1, 29.0),
+            tertiary: self::tone(third.0, 0.55 * third.1, 32.0),
+            on_tertiary: self::tone(third.0, 0.7 * third.1, 91.0),
             surface: tone(0.2, 6.0),
             low: tone(0.18, 10.5),
             mid: tone(0.17, 14.0),
@@ -180,11 +199,11 @@ impl Tones {
 
 /// Material's palette for the current accent.
 pub fn tones() -> Tones {
-    let source = SOURCE.with(|s| s.get());
+    let source = (SOURCE.with(|s| s.get()), OTHERS.with(|o| o.get()));
     TONES.with(|cached| match cached.get() {
         Some((from, tones)) if from == source => tones,
         _ => {
-            let tones = Tones::from(source);
+            let tones = Tones::from(source.0, source.1);
             cached.set(Some((source, tones)));
             tones
         }
@@ -252,13 +271,59 @@ pub fn set_panel_alpha(a: f32) {
     PANEL_ALPHA.with(|p| p.set(a.clamp(0.15, 0.95)));
 }
 
+/// Where the interface's colours come from.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Source {
+    /// The colour of buttons and highlights (none: the house rose).
+    pub accent: Option<[f32; 3]>,
+    /// A palette's second and third colour. With them the accent is used as
+    /// chosen, not made vivid.
+    pub others: Option<[[f32; 3]; 2]>,
+}
+
 /// Set once per frame by the view. Rose, or a vivid album colour when the
-/// interface follows the album (then panels also take a faint tint of it).
-pub fn set_accent(album: Option<[f32; 3]>) {
-    let c = album.map(vivid).unwrap_or(ROSE);
+/// interface follows the album (then panels also take a faint tint of it),
+/// or a palette's colours.
+pub fn set_accent(from: Source) {
+    let c = match (from.accent, from.others) {
+        (Some(c), Some(_)) => lifted(rgb(c)),
+        (Some(c), None) => vivid(c),
+        (None, _) => ROSE,
+    };
     ACCENT.with(|a| a.set(c));
-    TINT.with(|t| t.set(album.map(|_| c)));
-    SOURCE.with(|s| s.set(album.map_or(ROSE, rgb)));
+    TINT.with(|t| t.set(from.accent.map(|_| c)));
+    SOURCE.with(|s| s.set(from.accent.map_or(ROSE, rgb)));
+    OTHERS.with(|o| o.set(from.others.map(|others| others.map(|c| lifted(rgb(c))))));
+}
+
+/// The least light (L*) a colour that draws on dark panels may be: 3:1 on
+/// the lightest of them.
+const DRAWN: f32 = 58.0;
+
+/// `c`, made light enough to draw with on dark panels. Its hue and how
+/// colourful it is stay, so a grey stays grey.
+pub fn lifted(c: Color) -> Color {
+    if lightness(c) >= DRAWN {
+        return c;
+    }
+    let (hue, saturation) = hue_of(c);
+    tone(hue, saturation, DRAWN)
+}
+
+/// What a line of colour runs through from its start to its end: the
+/// palette's colours from `key` on, or `key` alone without a palette. The
+/// seek bar and the visualisers draw with it.
+pub fn ramp(key: Color) -> [Color; 3] {
+    match OTHERS.with(|o| o.get()) {
+        Some([second, third]) => [key, second, third],
+        None => [key; 3],
+    }
+}
+
+/// The colour `t` of the way (0 to 1) along a ramp.
+pub fn along(ramp: [Color; 3], t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0) * 2.0;
+    if t < 1.0 { mix(ramp[0], ramp[1], t) } else { mix(ramp[1], ramp[2], t - 1.0) }
 }
 
 /// The accent colour: highlights, the active page, primary buttons, toggles.
@@ -269,7 +334,14 @@ pub fn accent() -> Color {
 /// The colour of the play button and the part of the song played: the
 /// cover's own, or Material's main colour.
 pub fn key(album: [f32; 3]) -> Color {
-    if look() == Look::Material { tones().primary } else { rgb(album) }
+    if look() == Look::Material {
+        tones().primary
+    } else if OTHERS.with(|o| o.get()).is_some() {
+        // A palette has a colour of its own for this; `album` is its backdrop's.
+        ACCENT.with(|a| a.get())
+    } else {
+        rgb(album)
+    }
 }
 
 /// An album colour made bright and saturated enough to read as an accent
@@ -382,10 +454,45 @@ fn over(base: Color, wash: Color) -> Color {
     Color { a: base.a, ..mix(base, Color { a: base.a, ..wash }, wash.a) }
 }
 
-/// Readable text on top of a colour.
+/// What is drawn on bright colours: all but black, so it reads on every
+/// colour that white doesn't.
+pub const INK: Color = Color::from_rgb(0.02, 0.02, 0.024);
+
+/// How bright a colour is, as the contrast rules count it (0 to 1).
+pub fn luminance(c: Color) -> f32 {
+    let linear = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+}
+
+/// How far apart two solid colours are, from 1 (the same) to 21 (black on
+/// white). Text wants 4.5, icons and the edges of controls 3 (WCAG).
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
+    (a / b).max(b / a)
+}
+
+/// An icon on top of a colour: white where it stands out well (3:1 and a
+/// little more), ink on anything brighter.
 pub fn on(c: Color) -> Color {
-    let l = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-    if l > 0.62 { Color::from_rgb(0.08, 0.08, 0.1) } else { Color::WHITE }
+    if contrast(Color::WHITE, c) >= 3.5 { Color::WHITE } else { INK }
+}
+
+/// A colour to write on, and what to write with (4.5:1). White stays white
+/// where it nearly reads: the colour goes a little deeper under it.
+pub fn filled(c: Color) -> (Color, Color) {
+    let text = on(c);
+    if text == INK || contrast(text, c) >= 4.5 {
+        return (c, text);
+    }
+    // Deeper in even steps until white reads; the hue stays.
+    let mut fill = c;
+    for _ in 0..24 {
+        fill = Color { r: fill.r * 0.97, g: fill.g * 0.97, b: fill.b * 0.97, a: c.a };
+        if contrast(text, fill) >= 4.5 {
+            break;
+        }
+    }
+    (fill, text)
 }
 
 pub fn theme() -> Theme {
@@ -676,8 +783,11 @@ pub fn window_button(close: bool) -> impl Fn(&Theme, button::Status) -> button::
 
 /// A filled button (primary actions).
 pub fn pill(color: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
+    let (color, text) = filled(color);
     move |_, status| {
         let c = match status {
+            // Under white text it goes deeper, so the text reads as well as before.
+            button::Status::Hovered if text == Color::WHITE => mix(color, Color::BLACK, 0.08),
             button::Status::Hovered => Color { r: (color.r * 1.08).min(1.0), g: (color.g * 1.08).min(1.0), b: (color.b * 1.08).min(1.0), a: 1.0 },
             button::Status::Pressed => Color { r: color.r * 0.9, g: color.g * 0.9, b: color.b * 0.9, a: 1.0 },
             button::Status::Disabled => with_alpha(color, 0.4),
@@ -687,7 +797,7 @@ pub fn pill(color: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
         let pressed = look() == Look::Material && matches!(status, button::Status::Pressed);
         button::Style {
             background: Some(Background::Color(c)),
-            text_color: on(color),
+            text_color: text,
             border: Border { radius: if pressed { 12.0 } else { radius_button() }.into(), ..Border::default() },
             shadow: if look() == Look::Glass { shadow(with_alpha(color, 0.35), 6.0, 18.0) } else { Shadow::default() },
             ..button::Style::default()
@@ -764,8 +874,8 @@ pub fn chip(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let hovered = matches!(status, button::Status::Hovered);
         let (chosen, text) = match look() {
-            Look::Material => (tones().container, tones().on_container),
-            Look::Acrylic => (accent(), self::on(accent())),
+            Look::Material => (tones().tertiary, tones().on_tertiary),
+            Look::Acrylic => filled(accent()),
             _ => (TEXT, Color::from_rgb(0.07, 0.07, 0.08)),
         };
         // In Material a chip is square until it is chosen.
@@ -865,10 +975,81 @@ mod tests {
         assert!((lightness(Color::WHITE) - 100.0).abs() < 0.1 && lightness(Color::BLACK) < 0.01);
     }
 
+    /// A solid colour for what a see-through one looks like over the window's own.
+    fn solid(c: Color) -> Color {
+        let ground = ground();
+        Color { r: ground.r + (c.r - ground.r) * c.a, g: ground.g + (c.g - ground.g) * c.a, b: ground.b + (c.b - ground.b) * c.a, a: 1.0 }
+    }
+
+    #[test]
+    fn every_palette_reads_in_every_look() {
+        use crate::prefs::{BUTTONS, PALETTES};
+        let f = |c: spotidwid_core::color::Rgb| [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0];
+        // Palettes that come with the app, and what someone might make: all black, all white, a dark blue.
+        let made = [[0x000000; 4], [0xffffff; 4], [0x0a1a5c; 4]].map(|c| c.map(|v: u32| spotidwid_core::color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)));
+        for colours in PALETTES.iter().map(|p| p.colours).chain(made) {
+            for look in Look::ALL {
+                set_look(look);
+                set_accent(Source { accent: Some(f(colours[BUTTONS])), others: Some([f(colours[1]), f(colours[2])]) });
+                let panels = [solid(surface()), solid(surface_strong())];
+                let named = format!("{colours:?} in {look:?}");
+                // The accent and the colours lines run through draw on the panels (3:1).
+                let key = key(f(colours[0]));
+                for c in [accent(), key].into_iter().chain(ramp(key)) {
+                    assert!(panels.iter().all(|p| contrast(c, *p) >= 3.0), "{named}: {c:?} on a panel");
+                }
+                // Icons on the accent (3:1), and text on a button of it (4.5:1).
+                assert!(contrast(on(key), key) >= 3.0 && contrast(on(accent()), accent()) >= 3.0, "{named}: an icon");
+                let (fill, text) = filled(accent());
+                assert!(contrast(text, fill) >= 4.5, "{named}: text on a button, {}", contrast(text, fill));
+                if look == Look::Material {
+                    let t = tones();
+                    for (text, under) in [(t.on_primary, t.primary), (t.on_container, t.container), (t.on_tertiary, t.tertiary), (TEXT, t.secondary), (TEXT, t.high)] {
+                        assert!(contrast(text, under) >= 4.5, "{named}: {text:?} on {under:?}");
+                    }
+                }
+            }
+        }
+        set_look(Look::Glass);
+        set_accent(Source::default());
+    }
+
+    #[test]
+    fn text_on_a_colour_reads_whatever_the_colour() {
+        // Every hue at every lightness: nothing falls between white and ink.
+        for h in 0..36 {
+            for l in 1..20 {
+                let c = hsl(h as f32 / 36.0, 0.8, l as f32 / 20.0);
+                assert!(contrast(on(c), c) >= 3.0, "{c:?}");
+                let (fill, text) = filled(c);
+                assert!(contrast(text, fill) >= 4.5, "{c:?}: {}", contrast(text, fill));
+                // The fill is the colour asked for, or a little deeper.
+                assert!(contrast(fill, c) < 1.4, "{c:?} became {fill:?}");
+            }
+        }
+        // The house rose keeps its white text.
+        assert_eq!(filled(ROSE).1, Color::WHITE);
+        assert_eq!(on(ROSE), Color::WHITE);
+    }
+
+    #[test]
+    fn without_a_palette_everything_is_one_colour() {
+        set_accent(Source { accent: Some([0.2, 0.5, 0.9]), others: None });
+        let key = rgb([0.2, 0.5, 0.9]);
+        assert_eq!(ramp(key), [key; 3]);
+        assert_eq!(along(ramp(key), 0.7), key);
+        set_accent(Source { accent: Some([0.2, 0.5, 0.9]), others: Some([[0.9, 0.2, 0.2], [0.1, 0.8, 0.3]]) });
+        let line = ramp(key);
+        for (t, c) in [(0.0, line[0]), (0.5, line[1]), (1.0, line[2])] {
+            assert!(contrast(along(line, t), c) < 1.001, "{t}");
+        }
+        set_accent(Source::default());
+    }
+
     #[test]
     fn a_material_scheme_keeps_the_hue_and_stays_readable() {
         for source in [Color::from_rgb(0.9, 0.2, 0.3), Color::from_rgb(0.2, 0.5, 0.9), Color::from_rgb(0.85, 0.8, 0.1), Color::from_rgb(0.5, 0.5, 0.5)] {
-            let t = Tones::from(source);
+            let t = Tones::from(source, None);
             // Text on each pair is at least four and a half times lighter or darker (WCAG AA).
             let ratio = |a: Color, b: Color| {
                 let y = |c: Color| ((lightness(c) + 16.0) / 116.0).powi(3) + 0.05;

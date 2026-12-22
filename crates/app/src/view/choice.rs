@@ -61,7 +61,9 @@ pub fn tiles<'a>(width: f32, tiles: Vec<Tile<'a>>) -> Element<'a, Message> {
     let tiles = tiles.into_iter().map(|t| {
         let label = text(t.label).size(theme::T_SMALL).font(if t.on { SEMIBOLD } else { Font::DEFAULT }).color(if t.on { theme::TEXT } else { theme::DIM }).wrapping(text::Wrapping::None);
         let picture = container(still(t.picture)).width(Length::Fill).height(PICTURE).center_y(PICTURE).clip(true);
-        button(column![picture, label].spacing(theme::S2).align_x(Alignment::Center).width(Length::Fill))
+        // A long name is cut off at the tile's edge rather than drawn over the next one.
+        let label = container(label).max_width(f32::INFINITY).clip(true);
+        button(column![picture, label].spacing(theme::S2).align_x(Alignment::Center).width(Length::Fill).clip(true))
             .padding([theme::S2 + 2.0, theme::S2 + 2.0])
             .width(Length::Fill)
             .style(theme::option(t.on))

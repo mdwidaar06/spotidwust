@@ -901,12 +901,27 @@ impl App {
     /// Points the gradient at the colours Settings asks for: the cover's or
     /// your own, blended into as many colours as chosen.
     pub(crate) fn apply_colors(&mut self) {
-        let found = match self.prefs.color_source {
-            crate::prefs::ColorSource::Custom => vec![self.prefs.custom()],
-            crate::prefs::ColorSource::Album if self.cover_colors.is_empty() => HOUSE_COLORS.to_vec(),
-            crate::prefs::ColorSource::Album => self.cover_colors.clone(),
-        };
-        self.set_palette(spotidwid_core::color::blend(&found, self.prefs.gradient_colors.blend()));
+        self.set_palette(self.backdrop_colors());
+    }
+
+    /// The three colours behind the window, as Settings asks for them: a
+    /// palette's own, or the cover's or your one colour blended into as many
+    /// as chosen.
+    pub(crate) fn backdrop_colors(&self) -> [Rgb; 3] {
+        use crate::prefs::ColorSource;
+        if let Some([a, b, c, _]) = self.prefs.colours() {
+            return [a, b, c];
+        }
+        if self.prefs.color_source == ColorSource::Custom {
+            return spotidwid_core::color::blend(&[self.prefs.custom()], self.prefs.gradient_colors.blend());
+        }
+        self.cover_backdrop()
+    }
+
+    /// The same from the cover of the song playing, whatever is chosen.
+    pub(crate) fn cover_backdrop(&self) -> [Rgb; 3] {
+        let found = if self.cover_colors.is_empty() { &HOUSE_COLORS[..] } else { &self.cover_colors[..] };
+        spotidwid_core::color::blend(found, self.prefs.gradient_colors.blend())
     }
 
     fn set_palette(&mut self, p: [Rgb; 3]) {
@@ -947,24 +962,27 @@ impl App {
         self.flow();
     }
 
-    /// What the accent follows: your colour, or the album's when "Use album
-    /// colours" is on (always in Material, which is all made from one colour)
-    /// and a song is playing; otherwise the house rose.
-    pub fn accent_source(&self) -> Option<[f32; 3]> {
+    /// What the accent follows: your colour or palette, or the album's when
+    /// "Use album colours" is on (always in Material, which is all made from
+    /// one colour) and a song is playing; otherwise the house rose.
+    pub fn accent_source(&self) -> crate::ui::theme::Source {
         self.accent_source_in(self.prefs.look)
     }
 
-    fn accent_source_in(&self, look: Look) -> Option<[f32; 3]> {
-        match self.prefs.color_source {
-            crate::prefs::ColorSource::Custom => {
-                let c = self.prefs.custom();
-                Some([c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0])
-            }
-            crate::prefs::ColorSource::Album => {
+    fn accent_source_in(&self, look: Look) -> crate::ui::theme::Source {
+        use crate::prefs::ColorSource;
+        let f = |c: Rgb| [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0];
+        if let Some([_, second, third, buttons]) = self.prefs.colours() {
+            return crate::ui::theme::Source { accent: Some(f(buttons)), others: Some([f(second), f(third)]) };
+        }
+        let accent = match self.prefs.color_source {
+            ColorSource::Custom => Some(f(self.prefs.custom())),
+            _ => {
                 let follow = self.prefs.album_colors || look == Look::Material;
                 (follow && self.player.item.is_some()).then_some(self.scene.album)
             }
-        }
+        };
+        crate::ui::theme::Source { accent, others: None }
     }
 
     pub fn pulse_on(&self) -> bool {
