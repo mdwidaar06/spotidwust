@@ -194,6 +194,11 @@ impl MiniState {
         Self { open: true, playlist: true, on_top: true, ..Self::default() }
     }
 
+    /// The system's scale (1 until it's known).
+    pub fn os_scale(&self) -> f32 {
+        if self.os_scale > 0.0 { self.os_scale } else { 1.0 }
+    }
+
     /// The visualiser is on screen.
     pub fn viz_showing(&self) -> bool {
         self.open && !self.shaded && self.viz != VizMode::Off

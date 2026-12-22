@@ -1,28 +1,73 @@
 //! Settings: which tab is open, and what its controls change.
+use super::panel::LyricsView;
 use super::{App, Message, Page};
-use crate::prefs::{self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, Look, Motion, Performance, Prefs, SeekStyle, Styles, Typeface, Visualiser, VisualiserStyle};
+use crate::prefs::{
+    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, Performance, Prefs, SeekStyle, Styles, Typeface, Visualiser, VisualiserStyle,
+};
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::Task;
 use spotidwid_core::color::Rgb;
+use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
     #[default]
     Look,
     Player,
+    Lyrics,
     Sound,
     App,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Look, Tab::Player, Tab::Sound, Tab::App];
+    pub const ALL: [Tab; 5] = [Tab::Look, Tab::Player, Tab::Lyrics, Tab::Sound, Tab::App];
     pub fn label(self) -> &'static str {
         match self {
             Tab::Look => "Look",
             Tab::Player => "Player",
+            Tab::Lyrics => "Lyrics",
             Tab::Sound => "Sound",
             Tab::App => "App",
         }
+    }
+}
+
+/// Where lyrics come from: `lyrics_source` in the core's settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LyricsFrom {
+    /// Spotify, then LRCLIB.
+    Auto,
+    Spotify,
+    Lrclib,
+    Off,
+}
+
+impl LyricsFrom {
+    pub const ALL: [LyricsFrom; 4] = [LyricsFrom::Auto, LyricsFrom::Spotify, LyricsFrom::Lrclib, LyricsFrom::Off];
+    pub fn label(self) -> &'static str {
+        match self {
+            LyricsFrom::Auto => "Auto",
+            LyricsFrom::Spotify => "Spotify",
+            LyricsFrom::Lrclib => "LRCLIB",
+            LyricsFrom::Off => "Off",
+        }
+    }
+    /// The one saved as `name`: the label in lower case.
+    pub fn saved(name: &str) -> Self {
+        Self::ALL.into_iter().find(|from| from.label().eq_ignore_ascii_case(name)).unwrap_or(LyricsFrom::Auto)
+    }
+}
+
+/// Where the lyrics on the Lyrics tab are: at `ms` since `since`.
+#[derive(Debug, Clone, Copy)]
+pub struct Sample {
+    pub ms: u32,
+    pub since: Instant,
+}
+
+impl Default for Sample {
+    fn default() -> Self {
+        Sample { ms: 0, since: Instant::now() }
     }
 }
 
@@ -34,6 +79,8 @@ pub struct State {
     pub fine: bool,
     /// What is typed in the colour field so far.
     pub colour: Option<String>,
+    /// The lyrics that show what the Lyrics tab's settings do.
+    pub sample: Sample,
     /// The last mix from "Surprise me", which isn't worth keeping as yours.
     surprise: Option<Styles>,
 }
@@ -62,6 +109,13 @@ pub enum Set {
     /// The big cover flat or tilted, and how it changes with the song.
     CoverStyle(CoverStyle),
     CoverChange(CoverChange),
+    LyricsMotion(LyricsMotion),
+    LyricsSize(LyricsSize),
+    LyricsAlign(LyricsAlign),
+    LyricsBlur(bool),
+    LyricsFrom(LyricsFrom),
+    /// The Lyrics tab's own lyrics go on from this many ms.
+    Sample(u32),
     Performance(Performance),
     Motion(Motion),
     Pulse(bool),
@@ -95,9 +149,13 @@ impl From<Set> for Message {
 
 impl App {
     pub(super) fn settings_update(&mut self, set: Set) -> Task<Message> {
+        // What decides where the lines of lyrics are.
+        let laid_out = |p: &Prefs| (p.typeface, p.lyrics_motion, p.lyrics_size, p.lyrics_align);
+        let before = laid_out(&self.prefs);
         match set {
             Set::Tab(tab) => {
                 self.settings.tab = tab;
+                self.settings.sample = Sample::default();
                 return op::scroll_to(Page::Settings.scroll_id(), AbsoluteOffset { x: 0.0, y: 0.0 });
             }
             Set::Fine(open) => {
@@ -124,6 +182,20 @@ impl App {
             Set::SeekStyle(style) => self.prefs.seek_style = style,
             Set::CoverStyle(style) => self.prefs.cover_style = style,
             Set::CoverChange(change) => self.prefs.cover_change = change,
+            Set::LyricsMotion(motion) => self.prefs.lyrics_motion = motion,
+            Set::LyricsSize(size) => self.prefs.lyrics_size = size,
+            Set::LyricsAlign(align) => self.prefs.lyrics_align = align,
+            Set::LyricsBlur(on) => self.prefs.lyrics_blur = on,
+            Set::LyricsFrom(from) => {
+                let saved = self.set_core(|s| s.lyrics_source = from.label().to_lowercase());
+                // Look for this song's again, there.
+                self.panel.lyrics = LyricsView::default();
+                return Task::batch([saved, self.panel_follow_song()]);
+            }
+            Set::Sample(ms) => {
+                self.settings.sample = Sample { ms, since: Instant::now() };
+                return Task::none();
+            }
             Set::Performance(p) => self.prefs.performance = p,
             Set::Motion(motion) => {
                 self.prefs.motion = motion;
@@ -183,7 +255,11 @@ impl App {
                 self.sidebar_peek = false;
             }
         }
-        self.restyle()
+        let restyled = self.restyle();
+        if laid_out(&self.prefs) == before {
+            return restyled;
+        }
+        Task::batch([restyled, self.lyrics_restyle()])
     }
 
     /// Before a theme replaces them: remembers styles of your own.
@@ -223,6 +299,14 @@ impl App {
 mod tests {
     use super::*;
     use crate::prefs::PRESETS;
+
+    #[test]
+    fn the_lyrics_source_is_saved_as_the_core_reads_it() {
+        assert_eq!(LyricsFrom::ALL.map(|from| from.label().to_lowercase()), ["auto", "spotify", "lrclib", "off"]);
+        assert!(LyricsFrom::ALL.into_iter().all(|from| LyricsFrom::saved(&from.label().to_lowercase()) == from));
+        assert_eq!(LyricsFrom::saved("genius"), LyricsFrom::Auto);
+        assert_eq!(LyricsFrom::saved(&spotidwid_core::config::Settings::default().lyrics_source), LyricsFrom::Auto);
+    }
 
     #[test]
     fn a_theme_only_replaces_a_mix_after_keeping_it() {

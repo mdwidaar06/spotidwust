@@ -408,7 +408,8 @@ pub enum Message {
     Shortcuts(bool),
     DismissToast,
     /// A control whose screen hasn't been ported yet.
-    NotYet(&'static str),
+    /// Something without a page was clicked.
+    CantOpen,
     /// Your Library, Search, playlist pages, drag and drop.
     Lib(Lib),
     /// The right-click menu.
@@ -843,6 +844,9 @@ impl App {
                 }
             }
             tasks.push(self.panel_follow_song());
+        } else {
+            // Paused, no clock tells the lyrics that the song was moved.
+            tasks.push(self.follow_lyrics());
         }
         let shown = self.player.playing && self.prefs.visualiser.on() && self.prefs.performance.viz_fps() > 0;
         let motion = self.motion_on();
@@ -1051,6 +1055,9 @@ impl App {
                     (see_through, hwnd)
                 })
                 .map(|(see_through, hwnd)| Message::PlatformReady { see_through, hwnd });
+                // Changes of its scale are reported, the one it starts with isn't.
+                let scale = window::scale_factor(id).map(|scale| Message::WindowEvent(window::Event::Rescaled(scale)));
+                let platform = Task::batch([platform, scale]);
                 // Opened again after closing to the tray: back where it was.
                 if self.tray.is_some() {
                     return Task::batch([platform, self.restore_scroll(), if std::mem::take(&mut self.reopen_mini) { self.mini_update(Mini::Open) } else { Task::none() }]);
@@ -1420,7 +1427,7 @@ impl App {
                     let ms = (v * item.duration_ms as f32) as u32;
                     self.player.position_ms = ms;
                     self.anchor = Instant::now();
-                    return self.transport(Transport::Seek(ms));
+                    return Task::batch([self.follow_lyrics(), self.transport(Transport::Seek(ms))]);
                 }
             }
             Message::VolumePreview(v) => self.volume_preview = Some(v),
@@ -1561,7 +1568,7 @@ impl App {
                 mouse::Button::Forward => return self.update(Message::Forward),
                 _ => {}
             },
-            Message::NotYet(what) => self.toast(format!("{what} arrives in a later step of the native port.")),
+            Message::CantOpen => self.toast("This can't be opened in Spotidwid."),
             Message::Lib(l) => return self.library_update(l),
             Message::Menu(m) => return self.menu_update(m),
             Message::Ctl(c) => return self.controls_update(c),
@@ -1641,6 +1648,31 @@ impl App {
         Task::none()
     }
 
+    /// The keys that drive the player, the same in the main window and the
+    /// pop-out player.
+    fn player_key(&mut self, key: &Key, mods: Modifiers) -> Option<Task<Message>> {
+        let ctrl = mods.command();
+        let message = match key.as_ref() {
+            Key::Named(Named::ArrowRight) if ctrl => Message::Transport(Transport::Next),
+            Key::Named(Named::ArrowLeft) if ctrl => Message::Transport(Transport::Previous),
+            Key::Named(Named::ArrowRight) if mods.shift() => return Some(self.external(Ext::SeekBy(10_000))),
+            Key::Named(Named::ArrowLeft) if mods.shift() => return Some(self.external(Ext::SeekBy(-10_000))),
+            Key::Named(Named::ArrowUp) if ctrl => Message::VolumeCommit((self.player.volume + 0.05).min(1.0) as f32),
+            Key::Named(Named::ArrowDown) if ctrl => Message::VolumeCommit((self.player.volume - 0.05).max(0.0) as f32),
+            // Alt Shift B saves the song playing, as in Spotify.
+            Key::Character(c) if mods.alt() && mods.shift() && c.eq_ignore_ascii_case("b") => Message::ToggleLike,
+            Key::Character("s") if ctrl => Message::Transport(Transport::Shuffle(!self.player.shuffle)),
+            Key::Character("r") if ctrl => Message::Transport(Transport::Repeat(match self.player.repeat {
+                Repeat::Off => Repeat::Context,
+                Repeat::Context => Repeat::Track,
+                Repeat::Track => Repeat::Off,
+            })),
+            Key::Character("m" | "M") if ctrl && mods.shift() => Message::ToggleMute,
+            _ => return None,
+        };
+        Some(self.update(message))
+    }
+
     /// The keyboard shortcuts of the Tauri app.
     fn key(&mut self, key: Key, mods: Modifiers) -> Task<Message> {
         let ctrl = mods.command();
@@ -1649,24 +1681,13 @@ impl App {
                 return task;
             }
         }
+        if let Some(task) = self.player_key(&key, mods) {
+            return task;
+        }
         match key.as_ref() {
             Key::Named(Named::Space) if !ctrl => return self.update(Message::Transport(Transport::Toggle)),
-            Key::Named(Named::ArrowRight) if ctrl => return self.update(Message::Transport(Transport::Next)),
-            Key::Named(Named::ArrowLeft) if ctrl => return self.update(Message::Transport(Transport::Previous)),
-            Key::Named(Named::ArrowRight) if mods.shift() => return self.external(Ext::SeekBy(10_000)),
-            Key::Named(Named::ArrowLeft) if mods.shift() => return self.external(Ext::SeekBy(-10_000)),
-            // Alt Shift B saves the song playing, as in Spotify.
-            Key::Character(c) if mods.alt() && mods.shift() && c.eq_ignore_ascii_case("b") => return self.update(Message::ToggleLike),
             Key::Named(Named::ArrowLeft) if mods.alt() => return self.update(Message::Back),
             Key::Named(Named::ArrowRight) if mods.alt() => return self.update(Message::Forward),
-            Key::Named(Named::ArrowUp) if ctrl => {
-                let v = (self.player.volume + 0.05).min(1.0) as f32;
-                return self.update(Message::VolumeCommit(v));
-            }
-            Key::Named(Named::ArrowDown) if ctrl => {
-                let v = (self.player.volume - 0.05).max(0.0) as f32;
-                return self.update(Message::VolumeCommit(v));
-            }
             Key::Named(Named::ArrowDown | Named::ArrowUp) => {
                 let down = matches!(key.as_ref(), Key::Named(Named::ArrowDown));
                 let page = self.page;
@@ -1715,16 +1736,6 @@ impl App {
                 self.drop_toasts(usize::MAX);
             }
             Key::Character(c) if ctrl => match c {
-                "s" => return self.update(Message::Transport(Transport::Shuffle(!self.player.shuffle))),
-                "r" => {
-                    let next = match self.player.repeat {
-                        Repeat::Off => Repeat::Context,
-                        Repeat::Context => Repeat::Track,
-                        Repeat::Track => Repeat::Off,
-                    };
-                    return self.update(Message::Transport(Transport::Repeat(next)));
-                }
-                "m" | "M" if mods.shift() => return self.update(Message::ToggleMute),
                 "m" | "M" => return self.mini_update(Mini::Toggle),
                 "l" | "L" if mods.shift() => return self.update(Message::Panel(Pnl::Toggle(crate::prefs::Panel::Lyrics))),
                 "q" | "Q" if mods.shift() => return self.update(Message::Panel(Pnl::Toggle(crate::prefs::Panel::Queue))),
@@ -1807,7 +1818,7 @@ impl App {
         // the pop-out player's springs and lyrics move either way.
         let mini = self.mini.open;
         subs.extend(self.mini_subscription());
-        if (!mini && self.motion.moving()) || self.lyrics_moving() || self.widget.moving() {
+        if (!mini && self.motion.moving()) || self.lyrics_waiting() || self.widget.moving() {
             subs.push(window::frames().map(Message::Frame));
         }
         let perf = self.prefs.performance;

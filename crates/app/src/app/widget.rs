@@ -11,17 +11,17 @@
 //! first and the drawer then slides out on a spring; to close it the drawer
 //! slides back and the window shrinks after.
 use super::library::{Crossing, Lib, Payload, Target};
-use super::panel::{LyricsGeom, LINE_PAD_X};
+use super::panel::LyricsGeom;
 use super::{App, Message};
 use crate::platform::Ext;
-use crate::prefs::{DrawerTab, WidgetPrefs};
+use crate::prefs::{DrawerTab, Prefs, WidgetPrefs};
 use crate::ui::probe::{self, Area};
 use crate::ui::spring::Spring;
 use iced::keyboard::{key::Named, Key, Modifiers};
 use iced::mouse::ScrollDelta;
 use iced::widget::scrollable::Viewport;
 use iced::{window, Point, Rectangle, Size, Subscription, Task};
-use spotidwid_core::queue::{Item, List, Repeat};
+use spotidwid_core::queue::{Item, List};
 use spotidwid_core::Transport;
 use std::time::Duration;
 
@@ -58,9 +58,8 @@ pub fn collapsed() -> f32 {
 }
 
 /// Where the drawer's lyrics are drawn, for measuring them.
-pub fn lyrics_geom() -> LyricsGeom {
-    let column = WIDTH - 2.0 * MARGIN - 2.0 * DRAWER_PAD;
-    LyricsGeom { size: LYRICS_SIZE, text_width: column - 2.0 * LINE_PAD_X, viewport: DRAWER - 2.0 * DRAWER_PAD - DRAWER_FOOT }
+pub fn lyrics_geom(prefs: &Prefs) -> LyricsGeom {
+    LyricsGeom::new(prefs, LYRICS_SIZE, WIDTH - 2.0 * MARGIN - 2.0 * DRAWER_PAD, DRAWER - 2.0 * DRAWER_PAD - DRAWER_FOOT)
 }
 
 /// The window, sized for the drawer in or out.
@@ -273,6 +272,8 @@ pub struct Widget {
     pub focused: bool,
     /// Minimised by the system (show desktop): nothing of it is on screen.
     minimized: bool,
+    /// Physical pixels in a logical one.
+    pub scale: f32,
     pub drawer: Drawer,
     /// The play button's squash when pressed (no lean: it is the plain one).
     pub press: Spring,
@@ -294,6 +295,7 @@ impl Widget {
             id: None,
             focused: false,
             minimized: false,
+            scale: 1.0,
             drawer: Drawer::new(prefs.drawer, prefs.tab),
             press: Spring::bouncy(1.0),
             queue_offset: 0.0,
@@ -487,8 +489,10 @@ impl App {
         let (id, open) = window::open(settings(&self.prefs.widget, widget.drawer.window_height()));
         widget.id = Some(id);
         self.widget = widget;
+        // Changes of its scale are reported, the one it starts with isn't.
+        let open = open.then(window::scale_factor).map(|scale| Message::Widget(Wgt::Window(window::Event::Rescaled(scale))));
         // Lyrics, covers and the bigger cover for whatever it shows.
-        Task::batch([open.discard(), self.drawer_follow(), self.widget_art()])
+        Task::batch([open, self.drawer_follow(), self.widget_art()])
     }
 
     /// Closes the pop-out player, once its place is known: not every window
@@ -530,6 +534,7 @@ impl App {
                     return self.update(Message::Widget(Wgt::Grown));
                 }
             }
+            window::Event::Rescaled(scale) => self.widget.scale = scale,
             window::Event::Focused => {
                 self.widget.focused = true;
                 self.widget.minimized = false;
@@ -675,17 +680,13 @@ impl App {
     /// Keys pressed while the pop-out player has the focus: playback, as in
     /// the main window, and its drawer. Nothing reaches the main window.
     fn widget_key(&mut self, key: Key, mods: Modifiers) -> Task<Message> {
+        if let Some(task) = self.player_key(&key, mods) {
+            return task;
+        }
         let ctrl = mods.command();
         let motion = self.motion_on();
         match key.as_ref() {
             Key::Named(Named::Space) if !ctrl => return self.update(Message::Widget(Wgt::Play)),
-            Key::Named(Named::ArrowRight) if ctrl => return self.transport(Transport::Next),
-            Key::Named(Named::ArrowLeft) if ctrl => return self.transport(Transport::Previous),
-            Key::Named(Named::ArrowRight) if mods.shift() => return self.external(Ext::SeekBy(10_000)),
-            Key::Named(Named::ArrowLeft) if mods.shift() => return self.external(Ext::SeekBy(-10_000)),
-            Key::Named(Named::ArrowUp) if ctrl => return self.update(Message::VolumeCommit((self.player.volume + 0.05).min(1.0) as f32)),
-            Key::Named(Named::ArrowDown) if ctrl => return self.update(Message::VolumeCommit((self.player.volume - 0.05).max(0.0) as f32)),
-            Key::Character(c) if mods.alt() && mods.shift() && c.eq_ignore_ascii_case("b") => return self.update(Message::ToggleLike),
             Key::Named(Named::Escape) => {
                 if self.widget.dragging && self.drag.take().is_some() {
                     return Task::none();
@@ -694,16 +695,6 @@ impl App {
                 return self.after_drawer(effect);
             }
             Key::Character(c) if ctrl => match c {
-                "s" => return self.update(Message::Transport(Transport::Shuffle(!self.player.shuffle))),
-                "r" => {
-                    let next = match self.player.repeat {
-                        Repeat::Off => Repeat::Context,
-                        Repeat::Context => Repeat::Track,
-                        Repeat::Track => Repeat::Off,
-                    };
-                    return self.update(Message::Transport(Transport::Repeat(next)));
-                }
-                "m" | "M" if mods.shift() => return self.update(Message::ToggleMute),
                 "q" | "Q" if mods.shift() => return self.update(Message::Widget(Wgt::Tab(DrawerTab::Queue))),
                 "l" | "L" if mods.shift() => return self.update(Message::Widget(Wgt::Tab(DrawerTab::Lyrics))),
                 "p" | "P" if mods.shift() => return self.close_widget(),
@@ -813,7 +804,7 @@ mod tests {
     fn the_drawer_fits_under_the_card() {
         assert_eq!(collapsed() + GAP + DRAWER, EXPANDED);
         const { assert!(DRAWER > 300.0, "room for a few queue rows") };
-        let g = lyrics_geom();
+        let g = lyrics_geom(&Prefs::default());
         assert!(g.viewport > 250.0 && g.text_width > 280.0, "{g:?}");
         assert!(g.text_width < WIDTH - 2.0 * MARGIN);
     }

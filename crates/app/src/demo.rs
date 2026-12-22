@@ -7,7 +7,7 @@ use crate::covers::Loaded;
 use iced::widget::image;
 use iced::Task;
 use spotidwid_core::color::{pick_color, Rgb};
-use spotidwid_core::lyrics::{Line, Lyrics};
+use spotidwid_core::lyrics::{Line, Lyrics, Word};
 use spotidwid_core::queue::{Item, Named, Queue};
 
 pub fn enabled() -> bool {
@@ -318,21 +318,42 @@ const NIGHT_DRIVE: &[&str] = &[
     "Engines humming out of time",
 ];
 
-/// Demo lyrics: synced for most songs, plain for "Small Hours", none for "Undertow".
+/// Demo lyrics: timed by the line for most songs, by the word for a few,
+/// plain for "Small Hours" and none for "Undertow".
 pub fn lyrics(item: &Item) -> Lyrics {
-    let (lines, synced) = match item.name.as_str() {
-        "Glasshouse" => (GLASSHOUSE, true),
+    let name = item.name.as_str();
+    let lines = match name {
         "Undertow" => return Lyrics::default(),
-        "Small Hours" => (NIGHT_DRIVE, false),
-        _ => (NIGHT_DRIVE, true),
+        "Glasshouse" => GLASSHOUSE,
+        _ => NIGHT_DRIVE,
     };
+    let synced = name != "Small Hours";
+    let by_word = matches!(name, "Neon Harbour" | "Paper Satellites" | "Velvet Engine" | "Kite Season");
     let start = 9_000u32;
     let end = item.duration_ms.saturating_sub(6_000).max(start + 1_000);
     let step = (end - start) / lines.len() as u32;
-    Lyrics {
-        lines: lines.iter().enumerate().map(|(i, text)| Line { t: synced.then_some(start + step * i as u32), text: text.to_string() }).collect(),
-        source: "the Spotidwid demo".into(),
+    let line = |(i, text): (usize, &&str)| {
+        let t = start + step * i as u32;
+        Line { t: synced.then_some(t), text: text.to_string(), words: if by_word && *text != "♪" { words(text, t, step) } else { Vec::new() } }
+    };
+    Lyrics { lines: lines.iter().enumerate().map(line).collect(), source: "the Spotidwid demo".into() }
+}
+
+/// Made-up word times for a line that starts at `t`, with the next one `step`
+/// ms later: long words take longer, and the last one is held.
+fn words(text: &str, t: u32, step: u32) -> Vec<Word> {
+    let last = text.rfind(' ').map_or(0, |i| i + 1);
+    let starts = text.match_indices(' ').map(|(i, _)| i + 1);
+    let mut words: Vec<Word> = std::iter::once(0).chain(starts).map(|at| Word { at, t: 0, end: None }).collect();
+    let beats = |at: usize| (text[at..].split(' ').next().unwrap_or_default().len() as u32 + 2) * if at == last { 2 } else { 1 };
+    let total: u32 = words.iter().map(|w| beats(w.at)).sum();
+    let mut sung = 0;
+    for w in &mut words {
+        w.t = t + step * 4 / 5 * sung / total;
+        sung += beats(w.at);
+        w.end = Some(t + step * 4 / 5 * sung / total);
     }
+    words
 }
 
 /// Spotify Connect devices for the devices menu, as `/me/player/devices`

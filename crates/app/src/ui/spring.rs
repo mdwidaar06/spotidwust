@@ -32,6 +32,12 @@ impl Spring {
         self.target = target;
     }
 
+    /// Stiffer or softer from here on; where it is and its speed stay.
+    pub fn tune(&mut self, (stiffness, damping): (f32, f32)) {
+        self.stiffness = stiffness;
+        self.damping = damping;
+    }
+
     /// Jumps straight to the target (reduced motion).
     pub fn snap(&mut self, target: f32) {
         self.target = target;

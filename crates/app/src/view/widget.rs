@@ -259,7 +259,7 @@ fn drawer(app: &App, scene: Scene) -> Element<'_, Message> {
                     .center_y(w::DRAWER_FOOT)
                     .into()
             };
-            column![container(super::panel::lyrics_body(app, w::lyrics_geom(), Surface::Drawer)).height(Length::Fill), foot].into()
+            column![container(super::panel::lyrics_body(app, w::lyrics_geom(&app.prefs), Surface::Drawer)).height(Length::Fill), foot].into()
         }
     };
     let content = container(body).padding(w::DRAWER_PAD).width(Length::Fill).height(w::DRAWER);

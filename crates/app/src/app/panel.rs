@@ -6,28 +6,26 @@
 //! albums or playlists in, remove, jump, clear, or save it as a playlist.
 //! Demo mode keeps a real `Queue` here and edits it the same way.
 //!
-//! Synced lyrics follow the song: the line being sung lights up and glides
-//! to the middle. Scrolling by hand pauses that for a moment; clicking a
-//! line seeks to it.
+//! Synced lyrics follow the song: the line being sung lights up and moves
+//! to the middle (how is `LyricsMotion`). Scrolling by hand pauses that for a
+//! moment; clicking a line seeks to it.
 //!
 //! The full view can show a spectrum or an oscilloscope instead of the
 //! lyrics, and the Now Playing panel has a small spectrum. Their frames run
 //! only while one is on screen.
 use super::library::{Lib, Payload, Target};
 use super::{err, App, Message};
-use crate::prefs::{Panel, VizStyle};
+use crate::prefs::{LyricsMotion, Panel, Prefs, VizStyle};
+use crate::ui::lyric;
 use crate::ui::progress::{Progress, RESULT_FOR};
 use crate::view::{GAP, PLAYER_HEIGHT, TITLE_BAR};
-use iced::advanced::text::Paragraph as _;
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::widget::scrollable::Viewport;
-use iced::{Pixels, Size, Task};
+use iced::Task;
 use serde_json::Value;
 use spotidwid_core::lyrics::Lyrics;
 use spotidwid_core::queue::{Item, List, Queue};
 use spotidwid_core::Transport;
-use crate::ui::spring::Spring;
-use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 // --- Geometry, shared with the view so scrolling lands exactly ------------------
@@ -38,18 +36,10 @@ pub const PANEL_PAD: f32 = 8.0;
 pub const PANEL_HEAD: f32 = 44.0;
 /// The line under the lyrics ("Lyrics from …").
 pub const LYRICS_FOOT: f32 = 30.0;
-/// A lyric line's padding (the line is a button you can click).
+/// A lyric line's padding.
 pub const LINE_PAD_X: f32 = 12.0;
 pub const LINE_PAD_Y: f32 = 6.0;
 pub const LINE_HEIGHT: f32 = 1.3;
-/// The glide to the next line: a spring that keeps its speed when the next
-/// line comes mid-glide, nearly there in about 0.4 s.
-const GLIDE_STIFFNESS: f32 = 110.0;
-const GLIDE_DAMPING: f32 = 21.0;
-/// Each line further from the one being sung trails the glide by this much,
-/// up to `TRAIL_LINES` lines away.
-const TRAIL_STEP: f32 = 0.028;
-const TRAIL_LINES: usize = 6;
 /// Padding around the full-screen view and the gap between its two columns.
 pub const FULL_PAD: f32 = 48.0;
 pub const FULL_GAP: f32 = 56.0;
@@ -133,6 +123,16 @@ pub struct LyricsGeom {
     pub size: f32,
     pub text_width: f32,
     pub viewport: f32,
+}
+
+impl LyricsGeom {
+    /// Lyrics in a column `width` wide, at `size` before the size setting.
+    pub fn new(prefs: &Prefs, size: f32, width: f32, viewport: f32) -> Self {
+        // A line that swells wraps a little earlier, so it has room to.
+        let room = if prefs.lyrics_motion == LyricsMotion::Pulse { 1.0 + lyric::SWELL } else { 1.0 };
+        let text_width = ((width - LINE_PAD_X * 2.0) / room).floor().max(80.0);
+        LyricsGeom { size: prefs.lyrics_size.of(size), text_width, viewport: viewport.max(80.0) }
+    }
 }
 
 // --- State and messages ------------------------------------------------------------
@@ -296,113 +296,69 @@ impl LyricsView {
 }
 
 /// How one view of the lyrics scrolls: line heights at its text size and
-/// width, and the glide that keeps the line being sung in the middle.
+/// width, and where it is scrolled to. The list jumps there; the lines
+/// themselves take their time (see `ui::lyric`).
 #[derive(Default)]
 pub struct Follow {
     /// Each line's height for the size and width in `measured`.
-    pub heights: Vec<f32>,
-    pub measured: (f32, f32),
-    /// Scroll position, and the glide under way.
-    pub pos: f32,
-    glide: Option<Spring>,
-    last_frame: Option<Instant>,
-    /// Recent positions while gliding, for the lines that trail behind.
-    trail: VecDeque<(Instant, f32)>,
+    heights: Vec<f32>,
+    measured: (f32, f32),
+    /// The scroll position with the line being sung in the middle, or where
+    /// the reader scrolled to.
+    pos: f32,
     /// The offset last sent to the scrollable (NaN: send on the next frame).
-    pub sent: f32,
+    sent: f32,
+    /// When the lines last went straight to their places instead of moving there.
+    pub placed: Option<Instant>,
     /// Following pauses for a moment after a scroll by hand.
-    pub paused_until: Option<Instant>,
+    paused_until: Option<Instant>,
     /// The line it last went to (None: not yet, or new lyrics since).
-    pub line: Option<Option<usize>>,
+    line: Option<Option<usize>>,
 }
 
 impl Follow {
-    /// Line heights at this size and width, measured the way the view lays
-    /// them out, so the active line lands in the middle.
+    /// Line heights at this size and width, so the active line lands in the middle.
     fn measure(&mut self, lyrics: &Lyrics, geom: LyricsGeom) {
         if self.measured == (geom.size, geom.text_width) && self.heights.len() == lyrics.lines.len() {
             return;
         }
         self.measured = (geom.size, geom.text_width);
-        self.heights = lyrics.lines.iter().map(|line| measure(&line.text, geom.size, geom.text_width) + LINE_PAD_Y * 2.0).collect();
+        self.heights = lyrics.lines.iter().map(|line| lyric::height(&line.text, geom.size, geom.text_width)).collect();
     }
 
-    /// Sets where to scroll to: the line `active` in the middle.
-    fn scroll(&mut self, active: Option<usize>, snap: bool, motion: bool) {
+    /// Sets where to scroll to: the line `active` in the middle. With `snap`
+    /// the lines are there at once.
+    fn scroll(&mut self, active: Option<usize>, snap: bool) {
         if self.paused_until.is_some_and(|t| Instant::now() < t) {
             return;
         }
         self.paused_until = None;
         self.line = Some(active);
-        let target = match active {
+        self.pos = match active {
             Some(i) if i < self.heights.len() => self.heights[..i].iter().sum::<f32>() + self.heights[i] / 2.0,
             _ => 0.0,
         };
-        if snap || !motion {
-            self.glide = None;
-            self.trail.clear();
-            self.pos = target;
-        } else if (target - self.pos).abs() > 0.5 {
-            match &mut self.glide {
-                Some(spring) => spring.set(target),
-                None => {
-                    let mut spring = Spring::with(self.pos, GLIDE_STIFFNESS, GLIDE_DAMPING);
-                    spring.set(target);
-                    self.glide = Some(spring);
-                    self.last_frame = None;
-                }
-            }
+        if snap {
+            self.placed = Some(Instant::now());
         }
         // Sent on the next frame, once the lyrics are on screen.
         self.sent = f32::NAN;
     }
 
-    /// Gliding, waiting to be sent, or with lines still catching up.
-    pub fn moving(&self) -> bool {
-        self.glide.is_some() || self.pos != self.sent || self.trailing(Instant::now())
+    /// Where the lines belong (none: wherever the reader scrolled them).
+    pub fn at(&self) -> Option<f32> {
+        self.paused_until.is_none().then_some(self.pos)
     }
 
-    /// Some line still trails behind the glide.
-    fn trailing(&self, now: Instant) -> bool {
-        let horizon = Duration::from_secs_f32(TRAIL_STEP * TRAIL_LINES as f32);
-        self.trail.iter().any(|&(t, p)| now.saturating_duration_since(t) <= horizon && (p - self.pos).abs() > 0.25)
+    /// The scrollable hasn't been told where to go yet.
+    pub fn waiting(&self) -> bool {
+        self.pos != self.sent
     }
 
-    /// One animation frame: where the scrollable goes now. By the clock, so
-    /// a slow machine glides in the same time.
+    /// One animation frame: where the scrollable goes now.
     fn frame(&mut self) -> f32 {
-        let now = Instant::now();
-        let dt = self.last_frame.map_or(1.0 / 60.0, |l| now.saturating_duration_since(l).as_secs_f32()).min(0.05);
-        self.last_frame = Some(now);
-        if let Some(spring) = &mut self.glide {
-            spring.step(dt);
-            self.pos = spring.value;
-            // Close enough to a pixel: land.
-            if (spring.value - spring.target).abs() < 0.3 && spring.velocity.abs() < 4.0 {
-                self.pos = spring.target;
-                self.glide = None;
-                self.last_frame = None;
-            }
-        }
-        self.trail.push_back((now, self.pos));
-        let horizon = Duration::from_secs_f32(TRAIL_STEP * TRAIL_LINES as f32 + 0.1);
-        // Keep one position older than the horizon to read back to.
-        while self.trail.len() > 2 && self.trail.get(1).is_some_and(|&(t, _)| now.saturating_duration_since(t) > horizon) {
-            self.trail.pop_front();
-        }
         self.sent = self.pos;
-        self.pos.max(0.0)
-    }
-
-    /// How far a line `away` lines from the one being sung trails behind
-    /// the glide, in px (down while the lyrics move up).
-    pub fn lag(&self, away: usize, now: Instant) -> f32 {
-        let delay = away.min(TRAIL_LINES) as f32 * TRAIL_STEP;
-        if delay == 0.0 || self.trail.is_empty() {
-            return 0.0;
-        }
-        let then = now.checked_sub(Duration::from_secs_f32(delay)).unwrap_or(now);
-        self.pos - position_at(&self.trail, then)
+        self.pos
     }
 
     /// The scrollable moved. It reports every change, ours included: only a
@@ -413,8 +369,6 @@ impl Follow {
         }
         // Let the reader look around for a moment.
         self.paused_until = Some(Instant::now() + Duration::from_secs(4));
-        self.glide = None;
-        self.trail.clear();
         self.pos = y;
         self.sent = y;
     }
@@ -422,31 +376,9 @@ impl Follow {
     /// New lyrics, or the same in a new place: measure again and follow at once.
     fn reset(&mut self) {
         self.heights.clear();
-        self.trail.clear();
         self.paused_until = None;
         self.line = None;
     }
-}
-
-/// Where the glide was at `t`, from its recent positions (oldest first).
-fn position_at(trail: &VecDeque<(Instant, f32)>, t: Instant) -> f32 {
-    let mut before = trail.front().map_or(0.0, |&(_, p)| p);
-    let mut last = None;
-    for &(at, p) in trail {
-        if at >= t {
-            return match last {
-                Some((t0, p0)) => {
-                    let span = at.saturating_duration_since(t0).as_secs_f32();
-                    let k = if span > 0.0 { t.saturating_duration_since(t0).as_secs_f32() / span } else { 1.0 };
-                    p0 + (p - p0) * k
-                }
-                None => p,
-            };
-        }
-        before = p;
-        last = Some((at, p));
-    }
-    before
 }
 
 #[derive(Debug, Clone)]
@@ -474,6 +406,8 @@ pub enum Pnl {
     // Lyrics
     Lyrics(String, Lyrics),
     LyricsScrolled(Surface, Viewport),
+    /// The next line starts.
+    LineDue,
     SeekLine(u32),
     // Visualisers
     Tab(Tab),
@@ -521,7 +455,15 @@ impl App {
     pub fn lyrics_geom_on(&self, s: Surface) -> LyricsGeom {
         match s {
             Surface::Panel => self.lyrics_geom(),
-            Surface::Drawer => super::widget::lyrics_geom(),
+            Surface::Drawer => super::widget::lyrics_geom(&self.prefs),
+        }
+    }
+
+    /// Physical pixels in a logical one, in the window the lyrics are in.
+    pub fn lyrics_scale(&self, s: Surface) -> f32 {
+        match s {
+            Surface::Panel => self.mini.os_scale(),
+            Surface::Drawer => self.widget.scale,
         }
     }
 
@@ -537,10 +479,10 @@ impl App {
         if full {
             let inner = (w - GAP * 2.0 - FULL_PAD * 2.0).max(320.0);
             let column = inner - full_art_width(inner) - FULL_GAP;
-            LyricsGeom { size: 30.0, text_width: (column - LINE_PAD_X * 2.0).max(80.0), viewport: (body - FULL_PAD * 2.0 - FULL_TABS).max(80.0) }
+            LyricsGeom::new(&self.prefs, 30.0, column, body - FULL_PAD * 2.0 - FULL_TABS)
         } else {
             let column = panel_width(w) - PANEL_PAD * 2.0;
-            LyricsGeom { size: 20.0, text_width: (column - LINE_PAD_X * 2.0).max(80.0), viewport: (body - PANEL_PAD * 2.0 - PANEL_HEAD - LYRICS_FOOT).max(80.0) }
+            LyricsGeom::new(&self.prefs, 20.0, column, body - PANEL_PAD * 2.0 - PANEL_HEAD - LYRICS_FOOT)
         }
     }
 
@@ -648,6 +590,7 @@ impl App {
                 let max = (v.content_bounds().height - v.bounds().height).max(0.0);
                 self.panel.lyrics.follow_mut(s).scrolled(y, max);
             }
+            Pnl::LineDue => return self.follow_lyrics(),
             Pnl::SeekLine(ms) => {
                 self.player.position_ms = ms;
                 self.anchor = Instant::now();
@@ -804,8 +747,8 @@ impl App {
         Task::perform(async move { core.lyrics(&item).await }, move |l| Message::Panel(Pnl::Lyrics(uri, l)))
     }
 
-    /// On every clock or visualiser tick while playing: light up the line
-    /// being sung and glide it to the middle.
+    /// On every clock or visualiser tick while playing, and as a line
+    /// starts: light up the line being sung and move it to the middle.
     pub(super) fn follow_lyrics(&mut self) -> Task<Message> {
         let shown = Surface::ALL.map(|s| self.lyrics_on_screen(s));
         if !shown.contains(&true) || !self.panel.lyrics.lyrics.synced() {
@@ -838,17 +781,26 @@ impl App {
         Task::none()
     }
 
+    /// Their style, size or place changed in Settings: lay the lyrics out
+    /// again and centre them, wherever they show.
+    pub(super) fn lyrics_restyle(&mut self) -> Task<Message> {
+        for s in Surface::ALL {
+            self.panel.lyrics.follow_mut(s).reset();
+        }
+        self.recentre_lyrics(true);
+        Task::none()
+    }
+
     /// Sets where the lyrics scroll to on `s`: the active line in the middle.
     fn scroll_lyrics(&mut self, s: Surface, snap: bool) {
         let geom = self.lyrics_geom_on(s);
-        let motion = self.motion_on();
         let l = &mut self.panel.lyrics;
         let follow = match s {
             Surface::Panel => &mut l.panel,
             Surface::Drawer => &mut l.drawer,
         };
         follow.measure(&l.lyrics, geom);
-        follow.scroll(l.active, snap, motion);
+        follow.scroll(l.active, snap);
     }
 
     /// Every view of the lyrics on screen: the line being sung to the middle.
@@ -860,16 +812,16 @@ impl App {
         }
     }
 
-    /// The lyrics are gliding or waiting to be sent somewhere: keep frames coming.
-    pub fn lyrics_moving(&self) -> bool {
-        Surface::ALL.into_iter().any(|s| self.lyrics_on_screen(s) && self.panel.lyrics.follow(s).moving())
+    /// The lyrics are waiting to be scrolled somewhere: a frame is needed for that.
+    pub fn lyrics_waiting(&self) -> bool {
+        Surface::ALL.into_iter().any(|s| self.lyrics_on_screen(s) && self.panel.lyrics.follow(s).waiting())
     }
 
-    /// One animation frame: move the lyrics along, in the panel and the drawer.
+    /// One animation frame: scroll the lyrics, in the panel and the drawer.
     pub(super) fn panel_frame(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
         for s in Surface::ALL {
-            if self.lyrics_on_screen(s) && self.panel.lyrics.follow(s).moving() {
+            if self.lyrics_on_screen(s) && self.panel.lyrics.follow(s).waiting() {
                 let y = self.panel.lyrics.follow_mut(s).frame();
                 tasks.push(op::scroll_to(s.lyrics_id(), AbsoluteOffset { x: 0.0, y }));
             }
@@ -1086,23 +1038,6 @@ impl App {
     }
 }
 
-/// The height of a wrapped lyric line, laid out as the view will draw it.
-fn measure(text: &str, size: f32, width: f32) -> f32 {
-    type Paragraph = <iced::Renderer as iced::advanced::text::Renderer>::Paragraph;
-    let p = Paragraph::with_text(iced::advanced::text::Text {
-        content: text,
-        bounds: Size::new(width, f32::INFINITY),
-        size: Pixels(size),
-        line_height: iced::widget::text::LineHeight::Relative(LINE_HEIGHT),
-        font: crate::view::BOLD,
-        align_x: iced::advanced::text::Alignment::Left,
-        align_y: iced::alignment::Vertical::Top,
-        shaping: iced::widget::text::Shaping::default(),
-        wrapping: iced::widget::text::Wrapping::Word,
-    });
-    p.min_bounds().height.max(size * LINE_HEIGHT)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1111,12 +1046,12 @@ mod tests {
     fn a_view_of_the_lyrics_catches_up_when_it_shows_again() {
         let mut f = Follow { heights: vec![40.0; 10], ..Follow::default() };
         assert_eq!(f.line, None, "never scrolled");
-        f.scroll(Some(3), true, true);
-        assert_eq!((f.line, f.pos), (Some(Some(3)), 140.0));
+        f.scroll(Some(3), true);
+        assert_eq!((f.line, f.at()), (Some(Some(3)), Some(140.0)));
         // Scrolled by hand: the line it went to stays, so it moves on once the pause ends.
         f.paused_until = Some(Instant::now() + Duration::from_secs(4));
-        f.scroll(Some(4), false, true);
-        assert_eq!(f.line, Some(Some(3)));
+        f.scroll(Some(4), false);
+        assert_eq!((f.line, f.at()), (Some(Some(3)), None));
         // New lyrics: it goes straight to the line, wherever it was.
         f.reset();
         assert_eq!(f.line, None);
@@ -1163,13 +1098,4 @@ mod tests {
         assert!(points.iter().all(|v| (v - 0.5).abs() < 1e-6));
         assert!(scope_points(&[]).is_none());
     }
-
-    #[test]
-    fn long_lines_wrap_taller() {
-        let short = measure("Hold the light", 20.0, 260.0);
-        let long = measure("Hold the light a little longer than the morning wants to give it back to us", 20.0, 260.0);
-        assert!(short >= 20.0 * LINE_HEIGHT - 0.5, "{short}");
-        assert!(long > short * 1.8, "{long} vs {short}");
-    }
 }
-

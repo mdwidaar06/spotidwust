@@ -491,6 +491,85 @@ impl CoverChange {
     }
 }
 
+/// How the lyrics move on to the next line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LyricsMotion {
+    /// They glide up, and the next line swells and glows for a moment as it starts.
+    #[default]
+    Pulse,
+    /// They glide up, the lines further away trailing a little.
+    Glide,
+    /// Nothing moves: they cross-fade to their new places.
+    Fade,
+    /// The lines hop up one after the other, a little too far, and settle.
+    Bounce,
+    /// One line at a time, large, with the next one waiting below it.
+    Stage,
+}
+
+impl LyricsMotion {
+    pub const ALL: [LyricsMotion; 5] = [LyricsMotion::Pulse, LyricsMotion::Glide, LyricsMotion::Fade, LyricsMotion::Bounce, LyricsMotion::Stage];
+    pub fn label(self) -> &'static str {
+        match self {
+            LyricsMotion::Pulse => "Pulse",
+            LyricsMotion::Glide => "Glide",
+            LyricsMotion::Fade => "Fade",
+            LyricsMotion::Bounce => "Bounce",
+            LyricsMotion::Stage => "Stage",
+        }
+    }
+}
+
+/// How large the lyrics are, against their usual size in each place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LyricsSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl LyricsSize {
+    pub const ALL: [LyricsSize; 3] = [LyricsSize::Small, LyricsSize::Medium, LyricsSize::Large];
+    pub fn label(self) -> &'static str {
+        match self {
+            LyricsSize::Small => "Small",
+            LyricsSize::Medium => "Medium",
+            LyricsSize::Large => "Large",
+        }
+    }
+    /// The text size where medium lyrics are `medium` px, in whole pixels.
+    pub fn of(self, medium: f32) -> f32 {
+        let scale = match self {
+            LyricsSize::Small => 0.8,
+            LyricsSize::Medium => 1.0,
+            LyricsSize::Large => 1.25,
+        };
+        (medium * scale).round()
+    }
+}
+
+/// Which way the lyrics line up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LyricsAlign {
+    #[default]
+    Left,
+    Centre,
+}
+
+impl LyricsAlign {
+    pub const ALL: [LyricsAlign; 2] = [LyricsAlign::Left, LyricsAlign::Centre];
+    pub fn label(self) -> &'static str {
+        match self {
+            LyricsAlign::Left => "Left",
+            LyricsAlign::Centre => "Centre",
+        }
+    }
+}
+
 /// Everything a theme sets. What it leaves alone: colours, motion,
 /// performance and the finer settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -512,6 +591,8 @@ pub struct Styles {
     pub viz_style: VizStyle,
     #[serde(deserialize_with = "known_or_default")]
     pub cover_style: CoverStyle,
+    #[serde(deserialize_with = "known_or_default")]
+    pub lyrics_motion: LyricsMotion,
 }
 
 /// Styles that go together, picked with one click in Settings.
@@ -535,6 +616,7 @@ pub const PRESETS: [Preset; 7] = [
             seek_style: SeekStyle::Wave,
             viz_style: VizStyle::Glow,
             cover_style: CoverStyle::Flat,
+            lyrics_motion: LyricsMotion::Pulse,
         },
     },
     Preset {
@@ -549,6 +631,7 @@ pub const PRESETS: [Preset; 7] = [
             seek_style: SeekStyle::Line,
             viz_style: VizStyle::Flat,
             cover_style: CoverStyle::Flat,
+            lyrics_motion: LyricsMotion::Pulse,
         },
     },
     Preset {
@@ -563,6 +646,7 @@ pub const PRESETS: [Preset; 7] = [
             seek_style: SeekStyle::Wavy,
             viz_style: VizStyle::Bars,
             cover_style: CoverStyle::Flat,
+            lyrics_motion: LyricsMotion::Bounce,
         },
     },
     Preset {
@@ -577,6 +661,7 @@ pub const PRESETS: [Preset; 7] = [
             seek_style: SeekStyle::Wave,
             viz_style: VizStyle::Mirror,
             cover_style: CoverStyle::Flat,
+            lyrics_motion: LyricsMotion::Glide,
         },
     },
     Preset {
@@ -591,6 +676,7 @@ pub const PRESETS: [Preset; 7] = [
             seek_style: SeekStyle::Dots,
             viz_style: VizStyle::Wave,
             cover_style: CoverStyle::Flat,
+            lyrics_motion: LyricsMotion::Fade,
         },
     },
     Preset {
@@ -605,6 +691,7 @@ pub const PRESETS: [Preset; 7] = [
             seek_style: SeekStyle::Peaks,
             viz_style: VizStyle::Needles,
             cover_style: CoverStyle::Tilted,
+            lyrics_motion: LyricsMotion::Stage,
         },
     },
     Preset {
@@ -619,6 +706,7 @@ pub const PRESETS: [Preset; 7] = [
             seek_style: SeekStyle::Blocks,
             viz_style: VizStyle::Dots,
             cover_style: CoverStyle::Flat,
+            lyrics_motion: LyricsMotion::Bounce,
         },
     },
 ];
@@ -650,6 +738,7 @@ impl Styles {
             seek_style: SeekStyle::ALL[any(SeekStyle::ALL.len())],
             viz_style: VizStyle::ALL[any(VizStyle::ALL.len())],
             cover_style: CoverStyle::ALL[any(CoverStyle::ALL.len())],
+            lyrics_motion: LyricsMotion::ALL[any(LyricsMotion::ALL.len())],
         }
     }
 }
@@ -733,6 +822,15 @@ pub struct Prefs {
     /// How the big cover changes when the song does.
     #[serde(deserialize_with = "known_or_default")]
     pub cover_change: CoverChange,
+    /// How the lyrics move on to the next line.
+    #[serde(deserialize_with = "known_or_default")]
+    pub lyrics_motion: LyricsMotion,
+    #[serde(deserialize_with = "known_or_default")]
+    pub lyrics_size: LyricsSize,
+    #[serde(deserialize_with = "known_or_default")]
+    pub lyrics_align: LyricsAlign,
+    /// Lines away from the one being sung are softly out of focus.
+    pub lyrics_blur: bool,
     /// Styles of your own that a theme took the place of, to go back to.
     pub mine: Option<Styles>,
     pub window: Option<Geometry>,
@@ -779,6 +877,10 @@ impl Default for Prefs {
             viz_style: VizStyle::Glow,
             cover_style: CoverStyle::Flat,
             cover_change: CoverChange::Fade,
+            lyrics_motion: LyricsMotion::Pulse,
+            lyrics_size: LyricsSize::Medium,
+            lyrics_align: LyricsAlign::Left,
+            lyrics_blur: true,
             mine: None,
             window: None,
             mini_scale: 2,
@@ -810,6 +912,7 @@ impl Prefs {
             seek_style: self.seek_style,
             viz_style: self.viz_style,
             cover_style: self.cover_style,
+            lyrics_motion: self.lyrics_motion,
         }
     }
 
@@ -822,6 +925,7 @@ impl Prefs {
         self.seek_style = s.seek_style;
         self.viz_style = s.viz_style;
         self.cover_style = s.cover_style;
+        self.lyrics_motion = s.lyrics_motion;
     }
 
     /// The custom colour (the house rose if what's saved doesn't parse).
@@ -967,6 +1071,27 @@ mod tests {
     }
 
     #[test]
+    fn lyrics_settings_load_and_default() {
+        let old = Prefs::from_ui(&serde_json::json!({ "native": { "look": "clean" } }));
+        assert_eq!((old.lyrics_motion, old.lyrics_size, old.lyrics_align, old.lyrics_blur), (LyricsMotion::Pulse, LyricsSize::Medium, LyricsAlign::Left, true));
+        for motion in LyricsMotion::ALL {
+            for size in LyricsSize::ALL {
+                for align in LyricsAlign::ALL {
+                    let prefs = Prefs { lyrics_motion: motion, lyrics_size: size, lyrics_align: align, lyrics_blur: false, ..Prefs::default() };
+                    let mut ui = serde_json::Value::Null;
+                    prefs.store(&mut ui);
+                    // Saved in lower case, as the labels read.
+                    assert_eq!(ui["native"]["lyrics_motion"], motion.label().to_lowercase());
+                    assert_eq!(ui["native"]["lyrics_size"], size.label().to_lowercase());
+                    assert_eq!(ui["native"]["lyrics_align"], align.label().to_lowercase());
+                    assert_eq!(Prefs::from_ui(&ui), prefs);
+                }
+            }
+        }
+        assert_eq!(LyricsSize::ALL.map(|s| s.of(20.0)), [16.0, 20.0, 25.0]);
+    }
+
+    #[test]
     fn settings_from_before_colour_options_get_the_old_look() {
         let p = Prefs::from_ui(&serde_json::json!({ "native": { "look": "glass", "pulse": false } }));
         assert_eq!(p.color_source, ColorSource::Album);
@@ -1019,6 +1144,7 @@ mod tests {
             "visualiser_style": "plasma", "color_source": "wallpaper", "gradient_colors": "five",
             "seek_style": "ribbon", "viz_style": "sparkles", "cover_style": "spinning",
             "cover_change": "shatter", "visualiser_bass": "top",
+            "lyrics_motion": "karaoke", "lyrics_size": "huge", "lyrics_align": "right",
             "blur": 0.8, "remaining_time": true, "custom_color": "#123456",
         } });
         let prefs = Prefs::from_ui(&newer);
@@ -1035,6 +1161,7 @@ mod tests {
             (prefs.viz_style, prefs.cover_style, prefs.cover_change, prefs.visualiser_bass),
             (fresh.viz_style, fresh.cover_style, fresh.cover_change, fresh.visualiser_bass)
         );
+        assert_eq!((prefs.lyrics_motion, prefs.lyrics_size, prefs.lyrics_align), (fresh.lyrics_motion, fresh.lyrics_size, fresh.lyrics_align));
         // Everything this version understands is kept.
         assert_eq!((prefs.blur, prefs.remaining_time, prefs.custom_color.as_str()), (0.8, true, "#123456"));
     }

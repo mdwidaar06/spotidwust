@@ -127,6 +127,11 @@ pub fn bead_mode(radius: f32, active: bool) -> Mode {
     Mode::Bead { radius, tint, tint_amount }
 }
 
+/// Clicking a playlist, an album, an artist or a podcast opens its page.
+fn open(e: &Entry) -> Message {
+    e.page().map_or(Message::CantOpen, |page| Message::Lib(Lib::Open(page)))
+}
+
 /// Right-clicking a playlist, an album, an artist or a podcast opens its menu.
 fn on_entry(e: &Entry) -> impl Fn(Point) -> Message + 'static {
     let entry = e.clone();
@@ -528,7 +533,7 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
             Some(h) => iced::widget::image(h).width(size).height(size).border_radius(radius).into(),
             None => container(icon(Icon::ListMusic, if narrow { 18.0 } else { 14.0 }, theme::FAINT)).center(size).style(theme::rounded(radius, theme::well())).into(),
         };
-        let open = p.page().map(|pg| Message::Lib(Lib::Open(pg))).unwrap_or(Message::NotYet("This playlist"));
+        let open = open(p);
         let b: Element<'_, Message> = if narrow {
             let b = button(container(thumb).center(Length::Fill)).width(Length::Fill).height(row_h).padding(0).style(theme::row_button(active)).on_press(open);
             tip_side(b, p.name.as_str())

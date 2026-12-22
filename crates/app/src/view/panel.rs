@@ -5,7 +5,7 @@ use crate::app::library::{Lib, Payload, Target};
 use crate::app::menu::{Mnu, On};
 use crate::app::panel::{self as p, LyricsGeom, Pnl, Surface, Tab};
 use crate::app::{App, Message, Page, Sid, Wgt};
-use crate::prefs::Panel;
+use crate::prefs::{LyricsAlign, LyricsMotion, Panel, Performance};
 use crate::ui::drawer::drawer;
 use crate::ui::rise::rise;
 use crate::ui::grab::grab;
@@ -14,6 +14,7 @@ use crate::ui::lyric;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, text, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
+use spotidwid_core::lyrics::Line;
 use spotidwid_core::queue::{Item, List};
 
 fn m(p: Pnl) -> Message {
@@ -385,7 +386,7 @@ fn lyrics_panel(app: &App) -> Element<'_, Message> {
 
 /// The lyrics, or why there are none: in the panel or the full view, or in
 /// the pop-out player's drawer.
-pub fn lyrics_body(app: &App, geom: LyricsGeom, surface: Surface) -> Element<'_, Message> {
+pub fn lyrics_body<'a>(app: &'a App, geom: LyricsGeom, surface: Surface) -> Element<'a, Message> {
     let l = &app.panel.lyrics;
     let Some(item) = &app.player.item else { return message(Icon::MicVocal, "Play a song to see its lyrics.") };
     if l.off {
@@ -400,53 +401,52 @@ pub fn lyrics_body(app: &App, geom: LyricsGeom, surface: Surface) -> Element<'_,
     if l.lyrics.lines.is_empty() {
         return message(Icon::MicVocal, "No lyrics found for this song.");
     }
-    let synced = l.lyrics.synced();
-    let pad = if synced { geom.viewport / 2.0 } else { theme::S3 };
+    let prefs = &app.prefs;
     let motion = app.motion_on();
-    let rich = app.prefs.performance != crate::prefs::Performance::Low;
-    let follow = l.follow(surface);
-    let now = std::time::Instant::now();
-    // The song's clock, for the shine across the line being sung.
-    let clock = lyric::Clock { ms: app.player.position_ms, at: app.anchor, playing: app.player.playing && !app.player.buffering };
-    let song_end = item.duration_ms;
-    let glint = theme::mix(theme::accent(), theme::TEXT, 0.45);
-    let mut col = column![Space::new().height(pad)];
-    for (i, line) in l.lyrics.lines.iter().enumerate() {
-        let shown: Element<'_, Message> = if synced {
-            let current = l.active.unwrap_or(0);
-            let away = i.abs_diff(current);
-            let rest = if l.active.is_some_and(|a| i < a) { theme::DIM } else { theme::FAINT };
-            let mut shown = lyric::line(line.text.as_str(), geom.size, BOLD, p::LINE_HEIGHT, rest)
-                // Lines further from the one being sung blur a little more, up to three away.
-                .blur(away.min(3) as f32 * geom.size * 0.035)
-                .motion(motion)
-                .rich(rich);
-            if l.active == Some(i) {
-                let next = l.lyrics.lines[i + 1..].iter().find_map(|n| n.t).unwrap_or(song_end);
-                let sweep = line.t.map(|t| lyric::Sweep::new(t, next, line.text.chars().count(), clock));
-                shown = shown.active(theme::TEXT, glint, sweep);
-            }
-            // Lines away from the one being sung trail the glide a little.
-            let lag = if motion { follow.lag(away, now) } else { 0.0 };
-            let b = button(shown).padding([p::LINE_PAD_Y, p::LINE_PAD_X]).width(Length::Fill).style(|_, status| button::Style {
-                background: matches!(status, button::Status::Hovered | button::Status::Pressed).then(|| Background::Color(theme::hover())),
-                border: Border { radius: theme::radius_sm().into(), ..Border::default() },
-                ..button::Style::default()
-            });
-            let b = match line.t {
-                Some(t) => b.on_press(m(Pnl::SeekLine(t))),
-                None => b,
-            };
-            lyric::shift(b, lag).into()
-        } else {
-            let t = text(line.text.as_str()).size(geom.size).font(BOLD).line_height(p::LINE_HEIGHT).color(theme::TEXT).width(Length::Fill);
+    let list = |lines: Element<'a, Message>| {
+        let list = scrollable(lines).id(surface.lyrics_id()).on_scroll(move |v| m(Pnl::LyricsScrolled(surface, v))).style(theme::scroll).height(Length::Fill);
+        crate::ui::bounce::bounce(list, motion).into()
+    };
+    if !l.lyrics.synced() {
+        let align = match prefs.lyrics_align {
+            LyricsAlign::Left => Alignment::Start,
+            LyricsAlign::Centre => Alignment::Center,
+        };
+        let line = |line: &'a Line| {
+            let t = text(line.text.as_str()).size(geom.size).font(BOLD).line_height(p::LINE_HEIGHT).color(theme::TEXT).align_x(align).width(Length::Fill);
             container(t).padding([p::LINE_PAD_Y, p::LINE_PAD_X]).width(Length::Fill).into()
         };
-        col = col.push(shown);
+        return list(column(l.lyrics.lines.iter().map(line)).padding([theme::S3, 0.0]).into());
     }
-    col = col.push(Space::new().height(pad));
-    let list = scrollable(col).id(surface.lyrics_id()).on_scroll(move |v| m(Pnl::LyricsScrolled(surface, v))).style(theme::scroll).height(Length::Fill);
-    crate::ui::bounce::bounce(list, app.motion_on()).into()
+    let follow = l.follow(surface);
+    let lines = lyric::Lines {
+        lyrics: &l.lyrics,
+        geom,
+        scrolls: true,
+        motion: prefs.lyrics_motion,
+        align: prefs.lyrics_align,
+        active: l.active,
+        at: follow.at(),
+        placed: follow.placed,
+        clock: lyric::Clock {
+            ms: app.player.position_ms,
+            at: app.anchor,
+            playing: app.player.playing && !app.player.buffering && app.lyrics_on_screen(surface),
+            // 0: its length isn't known.
+            end: if item.duration_ms > 0 { item.duration_ms } else { u32::MAX },
+        },
+        blur: prefs.lyrics_blur,
+        rich: prefs.performance != Performance::Low,
+        moving: motion,
+        scale: app.lyrics_scale(surface),
+        on_seek: |ms| m(Pnl::SeekLine(ms)),
+        on_next: m(Pnl::LineDue),
+    };
+    match prefs.lyrics_motion {
+        // One line at a time: nothing to scroll.
+        LyricsMotion::Stage => lines.into(),
+        _ => list(lines.into()),
+    }
 }
 
 // --- Now Playing panel ----------------------------------------------------------------

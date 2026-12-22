@@ -108,11 +108,7 @@ fn entry_row<'a>(app: &'a App, e: &'a Entry, active: bool) -> Element<'a, Messag
     ]
     .spacing(theme::S3)
     .align_y(Alignment::Center);
-    let open = match e.page() {
-        Some(p) => Message::Lib(Lib::Open(p)),
-        None => Message::NotYet(if round { "Artist pages" } else { "Podcast pages" }),
-    };
-    let b = button(container(content).height(ENTRY_HEIGHT).align_y(Alignment::Center)).width(Length::Fill).padding([0.0, theme::S2]).style(theme::row_button(active)).on_press(open);
+    let b = button(container(content).height(ENTRY_HEIGHT).align_y(Alignment::Center)).width(Length::Fill).padding([0.0, theme::S2]).style(theme::row_button(active)).on_press(super::open(e));
     let mut g = grab(b).on_context(super::on_entry(e));
     if let Some(payload) = e.payload() {
         g = g.on_drag(move |p| m(Lib::DragBegin(payload.clone(), p)));
@@ -131,11 +127,7 @@ fn card<'a>(app: &'a App, e: &'a Entry) -> Element<'a, Message> {
     .spacing(theme::S1 + 2.0)
     .width(CARD - 16.0)
     .clip(true);
-    let open = match e.page() {
-        Some(p) => Message::Lib(Lib::Open(p)),
-        None => Message::NotYet(if round { "Artist pages" } else { "Podcast pages" }),
-    };
-    let b = button(body).padding(theme::S2).width(CARD).style(theme::row_button(false)).on_press(open);
+    let b = button(body).padding(theme::S2).width(CARD).style(theme::row_button(false)).on_press(super::open(e));
     let mut area = mouse_area(b);
     if matches!(e.kind, EntryKind::Album | EntryKind::Playlist) {
         area = area.on_double_click(m(Lib::PlayCollection(e.kind, e.id.clone(), false)));
@@ -341,16 +333,16 @@ fn search_all(app: &App) -> Element<'_, Message> {
     // then an album with that exact name, then the first song.
     let first_song_artist = s.songs.items.first().and_then(|t| t.artists.first()).map(|a| a.id.as_str());
     let best: Option<Element<'_, Message>> = if let Some(a) = s.artists.first().filter(|a| a.name.to_lowercase() == q || Some(a.id.as_str()) == first_song_artist) {
-        Some(top_result(app, a.thumb(), true, a.name.clone(), "Artist".into(), a.page().map(|p| m(Lib::Open(p))).unwrap_or(Message::NotYet("Artist pages")), None, None))
+        Some(top_result(app, a.thumb(), true, a.name.clone(), "Artist".into(), super::open(a), None, None))
     } else if let Some(al) = s.albums.first().filter(|a| a.name.to_lowercase() == q) {
-        Some(top_result(app, al.thumb(), false, al.name.clone(), al.sub.clone(), al.page().map(|p| m(Lib::Open(p))).unwrap_or(Message::Back), Some(m(Lib::PlayCollection(EntryKind::Album, al.id.clone(), false))), al.payload()))
+        Some(top_result(app, al.thumb(), false, al.name.clone(), al.sub.clone(), super::open(al), Some(m(Lib::PlayCollection(EntryKind::Album, al.id.clone(), false))), al.payload()))
     } else if let Some(t) = s.songs.items.first() {
         let open = t.album.as_ref().and_then(|a| Sid::new(&a.id)).map(|id| m(Lib::Open(Page::Album(id)))).unwrap_or(Message::PlayRow(Page::Search, 0));
         let artists = t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
         let payload = Payload::Tracks { uris: vec![t.uri.clone()], label: t.name.clone(), from: None };
         Some(top_result(app, t.image.as_deref().map(crate::covers::thumb_url), false, t.name.clone(), format!("Song · {artists}"), open, Some(Message::PlayRow(Page::Search, 0)), Some(payload)))
     } else {
-        s.artists.first().map(|a| top_result(app, a.thumb(), true, a.name.clone(), "Artist".into(), a.page().map(|p| m(Lib::Open(p))).unwrap_or(Message::NotYet("Artist pages")), None, None))
+        s.artists.first().map(|a| top_result(app, a.thumb(), true, a.name.clone(), "Artist".into(), super::open(a), None, None))
     };
     let mut top = row![].spacing(theme::S5);
     if let Some(b) = best {
