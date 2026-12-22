@@ -17,7 +17,7 @@ log = "0.4"
 parking_lot = "0.12"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 # The system's own TLS, which librespot uses too: one TLS library in the program, not two.
-reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "system-proxy"] }
 
 [profile.release]
 codegen-units = 1
@@ -35,3 +35,10 @@ opt-level = 2
 [patch.crates-io]
 iced_wgpu = { path = "vendor/iced_wgpu" }
 cryoglyph = { path = "vendor/cryoglyph" }
+# Playback, with the fixes Spotifast's librespot has: it says so when Spotify
+# won't give a song's key, and nothing waits for ever. See its README.md.
+librespot-audio = { path = "vendor/librespot/audio" }
+librespot-core = { path = "vendor/librespot/core" }
+librespot-metadata = { path = "vendor/librespot/metadata" }
+librespot-playback = { path = "vendor/librespot/playback" }
+librespot-protocol = { path = "vendor/librespot/protocol" }

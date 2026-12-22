@@ -353,7 +353,7 @@ impl Engine {
     /// unless that's been done before.
     fn measure_wave(&self, uri: &SpotifyUri) {
         let track = uri_id(uri);
-        let Ok(text) = uri.to_uri() else { return };
+        let text = uri.to_uri();
         if track.is_empty() || self.analyzer.has_full(&track) || !self.measuring.lock().insert(track.clone()) {
             return;
         }
@@ -583,7 +583,7 @@ impl Engine {
 }
 
 fn uri_id(uri: &SpotifyUri) -> String {
-    uri.to_uri().map(|u| crate::web::id_of(&u).to_string()).unwrap_or_default()
+    crate::web::id_of(&uri.to_uri()).to_string()
 }
 
 #[cfg(test)]
