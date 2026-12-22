@@ -10,6 +10,7 @@
 //! and draws itself from that. The window's texture has to allow copying,
 //! which stock iced doesn't ask for (`vendor/iced_wgpu` does, where the system
 //! supports it); elsewhere a surface is a plain piece of the backdrop.
+use super::viz;
 use crate::live::{self, Values};
 use crate::prefs::{Background, Look, VisualiserStyle};
 use crate::ui::spring::Spring;
@@ -113,8 +114,8 @@ struct Uniforms {
     style: [f32; 4],
     region: [f32; 4],
     capture: [f32; 4],
-    spectrum: [[f32; 4]; 16],
     centres: [[f32; 4]; 2],
+    viz: viz::Block,
 }
 
 /// Where the gradient's four colour fields are at time `t`, in a square the
@@ -217,10 +218,6 @@ impl GlassPrimitive {
             Some([width, height]) => Size::new(width, height),
             None => viewport.logical_size(),
         };
-        let mut spectrum = [[0.0; 4]; 16];
-        for (i, v) in v.spectrum.iter().enumerate() {
-            spectrum[i / 4][i % 4] = *v;
-        }
         let (radius, mode, tint, tint_amount, refraction) = match self.mode {
             Mode::Glass { radius, tint, tint_amount, refraction, .. } => (radius, 1.0, tint, tint_amount, refraction),
             Mode::Picture { radius } => (radius, 2.0, [0.0; 3], 0.0, 0.0),
@@ -228,7 +225,18 @@ impl GlassPrimitive {
         };
         // Where surfaces show what is under them, the visualiser is drawn in
         // the player bar itself rather than on the backdrop, behind the lists.
-        let viz = if self.visualiser || picture || (mode < 0.5 && !s.look.floats()) { s.viz } else { 0.0 };
+        let strength = if self.visualiser || picture || (mode < 0.5 && !s.look.floats()) { s.viz } else { 0.0 };
+        let px = viewport.scale_factor() * if picture { rect.width / PICTURED } else { 1.0 };
+        let viz = if strength > 0.001 {
+            // In the bar it stays inside the bar; in the window, and in a
+            // picture of one, it runs along the bottom edge.
+            let (stage, reach) = if self.visualiser { (rect, rect.height * 0.62) } else { (Rectangle::new(iced::Point::new(0.0, size.height - 240.0), Size::new(size.width, 240.0)), 150.0) };
+            // A picture of a theme is in that theme's colours, not in the ones in use.
+            let ramp = if picture { [theme::rgb(s.album); 3] } else { theme::ramp(theme::key(s.album)) };
+            viz::Show { kind: s.viz_style.into(), place: viz::Place::Behind { reach, strength }, ramp, bass_middle: !s.bass_left, still: s.still }.block(stage, px)
+        } else {
+            viz::Block::none()
+        };
         let long = size.width.max(size.height).max(1.0);
         let (region, capture) = copy.map_or(([0.0; 4], [1.0, 1.0, 0.0, 0.0]), |c| {
             let r = c.region;
@@ -237,26 +245,31 @@ impl GlassPrimitive {
         Uniforms {
             viewport: [size.width, size.height, viewport.scale_factor(), v.time],
             rect: [rect.x, rect.y, rect.width, rect.height],
-            params: [radius * scale, mode, viz, tint_amount],
+            params: [radius * scale, mode, 0.0, tint_amount],
             album: [s.album[0], s.album[1], s.album[2], s.hue],
             tint: [tint[0], tint[1], tint[2], refraction * scale],
             base: s.base,
-            extra: [self.shadow * scale, if self.shadow < 12.0 { 0.55 } else { 1.0 }, viewport.scale_factor() * if picture { rect.width / PICTURED } else { 1.0 }, v.level],
+            extra: [self.shadow * scale, if self.shadow < 12.0 { 0.55 } else { 1.0 }, px, v.level],
             palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], if s.pulse { v.bass } else { 0.0 }],
-            palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], if s.bass_left { 1.0 } else { 0.0 }],
+            palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], 0.0],
             style: [
+                0.0,
                 // The shader knows them by their number.
-                s.viz_style as u8 as f32,
                 s.background as u8 as f32,
                 if s.look == Look::Acrylic { 1.0 } else { 0.0 },
                 if s.pulse { v.beat } else { 0.0 },
             ],
             region,
             capture,
-            spectrum,
             centres: centres(v.time, [size.width / long, size.height / long]),
+            viz,
         }
     }
+}
+
+/// The shader's text: the visualiser's shapes, then the glass.
+pub fn shader_text() -> String {
+    [viz::SHAPES, include_str!("glass.wgsl")].concat()
 }
 
 /// Whether the window's frame can be copied. Cleared for good the first time
@@ -314,7 +327,7 @@ impl shader::Pipeline for Pipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("spotidwid glass"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("glass.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(shader_text().into()),
         });
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
         let texture = wgpu::BindingType::Texture {
@@ -849,7 +862,8 @@ mod tests {
     #[test]
     fn the_shader_compiles_and_matches_the_uniforms() {
         use iced::wgpu::naga;
-        let module = naga::front::wgsl::parse_str(include_str!("glass.wgsl")).unwrap_or_else(|e| panic!("{}", e.emit_to_string(include_str!("glass.wgsl"))));
+        let text = shader_text();
+        let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default()).validate(&module).expect("valid WGSL");
         let size = module.types.iter().find_map(|(_, t)| match (&t.name, &t.inner) {
             (Some(name), naga::TypeInner::Struct { span, .. }) if name == "Uniforms" => Some(*span as usize),

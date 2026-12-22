@@ -453,6 +453,29 @@ impl GradientColors {
 /// Presets for the custom colour: the house rose first.
 pub const SWATCHES: [&str; 10] = ["#fa2d48", "#ff6b4a", "#f5a524", "#84cc16", "#1ed760", "#14b8a6", "#38bdf8", "#6366f1", "#a855f7", "#ec4899"];
 
+/// How strongly the visualisers take the music.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Reaction {
+    /// A little behind the music, so nothing twitches.
+    Calm,
+    #[default]
+    Normal,
+    /// Leans into every rise.
+    Lively,
+}
+
+impl Reaction {
+    pub const ALL: [Reaction; 3] = [Reaction::Calm, Reaction::Normal, Reaction::Lively];
+    pub fn label(self) -> &'static str {
+        match self {
+            Reaction::Calm => "Calm",
+            Reaction::Normal => "Normal",
+            Reaction::Lively => "Lively",
+        }
+    }
+}
+
 /// Where the liquid visualiser goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -488,14 +511,13 @@ impl Visualiser {
 }
 
 /// How the visualiser along the player bar is drawn, behind it and in front.
-/// The order is the shader's (`glass.wgsl`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum VisualiserStyle {
-    /// A liquid surface.
+    /// A liquid in three sheets, light along its surface.
     #[default]
     Liquid,
-    /// Rounded bars with a glow.
+    /// Rounded bars with bright tips and a glow.
     Bars,
     /// A glowing analyser line.
     Spectrum,
@@ -503,7 +525,7 @@ pub enum VisualiserStyle {
     Flat,
     /// Stacked blocks, like the lights of a meter.
     Blocks,
-    /// A ribbon round the middle that swells both ways.
+    /// A tube of light round the middle that swells both ways.
     Ribbon,
 }
 
@@ -628,23 +650,24 @@ impl SeekStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum VizStyle {
+    /// Rounded bars with bright tips and a glow.
     Bars,
-    /// Bars over a faded reflection.
+    /// The same standing on a floor that shows them again.
     Mirror,
-    /// Mirrored, with a soft glow.
+    /// Light without edges: a soft beam for every pitch.
     #[default]
     Glow,
-    /// An LED meter: columns of lit cells, with falling peak caps.
+    /// The lights of a meter: columns of blocks, the highest staying lit a while.
     Dots,
-    /// A smooth filled curve with a glowing line along its top.
+    /// A liquid in three sheets, light along its surface.
     Wave,
     /// Bars round a ring, the bass at the top.
     Radial,
-    /// Square bars, side by side, nothing else.
+    /// Square bars, side by side, each under the line of its peak.
     Flat,
-    /// The bars' outline as one stepped line, filled underneath.
+    /// The bars' outline as one stepped line of light.
     Steps,
-    /// Thin lines that grow both ways from the middle.
+    /// Thin lines that grow both ways from the middle, a bead at each end.
     Needles,
 }
 
@@ -1046,6 +1069,13 @@ pub struct Prefs {
     pub visualiser_bass: BassAt,
     /// The backdrop swells and brightens with the bass.
     pub pulse: bool,
+    /// How strongly the visualisers take the music.
+    #[serde(deserialize_with = "known_or_default")]
+    pub viz_reaction: Reaction,
+    /// Their tips and glow light up with the beat.
+    pub viz_beat: bool,
+    /// Their colours drift along with the music.
+    pub viz_colours: bool,
     /// Accent and panels follow the colours of the album that's playing.
     pub album_colors: bool,
     /// The gradient (and accent) from the album's cover or a colour you choose.
@@ -1140,6 +1170,9 @@ impl Default for Prefs {
             visualiser_style: VisualiserStyle::Liquid,
             visualiser_bass: BassAt::Middle,
             pulse: true,
+            viz_reaction: Reaction::Normal,
+            viz_beat: true,
+            viz_colours: true,
             album_colors: false,
             color_source: ColorSource::Album,
             custom_color: SWATCHES[0].to_string(),
@@ -1732,6 +1765,21 @@ mod tests {
         assert_eq!((prefs.lyrics_motion, prefs.lyrics_size, prefs.lyrics_align), (fresh.lyrics_motion, fresh.lyrics_size, fresh.lyrics_align));
         // Everything this version understands is kept.
         assert_eq!((prefs.blur, prefs.remaining_time, prefs.custom_color.as_str()), (0.8, true, "#123456"));
+    }
+
+    #[test]
+    fn how_the_visualisers_take_the_music_is_kept() {
+        // From before there was a choice: as it was meant to look.
+        let old = Prefs::from_ui(&serde_json::json!({ "native": { "look": "glass" } }));
+        assert_eq!((old.viz_reaction, old.viz_beat, old.viz_colours), (Reaction::Normal, true, true));
+        let mut ui = serde_json::json!({});
+        Prefs { viz_reaction: Reaction::Calm, viz_beat: false, viz_colours: false, ..Prefs::default() }.store(&mut ui);
+        assert_eq!(ui["native"]["viz_reaction"], "calm");
+        let back = Prefs::from_ui(&ui);
+        assert_eq!((back.viz_reaction, back.viz_beat, back.viz_colours), (Reaction::Calm, false, false));
+        // One that a newer version saved.
+        let newer = Prefs::from_ui(&serde_json::json!({ "native": { "viz_reaction": "wild", "viz_beat": false } }));
+        assert_eq!((newer.viz_reaction, newer.viz_beat), (Reaction::Normal, false));
     }
 
     #[test]

@@ -1,11 +1,11 @@
 //! The panel on the right (queue, lyrics, the song playing) and the
 //! full-screen Now Playing view.
-use super::viz::Music;
 use super::{icon, icon_button, time, tip_for, BOLD, SEMIBOLD};
 use crate::app::library::{Lib, Payload, Target};
 use crate::app::menu::{Mnu, On};
 use crate::app::panel::{self as p, LyricsGeom, Pnl, Surface, Tab};
 use crate::app::{App, Message, Page, Sid, Wgt};
+use crate::gfx::viz;
 use crate::live::Playhead;
 use crate::prefs::{LyricsAlign, LyricsMotion, Panel, Performance};
 use crate::ui::drawer::drawer;
@@ -510,7 +510,7 @@ fn now_playing(app: &App) -> Element<'_, Message> {
     };
     // Another device's audio never reaches the spectrum.
     if app.panel_spectrum() && app.ctl.devices.elsewhere().is_none() {
-        let spectrum = container(super::viz::spectrum(Music::Playing, 32, app.prefs.viz_style, theme::accent())).height(60).width(Length::Fill);
+        let spectrum = container(viz::spectrum(viz::Place::Strip, app.prefs.viz_style, theme::accent())).height(60).width(Length::Fill);
         let mut block = column![spectrum].spacing(theme::S1 + 2.0);
         if let Some(q) = quality {
             block = block.push(q);
@@ -543,6 +543,10 @@ fn now_playing(app: &App) -> Element<'_, Message> {
 
 // --- Full-screen Now Playing ----------------------------------------------------------
 
+/// How far the full-screen view's visualisers are drawn past the column
+/// they're laid out in: left, top, right, bottom.
+const FULL_PAST: [f32; 4] = [p::FULL_GAP * 0.5, 0.0, p::FULL_PAD, p::FULL_PAD];
+
 pub fn full(app: &App) -> Element<'_, Message> {
     let geom = app.lyrics_geom_in(true);
     let inner = (app.window_size.width - super::GAP * 2.0 - p::FULL_PAD * 2.0).max(320.0);
@@ -561,8 +565,9 @@ pub fn full(app: &App) -> Element<'_, Message> {
     let tabs = super::choice::segmented(Tab::ALL.iter().map(|t| (t.label(), m(Pnl::Tab(*t)))).collect(), Tab::ALL.iter().position(|t| *t == app.panel.tab).unwrap_or(0));
     let content = match app.panel.tab {
         Tab::Lyrics => lyrics_body(app, geom, Surface::Panel),
-        Tab::Spectrum => super::viz::spectrum(Music::Playing, 72, app.prefs.viz_style, theme::accent()),
-        Tab::Scope => super::viz::scope(theme::accent(), true),
+        // These two have the space to themselves, out to the window's edge and down to the bar.
+        Tab::Spectrum => viz::spectrum(viz::Place::Full, app.prefs.viz_style, theme::accent()).past(FULL_PAST).into(),
+        Tab::Scope => viz::scope(viz::Place::Full, theme::accent()).past(FULL_PAST).into(),
     };
     let right = column![container(tabs).height(p::FULL_TABS - theme::S3).center_y(p::FULL_TABS - theme::S3), container(content).width(Length::Fill).height(Length::Fill)]
         .spacing(theme::S3)

@@ -1118,6 +1118,13 @@ impl App {
         self.scene.viz_style = self.prefs.visualiser_style;
         self.scene.pulse = self.pulse_on();
         self.scene.bass_left = self.prefs.visualiser_bass == crate::prefs::BassAt::Left;
+        // With motion off they are as calm as they get.
+        let moving = self.motion_on();
+        crate::gfx::viz::set_options(crate::gfx::viz::Options {
+            reaction: if moving { self.prefs.viz_reaction } else { crate::prefs::Reaction::Calm },
+            beat: moving && self.prefs.viz_beat,
+            colours: moving && self.prefs.viz_colours,
+        });
         self.scene.blur = self.prefs.performance.blur();
         self.scene.base[3] = if self.see_through { 0.72 } else { 1.0 };
     }

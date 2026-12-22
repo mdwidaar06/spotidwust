@@ -2,7 +2,7 @@
 use super::panel::LyricsView;
 use super::{App, Message, Page};
 use crate::prefs::{
-    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, BarButton, Corners, FrameRate, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, SeekStyle, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle,
+    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, BarButton, Corners, FrameRate, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, Reaction, SeekStyle, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle,
 };
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::Task;
@@ -216,6 +216,9 @@ pub enum Set {
     Performance(Performance),
     Motion(Motion),
     Pulse(bool),
+    Reaction(Reaction),
+    BeatLight(bool),
+    MovingColours(bool),
     FrameRate(FrameRate),
     AlbumColors(bool),
     /// Colours from the album or your own.
@@ -413,6 +416,9 @@ impl App {
                 }
             }
             Set::Pulse(on) => self.prefs.pulse = on,
+            Set::Reaction(reaction) => self.prefs.viz_reaction = reaction,
+            Set::BeatLight(on) => self.prefs.viz_beat = on,
+            Set::MovingColours(on) => self.prefs.viz_colours = on,
             Set::FrameRate(rate) => self.prefs.frame_rate = rate,
             Set::AlbumColors(on) => self.prefs.album_colors = on,
             Set::ColorSource(source) => {
