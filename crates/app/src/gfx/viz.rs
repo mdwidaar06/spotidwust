@@ -279,7 +279,7 @@ impl Show {
         let soft = self.drawn() == Kind::Soft;
         if soft {
             // All of it rises and sinks with how loud it is: it breathes.
-            lay.lift = lay.reach * (0.08 + 0.22 * music.tide.clamp(0.0, 1.0));
+            lay.lift = lay.reach * (0.08 + 0.32 * music.tide.clamp(0.0, 1.0));
             lay.more = [if self.kind == Kind::Ribbon { 2.0 } else if self.kind.curve() { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0];
         } else if self.kind == Kind::Liquid && lay.span == Span::Bar {
             // Along the bar the liquid stands a little higher the louder it
@@ -369,13 +369,15 @@ impl Reaction {
     }
 
     /// The same for the blurred light behind the app, which only ever swells
-    /// and ebbs. Lively is a little quicker.
+    /// and ebbs. Lively is a little quicker. A swell never gets as high as the
+    /// beats it follows, so it stands higher here.
     fn swells(self, calm: f32, later: f32) -> f32 {
-        match self {
+        let swell = match self {
             Reaction::Calm => calm * 0.85,
             Reaction::Normal => calm,
             Reaction::Lively => (calm + later) / 2.0,
-        }
+        };
+        (swell * 1.4).min(1.0)
     }
 
     /// How strong the light of a beat is.
@@ -453,7 +455,7 @@ impl Lay {
                 let clear = radius * 0.3;
                 stage.x += clear;
                 stage.width = (w - 2.0 * clear).max(1.0);
-                (20.0, h * 0.47, h * 0.03, strength, 0.3, 0.5, (radius * 3.5).min(w * 0.12), 0.0, Span::Bar)
+                (20.0, h * 0.47, h * 0.03, strength.min(1.0), 0.3, 0.5, (radius * 3.5).min(w * 0.12), 0.0, Span::Bar)
             }
             Place::BarTile => (7.0, h * 0.86, h * 0.06, 1.0, 1.0, 0.7, 0.0, 0.0, Span::Bar),
             Place::Behind { reach, strength, .. } => (20.0, reach, reach * 0.08, strength, 0.8, 1.0, 0.0, 0.0, Span::Bar),
@@ -508,7 +510,7 @@ impl Lay {
                 let [angle, inner, ..] = more;
                 // A bar for about every 7 px along the ring, on each side.
                 let count = ((angle * inner / 7.0).round() as usize).clamp(10, 64);
-                return Self { stage, count, reach, lift, strength: strength.clamp(0.0, 1.0), ink, glow, fade: 0.0, taper, span, more };
+                return Self { stage, count, reach, lift, strength: strength.clamp(0.0, 2.0), ink, glow, fade: 0.0, taper, span, more };
             }
             _ => {}
         }
@@ -517,7 +519,7 @@ impl Lay {
             glow *= 0.6;
             ink = 1.0;
         }
-        strength = strength.clamp(0.0, 1.0);
+        strength = strength.clamp(0.0, 2.0);
         let count = if kind == Kind::Scope {
             ((w / 3.0).round() as usize).clamp(32, SCOPE)
         } else if kind.curve() {

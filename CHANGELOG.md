@@ -4,6 +4,26 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.4] - 2026-12-22
+
+The visualisers are full and clear again, as in 0.7.0, and you choose how high
+they rise and how much they colour the window. For Windows and Linux; the Mac
+version follows later.
+
+### New
+- **Sensitivity**: how high the visualisers rise for the same music.
+- **Light on the background**: how strongly the music colours the window behind
+  the app, from nothing to twice as much. Both are in Settings, Visualisers,
+  "With the music".
+
+### Changed
+- **Fuller, calmer visualisers.** They stand higher, sink more slowly, and are
+  solid instead of thin and blurry. Round bars and Mirrored have the small lines
+  over their peaks again, Glow has clear bars inside its light, and Blocks,
+  Needles and Radial are bolder.
+- **More light behind the app.** It stands higher and is easier to see, and it
+  still swells softly without flashing.
+
 ## [0.7.3] - 2026-12-22
 
 A quick fix for 0.7.2: the window no longer flashes with the music, and the

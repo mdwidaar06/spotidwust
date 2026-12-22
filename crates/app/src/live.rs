@@ -188,6 +188,8 @@ impl Count {
 /// What is heard and seen now, in all of the app's windows.
 struct Live {
     meters: Meters,
+    /// How sensitive the meters are, as chosen in Settings.
+    gain: f32,
     moment: Moment,
     listened: Steps,
     /// The gradient's own time, in seconds.
@@ -209,6 +211,7 @@ impl Live {
     fn new() -> Self {
         Self {
             meters: Meters::default(),
+            gain: 1.0,
             moment: Moment::default(),
             listened: Steps::default(),
             time: 0.0,
@@ -230,6 +233,7 @@ impl Live {
         if pace.visuals && (playing || self.meters.active) {
             if let Some(dt) = self.listened.to(now) {
                 self.moment = if pace.here { hear() } else { Moment::default() };
+                self.meters.gain = self.gain;
                 self.meters.step(Some(&self.moment.heard), dt);
             }
         }
@@ -254,6 +258,11 @@ pub struct Values {
     pub level: f32,
     pub bass: f32,
     pub beat: f32,
+}
+
+/// How sensitive the visualisers are to the music. The app sets it as its settings change.
+pub fn set_sensitivity(gain: f32) {
+    LIVE.with_borrow_mut(|l| l.gain = gain);
 }
 
 /// The values of this moment.

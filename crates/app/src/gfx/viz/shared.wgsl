@@ -21,7 +21,7 @@ struct Viz {
     stage: vec4<f32>,
     // Outside of this nothing shows, in logical px: left, top, right, bottom.
     lit: vec4<f32>,
-    // The style, how many heights there are, the strength (0..1), and how
+    // The style, how many heights there are, the strength (0..2), and how
     // many pixels a px takes.
     shape: vec4<f32>,
     // The light of the last beat, the bass, the level (all 0..1), and the
@@ -193,6 +193,8 @@ fn viz_light(p: vec2<f32>) -> vec4<f32> {
     if fade > 0.0 {
         sides *= smoothstep(0.0, fade, at.x) * smoothstep(0.0, fade, at.width - at.x);
     }
+    // Asked for more than full strength, it's never more than solid.
+    let shown = min(strength, 1.0 / max(out.a, 0.5)) * sides;
     vz_spark *= strength * sides;
-    return out * strength * sides;
+    return out * shown;
 }

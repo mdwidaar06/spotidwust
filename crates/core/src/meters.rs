@@ -26,6 +26,9 @@ const TRAIL: [f32; 2] = [0.09, 0.24];
 pub const FLOW_ROUND: f32 = 3600.0;
 
 pub struct Meters {
+    /// How sensitive they are, as chosen: 1 is as heard, more lifts what's
+    /// quiet and the middle, less holds them down. Full stays full.
+    pub gain: f32,
     /// How loud each pitch is, 0..1.
     pub levels: [f32; BANDS],
     /// Where each was highest lately.
@@ -65,6 +68,7 @@ pub struct Meters {
 impl Default for Meters {
     fn default() -> Self {
         Self {
+            gain: 1.0,
             levels: [0.0; BANDS],
             peaks: [0.0; BANDS],
             scope: [0.0; SCOPE],
@@ -96,6 +100,11 @@ fn swell(x: &mut f32, to: f32, dt: f32, ebb: f32) {
     near(x, to, dt, if to > *x { SWELL.0 } else { ebb });
 }
 
+/// The height `v` (0..1) shows at this `gain`: it never runs into the top.
+fn lifted(v: f32, gain: f32) -> f32 {
+    if gain == 1.0 { v } else { 1.0 - (1.0 - v.clamp(0.0, 1.0)).powf(gain) }
+}
+
 impl Meters {
     /// Moves on by `dt` seconds towards what is `heard`; towards silence without.
     pub fn step(&mut self, heard: Option<&Heard>, dt: f32) {
@@ -103,7 +112,7 @@ impl Meters {
         let low = |levels: &[f32; BANDS]| levels[..BASS].iter().sum::<f32>() / BASS as f32;
         let bass = low(&self.levels);
         for i in 0..BANDS {
-            let to = heard.map_or(0.0, |h| h.spectrum[i]);
+            let to = heard.map_or(0.0, |h| lifted(h.spectrum[i], self.gain));
             let (x, v) = (self.levels[i], &mut self.speed[i]);
             // A spring that never swings past where it's going. It turns round at once.
             let pull = if to > x { UP } else if heard.is_some() { DOWN } else { SETTLE };
@@ -137,11 +146,11 @@ impl Meters {
         swell(&mut self.tide, self.level, dt, ebb);
         for (i, p) in self.scope.iter_mut().enumerate() {
             match heard {
-                Some(h) => near(p, h.scope[i], dt, 0.012),
+                Some(h) => near(p, lifted(h.scope[i].abs(), self.gain).copysign(h.scope[i]), dt, 0.012),
                 None => near(p, 0.0, dt, 0.08),
             }
         }
-        near(&mut self.level, heard.map_or(0.0, |h| h.level), dt, 0.08);
+        near(&mut self.level, heard.map_or(0.0, |h| lifted(h.level, self.gain)), dt, 0.08);
         let bass = (bass + low(&self.levels)) / 2.0;
         let time = if bass > self.bass { 0.03 } else { 0.18 };
         near(&mut self.bass, bass, dt, time);
@@ -161,7 +170,7 @@ impl Meters {
         self.active = self.levels.iter().chain(&self.peaks).chain(trails).chain(&self.scope).chain(&self.calm).chain([&self.level, &self.bass, &self.beat, &self.swell, &self.tide]).any(moving);
         if !self.active {
             // The slow clock stays, so nothing jumps when the music comes back.
-            *self = Self { flow: self.flow, ..Self::default() };
+            *self = Self { gain: self.gain, flow: self.flow, ..Self::default() };
         }
     }
 }
@@ -172,6 +181,24 @@ mod tests {
 
     fn loud() -> Heard {
         Heard { spectrum: [0.8; BANDS], scope: [0.5; SCOPE], level: 0.9, energy: [1.5; 3], energy_att: [1.5; 3], beat: 0.7 }
+    }
+
+    #[test]
+    fn more_sensitive_stands_higher_and_never_runs_into_the_top() {
+        let quiet = Heard { spectrum: [0.3; BANDS], level: 0.3, ..loud() };
+        let at = |gain: f32, heard: &Heard| {
+            let mut m = Meters { gain, ..Meters::default() };
+            (0..60).for_each(|_| m.step(Some(heard), 1.0 / 30.0));
+            assert!((m.calm[3] - m.levels[3]).abs() < 0.1 && m.scope[0] <= 1.0);
+            m.levels[3]
+        };
+        assert!((at(1.0, &quiet) - 0.3).abs() < 0.01);
+        assert!(at(4.0, &quiet) > 0.7 && at(4.0, &loud()) < 1.0 && at(4.0, &loud()) > at(4.0, &quiet));
+        assert!(at(0.25, &quiet) < 0.1);
+        // The choice outlasts the silence.
+        let mut m = Meters { gain: 4.0, ..Meters::default() };
+        m.step(None, 0.1);
+        assert_eq!((m.gain, m.active), (4.0, false));
     }
 
     /// 126 loud beats a minute with silence between them.

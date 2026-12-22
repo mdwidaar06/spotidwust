@@ -1070,6 +1070,11 @@ pub struct Prefs {
     pub viz_beat: bool,
     /// Their colours drift along with the music.
     pub viz_colours: bool,
+    /// How high the visualisers stand for the same sound: 1 as heard, up to 2.
+    pub viz_sensitivity: f32,
+    /// How strongly what moves with the music colours the background: 1 as
+    /// designed, up to 2.
+    pub viz_light: f32,
     /// Accent and panels follow the colours of the album that's playing.
     pub album_colors: bool,
     /// The gradient (and accent) from the album's cover or a colour you choose.
@@ -1169,6 +1174,8 @@ impl Default for Prefs {
             viz_reaction: Reaction::Normal,
             viz_beat: true,
             viz_colours: true,
+            viz_sensitivity: 1.0,
+            viz_light: 1.0,
             album_colors: false,
             color_source: ColorSource::Album,
             custom_color: SWATCHES[0].to_string(),
@@ -1821,6 +1828,10 @@ mod tests {
         assert_eq!(ui["native"]["viz_reaction"], "calm");
         let back = Prefs::from_ui(&ui);
         assert_eq!((back.viz_reaction, back.viz_beat, back.viz_colours), (Reaction::Calm, false, false));
+        assert_eq!((old.viz_sensitivity, old.viz_light), (1.0, 1.0));
+        Prefs { viz_sensitivity: 1.5, viz_light: 0.5, ..Prefs::default() }.store(&mut ui);
+        let back = Prefs::from_ui(&ui);
+        assert_eq!((back.viz_sensitivity, back.viz_light), (1.5, 0.5));
         // One that a newer version saved.
         let newer = Prefs::from_ui(&serde_json::json!({ "native": { "viz_reaction": "wild", "viz_beat": false } }));
         assert_eq!((newer.viz_reaction, newer.viz_beat), (Reaction::Normal, false));

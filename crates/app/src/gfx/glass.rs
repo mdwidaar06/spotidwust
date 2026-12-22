@@ -44,6 +44,8 @@ pub struct Scene {
     pub viz_style: VisualiserStyle,
     /// It is blurred, like light behind frosted glass (else sharp).
     pub viz_soft: bool,
+    /// How strongly the visualiser and the pulse colour the background, 0..2.
+    pub viz_light: f32,
     /// The visualiser runs from the bass on the left (else mirrored, bass in the middle).
     pub bass_left: bool,
     /// A picture of a moment in some song, rather than what plays.
@@ -74,6 +76,7 @@ impl Default for Scene {
             viz: 0.0,
             viz_style: VisualiserStyle::Liquid,
             viz_soft: true,
+            viz_light: 1.0,
             bass_left: false,
             still: false,
             blur: true,
@@ -229,14 +232,14 @@ impl GlassPrimitive {
         };
         // Where surfaces show what is under them, the visualiser is drawn in
         // the player bar itself. Blurred it also glows behind the whole app,
-        // a little weaker there; its sharp shapes would cut across the lists.
+        // hardly weaker there; its sharp shapes would cut across the lists.
         let strength = match self.mode {
             _ if self.visualiser => s.viz,
             Mode::Picture { .. } => s.viz,
             Mode::Backdrop if !s.look.floats() => s.viz,
-            Mode::Backdrop if s.viz_soft => s.viz * 0.7,
+            Mode::Backdrop if s.viz_soft => s.viz * 0.95,
             _ => 0.0,
-        };
+        } * s.viz_light;
         let px = viewport.scale_factor() * if picture { rect.width / PICTURED } else { 1.0 };
         let viz = if strength > 0.001 {
             // In the bar it stays inside the bar; in the window, and in a
@@ -267,7 +270,7 @@ impl GlassPrimitive {
             tint: [tint[0], tint[1], tint[2], refraction * scale],
             base: s.base,
             extra: [self.shadow * scale, if self.shadow < 12.0 { 0.55 } else { 1.0 }, px, v.level],
-            palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], if s.pulse { v.bass } else { 0.0 }],
+            palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], if s.pulse { v.bass * s.viz_light } else { 0.0 }],
             palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], 0.0],
             style: [
                 0.0,

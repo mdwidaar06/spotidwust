@@ -1,6 +1,6 @@
 //! The Visualisers tab: everything that moves with the music, in one place.
 //! One section for each place a visualiser lives in.
-use super::rows::{action, one_of, section, setting, switch, under};
+use super::rows::{action, one_of, section, setting, slider, switch, under};
 use super::ROW_SIDES;
 use crate::app::milk::{Mlk, EVERY};
 use crate::app::settings::Set;
@@ -56,7 +56,10 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     };
     // With motion off they are calm whatever is chosen here.
     let still = if app.motion_on() { "" } else { " Motion is off, so they stay calm." };
+    let percent = |v: f32| format!("{:.0}%", v * 100.0);
     let music = vec![
+        setting("Sensitivity", "How high they rise for the same music.", slider(p.viz_sensitivity / 2.0, percent(p.viz_sensitivity), |v| Set::Sensitivity(v * 2.0))),
+        setting("Light on the background", "How strongly the music colours the window behind the app.", slider(p.viz_light / 2.0, percent(p.viz_light), |v| Set::MusicLight(v * 2.0))),
         setting("Reaction", format!("{reaction}{still}"), one_of(&Reaction::ALL, p.viz_reaction, Reaction::label, Set::Reaction)),
         setting("Light up with the beat", "Tips brighten and the glow widens, gently.", switch(app, p.viz_beat, Set::BeatLight)),
         setting("Colours that move", "They drift a little with the bass, the treble and the time.", switch(app, p.viz_colours, Set::MovingColours)),
