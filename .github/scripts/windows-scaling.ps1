@@ -106,6 +106,12 @@ public static class Desk {
         Physical(); SetCursorPos(x, y); System.Threading.Thread.Sleep(150);
         mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
     }
+    public static void DoubleClick(int x, int y) {
+        Physical(); SetCursorPos(x, y); System.Threading.Thread.Sleep(300);
+        for (int i = 0; i < 2; i++) {
+            mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40); mouse_event(4, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(80);
+        }
+    }
     public static void Move(int x, int y) { Physical(); SetCursorPos(x, y); }
     public static System.Drawing.Bitmap Capture(int x, int y, int w, int h) {
         Physical();
@@ -304,6 +310,17 @@ foreach ($scale in $Scales) {
   [Desk]::Click($x, $y)
   if (-not (Wait-Until { -not [Desk]::Maximised($h) } 10)) { Fail "$scale %: a second click on the maximise button did nothing" }
   Check $h 'clicked again' $big
+
+  # The free parts of the title bar take a double click: beside the search and right under it.
+  foreach ($spot in @(400, 18), @(540, 36)) {
+    foreach ($to in $true, $false) {
+      $c = [Desk]::Client($h)
+      [Desk]::DoubleClick($c.Left + [int]($spot[0] * $k), $c.Top + [int]($spot[1] * $k))
+      if (-not (Wait-Until { [Desk]::Maximised($h) -eq $to } 6)) { Fail "$scale %: a double click on the title bar at $($spot -join ', ') did nothing (maximised should be $to)"; Show-Log }
+      Start-Sleep -Milliseconds 900
+    }
+  }
+  Check $h 'title bar double-clicked' $big
 
   Press $h @($CTRL, $M) 3
   Check $h 'Winamp player' $mini

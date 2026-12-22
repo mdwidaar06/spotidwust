@@ -43,10 +43,10 @@ fn vz_style(at: VzAt) -> vec4<f32> {
         depth = clamp(1.0 - at.up / calm, 0.0, 1.0);
     }
     var out = vec4<f32>(c * mix(1.1, 0.4, depth), 1.0) * inside * 0.62 * at.ink;
-    // The glow over it, a little wider on a beat.
-    let glow = exp(-above / (at.reach * (0.3 + 0.06 * at.beat))) * (1.0 - inside);
-    out += vec4<f32>(c * glow * (0.22 + 0.08 * at.beat) * at.glow, 0.0);
+    // The glow over it. No beat lights it up: it fills the window, which would flash.
+    let glow = exp(-above / (at.reach * 0.3)) * (1.0 - inside);
+    out += vec4<f32>(c * glow * 0.22 * at.glow, 0.0);
     // Under the lens a part of it is let through as light.
-    vz_spark = vec4<f32>(c, 1.0) * inside * (0.1 + 0.06 * at.beat);
+    vz_spark = vec4<f32>(c, 1.0) * inside * 0.1;
     return out;
 }

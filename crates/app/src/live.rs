@@ -250,7 +250,7 @@ impl Live {
 pub struct Values {
     /// The gradient's own time, in seconds.
     pub time: f32,
-    /// How loud the music is, its bass, and the light of the last beat: 0..1.
+    /// How loud the music is, how its bass swells, and the light of the last beat: 0..1.
     pub level: f32,
     pub bass: f32,
     pub beat: f32,
@@ -258,7 +258,7 @@ pub struct Values {
 
 /// The values of this moment.
 pub fn values() -> Values {
-    LIVE.with_borrow(|l| Values { time: l.time, level: l.meters.level, bass: l.meters.bass, beat: l.meters.beat })
+    LIVE.with_borrow(|l| Values { time: l.time, level: l.meters.level, bass: l.meters.swell, beat: l.meters.beat })
 }
 
 /// A moment of some song that stands still, for pictures in Settings.

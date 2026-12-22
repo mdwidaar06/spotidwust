@@ -238,10 +238,12 @@ struct Music<'a> {
     levels: &'a [f32; BANDS],
     peaks: &'a [f32; BANDS],
     trail: &'a [[f32; BANDS]; 2],
+    calm: &'a [f32; BANDS],
     scope: &'a [f32; SCOPE],
     beat: f32,
     bass: f32,
     level: f32,
+    tide: f32,
     tilt: f32,
     flow: f32,
 }
@@ -263,7 +265,7 @@ impl Show {
                 let x = i as f32 / SCOPE as f32 * TAU;
                 0.55 * (x * 3.0).sin() + 0.3 * (x * 7.0 + 1.0).sin() + 0.12 * (x * 17.0).sin()
             });
-            let music = Music { levels: &sample, peaks: &peaks, trail: &[sample; 2], scope: &scope, beat: 0.0, bass: 0.3, level: 0.4, tilt: 0.0, flow: 0.0 };
+            let music = Music { levels: &sample, peaks: &peaks, trail: &[sample; 2], scope: &scope, beat: 0.0, bass: 0.3, level: 0.4, tide: 0.4, calm: &sample, tilt: 0.0, flow: 0.0 };
             // A picture of a style shows the style, not the settings beside it.
             self.laid_out(&music, Options { reaction: Reaction::Normal, beat: false, colours: false }, stage, px)
         } else {
@@ -277,7 +279,7 @@ impl Show {
         let soft = self.drawn() == Kind::Soft;
         if soft {
             // All of it rises and sinks with how loud it is: it breathes.
-            lay.lift = lay.reach * (0.08 + 0.22 * music.level.clamp(0.0, 1.0));
+            lay.lift = lay.reach * (0.08 + 0.22 * music.tide.clamp(0.0, 1.0));
             lay.more = [if self.kind == Kind::Ribbon { 2.0 } else if self.kind.curve() { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0];
         } else if self.kind == Kind::Liquid && lay.span == Span::Bar {
             // Along the bar the liquid stands a little higher the louder it
@@ -307,7 +309,7 @@ impl Show {
                 let (from, to) = if kind.curve() { ((i as f32 - 0.5) / (n - 1) as f32, (i as f32 + 0.5) / (n - 1) as f32) } else { (i as f32 / n as f32, (i + 1) as f32 / n as f32) };
                 let pick = |bands: &[f32; BANDS]| lay.span.pick(bands, from, to, self.bass_middle);
                 let (now, after, later) = (pick(music.levels), pick(&music.trail[0]), pick(&music.trail[1]));
-                let shown = options.reaction.shown(now, after, later);
+                let shown = if soft { options.reaction.swells(pick(music.calm), later) } else { options.reaction.shown(now, after, later) };
                 block.set(0, i, shown);
                 if kind == Kind::Liquid {
                     block.set(1, i, after.max(shown * 0.6));
@@ -323,7 +325,8 @@ impl Show {
         if soft || kind.curve() || matches!(kind, Kind::Steps | Kind::Scope) {
             block.calm(n);
         }
-        let beat = if options.beat { (music.beat * options.reaction.light()).clamp(0.0, 1.0) } else { 0.0 };
+        // Blurred it fills the window: that must never flash.
+        let beat = if options.beat && !soft { (music.beat * options.reaction.light()).clamp(0.0, 1.0) } else { 0.0 };
         let [low, mid, high] = colours(self.ramp, if options.colours { Some((music.tilt, music.flow)) } else { None });
         let rgb = |c: Color, a: f32| [c.r, c.g, c.b, a];
         block.stage = [stage.x, stage.y, stage.width, stage.height];
@@ -347,7 +350,7 @@ impl Show {
 
 impl<'a> Music<'a> {
     fn of(m: &'a Meters) -> Self {
-        Self { levels: &m.levels, peaks: &m.peaks, trail: &m.trail, scope: &m.scope, beat: m.beat, bass: m.bass, level: m.level, tilt: m.tilt, flow: m.flow }
+        Self { levels: &m.levels, peaks: &m.peaks, trail: &m.trail, scope: &m.scope, beat: m.beat, bass: m.bass, level: m.level, tide: m.tide, calm: &m.calm, tilt: m.tilt, flow: m.flow }
     }
 }
 
@@ -360,6 +363,16 @@ impl Reaction {
             Reaction::Calm => (0.5 * after + 0.5 * later) * 0.92,
             Reaction::Normal => now,
             Reaction::Lively => (now + (now - later).max(0.0) * 0.45).min(1.0),
+        }
+    }
+
+    /// The same for the blurred light behind the app, which only ever swells
+    /// and ebbs. Lively is a little quicker.
+    fn swells(self, calm: f32, later: f32) -> f32 {
+        match self {
+            Reaction::Calm => calm * 0.85,
+            Reaction::Normal => calm,
+            Reaction::Lively => (calm + later) / 2.0,
         }
     }
 
@@ -839,7 +852,7 @@ pub mod tests {
     }
 
     fn music<'a>(levels: &'a [f32; BANDS], trail: &'a [[f32; BANDS]; 2], scope: &'a [f32; SCOPE]) -> Music<'a> {
-        Music { levels, peaks: levels, trail, scope, beat: 0.8, bass: 0.5, level: 0.5, tilt: 0.0, flow: 3.0 }
+        Music { levels, peaks: levels, trail, scope, beat: 0.8, bass: 0.5, level: 0.5, tide: 0.5, calm: levels, tilt: 0.0, flow: 3.0 }
     }
 
     const NORMAL: Options = Options { reaction: Reaction::Normal, beat: true, colours: true };

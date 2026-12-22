@@ -14,6 +14,9 @@ const PEAK_FALL: f32 = 5.8;
 const BASS: usize = 10;
 /// Below this nothing can be seen any more.
 const REST: f32 = 0.002;
+/// How quickly light that fills the window may swell, and ebb, in seconds: any
+/// quicker and it flashes with every beat.
+const SWELL: (f32, f32) = (0.3, 0.6);
 /// How far behind the two trails are, in seconds.
 const TRAIL: [f32; 2] = [0.09, 0.24];
 /// The slow clock starts anew after an hour of loud music, where everything
@@ -33,6 +36,11 @@ pub struct Meters {
     pub bass: f32,
     /// The light of the last beat, 0..1.
     pub beat: f32,
+    /// The levels, the bass and how loud all of it is, for light that fills the
+    /// window: they swell and ebb, and no beat makes them jump.
+    pub calm: [f32; BANDS],
+    pub swell: f32,
+    pub tide: f32,
     /// Bass, middle and treble against what's usual in the song (1).
     pub energy: [f32; 3],
     /// The levels as they were a moment ago, and a moment before that: what
@@ -61,6 +69,9 @@ impl Default for Meters {
             level: 0.0,
             bass: 0.0,
             beat: 0.0,
+            calm: [0.0; BANDS],
+            swell: 0.0,
+            tide: 0.0,
             energy: [0.0; 3],
             trail: [[0.0; BANDS]; 2],
             tilt: 0.0,
@@ -76,6 +87,11 @@ impl Default for Meters {
 /// Moves `x` towards `to`: two thirds of the way in `time` seconds.
 fn near(x: &mut f32, to: f32, dt: f32, time: f32) {
     *x = to + (*x - to) * (-dt / time).exp();
+}
+
+/// Moves `x` towards `to` as softly as light that fills the window has to.
+fn swell(x: &mut f32, to: f32, dt: f32, ebb: f32) {
+    near(x, to, dt, if to > *x { SWELL.0 } else { ebb });
 }
 
 impl Meters {
@@ -110,6 +126,13 @@ impl Meters {
                 near(&mut trail[i], (x + self.levels[i]) / 2.0, dt, time);
             }
         }
+        // When the music stops it settles sooner, so that the window can rest.
+        let ebb = if heard.is_none_or(|h| h.level <= 0.0) { SWELL.0 } else { SWELL.1 };
+        for (calm, level) in self.calm.iter_mut().zip(self.levels) {
+            swell(calm, level, dt, ebb);
+        }
+        swell(&mut self.swell, low(&self.levels), dt, ebb);
+        swell(&mut self.tide, self.level, dt, ebb);
         for (i, p) in self.scope.iter_mut().enumerate() {
             match heard {
                 Some(h) => near(p, h.scope[i], dt, 0.012),
@@ -133,7 +156,7 @@ impl Meters {
         self.flow = (self.flow + dt * self.level) % FLOW_ROUND;
         let moving = |v: &f32| v.abs() > REST;
         let trails = self.trail.iter().flatten();
-        self.active = self.levels.iter().chain(&self.peaks).chain(trails).chain(&self.scope).chain([&self.level, &self.bass, &self.beat]).any(moving);
+        self.active = self.levels.iter().chain(&self.peaks).chain(trails).chain(&self.scope).chain(&self.calm).chain([&self.level, &self.bass, &self.beat, &self.swell, &self.tide]).any(moving);
         if !self.active {
             // The slow clock stays, so nothing jumps when the music comes back.
             *self = Self { flow: self.flow, ..Self::default() };
@@ -147,6 +170,24 @@ mod tests {
 
     fn loud() -> Heard {
         Heard { spectrum: [0.8; BANDS], scope: [0.5; SCOPE], level: 0.9, energy: [1.5; 3], energy_att: [1.5; 3], beat: 0.7 }
+    }
+
+    /// 126 loud beats a minute with silence between them.
+    #[test]
+    fn what_fills_the_window_never_flashes() {
+        let mut m = Meters::default();
+        let (mut most, mut loud_most) = (0.0f32, 0.0f32);
+        for frame in 0..360 {
+            let beat = Heard { ..loud() };
+            let (before, loud_before) = ([m.swell, m.tide, m.calm[3]], m.bass);
+            m.step((frame % 14 < 5).then_some(&beat), 1.0 / 30.0);
+            for (was, is) in before.into_iter().zip([m.swell, m.tide, m.calm[3]]) {
+                most = most.max((is - was).abs());
+            }
+            loud_most = loud_most.max((m.bass - loud_before).abs());
+        }
+        assert!(most < 0.12 && loud_most > 2.0 * most, "{most} {loud_most}");
+        assert!(m.swell > 0.1, "it still moves: {}", m.swell);
     }
 
     /// Half a second of music, then `after` seconds of silence.

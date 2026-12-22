@@ -311,8 +311,8 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     ]
     .spacing(2);
     // Spotify-style: Home and the search field sit in the middle of the
-    // title bar; the empty space either side still drags the window.
-    let drag = || mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::Drag).on_double_click(Message::ToggleMaximize);
+    // title bar.
+    let free = || Space::new().width(Length::Fill);
     let home = tip_for(
         button(container(icon(Icon::House, theme::ICON_PLAYER, if app.page == Page::Home { theme::TEXT } else { theme::DIM })).center(Length::Fill))
             .width(32)
@@ -371,12 +371,11 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     .spacing(BUTTON_GAP);
     let bar = container(
         row![
-            mouse_area(row![logo, text("Spotidwid").size(theme::T_BODY).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
-                .on_press(Message::Drag),
+            row![logo, text("Spotidwid").size(theme::T_BODY).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center),
             nav,
-            drag(),
+            free(),
             middle,
-            drag(),
+            free(),
             account::top_bar(app),
             controls
         ]
@@ -385,6 +384,9 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     )
     .padding(Padding { top: 0.0, right: 0.0, bottom: 0.0, left: theme::S4 })
     .height(TITLE_BAR);
+    // All of it that isn't a button or the field moves the window, down to the
+    // last pixel between them.
+    let bar = mouse_area(bar).on_press(Message::Drag).on_double_click(Message::ToggleMaximize);
     // Nothing scrolls up here: a finger presses at once, and drags the window by its empty space.
     crate::ui::touch::direct(bar)
 }

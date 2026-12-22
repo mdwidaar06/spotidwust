@@ -4,6 +4,22 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.3] - 2026-12-22
+
+A quick fix for 0.7.2: the window no longer flashes with the music, and the
+top bar takes clicks everywhere. For Windows and Linux; the Mac version follows
+later.
+
+### Fixed
+- **No more flashing.** The background and the soft light behind the app jumped
+  in brightness with every beat, over the whole window. Now they swell and ebb
+  softly. The visualisers themselves are as lively as before.
+- **The top bar works everywhere.** The part around the search did nothing. Now
+  you can drag the window by any free spot up there, and double-click it to
+  maximise, right up to the buttons.
+- On Windows a click on the maximise button was sometimes lost after the menu
+  of window layouts had opened.
+
 ## [0.7.2] - 2026-12-22
 
 The look of 0.7.0 is back: the music glows behind the app again, soft and
