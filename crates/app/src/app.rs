@@ -1698,6 +1698,13 @@ impl App {
                     self.queue = snapshot;
                     return self.queue_covers();
                 }
+                CoreEvent::PlaysOn(device) => {
+                    log::info!("plays on {}", device.name);
+                    match self.core.keep_equalizer() {
+                        Ok(eq) => self.ctl.eq.settings = eq,
+                        Err(e) => self.toast(format!("Couldn't save the equalizer: {e}")),
+                    }
+                }
                 CoreEvent::PlayerError(e) => self.toast(e),
                 CoreEvent::PausedAfterSong => self.sleep_song_ended(),
                 CoreEvent::Waveform { track, peaks } => {

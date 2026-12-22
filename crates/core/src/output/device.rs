@@ -1,7 +1,7 @@
 //! The computer's speakers or headphones.
 use super::resample::Resampler;
 use super::ring::{Outlet, Ring};
-use super::Broken;
+use super::{Device, Say, Word};
 use crate::listen::SAMPLE_RATE;
 use anyhow::{anyhow, Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -13,11 +13,73 @@ use std::time::{Duration, Instant};
 /// Trouble that lasts longer than this, without a sound in between, won't pass.
 const PATIENCE: Duration = Duration::from_millis(400);
 
-/// Plays what's in the ring on the device the computer uses by default, for as
-/// long as the stream is kept. `broken` is called once that's over: the device
-/// is gone, or another one is the default now.
-pub fn open(ring: &Arc<Ring>, broken: Broken) -> Result<Stream> {
-    let device = cpal::default_host().default_output_device().context("this computer has no speakers or headphones")?;
+/// What the devices are asked for. On Linux that's PulseAudio, or PipeWire in
+/// its place: ALSA only knows the sound cards, not what's plugged in.
+fn host() -> cpal::Host {
+    #[cfg(target_os = "linux")]
+    if let Ok(host) = cpal::host_from_id(cpal::HostId::PulseAudio) {
+        return host;
+    }
+    plain()
+}
+
+/// What plays on the computer's default device.
+fn plain() -> cpal::Host {
+    #[cfg(target_os = "linux")]
+    if let Ok(host) = cpal::host_from_id(cpal::HostId::Alsa) {
+        return host;
+    }
+    cpal::default_host()
+}
+
+fn about(device: &cpal::Device) -> Option<Device> {
+    let id = device.id().ok()?.to_string();
+    let name = device.description().map_or_else(|_| id.clone(), |d| d.name().lines().next().unwrap_or_default().trim().to_string());
+    Some(Device { id, name })
+}
+
+/// ALSA has a dozen names for every sound card. These play on it as others do.
+fn sensible(id: &str) -> bool {
+    id.strip_prefix("alsa:").is_none_or(|pcm| pcm.starts_with("sysdefault:") || pcm.starts_with("hdmi:"))
+}
+
+/// The speakers and headphones there are. This may take a moment.
+pub fn list() -> Vec<Device> {
+    let devices = host().output_devices().map(|all| all.filter_map(|d| about(&d)).filter(|d| sensible(&d.id)).collect());
+    devices.unwrap_or_else(|e| {
+        log::warn!("can't list the speakers: {e}");
+        Vec::new()
+    })
+}
+
+/// The one the computer uses by default. This may take a moment.
+pub fn usual() -> Option<Device> {
+    let device = about(&host().default_output_device()?)?;
+    // ALSA's default is whatever it leads to.
+    (device.id != "alsa:default").then_some(device)
+}
+
+fn find(id: &str) -> Option<cpal::Device> {
+    let id = id.parse().ok()?;
+    cpal::host_from_id(cpal::DeviceId::host(&id)).ok()?.device_by_id(&id)
+}
+
+/// Plays what's in the ring on the device `wanted`, for as long as the stream
+/// is kept, or on the one the computer uses by default if there's no such
+/// device. `say` is called once that's over, or when it moves to another one.
+/// Returns the device too if it's the one that was wanted.
+pub fn open(ring: &Arc<Ring>, say: Say, wanted: Option<&str>) -> Result<(Stream, Option<Device>)> {
+    if let Some(device) = wanted.and_then(find) {
+        match play(&device, ring, &say) {
+            Ok(stream) => return Ok((stream, about(&device))),
+            Err(e) => log::warn!("can't play on the device chosen: {e:#}"),
+        }
+    }
+    let device = plain().default_output_device().context("this computer has no speakers or headphones")?;
+    Ok((play(&device, ring, &say)?, None))
+}
+
+fn play(device: &cpal::Device, ring: &Arc<Ring>, say: &Say) -> Result<Stream> {
     let mut ways = Vec::new();
     // Windows and Linux change the rate themselves if they have to. A Mac
     // would switch the device over, for every other program too.
@@ -30,9 +92,9 @@ pub fn open(ring: &Arc<Ring>, broken: Broken) -> Result<Stream> {
     let mut failed = anyhow!("the speakers don't say what they can play");
     for (format, config) in ways {
         let started = match format {
-            SampleFormat::F32 => start::<f32>(&device, config, ring, &broken),
-            SampleFormat::I16 => start::<i16>(&device, config, ring, &broken),
-            SampleFormat::I32 => start::<i32>(&device, config, ring, &broken),
+            SampleFormat::F32 => start::<f32>(device, config, ring, say),
+            SampleFormat::I16 => start::<i16>(device, config, ring, say),
+            SampleFormat::I32 => start::<i32>(device, config, ring, say),
             other => Err(anyhow!("the speakers play {other}, which Spotidwid can't")),
         };
         match started {
@@ -43,7 +105,7 @@ pub fn open(ring: &Arc<Ring>, broken: Broken) -> Result<Stream> {
     Err(failed.context("your speakers or headphones can't be used right now"))
 }
 
-fn start<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: StreamConfig, ring: &Arc<Ring>, broken: &Broken) -> Result<Stream> {
+fn start<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: StreamConfig, ring: &Arc<Ring>, say: &Say) -> Result<Stream> {
     let channels = usize::from(config.channels);
     let rate = config.sample_rate as usize;
     let mut outlet = Outlet::new(ring.clone());
@@ -75,14 +137,19 @@ fn start<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: Stream
             }
         }
     };
-    let broken = broken.clone();
+    let say = say.clone();
     let complain = move |e: cpal::Error| match trouble.judge(e.kind(), Instant::now()) {
-        Verdict::Passes => log::debug!("speakers: {e}"),
+        Verdict::Passes => {
+            log::debug!("speakers: {e}");
+            if e.kind() == ErrorKind::DeviceChanged {
+                say(Word::Moved);
+            }
+        }
         // The device's thread tries again right away, and has nothing else to do.
         Verdict::Lasts => std::thread::sleep(Duration::from_millis(2)),
         Verdict::Over => {
             log::info!("speakers: {e}");
-            broken();
+            say(Word::Broken);
         }
     };
     let stream = device.build_output_stream::<T, _, _>(config, play, complain, Some(Duration::from_secs(5)))?;
@@ -134,6 +201,12 @@ impl Trouble {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sound_card_is_listed_once() {
+        let ids = ["alsa:default", "alsa:hw:CARD=0,DEV=0", "alsa:front:CARD=PCH,DEV=0", "alsa:sysdefault:CARD=PCH", "alsa:hdmi:CARD=PCH,DEV=0", "pulseaudio:headphones", "wasapi:{0.0.0}.{1}"];
+        assert_eq!(ids.map(sensible), [false, false, false, true, true, true, true]);
+    }
 
     #[test]
     fn only_lasting_trouble_ends_it() {

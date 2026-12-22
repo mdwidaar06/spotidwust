@@ -7,6 +7,7 @@ use crate::engine::{self, Engine, PlayerState};
 use crate::eq::{EqSettings, Equalizer};
 use crate::events::Events;
 use crate::lyrics::{self, Lyrics};
+use crate::output::Device;
 use crate::queue::{Item, List, Repeat, Snapshot};
 use crate::soloist::{self, Soloist};
 use crate::web::WebApi;
@@ -89,7 +90,7 @@ impl Core {
         let http = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
         let web_grant = Arc::new(Grant::new(Kind::Web, settings.client_id.trim(), http.clone()));
         let playback_grant = Arc::new(Grant::new(Kind::Playback, auth::PLAYBACK_CLIENT_ID, http.clone()));
-        let eq = Arc::new(Equalizer::new(settings.equalizer.clone()));
+        let eq = Arc::new(Equalizer::new(settings.equalizer.clone(), settings.equalizers.clone()));
         Ok(Arc::new(Self {
             analyzer: Analyzer::new(cache_dir.join("waveforms")),
             web: WebApi::new(http.clone(), web_grant.clone()),
@@ -169,6 +170,7 @@ impl Core {
         let s = self.settings();
         let (events, grant, analyzer) = (self.events.clone(), self.playback_grant.clone(), self.analyzer.clone());
         let engine = Engine::start(events, grant, analyzer, self.eq.clone(), self.cache_dir.clone(), options(&s), s.volume).await?;
+        engine.set_device(s.output.map(|d| d.id));
         let state = engine.state();
         *slot = Some(engine);
         Ok(state)
@@ -360,8 +362,29 @@ impl Core {
     pub fn set_equalizer(&self, equalizer: EqSettings) -> Result<EqSettings> {
         let equalizer = equalizer.sanitized();
         self.eq.set(equalizer.clone());
-        self.update_settings(|s| s.equalizer = equalizer.clone())?;
+        self.keep_equalizer()?;
         Ok(equalizer)
+    }
+
+    /// Saves the equalizer of the device that plays, after `Event::PlaysOn`
+    /// too, and returns it.
+    pub fn keep_equalizer(&self) -> Result<EqSettings> {
+        let (now, devices) = (self.eq.get(), self.eq.devices());
+        let kept = self.settings.lock();
+        if (&kept.equalizer, &kept.equalizers) != (&now, &devices) {
+            drop(kept);
+            self.update_settings(|s| (s.equalizer, s.equalizers) = (now.clone(), devices))?;
+        }
+        Ok(now)
+    }
+
+    /// Plays on these speakers or headphones, or on the computer's default ones.
+    pub async fn set_output(&self, device: Option<Device>) -> Result<()> {
+        self.update_settings(|s| s.output = device.clone())?;
+        if let Some(engine) = self.engine.lock().await.as_ref() {
+            engine.set_device(device.map(|d| d.id));
+        }
+        Ok(())
     }
 
     // --- Secrets and Soloist -------------------------------------------------

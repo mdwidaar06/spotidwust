@@ -1,6 +1,6 @@
 //! What the tests play on, and what they play.
 use super::ring::Outlet;
-use super::{Broken, Equalizer, Frame, Open, Output, Told};
+use super::{Device, Equalizer, Frame, Open, Output, Say, Told};
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -16,7 +16,7 @@ pub struct Speakers {
     /// How often they were opened, and how often they can't be.
     pub opened: Arc<AtomicUsize>,
     pub missing: Arc<AtomicUsize>,
-    pub broken: Arc<Mutex<Option<Broken>>>,
+    pub say: Arc<Mutex<Option<Say>>>,
 }
 
 struct On(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
@@ -28,19 +28,23 @@ impl Drop for On {
     }
 }
 
+fn named(id: &str) -> Device {
+    Device { id: id.into(), name: id.into() }
+}
+
 impl Speakers {
     /// An output that plays on these.
     pub fn output(&self, tell: impl Fn(Told) + Send + 'static) -> Output {
-        Output::on(self.clone().open(), Arc::<Equalizer>::default(), tell)
+        Output::on(self.clone().open(), || Some(named("usual")), Arc::<Equalizer>::default(), tell)
     }
 
     fn open(self) -> Open {
-        Box::new(move |ring, broken| {
+        Box::new(move |ring, say, wanted| {
             if self.missing.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
                 anyhow::bail!("nothing plugged in");
             }
             self.opened.fetch_add(1, Ordering::Relaxed);
-            *self.broken.lock() = Some(broken);
+            *self.say.lock() = Some(say);
             let on = Arc::new(AtomicBool::new(true));
             let (alive, played, mut outlet) = (on.clone(), self.played.clone(), Outlet::new(ring.clone()));
             let thread = std::thread::spawn(move || {
@@ -53,7 +57,7 @@ impl Speakers {
                     std::thread::sleep(next.saturating_duration_since(Instant::now()));
                 }
             });
-            Ok(Box::new(On(on, Some(thread))))
+            Ok((Box::new(On(on, Some(thread))), wanted.map(named)))
         })
     }
 

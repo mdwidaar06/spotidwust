@@ -36,6 +36,10 @@ cpal = "0.18"
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Which speakers and headphones there are, and playing on a chosen one.
+cpal = { version = "0.18", features = ["pulseaudio"] }
+
 [target.'cfg(windows)'.dependencies]
 # The thread that feeds the speakers goes before all others.
 cpal = { version = "0.18", features = ["realtime"] }

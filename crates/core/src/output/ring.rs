@@ -160,7 +160,11 @@ impl Ring {
     }
 }
 
-/// How long the sound takes to go and to come back, in frames: 12 ms, without a click.
+/// How fast the sound goes and comes back, for each frame. A pause takes 150 ms,
+const SOFT: f32 = 1.0 / (0.150 * SAMPLE_RATE as f32);
+/// what's passed over goes in 60 ms, for another song or another place in it,
+const LEAVE: f32 = 1.0 / (0.060 * SAMPLE_RATE as f32);
+/// and what is heard from its first frame is there in 12 ms, without a click.
 const GLIDE: f32 = 1.0 / 530.0;
 /// How much of the way to a new volume it goes with each frame.
 const EASE: f32 = 1.0 / 400.0;
@@ -175,13 +179,17 @@ pub struct Outlet {
     /// 0 is silence, 1 the sound as it is.
     gain: f32,
     volume: f32,
+    /// How fast the sound comes back: slower in the middle of a song.
+    rise: f32,
     /// The last frame was sound.
     sounding: bool,
 }
 
 impl Outlet {
     pub fn new(ring: Arc<Ring>) -> Self {
-        Self { ring, gain: 0.0, volume: 0.0, sounding: false }
+        // Another device goes on where the last one stopped.
+        let rise = if ring.fresh() { GLIDE } else { SOFT };
+        Self { ring, gain: 0.0, volume: 0.0, rise, sounding: false }
     }
 
     /// Fills `out`. Its first frame is heard at `at`.
@@ -202,13 +210,18 @@ impl Outlet {
         let mut started = None;
         for (i, out) in out.iter_mut().enumerate() {
             if paused || read < skip {
-                self.gain = if self.sounding { (self.gain - GLIDE).max(0.0) } else { 0.0 };
+                let fall = if read < skip { LEAVE } else { SOFT };
+                self.gain = if self.sounding { (self.gain - fall).max(0.0) } else { 0.0 };
+                if self.sounding {
+                    self.rise = SOFT;
+                }
                 if read < skip && (self.gain == 0.0 || read == written) {
                     // The mixer has made a good beginning of what comes next.
                     (read, self.gain, self.sounding) = (skip, if paused { 0.0 } else { 1.0 }, false);
+                    self.rise = GLIDE;
                 }
             } else {
-                self.gain = (self.gain + GLIDE).min(1.0);
+                self.gain = (self.gain + self.rise).min(1.0);
             }
             if self.gain == 0.0 || read >= written {
                 *out = [0.0; 2];
@@ -336,16 +349,19 @@ mod tests {
     fn a_pause_goes_and_comes_softly_and_loses_nothing() {
         let ring = Arc::new(Ring::default());
         let mut device = Device::new(&ring);
-        ring.write(&[[0.8; 2]; 8000]);
+        ring.write(&[[0.8; 2]; 20_000]);
         for _ in 0..3 {
             device.play();
         }
         ring.pause(true);
-        device.play();
-        device.play();
+        // Half as loud after half the time, and gone after 150 ms.
+        for _ in 0..15 {
+            device.play();
+        }
+        assert!((device.played[device.played.len() - 7 * ASKED - ASKED / 2][0] - 0.4).abs() < 0.01);
         assert_eq!(device.play(), [[0.0; 2]; ASKED]);
         let paused = ring.heard(device.now + LATENCY).frame;
-        assert!((3 * ASKED as u64..5 * ASKED as u64).contains(&paused), "{paused}");
+        assert!((17 * ASKED as u64..19 * ASKED as u64).contains(&paused), "{paused}");
         device.now += Duration::from_secs(5);
         device.play();
         assert_eq!(ring.heard(device.now).frame, paused);
@@ -356,10 +372,11 @@ mod tests {
         let heard = ring.heard(resumed);
         assert_eq!(heard.frame, paused);
         assert!(close(heard.lead, 25.0), "{heard:?}");
-        device.play();
-        device.play();
+        for _ in 0..15 {
+            device.play();
+        }
         assert_eq!(device.played.last(), Some(&[0.8; 2]));
-        assert!(device.roughest() < 0.01, "{}", device.roughest());
+        assert!(device.roughest() < 0.002, "{}", device.roughest());
     }
 
     #[test]
@@ -388,12 +405,13 @@ mod tests {
         // At once, as far as the position goes.
         assert_eq!(ring.heard(device.now).frame, 6000);
         ring.write(&(0..3000).map(|n| [-(n as f32) / 3000.0; 2]).collect::<Vec<_>>());
-        device.play();
-        device.play();
+        for _ in 0..7 {
+            device.play();
+        }
         let rest: Vec<f32> = device.played[2 * ASKED..].iter().map(|f| f[0]).collect();
         // The old song goes softly, then the new one is there from its first frame.
         let new = rest.iter().position(|s| *s < 0.0).unwrap();
-        assert!((500..540).contains(&new), "{new}");
+        assert!((2630..2660).contains(&new), "{new}");
         assert!(rest[..new - 1].windows(2).all(|w| w[1] <= w[0]), "{:?}", &rest[..new]);
         assert_eq!(rest[new..new + 3], [-1.0 / 3000.0, -2.0 / 3000.0, -3.0 / 3000.0]);
         assert!(device.roughest() < 0.01, "{}", device.roughest());
@@ -408,20 +426,24 @@ mod tests {
         ring.write(&[[0.5; 2]; 6000]);
         device.play();
         ring.pause(true);
-        device.play();
-        device.play();
+        for _ in 0..10 {
+            device.play();
+        }
         // Sought again and again, while the device sleeps.
         for _ in 0..20 {
             ring.pass_over();
             ring.write(&[[0.25; 2]; 6000]);
         }
         assert_eq!(ring.heard(device.now).frame, 20 * 6000);
+        for _ in 0..7 {
+            device.play();
+        }
         assert_eq!(device.play(), [[0.0; 2]; ASKED]);
         ring.pause(false);
         device.play();
         device.play();
         assert_eq!(device.played.last(), Some(&[0.25; 2]));
-        assert!(!device.played.iter().skip(3 * ASKED).any(|f| f[0] > 0.25));
+        assert!(!device.played.iter().skip(11 * ASKED).any(|f| f[0] > 0.25));
     }
 
     #[test]

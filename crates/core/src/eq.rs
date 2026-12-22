@@ -5,6 +5,7 @@
 //! filter state.
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -181,23 +182,63 @@ fn coeffs(shape: Shape, freq: f64, gain_db: f64) -> Coeffs {
     Coeffs { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
 }
 
-/// Shared between the settings command and the audio thread.
+/// Shared between the settings command and the audio thread. Every output
+/// device has settings of its own, by its id.
 #[derive(Default)]
 pub struct Equalizer {
-    settings: Mutex<EqSettings>,
+    desk: Mutex<Desk>,
     version: AtomicU64,
 }
 
+#[derive(Default)]
+struct Desk {
+    settings: EqSettings,
+    /// The device that plays, once that's known.
+    device: Option<String>,
+    devices: BTreeMap<String, EqSettings>,
+}
+
 impl Equalizer {
-    pub fn new(settings: EqSettings) -> Self {
-        Self { settings: Mutex::new(settings.sanitized()), version: AtomicU64::new(1) }
+    pub fn new(settings: EqSettings, devices: BTreeMap<String, EqSettings>) -> Self {
+        Self { desk: Mutex::new(Desk { settings: settings.sanitized(), device: None, devices }), version: AtomicU64::new(1) }
     }
+
+    /// Changes the settings, for the device that plays from now on.
     pub fn set(&self, settings: EqSettings) {
-        *self.settings.lock() = settings.sanitized();
+        let mut desk = self.desk.lock();
+        desk.settings = settings.sanitized();
+        if let Some(device) = desk.device.clone() {
+            let settings = desk.settings.clone();
+            desk.devices.insert(device, settings);
+        }
         self.version.fetch_add(1, Ordering::Release);
     }
+
+    /// It plays on this device now, with the settings that has. A new one
+    /// starts with those there are.
+    pub fn plays_on(&self, device: &str) {
+        let mut desk = self.desk.lock();
+        if desk.device.as_deref() == Some(device) {
+            return;
+        }
+        desk.device = Some(device.into());
+        match desk.devices.get(device).cloned() {
+            Some(own) => desk.settings = own.sanitized(),
+            None => {
+                let settings = desk.settings.clone();
+                desk.devices.insert(device.into(), settings);
+            }
+        }
+        self.version.fetch_add(1, Ordering::Release);
+    }
+
     pub fn get(&self) -> EqSettings {
-        self.settings.lock().clone()
+        self.desk.lock().settings.clone()
+    }
+
+    /// Every device's own settings, to be saved.
+    pub fn devices(&self) -> BTreeMap<String, EqSettings> {
+        self.desk.lock().devices.clone()
     }
 }
 
@@ -263,6 +304,24 @@ pub fn soft(x: f32) -> f32 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_device_keeps_its_own() {
+        let with = |preset: &str| EqSettings { enabled: true, preset: preset.into(), ..EqSettings::default() };
+        let eq = Equalizer::new(with("rock"), BTreeMap::new());
+        eq.plays_on("speakers");
+        // New headphones start with what there is, and changing them leaves the speakers alone.
+        eq.plays_on("headphones");
+        assert_eq!(eq.get().preset, "rock");
+        eq.set(with("jazz"));
+        eq.plays_on("speakers");
+        assert_eq!(eq.get().preset, "rock");
+        // The next time the app starts as well.
+        let eq = Equalizer::new(eq.get(), eq.devices());
+        eq.plays_on("headphones");
+        assert_eq!(eq.get().preset, "jazz");
+        assert_eq!(eq.devices().len(), 2);
+    }
+
     fn tone(freq: f64, frames: usize) -> Vec<[f32; 2]> {
         (0..frames).map(|i| [0.25 * (2.0 * PI * freq * i as f64 / SAMPLE_RATE).sin() as f32; 2]).collect()
     }
@@ -272,7 +331,7 @@ mod tests {
 
     #[test]
     fn flat_or_disabled_leaves_audio_alone() {
-        let eq = Equalizer::new(EqSettings { enabled: false, bands: vec![12.0; 10], ..Default::default() });
+        let eq = Equalizer::new(EqSettings { enabled: false, bands: vec![12.0; 10], ..Default::default() }, BTreeMap::new());
         let mut state = EqState::default();
         let original = tone(1000.0, 4410);
         let mut s = original.clone();
@@ -284,7 +343,7 @@ mod tests {
     fn boosting_a_band_raises_that_frequency() {
         let mut bands = vec![0.0; 10];
         bands[5] = 9.0; // 1 kHz
-        let eq = Equalizer::new(EqSettings { enabled: true, bands, preamp: 0.0, preset: "custom".into() });
+        let eq = Equalizer::new(EqSettings { enabled: true, bands, preamp: 0.0, preset: "custom".into() }, BTreeMap::new());
         let mut state = EqState::default();
         let mut boosted = tone(1000.0, 44100);
         let mut other = tone(60.0, 44100);
@@ -298,7 +357,7 @@ mod tests {
 
     #[test]
     fn output_never_clips() {
-        let eq = Equalizer::new(EqSettings { enabled: true, bands: vec![12.0; 10], preamp: 12.0, preset: "x".into() });
+        let eq = Equalizer::new(EqSettings { enabled: true, bands: vec![12.0; 10], preamp: 12.0, preset: "x".into() }, BTreeMap::new());
         let mut state = EqState::default();
         let mut s = tone(100.0, 44100);
         state.process(&eq, &mut s);
@@ -367,7 +426,7 @@ mod tests {
     #[test]
     fn response_matches_what_the_filters_do() {
         let p = Preset::find("rock").unwrap();
-        let eq = Equalizer::new(EqSettings { enabled: true, bands: p.bands.to_vec(), preamp: p.preamp, preset: p.id.into() });
+        let eq = Equalizer::new(EqSettings { enabled: true, bands: p.bands.to_vec(), preamp: p.preamp, preset: p.id.into() }, BTreeMap::new());
         let r = Response::new(&p.bands, p.preamp);
         for freq in [60.0, 440.0, 3000.0, 12_000.0] {
             let mut state = EqState::default();

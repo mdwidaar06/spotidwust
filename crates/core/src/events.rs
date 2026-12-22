@@ -14,6 +14,8 @@ pub enum Event {
     Queue(Snapshot),
     /// The song ended and playback paused there, as `pause_after_song` asked.
     PausedAfterSong,
+    /// The built-in player plays on this device now, with that one's equalizer.
+    PlaysOn(crate::output::Device),
     /// Something couldn't be played.
     PlayerError(String),
     /// A song's whole waveform, measured from its file: peaks 0..1 per 100 ms.

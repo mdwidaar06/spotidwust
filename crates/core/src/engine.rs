@@ -411,6 +411,7 @@ impl Engine {
                     self.emit_state();
                 }
             }
+            Told::On(device) => (self.events)(Event::PlaysOn(device)),
             Told::Mute(why) => (self.events)(Event::PlayerError(format!("There's no sound: {why}"))),
         }
     }
@@ -771,6 +772,11 @@ impl Engine {
         self.emit_state();
     }
 
+    /// Plays on this device, by its id, or on the computer's default one.
+    pub fn set_device(&self, id: Option<String>) {
+        self.output.set_device(id);
+    }
+
     /// Other options. The song playing goes on, with a short break if the
     /// player has to be made again.
     pub fn set_options(&self, options: Options) {
@@ -980,7 +986,7 @@ mod tests {
         assert!(at.abs() < BUSY, "{at}");
         // Paused, it only goes there.
         bench.engine.pause();
-        wait(0.1).await;
+        wait(0.3).await;
         let paused = bench.engine.state();
         wait(0.1).await;
         assert_eq!(bench.engine.state(), PlayerState { lead_ms: paused.lead_ms, ..paused });

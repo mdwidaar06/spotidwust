@@ -15,6 +15,7 @@ mod mixer;
 mod resample;
 mod ring;
 
+pub use device::list as devices;
 pub use feed::{Feed, Follow};
 pub use ring::{Frame, Overheard, Ring};
 
@@ -23,6 +24,7 @@ use crate::listen::SAMPLE_RATE;
 use anyhow::Result;
 use mixer::{Mixer, News};
 use parking_lot::{Condvar, Mutex, MutexGuard};
+use serde::{Deserialize, Serialize};
 use std::any::Any;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -33,6 +35,14 @@ use std::time::{Duration, Instant};
 pub struct Place {
     pub load: u64,
     pub seek: u64,
+}
+
+/// Speakers or headphones.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    /// Stays the same from one start to the next.
+    pub id: String,
+    pub name: String,
 }
 
 /// What the rest of the app is told.
@@ -46,6 +56,8 @@ pub enum Told {
     Ends(Place),
     /// The music is heard. Said when it comes back, and then every second.
     Plays,
+    /// It plays on this device from now on.
+    On(Device),
     /// There's nothing to play it on, and why.
     Mute(String),
 }
@@ -108,8 +120,15 @@ struct Desk {
     blends: bool,
     playing: bool,
     closed: bool,
-    /// The device can't be used any more.
+    /// The device can't be used any more, or another one was chosen.
     broken: bool,
+    /// The device chosen, by its id. The computer's default if there's none.
+    wanted: Option<String>,
+    /// The device may be another one than before, though it goes on by itself.
+    moved: bool,
+    /// How often it was asked which one it is, and the last answer.
+    asked: u64,
+    on: Option<Device>,
     /// The sound thread waits for more from the player.
     hungry: bool,
     /// Since when something that was asked for is to be heard.
@@ -129,9 +148,21 @@ struct Shared {
     eq: Arc<Equalizer>,
 }
 
-/// Called when the device can't be used any more, from any thread.
-type Broken = Arc<dyn Fn() + Send + Sync>;
-type Open = Box<dyn FnMut(&Arc<Ring>, Broken) -> Result<Box<dyn Any>> + Send>;
+/// What a device says of itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Word {
+    /// It can't be used any more.
+    Broken,
+    /// Another one took its place.
+    Moved,
+}
+
+/// Called with it from any thread.
+pub(crate) type Say = Arc<dyn Fn(Word) + Send + Sync>;
+/// Opens the device wanted and says which that is, or opens the default one.
+type Open = Box<dyn FnMut(&Arc<Ring>, Say, Option<&str>) -> Result<(Box<dyn Any>, Option<Device>)> + Send>;
+/// Which the default one is.
+type Usual = fn() -> Option<Device>;
 
 /// Plays until it is dropped.
 pub struct Output(Arc<Shared>);
@@ -144,10 +175,14 @@ impl Drop for Output {
 
 impl Output {
     pub fn new(eq: Arc<Equalizer>, tell: impl Fn(Told) + Send + 'static) -> Self {
-        Self::on(Box::new(|ring, broken| Ok(Box::new(device::open(ring, broken)?))), eq, tell)
+        let open: Open = Box::new(|ring, say, wanted| {
+            let (stream, device) = device::open(ring, say, wanted)?;
+            Ok((Box::new(stream), device))
+        });
+        Self::on(open, device::usual, eq, tell)
     }
 
-    pub(crate) fn on(open: Open, eq: Arc<Equalizer>, tell: impl Fn(Told) + Send + 'static) -> Self {
+    pub(crate) fn on(open: Open, usual: Usual, eq: Arc<Equalizer>, tell: impl Fn(Told) + Send + 'static) -> Self {
         let desk = Desk {
             mixer: Mixer::default(),
             gate: Place::default(),
@@ -156,6 +191,10 @@ impl Output {
             playing: false,
             closed: false,
             broken: false,
+            wanted: None,
+            moved: false,
+            asked: 0,
+            on: None,
             hungry: false,
             awaited: None,
             parts: VecDeque::new(),
@@ -163,7 +202,7 @@ impl Output {
         };
         let shared = Arc::new(Shared { desk: Mutex::new(desk), work: Condvar::new(), room: Condvar::new(), ring: Arc::default(), eq });
         let worker = shared.clone();
-        std::thread::Builder::new().name("sound".into()).spawn(move || worker.run(open, tell)).expect("a thread");
+        std::thread::Builder::new().name("sound".into()).spawn(move || worker.run(open, usual, tell)).expect("a thread");
         Self(shared)
     }
 
@@ -191,6 +230,17 @@ impl Output {
     /// How loud, 0..1.
     pub fn set_volume(&self, volume: f32) {
         self.0.ring.set_volume(volume);
+    }
+
+    /// Plays on this device from now on, or on the computer's default one. The
+    /// song goes on there where it was.
+    pub fn set_device(&self, id: Option<String>) {
+        let mut desk = self.0.desk.lock();
+        if desk.wanted != id {
+            desk.wanted = id;
+            desk.broken = true;
+            self.0.work.notify_all();
+        }
     }
 
     /// Songs run into each other for this long.
@@ -279,7 +329,7 @@ impl Shared {
         }
     }
 
-    fn run(self: Arc<Self>, mut open: Open, tell: impl Fn(Told)) {
+    fn run(self: Arc<Self>, mut open: Open, usual: Usual, tell: impl Fn(Told)) {
         let mut device: Option<Box<dyn Any>> = None;
         let mut filter = EqState::default();
         let mut block = vec![[0.0; 2]; 1024];
@@ -294,11 +344,17 @@ impl Shared {
         let mut taken = (0, idle);
         // When it was last said that the music is heard.
         let mut said: Option<Instant> = None;
-        let broken: Broken = {
+        // Which device it was last said to be.
+        let mut on: Option<Device> = None;
+        let say: Say = {
             let shared = Arc::downgrade(&self);
-            Arc::new(move || {
+            Arc::new(move |word| {
                 if let Some(shared) = shared.upgrade() {
-                    shared.desk.lock().broken = true;
+                    let mut desk = shared.desk.lock();
+                    match word {
+                        Word::Broken => desk.broken = true,
+                        Word::Moved => desk.moved = true,
+                    }
                     shared.work.notify_all();
                 }
             })
@@ -332,9 +388,14 @@ impl Shared {
             }
             if device.is_none() && desk.playing && now >= retry {
                 desk.broken = false;
-                let opened = MutexGuard::unlocked(&mut desk, || open(&self.ring, broken.clone()));
+                let wanted = desk.wanted.clone();
+                let opened = MutexGuard::unlocked(&mut desk, || open(&self.ring, say.clone(), wanted.as_deref()));
                 match opened {
-                    Ok(opened) => (device, mute, since) = (Some(opened), false, Instant::now()),
+                    Ok((opened, which)) => {
+                        (device, mute, since) = (Some(opened), false, Instant::now());
+                        desk.asked += 1;
+                        (desk.moved, desk.on) = (which.is_none(), which);
+                    }
                     Err(e) => {
                         log::warn!("can't play: {e:#}");
                         retry = Instant::now() + RETRY;
@@ -344,6 +405,29 @@ impl Shared {
                     }
                 }
                 continue;
+            }
+
+            if std::mem::take(&mut desk.moved) {
+                // That may take a while, and the music doesn't wait for it.
+                desk.asked += 1;
+                let (shared, asked) = (Arc::downgrade(&self), desk.asked);
+                std::thread::spawn(move || {
+                    let which = usual();
+                    let Some(shared) = shared.upgrade() else { return };
+                    let mut desk = shared.desk.lock();
+                    if desk.asked == asked {
+                        desk.on = which;
+                        shared.work.notify_all();
+                    }
+                });
+            }
+            if let Some(which) = desk.on.take() {
+                self.eq.plays_on(&which.id);
+                if on.as_ref() != Some(&which) {
+                    on = Some(which.clone());
+                    MutexGuard::unlocked(&mut desk, || tell(Told::On(which)));
+                    continue;
+                }
             }
 
             let heard = self.ring.heard(now);
@@ -577,7 +661,7 @@ mod tests {
         assert!((2_646_000..2_649_000).contains(&at), "{at}");
 
         bench.output.play(false);
-        std::thread::sleep(Duration::from_millis(60));
+        std::thread::sleep(Duration::from_millis(220));
         let (n, before) = (bench.speakers.played.lock().len(), bench.at());
         std::thread::sleep(Duration::from_millis(100));
         assert!(bench.speakers.played.lock()[n..].iter().all(|f| *f == [0.0; 2]));
@@ -613,8 +697,8 @@ mod tests {
         bench.wait_for(Told::Starts(place(1, 0)));
         // Another device is the default now. That's quick, and not worth a word.
         let unplug = || {
-            let broken = bench.speakers.broken.lock().clone().unwrap();
-            broken();
+            let say = bench.speakers.say.lock().clone().unwrap();
+            say(Word::Broken);
         };
         unplug();
         std::thread::sleep(Duration::from_millis(400));
@@ -649,5 +733,37 @@ mod tests {
         bench.wait_for(Told::Starts(place(1, 1)));
         let at = bench.at();
         assert!((20_000..24_000).contains(&at), "{at}");
+    }
+
+    #[test]
+    fn another_device_goes_on_where_the_song_was() {
+        let bench = Bench::new();
+        let mut player = Player::new(&bench.output);
+        bench.output.set_volume(1.0);
+        bench.output.cut(place(1, 0));
+        bench.output.play(true);
+        player.load(1, 0);
+        player.decode(1, 0, 60_000);
+        let device = |id: &str| Told::On(Device { id: id.into(), name: id.into() });
+        bench.wait_for(device("usual"));
+        bench.wait_for(Told::Starts(place(1, 0)));
+        std::thread::sleep(Duration::from_millis(200));
+        bench.output.set_device(Some("headphones".into()));
+        let at = bench.at();
+        bench.wait_for(device("headphones"));
+        std::thread::sleep(Duration::from_millis(100));
+        let after = bench.at();
+        assert!((at..at + 15_000).contains(&after), "{at} {after}");
+        // The same one again is no change.
+        bench.output.set_device(Some("headphones".into()));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(bench.speakers.opened.load(Ordering::Relaxed), 2);
+        // The computer's default, which then moves by itself: that's the same one here.
+        bench.output.set_device(None);
+        bench.wait_for(device("usual"));
+        let say = bench.speakers.say.lock().clone().unwrap();
+        say(Word::Moved);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(bench.told(), []);
     }
 }

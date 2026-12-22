@@ -43,6 +43,10 @@ pub struct Settings {
     /// "auto" (Spotify, then LRCLIB), "spotify", "lrclib" or "off".
     pub lyrics_source: String,
     pub equalizer: crate::eq::EqSettings,
+    /// The same for every output device it has played on, by the device's id.
+    pub equalizers: std::collections::BTreeMap<String, crate::eq::EqSettings>,
+    /// The speakers or headphones to play on. None: the computer's default.
+    pub output: Option<crate::output::Device>,
     /// Interface preferences only the interface reads (theme details, fonts,
     /// density, custom CSS...). Kept as free-form JSON so the interface can
     /// add options without a core change.
@@ -71,6 +75,8 @@ impl Default for Settings {
             last_route: None,
             lyrics_source: "auto".into(),
             equalizer: crate::eq::EqSettings::default(),
+            equalizers: Default::default(),
+            output: None,
             ui: serde_json::Value::Object(Default::default()),
         }
     }
