@@ -4,7 +4,6 @@
 //! file. They are never written to settings.json, logs or the repository, and
 //! the interface only ever learns whether one is set, not its value.
 use anyhow::{bail, Context, Result};
-use serde::Serialize;
 
 const SERVICE: &str = "Spotidwid";
 
@@ -14,21 +13,13 @@ pub enum Secret {
     SoloistApiKey,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Keyring,
     Env,
 }
 
 impl Secret {
-    pub fn parse(name: &str) -> Result<Self> {
-        Ok(match name {
-            "client_secret" => Secret::ClientSecret,
-            "soloist_api_key" => Secret::SoloistApiKey,
-            other => bail!("unknown secret {other}"),
-        })
-    }
     fn key(self) -> &'static str {
         match self {
             Secret::ClientSecret => "client-secret",
@@ -103,19 +94,6 @@ pub fn clear(secret: Secret) -> Result<()> {
     Ok(())
 }
 
-#[derive(Serialize)]
-pub struct Status {
-    pub client_secret: Option<Source>,
-    pub soloist_api_key: Option<Source>,
-}
-
-pub fn status() -> Status {
-    Status {
-        client_secret: source(Secret::ClientSecret),
-        soloist_api_key: source(Secret::SoloistApiKey),
-    }
-}
-
 /// Hides a secret inside text before it is shown or logged.
 pub fn redact(text: &str, secret: Option<&str>) -> String {
     match secret {
@@ -135,18 +113,5 @@ mod tests {
             "soloist --api-key •••••• --x"
         );
         assert_eq!(redact("nothing here", None), "nothing here");
-    }
-
-    #[test]
-    fn parses_names() {
-        assert_eq!(
-            Secret::parse("client_secret").unwrap(),
-            Secret::ClientSecret
-        );
-        assert_eq!(
-            Secret::parse("soloist_api_key").unwrap(),
-            Secret::SoloistApiKey
-        );
-        assert!(Secret::parse("other").is_err());
     }
 }

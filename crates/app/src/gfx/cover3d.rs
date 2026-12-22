@@ -341,7 +341,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Cover<'_, Message
         let placeholder = |renderer: &mut iced::Renderer| {
             self.placeholder.as_widget().draw(&tree.children[0], renderer, theme, style, child, cursor, viewport);
         };
-        // Nothing to show yet: the music note on a well, as before.
+        // Nothing to show yet: the music note on a well.
         if state.change.is_none() && current.is_none() {
             placeholder(renderer);
             return;

@@ -3,6 +3,7 @@
 use super::settings::setting;
 use super::{icon, SEMIBOLD};
 use crate::app::controls::{snap_db, Ctl};
+use crate::app::engine::Engine;
 use crate::app::{App, Message};
 use crate::ui::icons::Icon;
 use crate::ui::slider::slider;
@@ -33,7 +34,7 @@ const SLIDER_HEIGHT: f32 = 18.0;
 pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
     let eq = &app.ctl.eq.settings;
     // Spotify Soloist plays its own audio, out of the equalizer's reach.
-    let live = app.core.settings().engine != "soloist";
+    let live = app.engine.engine != Engine::Soloist;
     let note = if live { "Ten bands, from deep bass at 32 Hz to air at 16 kHz." } else { "The equalizer only applies to the built-in player. Spotify Soloist plays its own audio." };
     let switch = crate::ui::switch::switch(eq.enabled && live, app.motion_on()).on_toggle_maybe(live.then_some(|on| Message::Ctl(Ctl::EqEnabled(on))));
 

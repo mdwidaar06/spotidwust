@@ -118,7 +118,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     // While dragging over a playlist, a line shows where the song will land: above a row, or
     // below the last one.
     let target = app.drag.as_ref().and_then(|d| d.target.as_ref());
-    let last = app.list(page).is_some_and(|l| index + 1 == l.items.len());
+    let last = list.is_some_and(|l| index + 1 == l.items.len());
     let line = || container(Space::new().height(2)).width(Length::Fill).style(|_| container::Style { background: Some(Background::Color(theme::accent())), border: Border { radius: 1.0.into(), ..Border::default() }, ..Default::default() });
     let body: Element<'a, Message> = if target == Some(&Target::Row(page, index)) {
         stack![body, column![line()]].into()
@@ -136,9 +136,8 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
         // The drop lands in the gap nearest the pointer, so a song goes where it is held.
         area = area.on_move(move |at| Message::DragOverRow(page, index, at.y > ROW_HEIGHT / 2.0));
     }
-    let payload = Payload::Tracks { uris: vec![item.uri.clone()], label: item.name.clone(), from: Some((page, index)) };
     grab(area)
-        .on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p)))
+        .on_drag(move |p| Message::Lib(Lib::DragBegin(Payload::Tracks { uris: vec![item.uri.clone()], label: item.name.clone(), from: Some((page, index)) }, p)))
         .on_context(move |p| Mnu::Open(On::Row(page, index), p).into())
         .into()
 }

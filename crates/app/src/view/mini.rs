@@ -1,16 +1,15 @@
 //! The Winamp-style mini player: the classic 275×116 main window with the
-//! playlist under it, at 1×, 2× or 3×, plus its right-click menu. A port of
-//! the Tauri app's `src/skins/WinampPlayer.svelte`.
+//! playlist under it, at 1×, 2× or 3×, plus its right-click menu.
 //!
 //! With a skin, the main window is composed at 1× from the skin's sprite
 //! sheets on the CPU (it's tiny) and shown with nearest-neighbour scaling, so
 //! the pixel art stays crisp, at Winamp's (and Webamp's) positions, in the
 //! skin's own letters (text.bmp) and digits (numbers.bmp or nums_ex.bmp).
 //! The skin's playlist window (pledit.bmp) is in `playlist`. Without a skin
-//! it wears Spotidwid's own built-in look, drawn as vectors like the Tauri
-//! app's CSS, so it's crisp at any scale too. All text is pixel letters, the
-//! skin's or the built-in font's (see `text`). Clicks are mapped back to skin
-//! pixels (the cursor divided by the scale).
+//! it wears Spotidwid's own built-in look, drawn as vectors, so it's crisp
+//! at any scale too. All text is pixel letters, the skin's or the built-in
+//! font's (see `text`). Clicks are mapped back to skin pixels (the cursor
+//! divided by the scale).
 mod menu;
 mod playlist;
 mod text;
@@ -840,8 +839,8 @@ fn compose(skin: &Skin, m: &Model) -> Pixmap {
     c.done()
 }
 
-/// The "1" of repeat-one on the repeat button, which Winamp doesn't have
-/// (as in the Tauri app), edged in black to show on any skin's.
+/// The "1" of repeat-one on the repeat button, which Winamp doesn't have,
+/// edged in black to show on any skin's.
 fn repeat_one(pm: &mut Pixmap, color: [u8; 4], edged: bool) {
     let (x, y) = (234, 88);
     let one = crate::pixelfont::glyph('¹').unwrap_or_default();
@@ -912,7 +911,7 @@ fn bands_to(src: &[f32], n: usize) -> Vec<f32> {
 
 /// The 76×16 visualiser: 19 bars of 3 px with peak dots, or the oscilloscope,
 /// over the background and its dotted grid, in Winamp's 24 colours. Paused,
-/// only the background shows (as in the Tauri app).
+/// only the background shows.
 fn draw_vis(pm: &mut Pixmap, ox: i32, oy: i32, pal: &[[u8; 4]; 24], m: &Model) {
     pm.fill(Rect::new(ox, oy, 76, 16), pal[0]);
     for y in (1..16).step_by(2) {
@@ -1500,7 +1499,7 @@ fn playlist(app: &App, s: f32) -> Element<'_, Message> {
             .into()
     };
     let inner = container(column![head, divider, body]).width(Length::Fill).height(Length::Fill).style(move |_| container::Style { background: Some(bg), ..container::Style::default() });
-    // A 1 px frame on three sides, as in the Tauri app.
+    // A 1 px frame on three sides: its top meets the main window.
     let framed = container(inner)
         .padding(Padding { top: 0.0, right: s, bottom: s, left: s })
         .width(W * s)

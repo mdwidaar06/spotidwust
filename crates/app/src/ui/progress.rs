@@ -1,7 +1,7 @@
-//! Button to progress (as in the Tauri app): while the work runs the label
-//! gives way to a spinner, then to a tick on an accent pill (or a cross on
-//! red if it failed), then back. The label stays in place, invisible, so the
-//! button keeps its size throughout.
+//! A button that shows how its work is going: while it runs the label gives
+//! way to a spinner, then to a tick on an accent pill (or a cross on red if
+//! it failed), then back. The label stays in place, invisible, so the button
+//! keeps its size throughout.
 use crate::app::Message;
 use crate::ui::icons::Icon;
 use crate::ui::theme;

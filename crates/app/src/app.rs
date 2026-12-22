@@ -871,7 +871,7 @@ impl App {
                     tasks.push(Task::perform(covers::fetch(http, small, covers::THUMB_PX), move |l| Message::AlbumColor(key, l)));
                 }
                 tasks.push(self.ask_liked_now());
-                let artist = item.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+                let artist = mini::artists(&item);
                 if let Some(tray) = &self.tray {
                     tray.set_tooltip(&format!("{} · {}", item.name, artist));
                 }
@@ -899,7 +899,7 @@ impl App {
         let now = match &self.player.item {
             Some(item) => media::NowPlaying {
                 title: Some(item.name.clone()),
-                artist: Some(item.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
+                artist: Some(mini::artists(item)),
                 album: item.album.as_ref().map(|a| a.name.clone()),
                 cover: item.image.clone(),
                 duration_ms: Some(item.duration_ms as u64),
@@ -1613,8 +1613,8 @@ impl App {
                 }
             }
             Message::PlayHover(point) => {
-                // The play button leans a touch toward the pointer: half the Tauri app's pull,
-                // at most 2 px, without wobble.
+                // The play button leans a touch toward the pointer: at most
+                // 2 px, without wobble.
                 let (x, y) = point.map(|p| ((p.x - 24.0) * 0.1, (p.y - 20.0) * 0.06)).unwrap_or((0.0, 0.0));
                 if self.motion_on() {
                     self.motion.play_x.set(x.clamp(-MAGNET_X, MAGNET_X));
@@ -1789,7 +1789,7 @@ impl App {
         Some(self.update(message))
     }
 
-    /// The keyboard shortcuts of the Tauri app.
+    /// The keyboard shortcuts.
     fn key(&mut self, key: Key, mods: Modifiers) -> Task<Message> {
         let ctrl = mods.command();
         if self.mini.open {

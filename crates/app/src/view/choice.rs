@@ -24,10 +24,10 @@ pub fn segmented_in<'a>(options: Vec<(&'static str, Font, Message)>, selected: u
         let on = i == selected;
         button(text(label).size(theme::T_BODY).font(font))
             .padding([5.0, sides])
-            .style(move |_, status| button::Style {
+            .style(move |t, status| button::Style {
                 background: (!on && matches!(status, button::Status::Hovered)).then_some(Background::Color(theme::hover())),
                 text_color: theme::segment_text(on),
-                border: Border { radius: theme::segment_pill(&theme::theme()).border.radius, ..Border::default() },
+                border: Border { radius: theme::segment_pill(t).border.radius, ..Border::default() },
                 ..button::Style::default()
             })
             .on_press(message)

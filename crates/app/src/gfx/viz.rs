@@ -247,7 +247,7 @@ impl Show {
     /// in the window), at `px` pixels a px.
     pub fn block(&self, stage: Rectangle, px: f32) -> Block {
         if self.still {
-            let sample = live::sample().spectrum;
+            let sample = live::sample_spectrum();
             // Peaks a little above, so their caps show in the picture.
             let peaks = sample.map(|v| (v * 1.12 + 0.05).min(1.0));
             let scope: [f32; SCOPE] = std::array::from_fn(|i| {
@@ -803,7 +803,7 @@ impl Show {
             }
         };
         if self.still {
-            let sample = live::sample().spectrum;
+            let sample = live::sample_spectrum();
             lay(&sample, &[sample; 2], &[0.0; SCOPE]);
         } else {
             live::meters(|m| lay(&m.levels, &m.trail, &m.scope));

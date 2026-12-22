@@ -1,6 +1,5 @@
-//! `Core`: everything the interface talks to, in one place. This replaces
-//! the Tauri command layer of the old app (`src-tauri/src/lib.rs`): the same
-//! operations, as plain async methods with no UI types.
+//! `Core`: everything the interface talks to, in one place,
+//! as plain async methods with no UI types.
 use crate::analysis::{Analyzer, Moment, News};
 use crate::auth::{self, Grant, Kind};
 use crate::config::{self, Settings};
@@ -9,7 +8,6 @@ use crate::eq::{EqSettings, Equalizer};
 use crate::events::Events;
 use crate::lyrics::{self, Lyrics};
 use crate::queue::{Item, List, Repeat, Snapshot};
-use crate::secrets;
 use crate::soloist::{self, Soloist};
 use crate::web::WebApi;
 use anyhow::{anyhow, bail, Result};
@@ -18,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The folder name the Tauri app used, so settings and caches carry over.
+/// The folder settings and caches have been in since the first version.
 pub const APP_ID: &str = "com.dwidar.spotidwid";
 
 #[derive(Clone, Debug, Default)]
@@ -76,18 +74,6 @@ pub fn default_dirs() -> (PathBuf, PathBuf) {
     let config = dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join(APP_ID);
     let cache = dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join(APP_ID);
     (config, cache)
-}
-
-fn dir_size(path: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(path) else { return 0 };
-    entries
-        .flatten()
-        .map(|e| match e.metadata() {
-            Ok(m) if m.is_dir() => dir_size(&e.path()),
-            Ok(m) => m.len(),
-            Err(_) => 0,
-        })
-        .sum()
 }
 
 impl Core {
@@ -209,10 +195,6 @@ impl Core {
             Some(engine) => engine.state(),
             None => PlayerState::default(),
         }
-    }
-
-    pub fn is_playing(&self) -> bool {
-        self.engine.try_lock().ok().and_then(|slot| slot.as_ref().map(|e| e.is_playing())).unwrap_or(false)
     }
 
     pub async fn play_context(&self, items: Vec<Item>, start: usize, name: Option<String>, uri: Option<String>, position_ms: u32) -> Result<()> {
@@ -378,20 +360,6 @@ impl Core {
 
     // --- Secrets and Soloist -------------------------------------------------
 
-    pub fn secret_status(&self) -> secrets::Status {
-        secrets::status()
-    }
-
-    /// Saves (or, with an empty value, removes) a secret in the OS credential store.
-    pub fn set_secret(&self, secret: secrets::Secret, value: &str) -> Result<secrets::Status> {
-        secrets::set(secret, value)?;
-        if secret == secrets::Secret::ClientSecret {
-            // The library sign-in has to be redone with (or without) the secret.
-            self.web_grant.forget()?;
-        }
-        Ok(secrets::status())
-    }
-
     pub fn soloist_status(&self) -> soloist::Status {
         let path = self.settings.lock().soloist_path.clone();
         self.soloist.status(&path)
@@ -415,30 +383,6 @@ impl Core {
     }
 
     // --- Housekeeping --------------------------------------------------------
-
-    pub fn cache_bytes(&self) -> u64 {
-        dir_size(&self.cache_dir.join("audio")) + dir_size(&self.cache_dir.join("waveforms"))
-    }
-
-    /// Deletes downloaded audio (and optionally saved waveforms). Safe while
-    /// playing: files in use are skipped and the cache refills as you listen.
-    pub fn clear_cache(&self, waveforms: bool) -> u64 {
-        let mut dirs = vec![self.cache_dir.join("audio").join("files")];
-        if waveforms {
-            dirs.push(self.cache_dir.join("waveforms"));
-        }
-        let before: u64 = dirs.iter().map(|d| dir_size(d)).sum();
-        for dir in &dirs {
-            if let Ok(entries) = std::fs::read_dir(dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
-                }
-            }
-        }
-        let after: u64 = dirs.iter().map(|d| dir_size(d)).sum();
-        before.saturating_sub(after)
-    }
 
     /// Saves the waveform being recorded and stops Soloist. Call on exit.
     pub fn shutdown(&self) {

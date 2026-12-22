@@ -25,7 +25,7 @@ fn shaded<'a>(content: impl Into<Element<'a, Message>>, radius: f32) -> Element<
 /// The picture, with the `tabs` where the other pages of the view have them.
 pub fn page<'a>(app: &'a App, tabs: Element<'a, Message>, place: Padding, close: Element<'a, Message>) -> Element<'a, Message> {
     let Some(milk) = &app.panel.milk else { return Space::new().into() };
-    let tabs = shaded(tabs, theme::segment_well(&theme::theme()).border.radius.top_left);
+    let tabs = shaded(tabs, theme::segment_well(&iced::Theme::Dark).border.radius.top_left);
     // As the other visualisers take the music: calm with motion off, whatever is chosen.
     let swing = match if app.motion_on() { app.prefs.viz_reaction } else { Reaction::Calm } {
         Reaction::Calm => 0.6,

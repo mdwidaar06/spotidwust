@@ -5,7 +5,7 @@ use crate::ui::theme;
 use iced::widget::{button, column, container, mouse_area, row, scrollable, stack, text, Space};
 use iced::{Alignment, Background, Border, Element, Font, Length};
 
-/// What each key does, grouped as in the Tauri app. "Ctrl" reads ⌘ on macOS.
+/// What each key does, in the groups the sheet shows. "Ctrl" reads ⌘ on macOS.
 const GROUPS: [(&str, &[(&str, &str)]); 4] = [
     (
         "Playback",

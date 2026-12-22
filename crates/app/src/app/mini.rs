@@ -1,6 +1,4 @@
-//! The Winamp-style mini player (Ctrl M, or the tray's "Mini player"). A port
-//! of the Tauri app's `src/skins/WinampPlayer.svelte` and the mini mode in
-//! `src/App.svelte`.
+//! The Winamp-style mini player (Ctrl M, or the tray's "Mini player").
 //!
 //! One window, two modes. In mini mode the window becomes exactly the classic
 //! player's size (275×116, with the 275×116 playlist under it) times a whole

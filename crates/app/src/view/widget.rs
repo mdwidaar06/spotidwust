@@ -76,11 +76,8 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
 
     let title = item.map(|i| i.name.as_str()).unwrap_or("Nothing playing");
     let subtitle = item
-        .map(|i| match &i.show {
-            Some(show) => show.name.clone(),
-            None => i.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "),
-        })
-        .unwrap_or_else(|| if app.auth.engine_ready || app.demo { "Pick something to play".into() } else { "Playback isn't set up yet".into() });
+        .map(crate::app::mini::artists)
+        .unwrap_or_else(|| super::player::idle_line(app).into());
     let names = column![
         one_line(title).size(theme::T_LABEL).font(SEMIBOLD),
         one_line(subtitle).size(theme::T_SMALL).color(theme::DIM),

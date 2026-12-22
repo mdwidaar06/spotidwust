@@ -1,6 +1,6 @@
 //! Classic Winamp 2 skins (.wsz): a zip of BMP sprite sheets plus two small
 //! text files, viscolor.txt (the visualiser's colours) and pledit.txt (the
-//! playlist's). A port of the Tauri app's `src/skins/wsz.ts`: files match by
+//! playlist's). Files match by
 //! case-insensitive basename in any folder, Mac metadata is ignored, and
 //! missing or broken text files fall back to the defaults. Sprite sheets are
 //! decoded to RGBA once, when the skin loads, so drawing is plain copying.
@@ -11,7 +11,7 @@ use std::path::Path;
 
 pub type Rgb = [u8; 3];
 
-/// Skin files bigger than this are refused (as in the Tauri app).
+/// Skin files bigger than this are refused.
 const MAX_FILE: u64 = 20 * 1024 * 1024;
 /// Guards against zip bombs: entries bigger than this are skipped, and the
 /// whole archive may unpack to at most `MAX_TOTAL`.
@@ -329,8 +329,7 @@ pub fn parse_pledit(text: &str) -> Pledit {
 // --- text.bmp: the skin's 5×6 pixel font ---------------------------------------
 
 const ROW0: &str = "abcdefghijklmnopqrstuvwxyz\"@";
-// Winamp's own order, 31 glyphs to the 155-px row. (The Tauri app's table
-// left out the "." after "…", so from there on it drew the glyph to the left.)
+// Winamp's own order, 31 glyphs to the 155-px row.
 const ROW1: &str = "0123456789….:()-'!_+\\/[]^&%,=$#";
 const ROW2: &str = "ÅÖÄ?*";
 

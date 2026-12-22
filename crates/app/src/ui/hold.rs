@@ -1,7 +1,7 @@
-//! Hold to confirm, for actions that can't be undone (as in the Tauri app):
-//! a red fill follows your hold, letting go early springs it back, and
-//! holding to the end fires and says "Done". The widget animates itself and
-//! asks for frames only while the fill moves, so it costs nothing at rest.
+//! Hold to confirm, for actions that can't be undone: a red fill follows
+//! your hold, letting go early springs it back, and holding to the end fires
+//! and says "Done". The widget animates itself and asks for frames only while
+//! the fill moves, so it costs nothing at rest.
 use crate::ui::theme;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};

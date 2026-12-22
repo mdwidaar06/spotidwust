@@ -2,6 +2,7 @@
 //! open, and the "Playing on" line under the song's title.
 use super::{icon, BAR_ROOM, GAP, SEMIBOLD};
 use crate::app::controls::{Ctl, Device, Output, Popover, PopoverKind, Sleep, SleepChoice, SLEEP_MINUTES};
+use crate::app::engine::Engine;
 use crate::app::{App, Message};
 use crate::ui::icons::Icon;
 use crate::ui::line::one_line;
@@ -141,7 +142,7 @@ fn devices_card(app: &App) -> Element<'_, Message> {
             let status = active.then_some(if d.remote_playing { "Playing" } else { "Active" });
             let target = Output::Device(dev.id.clone());
             let sub = if d.switching.as_ref() == Some(&target) { "Connecting…".to_string() } else { device_sub(dev) };
-            let name = if soloist.as_deref() == Some(dev.name.as_str()) { "This computer · Spotify Soloist".to_string() } else { dev.name.clone() };
+            let name = if soloist == Some(dev.name.as_str()) { "This computer · Spotify Soloist".to_string() } else { dev.name.clone() };
             rows = rows.push(device_row(device_icon(&dev.kind), name, sub, status, pick(target)));
         }
     }
@@ -157,12 +158,8 @@ fn device_sub(d: &Device) -> String {
 }
 
 /// With Spotify Soloist as the engine, the name it shows up under.
-fn soloist_name(app: &App) -> Option<String> {
-    let s = app.core.settings();
-    (s.engine == "soloist").then(|| {
-        let name = s.soloist_device_name.trim();
-        if name.is_empty() { "Spotidwid".to_string() } else { name.to_string() }
-    })
+fn soloist_name(app: &App) -> Option<&str> {
+    (app.engine.engine == Engine::Soloist).then_some(app.engine.device_saved.as_str())
 }
 
 fn device_row<'a>(i: Icon, name: String, sub: String, status: Option<&'static str>, on_press: Option<Message>) -> Element<'a, Message> {

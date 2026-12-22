@@ -1,6 +1,7 @@
 //! The panel on the right (queue, lyrics, the song playing) and the
 //! full-screen Now Playing view.
 use super::{icon, icon_button, time, tip_for, BOLD, SEMIBOLD};
+use crate::app::mini::artists;
 use crate::app::library::{Lib, Payload, Target};
 use crate::app::menu::{Mnu, On};
 use crate::app::panel::{self as p, LyricsGeom, Pnl, Surface, Tab};
@@ -75,13 +76,6 @@ pub(super) fn header<'a>(title: impl text::IntoFragment<'a>, extra: Option<Eleme
     }
     r = r.push(icon_button(Icon::X, "Close", m(Pnl::Close), false));
     container(r).padding(Padding { left: theme::S2, ..Padding::ZERO }).height(p::PANEL_HEAD).center_y(p::PANEL_HEAD).into()
-}
-
-fn artists(item: &Item) -> String {
-    match &item.show {
-        Some(show) => show.name.clone(),
-        None => item.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "),
-    }
 }
 
 fn thumb<'a>(app: &'a App, item: &Item, size: f32) -> Element<'a, Message> {
@@ -365,11 +359,13 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
     if !editable {
         return g.into();
     }
-    let payload = Payload::Queue { list, index, uri: item.uri.clone(), label: item.name.clone() };
-    g.on_drag(move |pt| match surface {
-        Surface::Panel => Message::Lib(Lib::DragBegin(payload.clone(), pt)),
-        // The drag follows the pointer in the window it started in.
-        Surface::Drawer => Message::Widget(Wgt::DragBegin(payload.clone(), pt)),
+    g.on_drag(move |pt| {
+        let payload = Payload::Queue { list, index, uri: item.uri.clone(), label: item.name.clone() };
+        match surface {
+            Surface::Panel => Message::Lib(Lib::DragBegin(payload, pt)),
+            // The drag follows the pointer in the window it started in.
+            Surface::Drawer => Message::Widget(Wgt::DragBegin(payload, pt)),
+        }
     })
     .into()
 }

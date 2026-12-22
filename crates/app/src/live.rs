@@ -254,16 +254,20 @@ pub struct Values {
     pub level: f32,
     pub bass: f32,
     pub beat: f32,
-    pub spectrum: [f32; BANDS],
 }
 
 /// The values of this moment.
 pub fn values() -> Values {
-    LIVE.with_borrow(|l| Values { time: l.time, level: l.meters.level, bass: l.meters.bass, beat: l.meters.beat, spectrum: l.meters.levels })
+    LIVE.with_borrow(|l| Values { time: l.time, level: l.meters.level, bass: l.meters.bass, beat: l.meters.beat })
 }
 
 /// A moment of some song that stands still, for pictures in Settings.
 pub fn sample() -> Values {
+    Values { time: LIVE.with_borrow(|l| l.time), level: 0.35, bass: 0.0, beat: 0.0 }
+}
+
+/// The spectrum of that moment.
+pub fn sample_spectrum() -> [f32; BANDS] {
     static SPECTRUM: LazyLock<[f32; BANDS]> = LazyLock::new(|| {
         std::array::from_fn(|i| {
             let x = i as f32;
@@ -272,7 +276,7 @@ pub fn sample() -> Values {
             ((-x / 34.0).exp() * (0.5 + 0.5 * bumps)).clamp(0.06, 1.0)
         })
     });
-    Values { time: LIVE.with_borrow(|l| l.time), level: 0.35, bass: 0.0, beat: 0.0, spectrum: *SPECTRUM }
+    *SPECTRUM
 }
 
 /// Looks at the meters of this moment.

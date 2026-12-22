@@ -266,11 +266,7 @@ fn artist_links(app: &App) -> Element<'_, Message> {
                 }
             }
         },
-        None => {
-            // With Soloist, Spotify's own player plays: there's nothing to set up here.
-            let ready = app.auth.engine_ready || app.engine.engine == crate::app::engine::Engine::Soloist;
-            parts.push(span(if ready { "Pick something to play" } else { "Playback isn't set up yet" }))
-        }
+        None => parts.push(span(idle_line(app))),
     }
     rich_text(parts)
         .size(theme::T_SMALL)
@@ -278,6 +274,13 @@ fn artist_links(app: &App) -> Element<'_, Message> {
         .wrapping(text::Wrapping::None)
         .on_link_click(Message::Go)
         .into()
+}
+
+/// Under "Nothing playing". With Soloist, Spotify's own player plays: there's
+/// nothing to set up here.
+pub fn idle_line(app: &App) -> &'static str {
+    let ready = app.auth.engine_ready || app.demo || app.engine.engine == crate::app::engine::Engine::Soloist;
+    if ready { "Pick something to play" } else { "Playback isn't set up yet" }
 }
 
 /// Skip back or ahead in an episode: the arrow with "15" inside it.

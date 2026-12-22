@@ -9,7 +9,15 @@ pub fn picture() -> Option<window::Icon> {
     let file = include_bytes!("../../assets/icon-64.png").as_slice();
     #[cfg(not(windows))]
     let file = include_bytes!("../../assets/icon-256.png").as_slice();
-    window::icon::from_file_data(file, None).ok()
+    let (rgba, width, height) = decoded(file)?;
+    window::icon::from_rgba(rgba, width, height).ok()
+}
+
+/// One of the program's own PNG files as RGBA, with its width and height.
+pub fn decoded(png: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    let picture = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.into_rgba8();
+    let (width, height) = picture.dimensions();
+    Some((picture.into_raw(), width, height))
 }
 
 /// Gives a window the drawings that fit its screen's scaling. Call it once the

@@ -16,7 +16,8 @@ anyhow = "1"
 log = "0.4"
 parking_lot = "0.12"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# The system's own TLS, which librespot uses too: one TLS library in the program, not two.
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
 
 [profile.release]
 codegen-units = 1

@@ -62,7 +62,7 @@ impl Preset {
     }
 }
 
-/// The presets of the Tauri app (`src/lib/eq.ts`), flat first.
+/// The presets, flat first.
 pub static PRESETS: [Preset; 15] = [
     Preset { id: "flat", name: "Flat", bands: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], preamp: 0.0 },
     Preset { id: "bass-boost", name: "Bass boost", bands: [6.0, 5.0, 4.0, 2.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0], preamp: -4.0 },

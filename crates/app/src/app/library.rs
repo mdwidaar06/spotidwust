@@ -1,4 +1,4 @@
-//! Step 2 of the port: Your Library, Search, playlist and album pages with
+//! Your Library, Search, playlist and album pages with
 //! full playlist editing, drag and drop onto playlists, and the row menu.
 //!
 //! Everything here follows the same efficiency rules as the rest of the app:
@@ -14,10 +14,16 @@ use spotidwid_core::queue::{Item, List};
 use spotidwid_core::web::{self, img, to_item, Kind};
 use std::time::Duration;
 
-/// Where the sidebar folds to icons and covers: the setting, or a window of
-/// 1100 px or less with a panel open beside the page.
+/// A window of 1100 px or less with a panel open beside the page has no room
+/// for the sidebar's names.
+fn sidebar_crowded(prefs: &Prefs, window_width: f32, full: bool) -> bool {
+    !full && prefs.panel.is_some() && window_width <= 1100.0
+}
+
+/// Where the sidebar folds to icons and covers: the setting, or a window
+/// without room for more.
 pub fn sidebar_folds(prefs: &Prefs, window_width: f32, full: bool) -> bool {
-    prefs.sidebar_collapsed || (!full && prefs.panel.is_some() && window_width <= 1100.0)
+    prefs.sidebar_collapsed || sidebar_crowded(prefs, window_width, full)
 }
 
 /// Rows in Your Library, the sidebar and search result lists.
@@ -997,14 +1003,14 @@ impl App {
     }
 
     /// The sidebar is folded to icons and covers: by the setting, or because
-    /// the window is narrow while a panel is open (as in the Tauri app),
+    /// the window is narrow while a panel is open,
     /// unless it was opened by hand for now.
     pub fn sidebar_collapsed(&self) -> bool {
         sidebar_folds(&self.prefs, self.window_size.width, self.panel.full) && !self.sidebar_peek
     }
 
     pub(super) fn toggle_sidebar(&mut self) {
-        let narrow_window = sidebar_folds(&Prefs { sidebar_collapsed: false, ..self.prefs.clone() }, self.window_size.width, self.panel.full);
+        let narrow_window = sidebar_crowded(&self.prefs, self.window_size.width, self.panel.full);
         if self.sidebar_collapsed() {
             self.prefs.sidebar_collapsed = false;
             self.sidebar_peek = narrow_window;
@@ -1019,7 +1025,7 @@ impl App {
     /// Points the sidebar's spring where it should be; Some when the names
     /// and covers swapped at once (motion off).
     pub(super) fn sync_sidebar(&mut self) -> Option<Task<Message>> {
-        if !sidebar_folds(&Prefs { sidebar_collapsed: false, ..self.prefs.clone() }, self.window_size.width, self.panel.full) {
+        if !sidebar_crowded(&self.prefs, self.window_size.width, self.panel.full) {
             // Wide again, or the panel closed: opening by hand is over.
             self.sidebar_peek = false;
         }

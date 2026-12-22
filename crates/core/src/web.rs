@@ -1,4 +1,4 @@
-//! The Spotify Web API, ported from the Tauri app's `src/lib/spotify.ts`.
+//! The Spotify Web API.
 //!
 //! Responses stay as `serde_json::Value`: Spotify's objects are large, change
 //! shape (the February 2026 changes renamed fields), and each screen reads a
@@ -419,9 +419,6 @@ impl WebApi {
     pub async fn top_artists(&self, range: &str, limit: u32) -> ApiResult<Value> {
         self.get("/me/top/artists", &[("limit", limit.to_string()), ("time_range", range.to_string())]).await
     }
-    pub async fn new_releases(&self) -> ApiResult<Value> {
-        self.get("/browse/new-releases", &[("limit", "20".into())]).await
-    }
 
     // --- Playlist editing -------------------------------------------------
 
@@ -506,9 +503,6 @@ impl WebApi {
     }
     pub async fn remote(&self, method: Method, action: &str, query: Query<'_>) -> ApiResult<()> {
         self.call(method, &format!("/me/player/{action}"), query, None).await.map(drop)
-    }
-    pub async fn remote_queue(&self) -> ApiResult<Value> {
-        self.get("/me/player/queue", &[]).await
     }
 }
 
@@ -645,11 +639,6 @@ pub fn parse_spotify_link(text: &str) -> Option<(Kind, String)> {
     let kind = Kind::parse(kind)?;
     let id: String = parts.next()?.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
     valid_id(&id).then_some((kind, id))
-}
-
-/// Total item count of a playlist object, whichever shape Spotify sent.
-pub fn playlist_count(p: &Value) -> u64 {
-    p["items"]["total"].as_u64().or_else(|| p["tracks"]["total"].as_u64()).unwrap_or(0)
 }
 
 #[cfg(test)]

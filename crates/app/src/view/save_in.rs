@@ -46,8 +46,7 @@ pub fn row_button<'a>(app: &App, item: &'a Item, hovered: bool) -> Element<'a, M
         return Space::new().width(SLOT).into();
     }
     let glyph = if saved { tick(16.0, theme::accent()) } else { icon(Icon::CirclePlus, 16.0, theme::DIM) };
-    let song = item.clone();
-    let tap = grab(container(glyph).center(SLOT)).on_tap(move |at| m(Save::Button(song.clone(), at)));
+    let tap = grab(container(glyph).center(SLOT)).on_tap(move |at| m(Save::Button(item.clone(), at)));
     // No tooltip while the picker is open: it would sit on top of the card.
     if app.saving.picker.is_some() {
         return tap.into();

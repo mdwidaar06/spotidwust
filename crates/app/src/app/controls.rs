@@ -1,4 +1,4 @@
-//! Step 3 of the port: the devices menu (Spotify Connect), the sleep timer
+//! The devices menu (Spotify Connect), the sleep timer
 //! and the equalizer.
 //!
 //! Like the rest of the app, nothing here ticks. The sleep timer is a chain
@@ -8,7 +8,7 @@
 //! 60 ms, and once more when the button comes up.
 //!
 //! While another device plays, the controls drive that device through the
-//! Web API, as in the Tauri app: play, pause, skip, seek, volume, shuffle,
+//! Web API: play, pause, skip, seek, volume, shuffle,
 //! repeat, playing a list and adding to its queue. Its state is polled every
 //! 3 s (15 s while the window is hidden) and shown in the player bar; the
 //! built-in player's own state waits aside until playback comes back here.

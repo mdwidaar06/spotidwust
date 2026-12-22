@@ -22,9 +22,8 @@ fn icon() -> Option<tray_icon::Icon> {
     let file = include_bytes!("../../assets/tray-mac.png").as_slice();
     #[cfg(not(target_os = "macos"))]
     let file = include_bytes!("../../assets/icon-64.png").as_slice();
-    let img = image::load_from_memory(file).ok()?.into_rgba8();
-    let (w, h) = img.dimensions();
-    tray_icon::Icon::from_rgba(img.into_raw(), w, h).ok()
+    let (rgba, width, height) = super::icon::decoded(file)?;
+    tray_icon::Icon::from_rgba(rgba, width, height).ok()
 }
 
 fn build() -> Option<TrayIcon> {

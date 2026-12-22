@@ -17,6 +17,7 @@ use iced::{gradient, Alignment, Background, Border, Color, ContentFit, Element, 
 use spotidwid_core::queue::Item;
 use spotidwid_core::web::open_url_of;
 use spotidwid_core::Transport;
+use std::borrow::Borrow;
 
 /// The round artist picture in the header.
 const ARTIST_ART: f32 = 176.0;
@@ -171,8 +172,10 @@ fn card_skeleton<'a>() -> Element<'a, Message> {
 }
 
 /// A card: cover, name, second line. Click opens; releases also play on
-/// double-click and can be dragged onto a playlist.
-fn card<'a>(app: &'a App, e: Entry, name: String) -> Element<'a, Message> {
+/// double-click and can be dragged onto a playlist. `entry` is one the page
+/// holds, or one made for the card.
+fn card<'a>(app: &'a App, entry: impl Borrow<Entry> + 'a, name: String) -> Element<'a, Message> {
+    let e = entry.borrow();
     let art: Element<'a, Message> = if e.kind == EntryKind::Artist {
         self::round(app, e.thumb(), CARD - 16.0)
     } else {
@@ -187,9 +190,9 @@ fn card<'a>(app: &'a App, e: Entry, name: String) -> Element<'a, Message> {
     .width(CARD - 16.0)
     .clip(true);
     let b = button(body).padding(theme::S2).width(CARD).style(theme::row_button(false)).on_press_maybe(e.page().map(Message::Go));
-    let Some(payload) = e.payload() else { return grab(b).on_context(super::on_entry(&e)).into() };
+    let Some(payload) = e.payload() else { return grab(b).on_context(super::on_entry(entry)).into() };
     let area = mouse_area(b).on_double_click(Message::Lib(Lib::PlayCollection(e.kind, e.id.clone(), false)));
-    grab(area).on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p))).on_context(super::on_entry(&e)).into()
+    grab(area).on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p))).on_context(super::on_entry(entry)).into()
 }
 
 fn release_card<'a>(app: &'a App, r: &'a Release) -> Element<'a, Message> {
@@ -197,7 +200,7 @@ fn release_card<'a>(app: &'a App, r: &'a Release) -> Element<'a, Message> {
 }
 
 fn artist_card<'a>(app: &'a App, e: &'a Entry, rank: usize) -> Element<'a, Message> {
-    card(app, e.clone(), format!("{rank}. {}", e.name))
+    card(app, e, format!("{rank}. {}", e.name))
 }
 
 /// A section of cards: a row that fits the page, or all of them once opened.
@@ -308,10 +311,9 @@ fn latest_card<'a>(app: &'a App, r: &'a Release) -> Element<'a, Message> {
     .width(Length::Fill);
     let body = row![cover(app, r.thumb(), 96.0, false, Icon::Disc3), info].spacing(theme::S4).align_y(Alignment::Center);
     let b = button(container(body).padding(theme::S3).width(Length::Fill)).padding(0).width(Length::Fill).style(theme::well_button).on_press_maybe(r.page().map(Message::Go));
-    let payload = Payload::Collection { kind: EntryKind::Album, id: r.id.clone(), name: r.name.clone() };
     grab(mouse_area(b).on_double_click(Message::Lib(Lib::PlayCollection(EntryKind::Album, r.id.clone(), false))))
-        .on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p)))
-        .on_context(super::on_entry(&r.entry()))
+        .on_drag(move |p| Message::Lib(Lib::DragBegin(Payload::Collection { kind: EntryKind::Album, id: r.id.clone(), name: r.name.clone() }, p)))
+        .on_context(super::on_entry(r.entry()))
         .into()
 }
 
@@ -519,9 +521,8 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
         .on_double_click(Message::PlayRow(page, index))
         .on_enter(Message::HoverRow(page, Some(index)))
         .on_exit(Message::HoverRow(page, None));
-    let payload = Payload::Tracks { uris: vec![item.uri.clone()], label: item.name.clone(), from: Some((page, index)) };
     grab(area)
-        .on_drag(move |p| Message::Lib(Lib::DragBegin(payload.clone(), p)))
+        .on_drag(move |p| Message::Lib(Lib::DragBegin(Payload::Tracks { uris: vec![item.uri.clone()], label: item.name.clone(), from: Some((page, index)) }, p)))
         .on_context(move |p| Mnu::Open(On::Row(page, index), p).into())
         .into()
 }

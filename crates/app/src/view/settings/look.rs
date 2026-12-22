@@ -115,7 +115,7 @@ fn picture<'a>(app: &App, styles: &Styles, height: f32) -> Element<'a, Message> 
         let album = theme::key(scene.album);
         let look = scene.look;
         let edged = |fill: Color, radius: f32, rim: Color| {
-            move |_: &iced::Theme| container::Style { border: Border { radius: radius.into(), width: if rim.a > 0.0 { 1.0 } else { 0.0 }, color: rim }, ..theme::rounded(radius, fill)(&theme::theme()) }
+            move |t: &iced::Theme| container::Style { border: Border { radius: radius.into(), width: if rim.a > 0.0 { 1.0 } else { 0.0 }, color: rim }, ..theme::rounded(radius, fill)(t) }
         };
         let line = |length: f32, alpha: f32| container(Space::new().width(length).height(3)).style(theme::rounded(1.5, theme::with_alpha(theme::TEXT, alpha)));
 

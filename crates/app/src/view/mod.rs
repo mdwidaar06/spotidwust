@@ -45,7 +45,7 @@ pub const SEMIBOLD: Font = Font { weight: iced::font::Weight::Semibold, ..Font::
 const NAV_ITEM: f32 = 34.0;
 const NAV_GAP: f32 = 2.0;
 const SIDEBAR: f32 = 220.0;
-/// The collapsed sidebar, as in the Tauri app.
+/// The collapsed sidebar: icons and covers only.
 const SIDEBAR_NARROW: f32 = 76.0;
 pub const TITLE_BAR: f32 = 38.0;
 /// Gap between the panels and around the window edge (Spotify-like).
@@ -140,9 +140,9 @@ fn open(e: &Entry) -> Message {
 }
 
 /// Right-clicking a playlist, an album, an artist or a podcast opens its menu.
-fn on_entry(e: &Entry) -> impl Fn(Point) -> Message + 'static {
-    let entry = e.clone();
-    move |at| Mnu::Open(On::Entry(entry.clone()), at).into()
+/// The entry is one the page holds or one made for this: it's copied only then.
+fn on_entry<'a>(e: impl std::borrow::Borrow<Entry> + 'a) -> impl Fn(Point) -> Message + 'a {
+    move |at| Mnu::Open(On::Entry(e.borrow().clone()), at).into()
 }
 
 /// Floats a menu, a popover or a dialog over everything: on glass that shows

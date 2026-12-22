@@ -91,10 +91,7 @@ impl<'a> Card<'a> {
         }
         lines.push(line(Icon::Link, if episode { "Copy episode link" } else { "Copy song link" }, Act::CopyLink));
 
-        let by = match &item.show {
-            Some(show) => show.name.clone(),
-            None => item.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "),
-        };
+        let by = crate::app::mini::artists(item);
         Self {
             cover: cover(app, item.image.as_deref().map(crate::covers::thumb_url), COVER, false, if episode { Icon::Podcast } else { Icon::Music }),
             name: &item.name,

@@ -1143,7 +1143,7 @@ pub struct Prefs {
     pub volume_before_mute: f64,
     /// Recent search queries, newest first.
     pub recent_searches: Vec<String>,
-    /// The panel open on the right (none: closed). The queue, as in the Tauri app.
+    /// The panel open on the right (none: closed). The queue at first.
     pub panel: Option<Panel>,
     /// Your Library shrinks to icons and covers (Ctrl B).
     pub sidebar_collapsed: bool,

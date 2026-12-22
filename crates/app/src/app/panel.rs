@@ -52,7 +52,7 @@ pub const QUEUE_HEAD: f32 = 40.0;
 /// "Next from" lists this many songs, then "and N more".
 pub const UPCOMING_MAX: usize = 1000;
 
-/// The right panel is 280–340 px wide, narrower in small windows (as in the Tauri app).
+/// The right panel is 280–340 px wide, narrower in small windows.
 pub fn panel_width(window_width: f32) -> f32 {
     if window_width >= 1400.0 {
         340.0

@@ -290,13 +290,17 @@ jobs:
           {
             echo "## Download"
             echo
-            echo "| System | Installer |"
+            echo "| | |"
             echo "|---|---|"
-            echo "| **Windows 10/11** | [Spotidwid-Setup-x64.exe]($base/Spotidwid-Setup-x64.exe) (or the [portable .exe]($base/Spotidwid-Portable-x64.exe), no install) |"
-            echo "| **macOS 11+** (Apple Silicon and Intel) | [Spotidwid-macOS.dmg]($base/Spotidwid-macOS.dmg) |"
-            echo "| **Linux** | [AppImage]($base/Spotidwid-Linux-x86_64.AppImage) · [.deb]($base/Spotidwid-Linux-amd64.deb) |"
+            echo "| **Windows** 10 and 11 | **[Spotidwid-Setup-x64.exe]($base/Spotidwid-Setup-x64.exe)**, the installer. Or the [portable version]($base/Spotidwid-Portable-x64.exe): one file, nothing to install. |"
+            echo "| **Mac** (macOS 11 or later) | **[Spotidwid-macOS.dmg]($base/Spotidwid-macOS.dmg)**, for every Mac |"
+            echo "| **Linux** (x86-64) | **[AppImage]($base/Spotidwid-Linux-x86_64.AppImage)**, or the **[.deb]($base/Spotidwid-Linux-amd64.deb)** for Debian and Ubuntu |"
             echo
-            echo "Each file has a \`.sha256\` checksum next to it. Setup help: [SETUP-WINDOWS.md](https://github.com/$REPO/blob/$TAG/SETUP-WINDOWS.md)."
+            echo "> **\"Windows protected your PC\"?** Click **More info**, then **Run anyway**. Spotidwid isn't signed yet: [what that means, and how to check the file](https://github.com/$REPO/blob/$TAG/SETUP-WINDOWS.md#windows-warnings)."
+            echo ">"
+            echo "> First time here? [Connecting your Spotify](https://github.com/$REPO/blob/$TAG/README.md#connect-your-spotify) takes two minutes."
+            echo
+            echo "<img src=\"https://raw.githubusercontent.com/$REPO/$TAG/docs/pictures/player.webp\" width=\"800\" alt=\"Spotidwid playing a song\">"
             echo
             # This version's section of CHANGELOG.md, if it has one.
             awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { on = 1; next } /^## / && on { exit } on' CHANGELOG.md

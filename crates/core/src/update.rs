@@ -349,8 +349,9 @@ pub fn blocks(notes: &str) -> Vec<Block> {
     let mut open = false;
     for line in notes.lines() {
         let words = line.trim();
-        let skip = words.starts_with('|')
-            || words.starts_with("<!--")
+        // Tables, pictures and hints about installing are for the web page.
+        let skip = words.starts_with(['|', '<', '>'])
+            || words.starts_with("![")
             || words == "## Download"
             || words.starts_with("Each file has a `.sha256`")
             || words.starts_with("**Full Changelog**");
@@ -504,6 +505,7 @@ mod tests {
     fn notes_lose_their_marks_and_the_download_table() {
         let notes = "## Download\n\n| System | Installer |\n|---|---|\n| **Windows** | [x](https://x) |\n\n\
                      Each file has a `.sha256` checksum next to it. Setup help: [S](u).\n\n\
+                     > **Windows warns you?** Click on.\n>\n> More.\n\n<img src=\"p\">\n![p](p)\n\n\
                      A **big** one, 2 * 3 ways,\nin two lines.\n\n### New\n- *Liquid Glass* is\n  [here](https://x) `now`.\n  - Nested\n\n**Full Changelog**: u";
         let text = |spans: &[Span]| spans.iter().map(|s| if s.bold { format!("<{}>", s.text) } else { s.text.clone() }).collect::<String>();
         let shown: Vec<String> = blocks(notes)

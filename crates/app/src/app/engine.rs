@@ -2,7 +2,7 @@
 //! (Spotify's own Spotify Connect player for desktops; see
 //! `spotidwid_core::soloist`).
 //!
-//! Switching works as in the Tauri app. To Soloist: the choice is saved and,
+//! Switching to Soloist: the choice is saved and,
 //! once Soloist and an API key are there, Soloist starts in the background.
 //! As soon as it shows up as a Spotify Connect device, what plays here moves
 //! to it, through the devices menu's own hand-over. Back to the built-in
@@ -11,7 +11,7 @@
 //!
 //! With Soloist as the engine, Spotidwid starts it at launch instead of the
 //! built-in player. Then Soloist only becomes the device the controls drive:
-//! unlike the Tauri app, nothing starts playing by itself, and music playing
+//! nothing starts playing by itself, and music playing
 //! on another device stays there.
 //!
 //! The API key goes straight from the field to the system keyring
@@ -21,7 +21,7 @@
 //! real keyring, and it pretends to start Soloist.
 //!
 //! Nothing here ticks unless Settings shows Soloist: then its status is read
-//! every 4 s, as in the Tauri app.
+//! every 4 s.
 use super::controls::{parse_devices, Ctl, Found, Output};
 use super::{err, App, Message, Page};
 use crate::ui::progress::{Progress, RESULT_FOR};

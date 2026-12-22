@@ -8,15 +8,17 @@ default-run = "spotidwid"
 
 [dependencies]
 spotidwid-core = { path = "../core" }
-iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "image", "svg", "canvas", "tokio", "advanced", "web-colors", "thread-pool", "crisp", "x11", "wayland"] }
+# "image-without-codecs": iced's "image" would switch on every picture format
+# there is; the ones the app reads are named at `image` below.
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "image-without-codecs", "svg", "canvas", "tokio", "advanced", "web-colors", "crisp", "x11", "wayland"] }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 log.workspace = true
-parking_lot.workspace = true
 tokio.workspace = true
 reqwest.workspace = true
-env_logger = "0.11"
+# Without "regex": log filters are plain words, and the regex crate stays out.
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 bytemuck = { version = "1", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
 # Winamp skins (.wsz) for the mini player.

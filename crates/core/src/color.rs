@@ -1,6 +1,6 @@
 //! Picks a vivid, readable colour from cover art, for the album tint of the
-//! player bar and the visualisers. Same rules as the Tauri app's `color.ts`:
-//! bucket hues, weight each pixel by how colourful it is, keep the result
+//! player bar and the visualisers. It
+//! sorts hues into buckets, weighs each pixel by how colourful it is, keeps the result
 //! vivid but not neon and light enough to read on dark panels.
 
 /// An sRGB colour, 0..=255 per channel.
@@ -165,14 +165,6 @@ pub fn pick_colors(rgba: &[u8]) -> Vec<Rgb> {
     vec![hsl_to_rgb(h, 0.12, l.clamp(0.3, 0.6))]
 }
 
-/// Up to three distinct colours from cover art, strongest first, for the
-/// moving gradient behind the window. Missing colours are derived from the
-/// first by turning its hue a little, so the gradient always has depth.
-pub fn pick_palette(rgba: &[u8]) -> Option<[Rgb; 3]> {
-    let found = pick_colors(rgba);
-    (!found.is_empty()).then(|| blend(&found, Blend::Auto))
-}
-
 /// The gradient's three colours from `found` (distinct colours, strongest
 /// first; the first leads) as `how` asks:
 /// - Auto: the colours found, the rest near neighbours of the first.
@@ -237,7 +229,7 @@ mod tests {
     fn palette_finds_two_colours() {
         let mut px: Vec<u8> = (0..32 * 16).flat_map(|_| [200u8, 20, 30, 255]).collect();
         px.extend((0..32 * 16).flat_map(|_| [20u8, 40, 210, 255]));
-        let p = pick_palette(&px).unwrap();
+        let p = blend(&pick_colors(&px), Blend::Auto);
         let reds = p.iter().filter(|c| c.0 > 150 && c.2 < 100).count();
         let blues = p.iter().filter(|c| c.2 > 150 && c.0 < 100).count();
         assert!(reds >= 1 && blues >= 1, "{p:?}");
@@ -245,7 +237,7 @@ mod tests {
 
     #[test]
     fn palette_from_one_colour_still_has_three() {
-        let p = pick_palette(&image(200, 20, 30)).unwrap();
+        let p = blend(&pick_colors(&image(200, 20, 30)), Blend::Auto);
         assert_ne!(p[0], p[1]);
         assert_ne!(p[1], p[2]);
     }
