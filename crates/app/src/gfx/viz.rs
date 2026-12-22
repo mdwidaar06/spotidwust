@@ -138,7 +138,7 @@ pub struct Block {
     high: [f32; 4],
     opts: [f32; 4],
     more: [f32; 4],
-    data: [[f32; 4]; 64],
+    data: [[f32; 4]; 80],
 }
 
 impl Block {
@@ -152,10 +152,36 @@ impl Block {
         self.data[j / 4][j % 4] = v;
     }
 
-    #[cfg(test)]
     fn get(&self, layer: usize, i: usize) -> f32 {
         let j = layer * 64 + i;
         self.data[j / 4][j % 4]
+    }
+
+    /// Fills the last layer with the first one's `n` heights without their
+    /// small waves.
+    fn calm(&mut self, n: usize) {
+        let points = n.min(64);
+        let mut row: [f32; 64] = std::array::from_fn(|i| {
+            // As many as there are, or the mean of a few.
+            let (from, to) = (i * n / points, (i + 1) * n / points);
+            if i < points { (from..to).map(|k| self.get(0, k)).sum::<f32>() / (to - from) as f32 } else { 0.0 }
+        });
+        soften(&mut row[..points]);
+        soften(&mut row[..points]);
+        for (i, v) in row[..points].iter().enumerate() {
+            self.set(4, i, *v);
+        }
+    }
+}
+
+/// Takes the smallest waves out of `row`: each value with the two on either side of it.
+fn soften(row: &mut [f32]) {
+    let end = row.len() - 1;
+    let (mut before, mut far) = (row[0], row[0]);
+    for i in 0..=end {
+        let here = row[i];
+        row[i] = here * 0.375 + (before + row[(i + 1).min(end)]) / 4.0 + (far + row[(i + 2).min(end)]) / 16.0;
+        (far, before) = (before, here);
     }
 }
 
@@ -221,11 +247,13 @@ impl Show {
         let (kind, n) = (self.kind, lay.count);
         let mut most = 0.0f32;
         if kind == Kind::Scope {
-            // The wave between two fixed ends, like a string.
+            // The wave without its finest trembling, between two fixed ends, like a string.
+            let mut wave = *music.scope;
+            soften(&mut wave);
             for i in 0..n {
                 let at = i as f32 / (n - 1) as f32;
                 let ends = (at * 12.0).min((1.0 - at) * 12.0).clamp(0.0, 1.0);
-                let v = wave_at(music.scope, at) * ends * options.reaction.gain();
+                let v = wave_at(&wave, at) * ends * options.reaction.gain();
                 block.set(0, i, v.clamp(-1.0, 1.0));
             }
         } else {
@@ -246,6 +274,9 @@ impl Show {
                     most = most.max(shown);
                 }
             }
+        }
+        if kind.curve() || matches!(kind, Kind::Steps | Kind::Scope) {
+            block.calm(n);
         }
         let beat = if options.beat { (music.beat * options.reaction.light()).clamp(0.0, 1.0) } else { 0.0 };
         let [low, mid, high] = colours(self.ramp, if options.colours { Some((music.tilt, music.flow)) } else { None });
@@ -359,7 +390,7 @@ impl Lay {
                 // Between the rounded corners.
                 stage.x += radius;
                 stage.width = (w - 2.0 * radius).max(1.0);
-                (20.0, h * 0.47, h * 0.03, strength, 0.36, 0.5, 0.0, radius.max(1.0), Span::Bar)
+                (20.0, h * 0.47, h * 0.03, strength, 0.3, 0.5, 0.0, radius.max(1.0), Span::Bar)
             }
             Place::BarTile => (7.0, h * 0.86, h * 0.06, 1.0, 1.0, 0.7, 0.0, 0.0, Span::Bar),
             Place::Behind { reach, strength } => (20.0, reach, reach * 0.08, strength, 0.8, 1.0, 0.0, 0.0, Span::Bar),
@@ -423,7 +454,7 @@ impl Lay {
             ((w / 3.0).round() as usize).clamp(32, SCOPE)
         } else if kind.curve() {
             // Few enough for a soft surface, each the mean of the pitches round it.
-            ((w / if span == Span::Bar { 30.0 } else { 14.0 }).round() as usize).clamp(12, 48)
+            ((w / if span == Span::Bar { 25.0 } else { 14.0 }).round() as usize).clamp(12, 50)
         } else {
             ((w / each).round() as usize).clamp(8, 64)
         };
@@ -819,6 +850,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_curve_comes_with_itself_without_the_small_waves() {
+        let stage = Rectangle { x: 0.0, y: 0.0, width: 700.0, height: 300.0 };
+        let block = |levels: &[f32; BANDS]| show(Kind::Liquid, Place::Full).laid_out(&music(levels, &[*levels; 2], &[0.0; SCOPE]), NORMAL, stage, 1.0);
+        // An even surface has none.
+        let even = block(&[0.6; BANDS]);
+        let n = even.shape[1] as usize;
+        assert!((0..n).all(|i| (even.get(4, i) - 0.6).abs() < 1e-5));
+        // A single wave is spread over the ones beside it, and as much of it is there.
+        let one = block(&bands(|i| if (30..34).contains(&i) { 1.0 } else { 0.0 }));
+        let of = |layer: usize| (0..n).map(|i| one.get(layer, i)).fold((0.0f32, 0.0f32), |(sum, most), v| (sum + v, most.max(v)));
+        let ((all, high), (calm, low)) = (of(0), of(4));
+        assert!((all - calm).abs() < 1e-3 && low < high * 0.7 && low > 0.1, "{all} {calm} {high} {low}");
     }
 
     #[test]

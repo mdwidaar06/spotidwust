@@ -37,12 +37,16 @@ struct Viz {
     // Blocks: a block's height in px. Radial: the angle on each side of the
     // top, the ring's radius, and its centre in the stage.
     more: vec4<f32>,
-    // The heights, 0..1: 64 for now, 64 for a moment ago or for the peaks,
-    // 64 for a moment before that. The oscilloscope's wave takes all of it.
-    data: array<vec4<f32>, 64>,
+    // Five layers of 64 heights, 0..1: now, a moment ago or the peaks, a
+    // moment before that, one that is free, and now without the small waves.
+    // The oscilloscope's wave (-1..1) takes the first four together.
+    data: array<vec4<f32>, 80>,
 };
 
 const TAU: f32 = 6.2831853;
+// The layer without the small waves: what light and depth are measured from,
+// so that they lie evenly and don't stand on every peak as a column.
+const CALM: i32 = 4;
 
 // The brightest part of what `viz_light` last drew: the line along a surface,
 // the tips of bars. Under dark glass the bodies are held back so that text
@@ -51,7 +55,8 @@ var<private> vz_spark: vec4<f32>;
 
 // Height `i` of `layer`.
 fn vz(layer: i32, i: i32) -> f32 {
-    let j = clamp(i, 0, i32(u.viz.shape.y) - 1) + layer * 64;
+    let count = i32(u.viz.shape.y);
+    let j = clamp(i, 0, select(count, min(count, 64), layer > 0) - 1) + layer * 64;
     return u.viz.data[j / 4][j % 4];
 }
 
@@ -90,33 +95,29 @@ fn vz_cover(sd: f32) -> f32 {
     return clamp(0.5 - sd * u.viz.shape.w, 0.0, 1.0);
 }
 
+// How much of a bar's glow is left `by` slots to the side of it: none where
+// the pixel's neighbours end, or it would stop there in a line.
+fn vz_beside(by: f32) -> f32 {
+    return smoothstep(1.5, 0.6, abs(by));
+}
+
 // `top` laid over `under`, both with their light already weighed by how solid they are.
 fn vz_over(under: vec4<f32>, top: vec4<f32>) -> vec4<f32> {
     return top + under * (1.0 - top.a);
 }
 
-// A curve through the heights of `layer` at `f`, counted in heights: its
-// value and its slope. It never swings past a height (a monotone cubic), so
-// a peak is a round hill and silence stays flat.
+// A curve along the heights of `layer` at `f`, counted in heights: its value
+// and its slope. It bends evenly everywhere (a cubic B-spline), like the
+// surface of a liquid, and never swings past the heights it follows.
 fn vz_curve(layer: i32, f: f32) -> vec2<f32> {
     let i = i32(floor(f));
     let t = f - floor(f);
-    let a = vz(layer, i - 1);
-    let b = vz(layer, i);
-    let c = vz(layer, i + 1);
-    let d = vz(layer, i + 2);
-    let d0 = b - a;
-    let d1 = c - b;
-    let d2 = d - c;
-    var m1 = 0.0;
-    var m2 = 0.0;
-    if d0 * d1 > 0.0 { m1 = 2.0 * d0 * d1 / (d0 + d1); }
-    if d1 * d2 > 0.0 { m2 = 2.0 * d1 * d2 / (d1 + d2); }
+    let h = vec4<f32>(vz(layer, i - 1), vz(layer, i), vz(layer, i + 1), vz(layer, i + 2));
+    let s = 1.0 - t;
     let t2 = t * t;
-    let t3 = t2 * t;
-    let v = (2.0 * t3 - 3.0 * t2 + 1.0) * b + (t3 - 2.0 * t2 + t) * m1 + (3.0 * t2 - 2.0 * t3) * c + (t3 - t2) * m2;
-    let dv = (6.0 * t2 - 6.0 * t) * (b - c) + (3.0 * t2 - 4.0 * t + 1.0) * m1 + (3.0 * t2 - 2.0 * t) * m2;
-    return vec2<f32>(v, dv);
+    let by = vec4<f32>(s * s * s, (3.0 * t - 6.0) * t2 + 4.0, ((3.0 - 3.0 * t) * t + 3.0) * t + 1.0, t2 * t) / 6.0;
+    let turn = vec4<f32>(-s * s, (3.0 * t - 4.0) * t, (2.0 - 3.0 * t) * t + 1.0, t2) * 0.5;
+    return vec2<f32>(dot(h, by), dot(h, turn));
 }
 
 // What every style is laid out with.
@@ -177,20 +178,23 @@ fn vz_liquid(at: VzAt) -> vec4<f32> {
     // Across the surface, so the line keeps its width where it climbs.
     let d = (at.up - near.x) / sqrt(1.0 + near.y * near.y);
     let inside = clamp(0.5 - d * u.viz.shape.w, 0.0, 1.0);
-    // As deep as it is under the surface, whatever stands beside it.
-    let depth = clamp((near.x - at.up) / max(at.reach * 0.8, 1.0), 0.0, 1.0);
+    // A crest, which stands above the calm surface, is thin and lets all the light through.
+    let calm = at.up - vz_height(at, CALM, 0.0).x;
+    let depth = clamp(-calm / max(at.reach * 0.8, 1.0), 0.0, 1.0);
+    let sunk = exp(min(calm, 0.0) / max(at.reach * 0.13, 3.0));
     // Bright under the surface, deep at the floor.
-    var body = mix(vz_hot(c, 0.12), c * 0.42, sqrt(depth));
-    body += vz_hot(c, 0.5) * exp(min(d, 0.0) / max(at.reach * 0.07, 2.0)) * (0.22 + 0.2 * at.beat);
-    out = vz_over(out, vec4<f32>(body, 1.0) * inside * mix(0.72, 0.5, depth) * at.ink);
+    var body = mix(c, c * 0.4, sqrt(depth));
+    body += vz_hot(c, 0.35) * sunk * (0.2 + 0.18 * at.beat);
+    out = vz_over(out, vec4<f32>(body, 1.0) * inside * mix(0.74, 0.5, depth) * at.ink);
     let line = clamp((0.85 - abs(d)) * u.viz.shape.w + 0.5, 0.0, 1.0) * smoothstep(0.0, 3.0, near.x);
     let lined = vec4<f32>(vz_hot(c, 0.45 + 0.3 * at.beat), 1.0) * line * 0.8 * min(at.ink * 1.5, 1.0);
     out = vz_over(out, lined);
     // The line, and the light that sinks in under it.
-    vz_spark = lined + vec4<f32>(c, 1.0) * inside * (1.0 - lined.a) * exp(min(d, 0.0) / max(at.reach * 0.16, 3.0)) * 0.55;
-    // Its light on what is above it: straight up, so a steep side throws no streak.
-    let halo = exp(-max(at.up - near.x, 0.0) / (at.reach * (0.1 + 0.08 * at.beat) + 3.0)) * (1.0 - inside);
-    out += vec4<f32>(c * halo * at.glow * (0.16 + 0.12 * at.beat), 0.0);
+    vz_spark = lined + vec4<f32>(c, 1.0) * inside * (1.0 - lined.a) * sunk * 0.5;
+    // Its light on what is above it: wide over the calm surface, close along the line.
+    let halo = exp(-max(calm, 0.0) / (at.reach * (0.1 + 0.08 * at.beat) + 3.0)) * (0.15 + 0.12 * at.beat);
+    let close = exp(-max(d, (at.up - near.x) * 0.3) / (3.0 + 2.0 * at.beat)) * 0.16;
+    out += vec4<f32>(c * (halo + close) * (1.0 - inside) * at.glow, 0.0);
     return out;
 }
 
@@ -204,7 +208,9 @@ fn vz_line(at: VzAt) -> vec4<f32> {
     let under = clamp(0.5 - d * u.viz.shape.w, 0.0, 1.0);
     let depth = clamp((h.x - at.up) / max(h.x, 1.0), 0.0, 1.0);
     var out = vec4<f32>(c, 1.0) * under * (0.3 - 0.26 * depth) * at.ink;
-    let glow = exp(-abs(d) / (4.0 + 3.0 * at.beat)) * 0.34 + exp(-abs(d) / (at.reach * 0.22 + 6.0)) * (0.12 + 0.1 * at.beat);
+    let calm = abs(at.up - vz_height(at, CALM, 0.0).x);
+    let close = max(abs(d), abs(at.up - h.x) * 0.3);
+    let glow = exp(-close / (4.0 + 3.0 * at.beat)) * 0.34 + exp(-calm / (at.reach * 0.22 + 6.0)) * (0.12 + 0.1 * at.beat);
     out += vec4<f32>(c * glow * at.glow, 0.0);
     let line = clamp((0.9 - abs(d)) * u.viz.shape.w + 0.5, 0.0, 1.0);
     let lined = vec4<f32>(vz_hot(c, 0.4 + 0.3 * at.beat), 1.0) * line * 0.95;
@@ -257,10 +263,11 @@ fn vz_bars(at_in: VzAt, mirrored: bool) -> vec4<f32> {
     let slot = at.width / at.count;
     let half_w = max(slot - clamp(slot * 0.36, 2.0, 9.0), 1.0) * 0.5;
     let i = clamp(floor(at.x / slot), 0.0, at.count - 1.0);
+    let wide = max(slot * 0.55, 4.0) * (1.0 + 0.6 * at.beat);
     var cover = 0.0;
     var rel = 0.0;
     var tip = 0.0;
-    var near = 1e4;
+    var glow = 0.0;
     for (var k = -1; k <= 1; k = k + 1) {
         let j = i + f32(k);
         if j < 0.0 || j > at.count - 1.0 {
@@ -276,14 +283,13 @@ fn vz_bars(at_in: VzAt, mirrored: bool) -> vec4<f32> {
             tip = smoothstep(h - half_w * 3.0, h, at.up);
         }
         // The glow belongs to the tips: there is little of it down between the bars.
-        near = min(near, max(sd, 0.0) + max(h - at.up, 0.0) * 0.35);
+        glow = max(glow, exp(-(max(sd, 0.0) + max(h - at.up, 0.0) * 0.35) / wide) * vz_beside(at.x / slot - j - 0.5));
     }
     let c = vz_tone(vz_pitch((i + 0.5) / at.count));
     let body = vz_hot(c * mix(0.5, 1.0, rel), tip * (0.22 + 0.45 * at.beat));
     var out = vec4<f32>(body, 1.0) * cover * mix(0.72, 0.96, rel) * at.ink;
-    vz_spark = vec4<f32>(vz_hot(c, 0.25 + 0.4 * at.beat), 1.0) * cover * (0.12 + 0.6 * tip) * faint;
-    let reach = max(slot * 0.55, 4.0) * (1.0 + 0.6 * at.beat);
-    out += vec4<f32>(c * exp(-near / reach) * (1.0 - cover) * at.glow * (0.2 + 0.2 * at.beat), 0.0);
+    vz_spark = vec4<f32>(vz_hot(c, 0.25 + 0.4 * at.beat), 1.0) * cover * (0.08 + 0.6 * tip * tip * tip) * faint;
+    out += vec4<f32>(c * glow * (1.0 - cover) * at.glow * (0.22 + 0.2 * at.beat), 0.0);
     if mirrored {
         // The floor itself catches a little light.
         let line = clamp((0.6 - abs(at_in.up - at.height * 0.26)) * u.viz.shape.w + 0.5, 0.0, 1.0);
@@ -360,14 +366,9 @@ fn vz_steps(at: VzAt) -> vec4<f32> {
     d = min(d, vz_segment(p, vec2<f32>(x1, right), vec2<f32>(x1 + slot, right)));
     let c = vz_tone(vz_pitch(at.x / at.width));
     let inside = clamp((here - at.up) * u.viz.shape.w + 0.5, 0.0, 1.0);
-    // The wide glow follows a line from step to step: the steps beside this
-    // one are the only ones known here, and a glow measured from them alone
-    // would end at this step's sides.
-    let t = at.x / slot - i - 0.5;
-    let soft = mix(here, select(right, left, t < 0.0), abs(t));
-    let rel = clamp(at.up / max(soft, 1.0), 0.0, 1.0);
-    var out = vec4<f32>(c, 1.0) * inside * mix(0.05, 0.36, rel * rel) * at.ink;
-    let glow = exp(-d / (3.0 + 3.0 * at.beat)) * 0.3 + exp(-max(at.up - soft, 0.0) / (at.reach * 0.1 + 5.0)) * (0.1 + 0.1 * at.beat) * (1.0 - inside);
+    let calm = at.up - at.lift - vz_curve(CALM, at.x / slot - 0.5).x * at.reach;
+    var out = vec4<f32>(c, 1.0) * inside * mix(0.05, 0.34, exp(min(calm, 0.0) / (at.reach * 0.24 + 4.0))) * at.ink;
+    let glow = exp(-d / (3.0 + 3.0 * at.beat)) * 0.3 + exp(-max(calm, 0.0) / (at.reach * 0.1 + 5.0)) * (0.1 + 0.1 * at.beat) * (1.0 - inside);
     out += vec4<f32>(c * glow * at.glow, 0.0);
     let line = clamp((0.9 - d) * u.viz.shape.w + 0.5, 0.0, 1.0);
     vz_spark = vec4<f32>(vz_hot(c, 0.4 + 0.35 * at.beat), 1.0) * line * 0.95;
@@ -380,10 +381,11 @@ fn vz_needles(at: VzAt) -> vec4<f32> {
     let half_w = clamp(slot * 0.17, 0.6, 1.6);
     let i = clamp(floor(at.x / slot), 0.0, at.count - 1.0);
     let y = at.up - at.height * 0.5;
+    let wide = max(slot * 0.7, 3.5) * (1.0 + 0.6 * at.beat);
     var cover = 0.0;
     var rel = 0.0;
     var bead = 0.0;
-    var near = 1e4;
+    var glow = 0.0;
     for (var k = -1; k <= 1; k = k + 1) {
         let j = i + f32(k);
         if j < 0.0 || j > at.count - 1.0 {
@@ -398,14 +400,13 @@ fn vz_needles(at: VzAt) -> vec4<f32> {
             rel = clamp(abs(y) / max(half_h, 1.0), 0.0, 1.0);
             bead = vz_cover(tip) * smoothstep(2.0, 8.0, half_h);
         }
-        near = min(near, max(min(sd, tip), 0.0) + max(half_h - abs(y), 0.0) * 0.3);
+        glow = max(glow, exp(-(max(min(sd, tip), 0.0) + max(half_h - abs(y), 0.0) * 0.3) / wide) * vz_beside(dx / slot));
     }
     let c = vz_tone(vz_pitch((i + 0.5) / at.count));
     var out = vec4<f32>(c * mix(0.5, 1.0, rel * rel), 1.0) * cover * mix(0.55, 0.95, rel) * at.ink;
     vz_spark = vec4<f32>(vz_hot(c, 0.4 + 0.4 * at.beat), 1.0) * bead * at.ink;
     out = vz_over(out, vz_spark);
-    let reach = max(slot * 0.7, 3.5) * (1.0 + 0.6 * at.beat);
-    out += vec4<f32>(c * exp(-near / reach) * (1.0 - max(cover, bead)) * at.glow * (0.22 + 0.2 * at.beat), 0.0);
+    out += vec4<f32>(c * glow * (1.0 - max(cover, bead)) * at.glow * (0.26 + 0.2 * at.beat), 0.0);
     // The middle line they grow from.
     let middle = clamp((0.5 - abs(y)) * u.viz.shape.w + 0.5, 0.0, 1.0);
     out += vec4<f32>(c * middle * 0.1 * (1.0 - cover), 0.0);
@@ -452,10 +453,11 @@ fn vz_radial(at: VzAt) -> vec4<f32> {
     let s = clamp(angle / span, -0.9999, 0.9999) * at.count;
     let i = floor(s);
     let half_w = clamp(inner * span / at.count * 0.3, 0.8, 5.0);
+    let wide = max(half_w * 2.2, 4.0) * (1.0 + 0.6 * at.beat);
     var cover = 0.0;
     var along = 0.0;
     var tip = 0.0;
-    var near = 1e4;
+    var glow = 0.0;
     var c = vec3<f32>(0.0);
     for (var k = -1; k <= 1; k = k + 1) {
         let j = i + f32(k);
@@ -476,11 +478,10 @@ fn vz_radial(at: VzAt) -> vec4<f32> {
             tip = smoothstep(h - half_w * 3.0, h, out_by - inner);
             c = vz_tone(band / max(at.count - 1.0, 1.0));
         }
-        near = min(near, max(sd, 0.0) + max(inner + h - out_by, 0.0) * 0.3);
+        glow = max(glow, exp(-(max(sd, 0.0) + max(inner + h - out_by, 0.0) * 0.3) / wide) * vz_beside(s - j - 0.5));
     }
     var out = vec4<f32>(vz_hot(c * mix(0.45, 1.0, along), tip * (0.2 + 0.45 * at.beat)), 1.0) * cover * mix(0.6, 0.95, along) * at.ink;
-    let reach = max(half_w * 2.2, 4.0) * (1.0 + 0.6 * at.beat);
-    out += vec4<f32>(c * exp(-near / reach) * (1.0 - cover) * at.glow * (0.2 + 0.2 * at.beat), 0.0);
+    out += vec4<f32>(c * glow * (1.0 - cover) * at.glow * (0.22 + 0.2 * at.beat), 0.0);
     // The disc in the middle, and the fine ring the bars stand on.
     let bass = u.viz.music.y;
     let disc = exp(-r * r / (inner * inner * (0.28 + 0.3 * bass))) * (0.1 + 0.3 * bass);
@@ -504,10 +505,8 @@ fn vz_scope(at: VzAt) -> vec4<f32> {
         last = next;
     }
     let c = vz_tone(at.x / at.width);
-    // The wide glow is measured straight up and down: the few pieces of the
-    // line known here would leave it in stripes.
-    let here = mix(vz(0, i), vz(0, i + 1), at.x / step - f32(i)) * at.reach;
-    let glow = exp(-d / (3.5 + 3.0 * at.beat)) * 0.4 + exp(-abs(p.y - here) / (at.reach * 0.1 + 8.0)) * (0.12 + 0.1 * at.beat);
+    let calm = abs(p.y - vz_curve(CALM, at.x / at.width * (min(at.count, 64.0) - 1.0)).x * at.reach);
+    let glow = exp(-d / (3.5 + 3.0 * at.beat)) * 0.4 + exp(-calm / (at.reach * 0.14 + 8.0)) * (0.12 + 0.1 * at.beat);
     var out = vec4<f32>(c * glow * at.glow, 0.0);
     // The line it rests on in silence.
     out += vec4<f32>(c * clamp((0.5 - abs(p.y)) * u.viz.shape.w + 0.5, 0.0, 1.0) * 0.1, 0.0);

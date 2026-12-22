@@ -124,8 +124,8 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     let seek = mouse_area(seek).on_right_press(Set::SeekStyle(app.prefs.seek_style.next()).into());
     // Click the length to see the time left instead, as in Spotify.
     let left_time = app.prefs.remaining_time && duration > 0;
-    // A touch brighter than other secondary text: it sits on the album colour.
-    let time_color = theme::with_alpha(theme::TEXT, 0.74);
+    // Brighter than other secondary text: the album's colour and the visualiser move behind it.
+    let time_color = theme::with_alpha(theme::TEXT, 0.86);
     let end = if left_time { time_left(pos, duration) } else { time(duration) };
     let end = tip_for(
         mouse_area(text(end).size(theme::T_CAPTION).color(time_color).width(40))
