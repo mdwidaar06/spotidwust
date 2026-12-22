@@ -4,6 +4,107 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.0] - 2026-12-22
+
+Four looks, themes you pick with one click, lyrics that move the way you
+choose, a new right-click menu, and a long list of fixes.
+
+### New
+- **Four looks** (Settings → Look → Surfaces).
+  - *Liquid Glass* really bends and blurs what is under it now: lists, covers
+    and text show through the player bar and the menus, pulled along their
+    rims. Before, it showed only its own background.
+  - *Acrylic* is like Windows' own blur: an even frost, a tint and a fine
+    grain, with small corners.
+  - *Material* follows Google's current design: round shapes in shades taken
+    from the cover.
+  - *Clean* stays flat, and now also has the moving background, the pulse with
+    the bass and the visualiser.
+- **Themes** (Settings → Look). One click sets how everything looks at once:
+  surfaces, font, background, visualiser, seek bar, spectrum, cover and
+  lyrics. Each is a small picture of the window: Liquid Glass, Acrylic,
+  Material, Clean, Aurora, Stage and Arcade. **Surprise me** mixes one for you.
+  Your own mix is kept as **Yours**, and one click brings it back. Your
+  colours, motion and performance are never touched.
+- **Settings in tabs:** Look, Player, Lyrics, Sound and App. Styles are
+  pictures you click, not names in a list, and the settings most people never
+  need are folded away under **Fine-tune**.
+- **More styles:**
+  - Background: Flow, Aurora, Spotlight or Solid.
+  - Visualiser in the player bar: Liquid, Round bars, Flat bars, Blocks, Line
+    or Ribbon.
+  - Seek bar: Waveform, Peaks, Dots, Blocks, Wavy or Line.
+  - Spectrum in Now Playing and full screen: Round bars, Flat bars, Mirrored,
+    Glow, Blocks, Steps, Needles, Wave or Radial.
+  - Font: System (your computer's own), Google Sans, Rounded or Pixel.
+- **Lyrics your way** (Settings → Lyrics, with a preview that moves). Lyrics
+  that only say when each line starts no longer pretend to know each word: the
+  whole line lights up and pulses into the next. Where the words are timed,
+  they still light up one by one.
+  - Movement: Pulse, Glide, Fade, Bounce, or Stage (one large line at a time).
+  - Size, alignment, and a soft focus on the lines that aren't being sung.
+  - Where they come from: Spotify, LRCLIB, both, or no lyrics.
+- **A new right-click menu.** The cover and name on top, big buttons for what
+  you do most (Play, Play next, Queue, Like), and the rest as a short list. It
+  also opens on playlists, albums, artists, podcasts, the queue and the song
+  playing.
+- **The Winamp player writes in pixels.** Its title, playlist and menu use the
+  letters of the skin you loaded. Without a skin, or with one that has no
+  usable letters, they are in a small 8-bit font.
+- **A safer start.** If Spotidwid ever closes while starting, the next start
+  draws without the graphics card, once, and tells you so. What the app logs
+  is also kept in `spotidwid.log`, next to its cache
+  (`%LOCALAPPDATA%\com.dwidar.spotidwid` on Windows).
+
+### Changed
+- Some styles have new names: Glass is **Liquid Glass**, the visualisers Bars
+  and Spectrum are **Round bars** and **Line**, the seek bar's Off is **Line**,
+  the spectrum's Dots is **Blocks**, and Use album colours is **Album colours
+  on buttons**. What you had chosen is kept.
+- The playback engine and the equalizer are in Settings → Sound; motion,
+  performance, the tray, notifications and signing out in Settings → App.
+- Liquid Glass takes less than half the drawing work Glass did in 0.6.0
+  (measured without a graphics card), though it now bends what is really
+  under it.
+
+### Fixed
+Playback
+- With shuffle on, clicking a song could play another one. The one you
+  click plays first now.
+- A song could be cut off when the next one couldn't be fetched ahead of time.
+- Pause, volume and the queue work while the connection is down.
+- After your computer slept, the queue could skip through its songs. The song
+  loads again on a new connection instead.
+- Play does something after a list has ended: its last song starts again.
+- The sleep timer's End of song pauses right as the song ends, and skipping a
+  song or changing devices no longer sets it off.
+
+Playlists, likes and lyrics
+- Songs dropped on a sorted or filtered playlist go to its end instead of a
+  random place, and dropping lands right in lists that hold local files.
+- A playlist that didn't load can be tried again, and a change that couldn't
+  be saved is undone on screen.
+- A like or a follow no longer flips back when an older answer arrives late.
+- The lyrics follow when you jump in a paused song, and no longer jump while
+  the full-screen view opens or closes.
+
+Windows and the app
+- **Rounded window corners are back on Windows 11.** The Winamp player keeps
+  its square ones.
+- The window remembers its size and place when you snap or maximise it, and
+  opens where you can see it when a screen is gone.
+- Leaving the Winamp player puts you back where you were. The page, the queue
+  and the lyrics used to start again at the top.
+- You are no longer signed out by a network error, or left with an expired
+  sign-in after your computer slept.
+- One mistake in `settings.json` no longer resets every setting.
+- Without a graphics card, the player bar no longer turns black over time.
+- Arabic and Hebrew titles show in the Winamp player.
+- On a Mac, tooltips name the ⌘ key instead of Ctrl.
+
+Under the hood, Spotidwid carries a copy of iced's renderer with one small
+change, so that glass can see what is under it.
+
 ## [0.6.0] - 2026-12-19
 
 Touch support: on a touchscreen, Spotidwid now works the way a phone app does.
