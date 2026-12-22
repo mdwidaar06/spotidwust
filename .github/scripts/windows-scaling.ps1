@@ -156,14 +156,33 @@ function Test-Drawn($h) {
   $w = $c.Right - $c.Left; $t = $c.Bottom - $c.Top
   if ($w -lt 20 -or $t -lt 20 -or -not [Desk]::Shows($h, $c.Left + $w / 2, $c.Top + $t / 2)) { return $false }
   $b = [Desk]::Capture($c.Left, $c.Top, $w, $t)
-  $seen = @{}
+  $seen = @{}; $light = 0
   for ($i = 0; $i -lt 200; $i++) {
     $x = [int]($i * ($w - 1) / 199)
-    $seen[$b.GetPixel($x, [int]($i * ($t - 1) / 199)).ToArgb()] = 1
-    $seen[$b.GetPixel($x, [int]((199 - $i) * ($t - 1) / 199)).ToArgb()] = 1
+    foreach ($y in [int]($i * ($t - 1) / 199), [int]((199 - $i) * ($t - 1) / 199)) {
+      $p = $b.GetPixel($x, $y); $seen[$p.ToArgb()] = 1
+      if ($p.GetBrightness() -gt 0.5) { $light++ }
+    }
   }
   $b.Dispose()
-  return ($seen.Count -ge 12)
+  # Mostly light: that's still the desktop behind it.
+  return ($seen.Count -ge 12 -and $light -lt 100)
+}
+# What an ordinary window's maximise button does here: whether this machine shows the menu of layouts at all.
+function Test-Ordinary {
+  $f = New-Object System.Windows.Forms.Form
+  $f.Text = 'An ordinary window'; $f.StartPosition = 'Manual'; $f.Location = New-Object System.Drawing.Point 200, 120; $f.Size = New-Object System.Drawing.Size 700, 420
+  $f.Show(); $f.Activate()
+  $wait = { param($ms) $c = [Diagnostics.Stopwatch]::StartNew(); while ($c.ElapsedMilliseconds -lt $ms) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 10 } }
+  & $wait 800
+  $r = [Desk]::Rect($f.Handle); $k = [Desk]::Dpi($f.Handle) / 96
+  $x = $r.Right - [int](76 * $k); $y = $r.Top + [int](16 * $k)
+  Note "an ordinary window's maximise button: hit test $([Desk]::HitTest($f.Handle, $x, $y))"
+  [Desk]::Move($x - 200, $y + 100); & $wait 300
+  for ($i = 5; $i -ge 0; $i--) { [Desk]::Move($x - $i, $y); & $wait 40 }
+  & $wait 2500
+  Shot 'ordinary-snap-menu' ($r.Right - [int](420 * $k)) $r.Top ([int](520 * $k)) ([int](320 * $k)) -Log
+  $f.Close()
 }
 # The middle of the maximise button.
 function Max-Button($h) {
@@ -179,6 +198,7 @@ function Start-App($name) {
   $env:SPOTIDWID_HOME = $dir
   $env:SPOTIDWID_DEMO = '1'
   $env:SPOTIDWID_DEMO_OPEN = ''
+  $env:RUST_LOG = 'warn,spotidwid::platform::frame=trace'
   $clock = [Diagnostics.Stopwatch]::StartNew()
   $p = Start-Process -FilePath $Exe -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $Out 'scaling-stdout.log') -RedirectStandardError (Join-Path $Out 'scaling-stderr.log')
   $null = $p.Handle
@@ -219,6 +239,7 @@ foreach ($scale in $Scales) {
   $ok = Set-Scale $scale
   Note "=== $scale % (screen: $([Desk]::ScreenDpi()) dpi) ==="
   if (-not $ok) { Note "This screen doesn't do $scale %: skipped"; continue }
+  if ($scale -eq $Scales[0]) { Test-Ordinary }
   $app = Start-App "$scale"
   $h = $app.Window
   if ($h -eq [IntPtr]::Zero) { continue }
@@ -240,7 +261,11 @@ foreach ($scale in $Scales) {
   [Desk]::Move($x - 3, $y); Start-Sleep -Milliseconds 150; [Desk]::Move($x, $y); Start-Sleep -Milliseconds 2500
   Shot "scale-$scale-snap-menu" ($c.Right - [int](420 * $k)) $c.Top ([int](520 * $k)) ([int](320 * $k)) -Log
   [Desk]::Click($x, $y)
-  if (-not (Wait-Until { [Desk]::Maximised($h) } 10)) { Fail "$scale %: a click on the maximise button did nothing" }
+  if (-not (Wait-Until { [Desk]::Maximised($h) } 10)) {
+    Fail "$scale %: a click on the maximise button did nothing (hit test $([Desk]::HitTest($h, $x, $y)), its own window there: $([Desk]::Shows($h, $x, $y)))"
+    Shot "scale-$scale-clicked" ($c.Right - [int](420 * $k)) $c.Top ([int](520 * $k)) ([int](320 * $k)) -Log
+    Show-Log
+  }
   Start-Sleep -Seconds 1
   Note ("  {0,-36} {1}" -f 'maximise button clicked', [Desk]::Describe($h))
   $c = [Desk]::Client($h)

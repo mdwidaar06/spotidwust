@@ -162,6 +162,9 @@ mod win {
 
     unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
         let max_button = wparam.0 == HTMAXBUTTON as usize;
+        if matches!(msg, WM_NCMOUSEMOVE | WM_NCLBUTTONDOWN | WM_NCLBUTTONUP | WM_NCMOUSELEAVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP) {
+            log::trace!("pointer message {msg:#06x} on part {} of the frame, on the maximise button: {}", wparam.0, OVER.get());
+        }
         match msg {
             // winit sets the whole style again whenever something about the
             // window changes: the Winamp player stays without a maximise button.

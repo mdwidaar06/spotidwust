@@ -41,12 +41,17 @@ public static class Look {
     public static int Colours(IntPtr h) {
         RECT r; GetWindowRect(h, out r); int w = r.Right - r.Left, t = r.Bottom - r.Top;
         if (w < 20 || t < 20) return 0;
-        System.Collections.Generic.HashSet<int> seen = new System.Collections.Generic.HashSet<int>();
+        System.Collections.Generic.Dictionary<int, bool> seen = new System.Collections.Generic.Dictionary<int, bool>(); int light = 0;
         using (System.Drawing.Bitmap b = new System.Drawing.Bitmap(w, t)) {
             using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen(r.Left, r.Top, 0, 0, b.Size);
-            for (int i = 0; i < 200; i++) seen.Add(b.GetPixel(i * (w - 1) / 199, i * (t - 1) / 199).ToArgb());
+            for (int i = 0; i < 200; i++) {
+                System.Drawing.Color c = b.GetPixel(i * (w - 1) / 199, i * (t - 1) / 199);
+                seen[c.ToArgb()] = true;
+                if (c.GetBrightness() > 0.5f) light++;
+            }
         }
-        return seen.Count;
+        // Mostly light: that's still the desktop behind it.
+        return light < 60 ? seen.Count : 0;
     }
 }
 '@
