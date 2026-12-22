@@ -151,7 +151,7 @@ pub fn card(app: &App) -> Option<Element<'_, Message>> {
 }
 
 fn layout<'a>(title: String, body: &'a str, small: Option<&'a str>, buttons: iced::widget::Row<'a, Message>) -> Element<'a, Message> {
-    let close = button(container(icon(Icon::X, 14.0, theme::DIM)).center(Length::Fill)).width(24).height(24).padding(0).style(theme::row_button(false)).on_press(Upd::CloseCard.into());
+    let close = button(container(icon(Icon::X, 14.0, theme::DIM)).center(Length::Fill)).width(28).height(28).padding(0).style(theme::row_button(false)).on_press(Upd::CloseCard.into());
     let head = row![icon(Icon::RefreshCw, theme::ICON_ROW, theme::accent()), text(title).size(theme::T_LABEL).font(SEMIBOLD), space::horizontal(), close]
         .spacing(theme::S2)
         .align_y(Alignment::Center);

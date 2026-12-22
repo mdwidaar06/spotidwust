@@ -520,7 +520,7 @@ fn drop_style(target: bool) -> iced::widget::container::Style {
 /// or playlists on one to add them. Virtualised like every long list.
 /// Collapsed, each playlist is just its cover, named in a tooltip.
 fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
-    let new = button(container(icon(Icon::Plus, theme::ICON_ROW, theme::DIM)).center(Length::Fill)).width(26).height(26).padding(0).style(theme::row_button(false)).on_press(Message::Lib(Lib::NewPlaylist));
+    let new = button(container(icon(Icon::Plus, theme::ICON_ROW, theme::DIM)).center(Length::Fill)).width(28).height(28).padding(0).style(theme::row_button(false)).on_press(Message::Lib(Lib::NewPlaylist));
     let head: Element<'_, Message> = if narrow {
         container(tip_side(new, "New playlist")).center_x(Length::Fill).into()
     } else {

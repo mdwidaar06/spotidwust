@@ -233,7 +233,7 @@ fn artist_body<'a>(app: &'a App, page: Page, a: &'a ArtistPage, width: f32) -> E
     if !a.genres.is_empty() {
         meta.push(a.genres.join(", "));
     }
-    let mut info = column![text("ARTIST").size(theme::T_CAPTION).color(theme::FAINT).font(SEMIBOLD), text(a.name.as_str()).size(ARTIST_NAME).font(BOLD)].spacing(theme::S1);
+    let mut info = column![text("ARTIST").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD), text(a.name.as_str()).size(ARTIST_NAME).font(BOLD)].spacing(theme::S1);
     if !meta.is_empty() {
         info = info.push(text(meta.join(" · ")).size(theme::T_BODY).color(theme::DIM));
     }
@@ -350,7 +350,7 @@ pub fn show(app: &App, page: Page) -> Element<'_, Message> {
 }
 
 fn show_head<'a>(app: &'a App, page: Page, s: &'a ShowPage, width: f32) -> Element<'a, Message> {
-    let mut info = column![text("PODCAST").size(theme::T_CAPTION).color(theme::FAINT).font(SEMIBOLD), text(s.name.as_str()).size(theme::T_TITLE).font(BOLD)].spacing(theme::S1);
+    let mut info = column![text("PODCAST").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD), text(s.name.as_str()).size(theme::T_TITLE).font(BOLD)].spacing(theme::S1);
     if !s.description.is_empty() {
         // Roughly how many lines the description takes at this width.
         let per_line = ((width - SHOW_ART - theme::S5) / (theme::T_BODY * 0.52)).max(20.0);
@@ -394,7 +394,7 @@ pub fn episodes(app: &App) -> Element<'_, Message> {
     let playing = app.player.playing && app.context_is(Page::Episodes);
     let info = column![
         column![
-            text("PLAYLIST").size(theme::T_CAPTION).color(theme::FAINT).font(SEMIBOLD),
+            text("PLAYLIST").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD),
             text("Your Episodes").size(theme::T_TITLE).font(BOLD),
             text(sub).size(theme::T_BODY).color(theme::DIM)
         ]

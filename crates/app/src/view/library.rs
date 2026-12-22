@@ -398,7 +398,7 @@ pub fn collection(app: &App, page: Page) -> Element<'_, Message> {
         meta.push(format!("{} saves", c.followers));
     }
     meta.push(format!("{songs}, {}", crate::app::library::long_duration(c.duration_ms())));
-    let mut info = column![text(eyebrow).size(theme::T_CAPTION).color(theme::FAINT).font(SEMIBOLD), title(c.name.as_str())].spacing(theme::S1);
+    let mut info = column![text(eyebrow).size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD), title(c.name.as_str())].spacing(theme::S1);
     if !c.description.is_empty() {
         info = info.push(text(c.description.as_str()).size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::WordOrGlyph));
     }
@@ -520,7 +520,7 @@ pub fn editor(app: &App) -> Option<Element<'_, Message>> {
     let fields = column![
         text_input("Name", &e.name).id(iced::widget::Id::new("edit-name")).on_input(|s| m(Lib::EditName(s))).on_submit(m(Lib::SaveEdit)).padding(10).size(theme::T_LABEL).style(theme::input),
         text_input("Add an optional description", &e.description).on_input(|s| m(Lib::EditDescription(s))).on_submit(m(Lib::SaveEdit)).padding(10).size(theme::T_BODY).style(theme::input),
-        text(format!("{}/300", e.description.chars().count())).size(theme::T_CAPTION).color(theme::FAINT),
+        text(format!("{}/300", e.description.chars().count())).size(theme::T_CAPTION).color(theme::DIM),
     ]
     .spacing(theme::S2)
     .width(Length::Fill);

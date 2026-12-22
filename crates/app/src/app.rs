@@ -926,6 +926,9 @@ impl App {
 
     fn set_palette(&mut self, p: [Rgb; 3]) {
         let f = |c: Rgb| [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0];
+        // The very bright ones calmed, so the text on the panels over them
+        // still reads. What is drawn in a colour is lifted from it again.
+        let f = |c: Rgb| crate::ui::theme::calmed(f(c));
         let target = f(p[0]).into_iter().chain(f(p[1])).chain(f(p[2]));
         let motion = self.motion_on();
         for (s, t) in self.motion.album.iter_mut().chain(self.motion.palette.iter_mut()).zip(target) {

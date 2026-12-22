@@ -20,7 +20,7 @@ const CARD_GAP: f32 = theme::S3;
 pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     let p = &app.prefs;
     let surprise = button(row![icon(Icon::Sparkles, 14.0, theme::DIM), text("Surprise me").size(theme::T_SMALL)].spacing(theme::S1 + 2.0).align_y(Alignment::Center))
-        .padding([4.0, theme::S3])
+        .padding([6.0, theme::S3])
         .style(theme::ghost)
         .on_press(Set::Surprise.into());
     let themes = column![

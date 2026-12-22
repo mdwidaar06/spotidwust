@@ -3,7 +3,7 @@ use super::{icon, icon_filled, tracklist, BOLD, SEMIBOLD};
 use crate::app::{App, Message, Page};
 use crate::ui::icons::Icon;
 use crate::ui::theme;
-use iced::widget::{button, column, container, row, scrollable, text, text_input, Space};
+use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 use spotidwid_core::auth::Kind;
 
@@ -12,11 +12,14 @@ const HEADER: iced::Padding = iced::Padding { top: 20.0, right: 24.0, bottom: 16
 
 fn header<'a>(eyebrow: &'a str, title: String, subtitle: String) -> Element<'a, Message> {
     column![
-        text(eyebrow).size(theme::T_CAPTION).color(theme::FAINT).font(SEMIBOLD),
-        text(title).size(theme::T_TITLE).font(BOLD),
-        text(subtitle).size(theme::T_BODY).color(theme::DIM)
+        text(eyebrow).size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD),
+        text(title).size(theme::T_TITLE).font(BOLD).wrapping(text::Wrapping::None),
+        text(subtitle).size(theme::T_BODY).color(theme::DIM).wrapping(text::Wrapping::None)
     ]
     .spacing(2)
+    // In a narrow page the words are cut short, not the button beside them.
+    .width(Length::Fill)
+    .clip(true)
     .into()
 }
 
@@ -43,9 +46,9 @@ pub fn home(app: &App) -> Element<'_, Message> {
     };
     let top = row![
         header("HOME", title, "Jump back in: what you played recently.".into()),
-        Space::new().width(Length::Fill),
         play_pill("Play", (!app.home.items.is_empty()).then_some(Message::PlayRow(Page::Home, 0))),
     ]
+    .spacing(theme::S3)
     .align_y(Alignment::End);
     let tiles = container(super::browse::home_tiles()).padding(iced::Padding { top: 0.0, ..HEADER });
     column![container(top).padding(HEADER), tiles, tracklist::list(app, Page::Home, &app.home)].into()

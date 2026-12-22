@@ -238,7 +238,7 @@ fn queue_part<'a>(app: &'a App, part: &Part<'a>, surface: Surface) -> Element<'a
         Part::Heading(t, clear) => {
             let mut r = row![text(t.clone()).size(theme::T_LABEL).font(BOLD).wrapping(text::Wrapping::None).width(Length::Fill)].align_y(Alignment::Center);
             if *clear {
-                r = r.push(button(text("Clear queue").size(theme::T_SMALL).color(theme::DIM)).padding([4.0, theme::S2]).style(theme::ghost).on_press(m(Pnl::Clear)));
+                r = r.push(button(text("Clear queue").size(theme::T_SMALL).color(theme::DIM)).padding([5.0, theme::S2 + 2.0]).style(theme::ghost).on_press(m(Pnl::Clear)));
             }
             // Room on the right for the scrollbar, which floats over the list.
             container(r).padding(Padding { left: theme::S2, top: theme::S3, right: theme::S4, bottom: 0.0 }).height(p::QUEUE_HEAD).into()
@@ -284,7 +284,7 @@ fn queue_part<'a>(app: &'a App, part: &Part<'a>, surface: Surface) -> Element<'a
             let (l, i) = (*list, *index);
             mouse_area(container(body).padding([0.0, theme::S2]).height(16).width(Length::Fill)).on_enter(hover(surface, l, i, true)).on_exit(hover(surface, l, i, false)).into()
         }
-        Part::More(n) => container(text(format!("and {n} more")).size(theme::T_SMALL).color(theme::FAINT)).padding([theme::S2, theme::S3]).height(36).into(),
+        Part::More(n) => container(text(format!("and {n} more")).size(theme::T_SMALL).color(theme::DIM)).padding([theme::S2, theme::S3]).height(36).into(),
     }
 }
 
@@ -299,7 +299,7 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
     let grip: Element<'a, Message> = if editable { container(icon(Icon::GripVertical, 14.0, if hovered { theme::DIM } else { theme::with_alpha(theme::DIM, 0.3) })).width(14).into() } else { Space::new().width(0).into() };
     let remove: Element<'a, Message> = if editable && hovered {
         tip_for(
-            button(container(icon(Icon::X, 14.0, theme::DIM)).center(Length::Fill)).width(26).height(26).padding(0).style(theme::row_button(false)).on_press(m(Pnl::Remove(list, index))),
+            button(container(icon(Icon::X, 14.0, theme::DIM)).center(Length::Fill)).width(28).height(28).padding(0).style(theme::row_button(false)).on_press(m(Pnl::Remove(list, index))),
             "Remove from queue",
         )
     } else {
@@ -379,7 +379,7 @@ fn lyrics_panel(app: &App) -> Element<'_, Message> {
     let foot: Element<'_, Message> = if source.is_empty() || app.panel.lyrics.uri.is_empty() {
         Space::new().height(p::LYRICS_FOOT).into()
     } else {
-        container(text(format!("Lyrics from {source}")).size(theme::T_CAPTION).color(theme::FAINT)).padding(Padding { left: theme::S3, ..Padding::ZERO }).height(p::LYRICS_FOOT).center_y(p::LYRICS_FOOT).into()
+        container(text(format!("Lyrics from {source}")).size(theme::T_CAPTION).color(theme::DIM)).padding(Padding { left: theme::S3, ..Padding::ZERO }).height(p::LYRICS_FOOT).center_y(p::LYRICS_FOOT).into()
     };
     column![header("Lyrics", None), container(lyrics_body(app, geom, Surface::Panel)).height(Length::Fill), foot, Space::new().height((super::under_bar() - super::GAP).max(0.0))].into()
 }
@@ -509,7 +509,7 @@ fn now_playing(app: &App) -> Element<'_, Message> {
     let mut body = column![big_cover(app, inner, 12.0, f32::INFINITY), meta].spacing(theme::S4).padding(Padding { top: theme::S4, ..Padding::from([0.0, theme::S2]) });
     let quality = match app.ctl.devices.elsewhere() {
         Some(d) => Some(text(format!("Plays on {}", d.name)).size(theme::T_CAPTION).color(theme::accent())),
-        None => (!app.panel.quality.is_empty() && !app.demo).then(|| text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::FAINT)),
+        None => (!app.panel.quality.is_empty() && !app.demo).then(|| text(app.panel.quality.as_str()).size(theme::T_CAPTION).color(theme::DIM)),
     };
     // Another device's audio never reaches the spectrum.
     if app.panel_spectrum() && app.ctl.devices.elsewhere().is_none() {
@@ -525,7 +525,7 @@ fn now_playing(app: &App) -> Element<'_, Message> {
     // What plays next, with a way into the queue.
     if let Some(next) = q.queue.first().or(q.upcoming.first()) {
         let card = column![
-            row![text("Next in queue").size(theme::T_LABEL).font(BOLD).width(Length::Fill), button(text("Open queue").size(theme::T_SMALL).color(theme::DIM)).padding([4.0, theme::S2]).style(theme::ghost).on_press(m(Pnl::Toggle(Panel::Queue)))].align_y(Alignment::Center),
+            row![text("Next in queue").size(theme::T_LABEL).font(BOLD).width(Length::Fill), button(text("Open queue").size(theme::T_SMALL).color(theme::DIM)).padding([5.0, theme::S2]).style(theme::ghost).on_press(m(Pnl::Toggle(Panel::Queue)))].align_y(Alignment::Center),
             row![
                 thumb(app, next, 40.0),
                 column![text(next.name.as_str()).size(theme::T_LABEL).wrapping(text::Wrapping::None), text(artists(next)).size(theme::T_SMALL).color(theme::DIM).wrapping(text::Wrapping::None)].spacing(1).width(Length::Fill).clip(true)

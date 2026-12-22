@@ -186,7 +186,7 @@ fn toggle_button<'a>(i: Icon, tip: &'a str, message: Message, on: bool) -> Eleme
 /// Open the main window, keep on top, close: small, at the top right.
 fn chrome_button<'a>(i: Icon, tip: &'a str, message: Message, on: bool) -> Element<'a, Message> {
     let color = if on { theme::TEXT } else { theme::DIM };
-    let b = button(container(icon(i, 14.0, color)).center(Length::Fill)).width(24).height(24).padding(0).style(|_, _| button::Style::default()).on_press(message);
+    let b = button(container(icon(i, 14.0, color)).center(Length::Fill)).width(28).height(28).padding(0).style(|_, _| button::Style::default()).on_press(message);
     // Below: above the top of the window there is no room.
     super::tip_at(bead(tip, 12.0, on, b), super::keyed(tip), tooltip::Position::Bottom)
 }
@@ -251,7 +251,7 @@ fn drawer(app: &App, scene: Scene) -> Element<'_, Message> {
             let foot: Element<'_, Message> = if source.is_empty() || app.panel.lyrics.uri.is_empty() {
                 Space::new().height(w::DRAWER_FOOT).into()
             } else {
-                container(text(format!("Lyrics from {source}")).size(theme::T_CAPTION).color(theme::FAINT))
+                container(text(format!("Lyrics from {source}")).size(theme::T_CAPTION).color(theme::DIM))
                     .padding(Padding { left: p::LINE_PAD_X, ..Padding::ZERO })
                     .height(w::DRAWER_FOOT)
                     .center_y(w::DRAWER_FOOT)

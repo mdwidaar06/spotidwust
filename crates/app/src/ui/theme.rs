@@ -25,12 +25,12 @@ pub const S4: f32 = 16.0;
 pub const S5: f32 = 24.0;
 
 // --- Type scale -----------------------------------------------------------
-pub const T_CAPTION: f32 = 11.0;
-pub const T_SMALL: f32 = 12.0;
-pub const T_BODY: f32 = 13.0;
-pub const T_LABEL: f32 = 14.0;
-pub const T_HEADING: f32 = 16.0;
-pub const T_TITLE: f32 = 26.0;
+pub const T_CAPTION: f32 = 12.0;
+pub const T_SMALL: f32 = 13.0;
+pub const T_BODY: f32 = 14.0;
+pub const T_LABEL: f32 = 15.0;
+pub const T_HEADING: f32 = 18.0;
+pub const T_TITLE: f32 = 28.0;
 
 // --- Icon sizes (whole pixels) and Lucide stroke --------------------------
 pub const ICON_ROW: f32 = 16.0;
@@ -40,9 +40,9 @@ pub const STROKE: u8 = 17;
 
 pub const ROSE: Color = Color::from_rgb(0.98, 0.176, 0.282);
 pub const TEXT: Color = Color::from_rgb(0.96, 0.96, 0.97);
-pub const DIM: Color = Color::from_rgba(0.92, 0.92, 0.96, 0.62);
+pub const DIM: Color = Color::from_rgba(0.93, 0.93, 0.96, 0.82);
 /// Placeholders, row numbers and what is switched off: not for text that must be read.
-pub const FAINT: Color = Color::from_rgba(0.92, 0.92, 0.96, 0.42);
+pub const FAINT: Color = Color::from_rgba(0.93, 0.93, 0.96, 0.58);
 
 const CLEAN_BG: Color = Color::from_rgb(0x12 as f32 / 255.0, 0x12 as f32 / 255.0, 0x14 as f32 / 255.0);
 const CLEAN_PANEL: Color = Color::from_rgb(0x1a as f32 / 255.0, 0x1a as f32 / 255.0, 0x1d as f32 / 255.0);
@@ -443,6 +443,31 @@ pub fn active() -> Color {
     by_look([white(0.11), white(0.1), white(0.12), white(0.075)])
 }
 
+/// The brightest a colour behind the window gets (its luminance).
+pub const BEHIND: f32 = 0.28;
+
+/// A colour for behind the window: as it is, unless it is so bright that
+/// the text on the panels over it would be hard to read. Then the same
+/// colour, deeper.
+pub fn calmed(c: [f32; 3]) -> [f32; 3] {
+    let l = luminance(Color::from_rgb(c[0], c[1], c[2]));
+    if l <= BEHIND {
+        return c;
+    }
+    // Scaled in linear light, where luminance is counted.
+    let k = BEHIND / l;
+    let deeper = |v: f32| {
+        let lin = if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } * k;
+        if lin <= 0.0031308 { lin * 12.92 } else { 1.055 * lin.powf(1.0 / 2.4) - 0.055 }
+    };
+    c.map(deeper)
+}
+
+/// Under the pointer while it is held down.
+pub fn pressed() -> Color {
+    by_look([white(0.16), white(0.15), white(0.17), white(0.11)])
+}
+
 /// A quiet fill for wells (segmented controls, placeholders).
 pub fn well() -> Color {
     match look() {
@@ -634,7 +659,11 @@ pub fn option(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
             (false, false) => (1.0, by_look([white(0.06), white(0.07), Color::TRANSPARENT, border()])),
         };
         button::Style {
-            background: Some(Background::Color(if over && !on { hover() } else { white(0.035) })),
+            background: Some(Background::Color(match status {
+                button::Status::Pressed if !on => active(),
+                _ if over && !on => hover(),
+                _ => white(0.035),
+            })),
             border: Border { radius: (radius_sm() + 2.0).into(), width, color },
             text_color: TEXT,
             ..button::Style::default()
@@ -844,9 +873,10 @@ pub fn ghost(_: &Theme, status: button::Status) -> button::Style {
 
 pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
     let focused = matches!(status, text_input::Status::Focused { .. });
+    let hovered = matches!(status, text_input::Status::Hovered);
     text_input::Style {
-        background: Background::Color(if look() == Look::Material { tones().high } else { white(if focused { 0.1 } else { 0.06 }) }),
-        border: Border { color: if focused { with_alpha(accent(), 0.7) } else { outline() }, width: 1.0, radius: radius_sm().into() },
+        background: Background::Color(if look() == Look::Material { tones().high } else { white(if focused { 0.1 } else if hovered { 0.08 } else { 0.06 }) }),
+        border: Border { color: if focused { with_alpha(accent(), 0.7) } else if hovered { white(0.22) } else { outline() }, width: 1.0, radius: radius_sm().into() },
         icon: DIM,
         placeholder: FAINT,
         value: TEXT,
@@ -913,7 +943,9 @@ pub fn chip(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
 pub fn row_button(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| button::Style {
         background: match status {
-            button::Status::Hovered | button::Status::Pressed => Some(Background::Color(active())),
+            // A press answers at once, a shade past the hover.
+            button::Status::Pressed => Some(Background::Color(pressed())),
+            button::Status::Hovered => Some(Background::Color(active())),
             _ if selected => Some(Background::Color(hover())),
             _ => None,
         },
@@ -1050,6 +1082,40 @@ mod tests {
         // The house rose keeps its white text.
         assert_eq!(filled(ROSE).1, Color::WHITE);
         assert_eq!(on(ROSE), Color::WHITE);
+    }
+
+    #[test]
+    fn a_bright_colour_is_calmed_behind_the_window() {
+        // Dark and middling colours are as they are.
+        for c in [[0.1, 0.1, 0.12], [0.9, 0.1, 0.2], [0.2, 0.4, 0.9]] {
+            assert_eq!(calmed(c), c);
+        }
+        // Bright ones are deeper, in the same hue, and no brighter than allowed.
+        for c in [[1.0, 0.85, 0.2], [1.0, 1.0, 1.0], [0.6, 1.0, 0.7]] {
+            let d = calmed(c);
+            assert!((luminance(Color::from_rgb(d[0], d[1], d[2])) - BEHIND).abs() < 0.01, "{c:?}");
+            let most = |v: [f32; 3]| (0..3).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap();
+            assert_eq!(most(c), most(d));
+        }
+    }
+
+    #[test]
+    fn secondary_text_reads_on_every_panel() {
+        // The lightest a panel gets: over the backdrop at its brightest, with
+        // a row's highlight on top. The backdrop draws its colours deeper
+        // than they are given: this is the brightest it was measured at, with
+        // the brightest palette (Citrus) calmed as `calmed` does.
+        let behind = Color::from_rgb8(120, 100, 28);
+        for look in Look::ALL {
+            set_look(look);
+            set_accent(Source::default());
+            let panel = over(over(behind, surface()), active());
+            assert!(contrast(over(panel, DIM), panel) >= 4.5, "{look:?}: {}", contrast(over(panel, DIM), panel));
+            assert!(contrast(over(panel, FAINT), panel) >= 3.0, "{look:?}");
+            assert!(contrast(TEXT, panel) >= 6.0, "{look:?}: {}", contrast(TEXT, panel));
+        }
+        // The type is no smaller than 12 px anywhere it is set from the scale.
+        const { assert!(T_CAPTION >= 12.0 && T_SMALL > T_CAPTION && T_BODY > T_SMALL && T_LABEL > T_BODY && T_HEADING > T_LABEL && T_TITLE > T_HEADING) };
     }
 
     #[test]

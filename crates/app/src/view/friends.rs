@@ -51,7 +51,7 @@ pub fn panel(app: &App) -> Element<'_, Message> {
             None,
         )
     };
-    let note = container(text(NOTE).size(theme::T_CAPTION).color(theme::FAINT)).padding(Padding { top: theme::S1, right: theme::S2, bottom: 2.0, left: theme::S2 });
+    let note = container(text(NOTE).size(theme::T_CAPTION).color(theme::DIM)).padding(Padding { top: theme::S1, right: theme::S2, bottom: 2.0, left: theme::S2 });
     column![super::panel::header("Friend activity", refresh), container(body).height(Length::Fill), note].into()
 }
 

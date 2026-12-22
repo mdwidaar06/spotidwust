@@ -22,7 +22,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     let in_use = p.colours();
     let own = p.own_palette();
     let mut all = vec![
-        Tile { picture: swatch(app.cover_backdrop(), None, Some(Icon::Disc3)), label: "From the cover", on: in_use.is_none() && source != ColorSource::Custom, message: Set::ColorSource(ColorSource::Album).into() },
+        Tile { picture: swatch(app.cover_backdrop(), None, Some(Icon::Disc3)), label: "The cover", on: in_use.is_none() && source != ColorSource::Custom, message: Set::ColorSource(ColorSource::Album).into() },
         Tile { picture: swatch([p.custom(); 3], None, None), label: "One colour", on: source == ColorSource::Custom, message: Set::ColorSource(ColorSource::Custom).into() },
     ];
     all.extend(PALETTES.iter().map(|s| Tile { picture: palette(s.colours), label: s.name, on: in_use.is_some() && own.is_none() && p.palette == s.key, message: Set::Palette(s.key.to_string()).into() }));
@@ -149,7 +149,7 @@ fn swatches(app: &App) -> Element<'_, Message> {
         let c = Rgb::parse(hex).unwrap_or(Rgb::ROSE);
         let fill = color(c);
         let on = c == current;
-        button(Space::new().width(18).height(18))
+        button(Space::new().width(24).height(24))
             .padding(0)
             .style(move |_, status| button::Style {
                 background: Some(fill.into()),
@@ -165,5 +165,5 @@ fn swatches(app: &App) -> Element<'_, Message> {
     });
     let typed = app.settings.colour.as_deref().unwrap_or(&app.prefs.custom_color);
     let field = text_input("#rrggbb", typed).on_input(|s| Set::ColorDraft(s).into()).padding([5.0, theme::S2]).size(theme::T_SMALL).width(84).style(theme::input);
-    column![row(dots).spacing(6).align_y(Alignment::Center), field].spacing(theme::S2).align_x(Alignment::End).into()
+    column![row(dots).spacing(4).align_y(Alignment::Center), field].spacing(theme::S2).align_x(Alignment::End).into()
 }
