@@ -22,7 +22,7 @@ fn build() -> Option<TrayIcon> {
         ("toggle", "Play / pause"),
         ("next", "Next"),
         ("previous", "Previous"),
-        ("mini", "Mini player"),
+        ("mini", "Winamp player"),
         ("popout", "Pop-out player"),
         ("-", ""),
         ("quit", "Quit Spotidwid"),

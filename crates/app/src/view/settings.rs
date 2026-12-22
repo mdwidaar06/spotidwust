@@ -2,7 +2,7 @@
 //! behind them show what they look like, and the finer settings are folded
 //! away until asked for.
 use super::choice::{even_rows, grid, segmented_in, tiles, Tile};
-use super::{icon, viz, BOLD, SEMIBOLD};
+use super::{icon, keyed, viz, BOLD, SEMIBOLD};
 use crate::app::panel::{LyricsGeom, Surface};
 use crate::app::settings::{LyricsFrom, Set, Tab};
 use crate::app::{App, Message, Page, Pnl};
@@ -215,23 +215,22 @@ fn sample(app: &App, width: f32) -> Element<'_, Message> {
 
 fn app_tab(app: &App) -> iced::widget::Column<'_, Message> {
     let s = app.core.settings();
-    let keys = |mac: &'static str, other: &'static str| if cfg!(target_os = "macos") { mac } else { other };
     let window = vec![
         setting("Close to the tray", "The close button hides Spotidwid and the music keeps playing.", switch(app, s.close_to_tray, Set::CloseToTray)),
         setting("Song notifications", "When the song changes while Spotidwid is in the background.", switch(app, s.notifications, Set::Notifications)),
         setting(
             "Collapse Your Library",
-            keys("Icons and covers only. ⌘B opens or folds it.", "Icons and covers only. Ctrl B opens or folds it."),
+            keyed("Icons and covers only. Ctrl B opens or folds it."),
             switch(app, app.prefs.sidebar_collapsed, Set::SidebarCollapsed),
         ),
     ];
     let small = vec![
         setting(
             "Pop-out player",
-            keys("A small window with the queue and lyrics in a drawer (⌘ Shift P).", "A small window with the queue and lyrics in a drawer (Ctrl Shift P)."),
+            keyed("A small window with the queue and lyrics in a drawer (Ctrl Shift P)."),
             action(if app.widget.id.is_some() { "Close" } else { "Open" }, Message::Widget(crate::app::Wgt::Toggle)),
         ),
-        setting("Winamp player", keys("The classic, always on top (⌘M).", "The classic, always on top (Ctrl M)."), super::mini::open_button()),
+        setting("Winamp player", keyed("The classic, always on top (Ctrl M)."), super::mini::open_button()),
         setting("Winamp skin", super::mini::skin_note(app), super::mini::skin_controls(app)),
     ];
     let p = &app.prefs;

@@ -1,6 +1,6 @@
 //! Your Library, Search, playlist and album pages, the playlist editor and
 //! the drag ghost.
-use super::{icon, icon_button, icon_filled, time, tip_for, tracklist, BOLD, SEMIBOLD};
+use super::{icon, icon_button, icon_filled, keyed, time, tip_for, tracklist, BOLD, SEMIBOLD};
 use crate::app::library::{Collection, Entry, EntryKind, Lib, LibSort, LibTab, Payload, SearchTab, Target, TrackSort, ENTRY_HEIGHT};
 use crate::app::{App, Message, Page, Sid};
 use crate::ui::grab::grab;
@@ -299,11 +299,7 @@ fn search_home(app: &App) -> Element<'_, Message> {
     let mut col = column![].spacing(theme::S5);
     if app.prefs.recent_searches.is_empty() {
         col = col.push(
-            column![
-                section_title("Search"),
-                text("Type above, or paste a Spotify link to a song, album, playlist, artist or podcast. Press Ctrl K any time to come back here.").size(theme::T_BODY).color(theme::DIM)
-            ]
-            .spacing(theme::S2),
+            text(keyed("Type above, or paste a Spotify link to a song, album, playlist, artist or podcast. Press Ctrl K any time to come back here.")).size(theme::T_BODY).color(theme::DIM),
         );
     } else {
         let recent = row(app.prefs.recent_searches.iter().map(|q| {

@@ -11,7 +11,7 @@ use iced::advanced::widget::{tree, Operation, Tree, Widget};
 use iced::advanced::{mouse, overlay, renderer, Clipboard, Shell};
 use iced::widget::{button, column, container, mouse_area, opaque, row, space, stack, text, tooltip, Space};
 use iced::{window, Alignment, Background, Element, Event, Font, Length, Padding, Point, Rectangle, Size, Vector};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const DEVICES_WIDTH: f32 = 320.0;
 const SLEEP_WIDTH: f32 = 220.0;
@@ -48,10 +48,7 @@ fn bar_button<'a>(app: &App, kind: PopoverKind, i: Icon, key: &str, tip: String,
 }
 
 pub(super) fn tip_owned<'a>(content: impl Into<Element<'a, Message>>, tip: String) -> Element<'a, Message> {
-    tooltip(content, container(text(tip).size(theme::T_SMALL)).padding([4, 8]).style(theme::tooltip), tooltip::Position::Top)
-        .gap(6)
-        .delay(Duration::from_millis(450))
-        .into()
+    super::tip_at(content, tip, tooltip::Position::Top)
 }
 
 /// Under the song's title while another device plays.

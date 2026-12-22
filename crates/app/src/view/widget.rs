@@ -187,10 +187,7 @@ fn chrome_button<'a>(i: Icon, tip: &'a str, message: Message, on: bool) -> Eleme
     let color = if on { theme::TEXT } else { theme::DIM };
     let b = button(container(icon(i, 14.0, color)).center(Length::Fill)).width(24).height(24).padding(0).style(|_, _| button::Style::default()).on_press(message);
     // Below: above the top of the window there is no room.
-    tooltip(bead(tip, 12.0, on, b), container(text(tip).size(theme::T_SMALL)).padding([4, 8]).style(theme::tooltip), tooltip::Position::Bottom)
-        .gap(6)
-        .delay(std::time::Duration::from_millis(450))
-        .into()
+    super::tip_at(bead(tip, 12.0, on, b), super::keyed(tip), tooltip::Position::Bottom)
 }
 
 /// The volume: its icon and a short level line. The wheel changes it, a

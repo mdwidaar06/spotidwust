@@ -32,9 +32,9 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
             ("Ctrl Shift L", "Lyrics"),
             ("Ctrl Shift F", "Full-screen view"),
             ("Ctrl B", "Collapse Your Library"),
-            ("Ctrl M", "Mini player"),
-            ("Ctrl D", "Mini player size"),
-            ("Z X C V B", "Mini player: back, play, pause, stop, next"),
+            ("Ctrl M", "Winamp player"),
+            ("Ctrl D", "Winamp player size"),
+            ("Z X C V B", "Winamp player: back, play, pause, stop, next"),
             ("Ctrl Shift P", "Pop-out player"),
             ("?", "This list"),
             ("Esc", "Close"),
@@ -53,6 +53,16 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
         ],
     ),
 ];
+
+/// A text with its shortcut the way this computer writes it: on a Mac,
+/// "Queue (Ctrl Shift Q)" is "Queue (⇧⌘Q)".
+pub fn keyed(text: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(target_os = "macos") { mac_keys(text).into() } else { text.into() }
+}
+
+fn mac_keys(text: &str) -> String {
+    text.replace("Ctrl Shift ", "⇧⌘").replace("Ctrl ", "⌘")
+}
 
 fn platform_key(part: &str) -> &str {
     if cfg!(target_os = "macos") {
@@ -124,4 +134,16 @@ pub fn shortcuts(app: &App) -> Option<Element<'_, Message>> {
     let sheet = mouse_area(sheet).interaction(iced::mouse::Interaction::Idle);
     let scrim = mouse_area(container(Space::new()).width(Length::Fill).height(Length::Fill).style(theme::scrim)).on_press(Message::Shortcuts(false));
     Some(stack![scrim, container(sheet).center(Length::Fill)].into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mac_keys;
+
+    #[test]
+    fn a_mac_shows_its_own_keys() {
+        assert_eq!(mac_keys("Queue (Ctrl Shift Q)"), "Queue (⇧⌘Q)");
+        assert_eq!(mac_keys("Mute (Ctrl Shift M, or middle-click)"), "Mute (⇧⌘M, or middle-click)");
+        assert_eq!(mac_keys("Icons and covers only. Ctrl B opens or folds it."), "Icons and covers only. ⌘B opens or folds it.");
+    }
 }

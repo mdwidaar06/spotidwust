@@ -23,6 +23,8 @@ mod widget;
 pub use mini::text_width as mini_text_width;
 pub use panel::queue_drop_at;
 
+use help::keyed;
+
 use crate::app::library::{Entry, Lib, Target};
 use crate::app::menu::{Mnu, On};
 use crate::app::{nav_index, App, Message, Page};
@@ -172,9 +174,16 @@ pub fn icon_button<'a>(i: Icon, tip: &'a str, message: Message, active: bool) ->
 }
 
 pub fn tip_for<'a>(content: impl Into<Element<'a, Message>>, tip: &'a str) -> Element<'a, Message> {
-    tooltip(content, container(text(tip).size(theme::T_SMALL)).padding([4, 8]).style(theme::tooltip), tooltip::Position::Top)
-        .gap(6)
-        .delay(std::time::Duration::from_millis(450))
+    tip_at(content, keyed(tip), tooltip::Position::Top)
+}
+
+/// A tooltip on that side of `content`, or on the other one where it has no room.
+fn tip_at<'a>(content: impl Into<Element<'a, Message>>, tip: impl text::IntoFragment<'a>, side: tooltip::Position) -> Element<'a, Message> {
+    // Beside the collapsed sidebar it stands for the name, and comes sooner.
+    let (gap, delay) = if side == tooltip::Position::Right { (10, 300) } else { (6, 450) };
+    tooltip(content, container(text(tip).size(theme::T_SMALL)).padding([4, 8]).style(theme::tooltip), side)
+        .gap(gap)
+        .delay(std::time::Duration::from_millis(delay))
         .into()
 }
 
@@ -457,12 +466,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     };
 
     let collapse = !app.sidebar_collapsed();
-    let hint = match (collapse, cfg!(target_os = "macos")) {
-        (true, true) => "Collapse to covers (⌘B)",
-        (true, false) => "Collapse to covers (Ctrl+B)",
-        (false, true) => "Expand Your Library (⌘B)",
-        (false, false) => "Expand Your Library (Ctrl+B)",
-    };
+    let hint = if collapse { "Collapse to covers (Ctrl B)" } else { "Expand Your Library (Ctrl B)" };
     let toggle = button(container(icon(if narrow { Icon::PanelLeftOpen } else { Icon::PanelLeftClose }, theme::ICON_ROW, theme::DIM)).center(Length::Fill))
         .width(26)
         .height(26)
@@ -490,10 +494,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
 
 /// A tooltip beside the collapsed sidebar, where the names would be.
 fn tip_side<'a>(content: impl Into<Element<'a, Message>>, tip: &'a str) -> Element<'a, Message> {
-    tooltip(content, container(text(tip).size(theme::T_SMALL)).padding([4, 8]).style(theme::tooltip), tooltip::Position::Right)
-        .gap(10)
-        .delay(std::time::Duration::from_millis(300))
-        .into()
+    tip_at(content, keyed(tip), tooltip::Position::Right)
 }
 
 fn drop_style(target: bool) -> iced::widget::container::Style {
