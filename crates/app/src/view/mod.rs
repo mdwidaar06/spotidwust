@@ -18,6 +18,7 @@ mod player;
 mod save_in;
 mod settings;
 mod tracklist;
+mod updates;
 mod widget;
 
 pub use mini::text_width as mini_text_width;
@@ -258,26 +259,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
         let surface = viz::front(&app.scene.spectrum, theme::key(app.scene.album), strength, theme::radius_bar(), app.prefs.visualiser_style, app.scene.bass_left);
         layers = layers.push(in_bar_place(app, surface));
     }
-    if let Some(menu) = menu::menu(app) {
-        layers = layers.push(menu);
+    // The update card keeps out of the way of anything opened over the window.
+    let mut covered_over = app.drag.is_some();
+    let open_over = [menu::menu(app), save_in::picker(app), library::editor(app), controls::popover(app), account::menu(app), help::shortcuts(app)];
+    for over in open_over.into_iter().flatten() {
+        layers = layers.push(over);
+        covered_over = true;
     }
-    if let Some(picker) = save_in::picker(app) {
-        layers = layers.push(picker);
-    }
-    if let Some(editor) = library::editor(app) {
-        layers = layers.push(editor);
-    }
-    if let Some(popover) = controls::popover(app) {
-        layers = layers.push(popover);
-    }
-    if let Some(menu) = account::menu(app) {
-        layers = layers.push(menu);
-    }
-    if let Some(sheet) = help::shortcuts(app) {
-        layers = layers.push(sheet);
-    }
-    if !app.toasts.is_empty() {
-        layers = layers.push(toasts(app));
+    let card = if covered_over { None } else { updates::card(app) };
+    if card.is_some() || !app.toasts.is_empty() {
+        layers = layers.push(corner(app, card));
     }
     // The pill is drawn in whichever window the pointer is over.
     if let Some(ghost) = library::ghost(app) {
@@ -470,6 +461,19 @@ fn sidebar(app: &App) -> Element<'_, Message> {
         settings
     };
 
+    // A quiet dot until a found version has been looked at.
+    let settings_selected: Element<'_, Message> = if app.update_dot() {
+        let dot = container(Space::new().width(8).height(8)).style(theme::rounded(4.0, theme::accent()));
+        let place = if narrow {
+            container(dot).center(Length::Fill).padding(Padding { left: 20.0, bottom: 16.0, ..Padding::ZERO })
+        } else {
+            container(dot).align_right(Length::Fill).center_y(Length::Fill).padding(Padding { right: theme::S3, ..Padding::ZERO })
+        };
+        stack![settings_selected, place.height(NAV_ITEM)].into()
+    } else {
+        settings_selected
+    };
+
     let collapse = !app.sidebar_collapsed();
     let hint = if collapse { "Collapse to covers (Ctrl B)" } else { "Expand Your Library (Ctrl B)" };
     let toggle = button(container(icon(if narrow { Icon::PanelLeftOpen } else { Icon::PanelLeftClose }, theme::ICON_ROW, theme::DIM)).center(Length::Fill))
@@ -645,6 +649,23 @@ fn main_panel(app: &App) -> Element<'_, Message> {
     container(content).width(Length::Fill).height(Length::Fill).style(theme::panel).clip(true).into()
 }
 
+/// The bottom right corner above the player bar: toasts, and under them the
+/// update card.
+fn corner<'a>(app: &'a App, card: Option<Element<'a, Message>>) -> Element<'a, Message> {
+    let mut stacked = column![].spacing(theme::S2).align_x(Alignment::End);
+    if !app.toasts.is_empty() {
+        stacked = stacked.push(toasts(app));
+    }
+    if let Some(card) = card {
+        stacked = stacked.push(card);
+    }
+    container(stacked)
+        .align_right(Length::Fill)
+        .align_bottom(Length::Fill)
+        .padding(Padding { top: 0.0, right: theme::S5, bottom: BAR_ROOM + theme::S4, left: 0.0 })
+        .into()
+}
+
 fn toasts(app: &App) -> Element<'_, Message> {
     let list = column(app.toasts.iter().map(|t| {
         let card = container(row![icon(Icon::Music, theme::ICON_ROW, theme::accent()), text(t.as_str()).size(theme::T_BODY)].spacing(theme::S3).align_y(Alignment::Center))
@@ -656,11 +677,7 @@ fn toasts(app: &App) -> Element<'_, Message> {
     }))
     .spacing(theme::S2)
     .align_x(Alignment::End);
-    container(mouse_area(list).on_press(Message::DismissToast))
-        .align_right(Length::Fill)
-        .align_bottom(Length::Fill)
-        .padding(Padding { top: 0.0, right: theme::S5, bottom: BAR_ROOM + theme::S4, left: 0.0 })
-        .into()
+    mouse_area(list).on_press(Message::DismissToast).into()
 }
 
 /// Thin invisible strips along the edges of the frameless window.

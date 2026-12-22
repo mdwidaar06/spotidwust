@@ -852,6 +852,8 @@ pub struct Prefs {
     pub sidebar_collapsed: bool,
     /// The pop-out player (Ctrl Shift P).
     pub widget: WidgetPrefs,
+    /// Looking for new versions.
+    pub updates: UpdatePrefs,
 }
 
 impl Default for Prefs {
@@ -895,6 +897,7 @@ impl Default for Prefs {
             panel: Some(Panel::Queue),
             sidebar_collapsed: false,
             widget: WidgetPrefs::default(),
+            updates: UpdatePrefs::default(),
         }
     }
 }
@@ -950,6 +953,51 @@ impl Prefs {
             *ui = serde_json::Value::Object(Default::default());
         }
         ui["native"] = serde_json::to_value(self).unwrap_or_default();
+    }
+}
+
+/// Looking for new versions: off until you say otherwise.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct UpdatePrefs {
+    /// The one-time question has been answered or closed.
+    pub asked: bool,
+    /// Look by itself, at most once a day.
+    pub auto: bool,
+    /// When it last looked (seconds since 1970).
+    pub last_check: u64,
+    /// The newest version found, the one the card has told of, and the one
+    /// whose notes have been on screen.
+    pub found: Option<String>,
+    pub told: Option<String>,
+    pub looked: Option<String>,
+}
+
+/// How long between two looks of its own.
+pub const LOOK_EVERY: u64 = 24 * 60 * 60;
+/// Not before the app has been up this long.
+pub const LOOK_AFTER: u64 = 20;
+
+impl UpdatePrefs {
+    /// The one-time question is still open.
+    pub fn to_ask(&self) -> bool {
+        !self.asked && !self.auto
+    }
+
+    /// Turning it on or off answers the question too.
+    pub fn answer(&mut self, auto: bool) {
+        self.asked = true;
+        self.auto = auto;
+        if !auto {
+            self.found = None;
+        }
+    }
+
+    /// Seconds until the next look is due, `up` seconds after the start. A
+    /// last look in the future (the clock was changed) doesn't hold it back.
+    pub fn wait(&self, now: u64, up: u64) -> u64 {
+        let since = now.checked_sub(self.last_check).unwrap_or(LOOK_EVERY);
+        LOOK_EVERY.saturating_sub(since).max(LOOK_AFTER.saturating_sub(up))
     }
 }
 

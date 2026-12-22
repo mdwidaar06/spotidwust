@@ -128,6 +128,8 @@ pub enum Set {
     ResetFine,
     CloseToTray(bool),
     Notifications(bool),
+    /// Look for new versions by itself.
+    AutoUpdates(bool),
     /// Your Library collapsed to icons and covers, or open.
     SidebarCollapsed(bool),
 }
@@ -241,6 +243,7 @@ impl App {
             }
             Set::CloseToTray(on) => return self.set_core(|s| s.close_to_tray = on),
             Set::Notifications(on) => return self.set_core(|s| s.notifications = on),
+            Set::AutoUpdates(on) => return self.set_auto_updates(on),
             Set::SidebarCollapsed(collapsed) => {
                 self.prefs.sidebar_collapsed = collapsed;
                 self.sidebar_peek = false;

@@ -41,6 +41,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p spotidwid --locked
 
+      - name: Check for updates against the published releases
+        run: cargo test -p spotidwid-core --locked -- --ignored --nocapture published
+
       - name: Run and check (Windows)
         if: runner.os == 'Windows'
         shell: powershell

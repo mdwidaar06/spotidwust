@@ -243,9 +243,8 @@ fn app_tab(app: &App) -> iced::widget::Column<'_, Message> {
     let about = vec![
         setting("Spotify", account, crate::ui::hold::hold("Sign out", Message::SignOut).danger(true).into()),
         setting("Keyboard shortcuts", "Press ? anywhere to see them all.", action("Show", Message::Shortcuts(true))),
-        setting("Version", concat!("Spotidwid ", env!("CARGO_PKG_VERSION")), Space::new().into()),
     ];
-    column![section("Window", window), section("Motion and performance", smooth), section("Small players", small), section("About", about)]
+    column![section("Window", window), section("Motion and performance", smooth), section("Small players", small), section("About", about), super::updates::part(app)]
 }
 
 // --- Rows ----------------------------------------------------------------------------
@@ -259,7 +258,7 @@ fn remark<'a>(words: &'a str) -> Element<'a, Message> {
     container(text(words).size(theme::T_SMALL).color(theme::DIM)).padding([0.0, theme::S1]).into()
 }
 
-fn section<'a>(title: &'a str, rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+pub(super) fn section<'a>(title: &'a str, rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     column![heading(title), container(column(rows)).padding(theme::S1).width(Length::Fill).style(theme::well_box)].spacing(theme::S2).into()
 }
 
@@ -304,7 +303,7 @@ fn fonts<'a>(chosen: Typeface) -> Element<'a, Message> {
     segments(&Typeface::ALL, chosen, |face| (face.label(), typeface::sample(face, if face == chosen { Weight::Semibold } else { Weight::Normal })), Set::Typeface)
 }
 
-fn switch<'a>(app: &App, on: bool, set: fn(bool) -> Set) -> Element<'a, Message> {
+pub(super) fn switch<'a>(app: &App, on: bool, set: fn(bool) -> Set) -> Element<'a, Message> {
     crate::ui::switch::switch(on, app.motion_on()).on_toggle(move |on| set(on).into()).into()
 }
 
@@ -317,7 +316,7 @@ fn slider<'a>(value: f32, label: String, set: fn(f32) -> Set) -> Element<'a, Mes
         .into()
 }
 
-fn action<'a>(label: &'a str, message: Message) -> Element<'a, Message> {
+pub(super) fn action<'a>(label: &'a str, message: Message) -> Element<'a, Message> {
     button(text(label).size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(message).into()
 }
 

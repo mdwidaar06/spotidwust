@@ -36,6 +36,7 @@ pub mod mini;
 pub mod panel;
 pub mod saving;
 pub mod settings;
+pub mod updates;
 pub mod widget;
 
 pub use account::Acc;
@@ -50,6 +51,7 @@ pub use panel::Pnl;
 use panel::PanelState;
 pub use settings::Set;
 pub use mini::Mini;
+pub use updates::Upd;
 use mini::MiniState;
 pub use widget::Wgt;
 
@@ -319,6 +321,8 @@ pub struct App {
     pub widget: widget::Widget,
     /// Settings → Playback engine: the built-in player or Spotify Soloist.
     pub engine: engine::EngineState,
+    /// New versions: the card, the check and the download.
+    pub updates: updates::Updates,
 }
 
 #[derive(Debug, Clone)]
@@ -430,6 +434,8 @@ pub enum Message {
     Account(Acc),
     /// The friend activity panel.
     Friends(Fr),
+    /// Looking for new versions.
+    Updates(Upd),
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -543,6 +549,7 @@ impl App {
             demo: crate::demo::enabled(),
             widget,
             engine: engine::EngineState::new(&settings, crate::demo::enabled()),
+            updates: updates::Updates::default(),
         };
         let auth = Task::perform(async move { core.auth_status().await }, Message::Auth);
         let bus = Task::run(bus, Message::Ext);
@@ -567,10 +574,12 @@ impl App {
             app.sync_scene();
             let page = app.load_page(app.page);
             let panel = app.panel_follow_song();
+            crate::demo::updates(&mut app);
             let open = open.then(crate::demo::open_at_start);
             return (app, Task::batch([open, bus, page, panel]));
         }
-        (app, Task::batch([open, auth, bus]))
+        let look = app.plan_look();
+        (app, Task::batch([open, auth, bus, look]))
     }
 
     fn quit(&self) -> Task<Message> {
@@ -708,6 +717,12 @@ impl App {
             self.forward.clear();
         }
         self.page = page;
+        // With news waiting, the Settings button leads to it.
+        let news = page == Page::Settings && self.update_dot();
+        if news {
+            self.settings.tab = settings::Tab::App;
+        }
+        let show = if news { self.scroll_to_updates() } else { Task::none() };
         self.prefs.last_page = Some(page.key());
         let search = if page == Page::Search { self.open_search() } else { Task::none() };
         if self.motion_on() {
@@ -718,7 +733,7 @@ impl App {
         self.menu = None;
         let offset = self.prefs.scroll.get(&page.key()).copied().unwrap_or(0.0);
         let restore = op::scroll_to(page.scroll_id(), AbsoluteOffset { x: 0.0, y: offset });
-        Task::batch([self.load_page(page), restore, self.visible_covers(page), search, leave])
+        Task::batch([self.load_page(page), restore.chain(show), self.visible_covers(page), search, leave])
     }
 
     /// The full-screen view and the right panel move to wherever the last
@@ -1025,7 +1040,7 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
-        let task = Task::batch([task, self.friends_first_load()]);
+        let task = Task::batch([task, self.friends_first_load(), self.sync_updates()]);
         // The taskbar's Play / Pause button follows playback, however it changed
         // (Windows; it does nothing unless the state did change).
         platform::taskbar::set_playing(self.player.playing);
@@ -1320,8 +1335,9 @@ impl App {
                 // With Spotify Soloist as the engine, it starts instead of the built-in player.
                 let soloist = self.engine.engine == engine::Engine::Soloist;
                 let engine = status.playback && !status.engine_ready && !soloist;
+                let ask = self.ask_about_updates(status.web);
                 self.auth = status;
-                let mut tasks = vec![];
+                let mut tasks = vec![ask];
                 if first {
                     tasks.push(self.load_page(self.page));
                     tasks.push(self.load_playlists());
@@ -1584,6 +1600,7 @@ impl App {
             Message::Engine(e) => return self.engine_update(e),
             Message::Account(a) => return self.account_update(a),
             Message::Friends(f) => return self.friends_update(f),
+            Message::Updates(u) => return self.updates_update(u),
             Message::Shortcuts(open) => self.shortcuts = open,
             Message::DismissToast => {
                 if !self.toasts.is_empty() {

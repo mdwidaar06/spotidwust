@@ -1,7 +1,8 @@
 //! Asks the laid-out interface where a scrolling list is: its bounds in its
 //! window and how far it is scrolled. A drag that leaves one window for the
 //! other uses it to find the rows under the pointer there, since the other
-//! window gets no pointer events while the button is held.
+//! window gets no pointer events while the button is held. Also where a part
+//! of a long page starts, to scroll to it.
 use iced::advanced::widget::operation::{Operation, Outcome, Scrollable};
 use iced::advanced::widget::{operate, Id};
 use iced::{Rectangle, Task, Vector};
@@ -47,6 +48,43 @@ impl Operation<Option<Area>> for Find {
     }
 
     fn finish(&self) -> Outcome<Option<Area>> {
+        Outcome::Some(self.found)
+    }
+}
+
+/// How far down the content of the scrollable `list` the container `target`
+/// starts: where to scroll to bring it to the top.
+pub fn place(list: Id, target: Id) -> Task<Option<f32>> {
+    operate(Place { list, target, top: None, found: None })
+}
+
+struct Place {
+    list: Id,
+    target: Id,
+    top: Option<f32>,
+    found: Option<f32>,
+}
+
+impl Operation<Option<f32>> for Place {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Option<f32>>)) {
+        if self.found.is_none() {
+            operate(self);
+        }
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if let Some(top) = self.top.filter(|_| id == Some(&self.target)) {
+            self.found = Some((bounds.y - top).max(0.0));
+        }
+    }
+
+    fn scrollable(&mut self, id: Option<&Id>, _bounds: Rectangle, content: Rectangle, _translation: Vector, _state: &mut dyn Scrollable) {
+        if id == Some(&self.list) {
+            self.top = Some(content.y);
+        }
+    }
+
+    fn finish(&self) -> Outcome<Option<f32>> {
         Outcome::Some(self.found)
     }
 }

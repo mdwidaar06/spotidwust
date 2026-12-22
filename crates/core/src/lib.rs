@@ -17,6 +17,7 @@ pub mod secrets;
 pub mod service;
 pub mod sink;
 pub mod soloist;
+pub mod update;
 pub mod web;
 
 pub use events::{Event, Events};

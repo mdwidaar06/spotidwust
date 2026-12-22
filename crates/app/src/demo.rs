@@ -2,6 +2,7 @@
 //! generated covers and a playing song with a synthetic waveform and
 //! spectrum, without signing in or playing audio. For screenshots, layout
 //! work and measuring the interface's own memory and CPU use.
+use crate::app::updates::{running, Card};
 use crate::app::{App, Message, Mini, Page, Wgt};
 use crate::covers::Loaded;
 use iced::widget::image;
@@ -9,6 +10,7 @@ use iced::Task;
 use spotidwid_core::color::{pick_color, Rgb};
 use spotidwid_core::lyrics::{Line, Lyrics, Word};
 use spotidwid_core::queue::{Item, Named, Queue};
+use spotidwid_core::update::{newer, Asset, Platform, Release, Update, Version};
 
 pub fn enabled() -> bool {
     std::env::var("SPOTIDWID_DEMO").is_ok_and(|v| v == "1")
@@ -146,6 +148,49 @@ pub fn fill(app: &mut App) {
     if app.page == Page::Settings {
         app.page = Page::Home;
     }
+}
+
+/// `SPOTIDWID_DEMO_UPDATE`: `ask` shows the question about updates, `new` a
+/// made-up newer version. Without it the demo shows neither card.
+pub fn updates(app: &mut App) {
+    let wanted = std::env::var("SPOTIDWID_DEMO_UPDATE").unwrap_or_default();
+    match wanted.as_str() {
+        "ask" => {
+            app.prefs.updates = Default::default();
+            app.updates.card = Some(Card::Ask);
+        }
+        "new" => {
+            app.prefs.updates = Default::default();
+            app.prefs.updates.answer(true);
+            app.checked(Ok(update()));
+        }
+        _ => {}
+    }
+}
+
+/// What a check finds in demo mode: two made-up releases above this one with
+/// `SPOTIDWID_DEMO_UPDATE=new`, otherwise nothing.
+pub fn update() -> Option<Update> {
+    if std::env::var("SPOTIDWID_DEMO_UPDATE").ok()?.as_str() != "new" {
+        return None;
+    }
+    let (now, platform) = (running(), Platform::here());
+    let release = |version: Version, notes: &str| {
+        let names = platform.file().into_iter().flat_map(|name| [name.to_string(), format!("{name}.sha256")]);
+        let assets = names.map(|name| Asset { url: format!("https://github.com/{name}"), name, size: 23_800_000 }).collect();
+        Release { version, notes: notes.into(), page: spotidwid_core::update::PAGE.into(), assets }
+    };
+    let next = release(
+        Version(now.0, now.1 + 1, 0),
+        "A quieter release with a few things people asked for.\n\n### New\n\
+         - **Sleep timer** can fade the music out over the last minute.\n\
+         - **Search** remembers what you opened, not only what you typed.\n  \
+           - Clear it from the same list.\n\n\
+         ### Fixed\n- The queue keeps its place when you drag a song to the end.\n\
+         - Lyrics no longer jump after the computer wakes up.",
+    );
+    let fix = release(Version(now.0, now.1, now.2 + 1), "### Fixed\n- **Playback** starts again after the network drops.\n- Covers load at the right size on large screens.");
+    newer(&[next, fix], now, platform)
 }
 
 /// Shows `item` playing from `position_ms`, without audio.
