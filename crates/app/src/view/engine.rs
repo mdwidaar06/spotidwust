@@ -1,8 +1,8 @@
 //! Settings → Playback engine (the state and the switching are in
-//! `app::engine`). With the built-in player it's one row; with Spotify
-//! Soloist, the rows to set it up and start it.
+//! `app::engine`): how the built-in player plays, or what it takes to set up
+//! Spotify Soloist and start it.
 use super::choice::segmented;
-use super::settings::setting;
+use super::settings::{setting, slider_to};
 use crate::app::engine::{self, Eng, Engine, KeyDraft};
 use crate::app::{App, Message};
 use crate::ui::icons::Icon;
@@ -10,6 +10,7 @@ use crate::ui::progress::{progress_button, progress_button_maybe, Progress};
 use crate::ui::theme;
 use iced::widget::{button, row, text, text_input, Space};
 use iced::{Alignment, Element, Theme};
+use spotidwid_core::engine::MOST_CROSSFADE;
 use spotidwid_core::secrets::Source;
 
 /// The API key and device name fields.
@@ -21,6 +22,14 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
     let choice = segmented(Engine::ALL.iter().map(|x| (x.label(), Eng::Use(*x).into())).collect(), Engine::ALL.iter().position(|x| *x == e.engine).unwrap_or(0));
     let mut rows = vec![setting("Engine", e.engine.note(), choice)];
     if e.engine == Engine::BuiltIn {
+        const QUALITIES: [(&str, u16); 3] = [("96 kbps", 96), ("160 kbps", 160), ("320 kbps", 320)];
+        let quality = segmented(QUALITIES.map(|(label, kbps)| (label, Eng::Quality(kbps).into())).to_vec(), QUALITIES.iter().position(|q| q.1 == e.kbps).unwrap_or(2));
+        rows.push(setting("Quality", "320 sounds best, 96 needs the least data.", quality));
+        let levelling = crate::ui::switch::switch(e.levelling, app.motion_on()).on_toggle(|on| Eng::Levelling(on).into());
+        rows.push(setting("Volume levelling", "Every song about as loud as the others.", levelling.into()));
+        let reading = if e.crossfade > 0.0 { format!("{} s", e.crossfade) } else { "Off".into() };
+        let crossfade = slider_to(e.crossfade / MOST_CROSSFADE, reading, |v| Eng::Crossfade(v).into(), Eng::Play.into());
+        rows.push(setting("Crossfade", "One song fades into the next. An album played in order stays as it is, without a gap.", crossfade));
         return rows;
     }
 

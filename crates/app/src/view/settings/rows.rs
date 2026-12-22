@@ -84,7 +84,12 @@ pub fn switch<'a>(app: &App, on: bool, set: fn(bool) -> Set) -> Element<'a, Mess
 
 /// `value` is 0..1 along the track, `label` the reading.
 pub fn slider<'a>(value: f32, label: String, set: fn(f32) -> Set) -> Element<'a, Message> {
-    let track = crate::ui::slider::slider(value.clamp(0.0, 1.0), move |v| set(v).into()).on_release(|_| Set::Save.into()).width(180).height(16.0).color(theme::accent());
+    slider_to(value, label, move |v| set(v).into(), Set::Save.into())
+}
+
+/// The same for any message, with `done` for when it's let go.
+pub fn slider_to<'a>(value: f32, label: String, set: impl Fn(f32) -> Message + 'a, done: Message) -> Element<'a, Message> {
+    let track = crate::ui::slider::slider(value.clamp(0.0, 1.0), set).on_release(move |_| done.clone()).width(180).height(16.0).color(theme::accent());
     row![track, text(label).size(theme::T_SMALL).color(theme::DIM).width(44).align_x(iced::alignment::Horizontal::Right)]
         .spacing(theme::S2)
         .align_y(Alignment::Center)

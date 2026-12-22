@@ -231,38 +231,43 @@ impl EqState {
         }
     }
 
-    /// Filters interleaved stereo samples in place.
-    pub fn process(&mut self, eq: &Equalizer, samples: &mut [f64]) {
+    /// Filters stereo sound in place.
+    pub fn process(&mut self, eq: &Equalizer, frames: &mut [[f32; CHANNELS]]) {
         self.refresh(eq);
         if self.flat {
             return;
         }
-        for (n, sample) in samples.iter_mut().enumerate() {
-            let history = &mut self.history[n % CHANNELS];
-            let mut x = *sample * self.preamp;
-            for (c, h) in self.coeffs.iter().zip(history.iter_mut()) {
-                let y = c.b0 * x + c.b1 * h.x1 + c.b2 * h.x2 - c.a1 * h.y1 - c.a2 * h.y2;
-                h.x2 = h.x1;
-                h.x1 = x;
-                h.y2 = h.y1;
-                h.y1 = y;
-                x = y;
+        for frame in frames {
+            for (sample, history) in frame.iter_mut().zip(&mut self.history) {
+                let mut x = f64::from(*sample) * self.preamp;
+                for (c, h) in self.coeffs.iter().zip(history.iter_mut()) {
+                    let y = c.b0 * x + c.b1 * h.x1 + c.b2 * h.x2 - c.a1 * h.y1 - c.a2 * h.y2;
+                    h.x2 = h.x1;
+                    h.x1 = x;
+                    h.y2 = h.y1;
+                    h.y1 = y;
+                    x = y;
+                }
+                *sample = soft(x as f32);
             }
-            // Soft-clip anything that would go past full scale.
-            *sample = if x.abs() <= 0.9 { x } else { x.signum() * (0.9 + 0.1 * ((x.abs() - 0.9) / 0.1).tanh()) };
         }
     }
+}
+
+/// Bends what would go past full scale, so it never breaks off.
+pub fn soft(x: f32) -> f32 {
+    if x.abs() <= 0.9 { x } else { x.signum() * (0.9 + 0.1 * ((x.abs() - 0.9) / 0.1).tanh()) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn tone(freq: f64, frames: usize) -> Vec<f64> {
-        (0..frames * 2).map(|i| 0.25 * (2.0 * PI * freq * (i / 2) as f64 / SAMPLE_RATE).sin()).collect()
+    fn tone(freq: f64, frames: usize) -> Vec<[f32; 2]> {
+        (0..frames).map(|i| [0.25 * (2.0 * PI * freq * i as f64 / SAMPLE_RATE).sin() as f32; 2]).collect()
     }
-    fn rms(s: &[f64]) -> f64 {
-        (s.iter().map(|x| x * x).sum::<f64>() / s.len() as f64).sqrt()
+    fn rms(s: &[[f32; 2]]) -> f64 {
+        (s.iter().flatten().map(|x| f64::from(x * x)).sum::<f64>() / (2 * s.len()) as f64).sqrt()
     }
 
     #[test]
@@ -286,9 +291,9 @@ mod tests {
         state.process(&eq, &mut boosted);
         let mut state2 = EqState::default();
         state2.process(&eq, &mut other);
-        let before = rms(&tone(1000.0, 44100)[44100..]);
-        assert!(rms(&boosted[44100..]) > before * 1.8, "1 kHz should be about +9 dB");
-        assert!((rms(&other[44100..]) / rms(&tone(60.0, 44100)[44100..]) - 1.0).abs() < 0.15, "60 Hz mostly untouched");
+        let before = rms(&tone(1000.0, 44100)[22050..]);
+        assert!(rms(&boosted[22050..]) > before * 1.8, "1 kHz should be about +9 dB");
+        assert!((rms(&other[22050..]) / rms(&tone(60.0, 44100)[22050..]) - 1.0).abs() < 0.15, "60 Hz mostly untouched");
     }
 
     #[test]
@@ -297,7 +302,7 @@ mod tests {
         let mut state = EqState::default();
         let mut s = tone(100.0, 44100);
         state.process(&eq, &mut s);
-        assert!(s.iter().all(|x| x.abs() <= 1.0));
+        assert!(s.iter().flatten().all(|x| x.abs() <= 1.0));
     }
 
     #[test]
@@ -368,7 +373,7 @@ mod tests {
             let mut state = EqState::default();
             let mut s = tone(freq, 44100);
             state.process(&eq, &mut s);
-            let measured = 20.0 * (rms(&s[44100..]) / rms(&tone(freq, 44100)[44100..])).log10();
+            let measured = 20.0 * (rms(&s[22050..]) / rms(&tone(freq, 44100)[22050..])).log10();
             assert!((measured - r.db_at(freq)).abs() < 0.05, "{freq} Hz: filters {measured:.3} dB, curve {:.3} dB", r.db_at(freq));
         }
     }

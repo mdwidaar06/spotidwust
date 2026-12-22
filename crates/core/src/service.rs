@@ -78,6 +78,10 @@ pub fn default_dirs() -> (PathBuf, PathBuf) {
     (config, cache)
 }
 
+fn options(settings: &Settings) -> engine::Options {
+    engine::Options { kbps: settings.bitrate, levelling: settings.normalisation, crossfade: settings.crossfade.clamp(0.0, engine::MOST_CROSSFADE) }
+}
+
 fn dir_size(path: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(path) else { return 0 };
     entries
@@ -177,15 +181,8 @@ impl Core {
             return Ok(engine.state());
         }
         let s = self.settings();
-        let engine = Engine::start(
-            self.events.clone(),
-            self.playback_grant.clone(),
-            self.analyzer.clone(),
-            self.eq.clone(),
-            self.cache_dir.clone(),
-            engine::Options { kbps: s.bitrate, normalisation: s.normalisation, gapless: s.gapless, volume: s.volume },
-        )
-        .await?;
+        let (events, grant, analyzer) = (self.events.clone(), self.playback_grant.clone(), self.analyzer.clone());
+        let engine = Engine::start(events, grant, analyzer, self.eq.clone(), self.cache_dir.clone(), options(&s), s.volume).await?;
         let state = engine.state();
         *slot = Some(engine);
         Ok(state)
@@ -306,6 +303,15 @@ impl Core {
         if let Some(engine) = self.engine.lock().await.as_ref() {
             engine.pause_after_song(on);
         }
+    }
+
+    /// Changes settings, and has the player follow them if it should.
+    pub async fn update_playback(&self, change: impl FnOnce(&mut Settings)) -> Result<()> {
+        self.update_settings(change)?;
+        if let Some(engine) = self.engine.lock().await.as_ref() {
+            engine.set_options(options(&self.settings()));
+        }
+        Ok(())
     }
 
     // --- Analyser, lyrics, equalizer ---------------------------------------

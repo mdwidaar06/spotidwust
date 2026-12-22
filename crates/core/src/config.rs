@@ -11,8 +11,10 @@ pub struct Settings {
     pub client_id: String,
     /// 96, 160 or 320 kbps. 320 is the highest librespot can stream.
     pub bitrate: u16,
+    /// Volume levelling: every song about as loud as the others.
     pub normalisation: bool,
-    pub gapless: bool,
+    /// For how many seconds one song runs into the next, 0 for not at all.
+    pub crossfade: f32,
     /// "glass" (Liquid Glass) or "classic" (Spotify-style layout).
     pub layout: String,
     /// "dark", "light" or "system".
@@ -53,7 +55,7 @@ impl Default for Settings {
             client_id: String::new(),
             bitrate: 320,
             normalisation: false,
-            gapless: true,
+            crossfade: 0.0,
             layout: "glass".into(),
             appearance: "dark".into(),
             accent: "#fa2d48".into(),
