@@ -5,6 +5,10 @@
 //! - The big window draws its own title bar, so Windows doesn't know which part
 //!   of it is the maximise button. Told where it is, Windows 11 opens its menu
 //!   of window layouts when the pointer rests on it.
+//! - winit keeps quiet about a pointer that left the window and comes back to
+//!   the very same spot, as it does when a menu of Windows' own opened under
+//!   it. The app then doesn't know where the pointer is, and the next click is
+//!   lost. So it's told of a spot beside it first.
 //!
 //! Elsewhere the calls do nothing.
 
@@ -87,6 +91,8 @@ mod win {
         static OVER: Cell<bool> = const { Cell::new(false) };
         /// Windows has said that it left the button while it was still there.
         static MISSED: Cell<bool> = const { Cell::new(false) };
+        /// winit was told that the pointer left, and of no move since.
+        static GONE: Cell<bool> = const { Cell::new(false) };
     }
 
     pub fn attach(hwnd: isize) {
@@ -157,8 +163,21 @@ mod win {
     fn as_client(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
         let p = client_point(hwnd, lparam);
         let point = LPARAM((((p.y as u16 as u32) << 16) | p.x as u16 as u32) as isize);
+        back(hwnd, msg, point);
         // SAFETY: passing a message on, from within the subclass procedure.
         unsafe { DefSubclassProc(hwnd, msg, WPARAM(0), point) }
+    }
+
+    /// Before a move or a press at `point`: if the pointer had left, winit
+    /// hears that it's back, even where it was before.
+    fn back(hwnd: HWND, msg: u32, point: LPARAM) {
+        if matches!(msg, WM_MOUSEMOVE | WM_LBUTTONDOWN) && GONE.replace(false) {
+            // One pixel to the side, then the spot itself.
+            for point in [LPARAM(point.0 ^ 1), point] {
+                // SAFETY: passing a message on, from within the subclass procedure.
+                unsafe { DefSubclassProc(hwnd, WM_MOUSEMOVE, WPARAM(0), point) };
+            }
+        }
     }
 
     /// Asks for one message when the pointer leaves that part of the window.
@@ -173,6 +192,7 @@ mod win {
         if matches!(msg, WM_NCMOUSEMOVE | WM_NCLBUTTONDOWN | WM_NCLBUTTONUP | WM_NCMOUSELEAVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP) {
             log::trace!("pointer message {msg:#06x} on part {} of the frame, on the maximise button: {}", wparam.0, OVER.get());
         }
+        back(hwnd, msg, lparam);
         match msg {
             // winit sets the whole style again whenever something about the
             // window changes: the Winamp player stays without a maximise button.
@@ -202,6 +222,7 @@ mod win {
             WM_NCLBUTTONUP if max_button => return as_client(hwnd, WM_LBUTTONUP, lparam),
             // Off the client area, but onto the button.
             WM_MOUSELEAVE if OVER.get() => return LRESULT(0),
+            WM_MOUSELEAVE => GONE.set(true),
             // From the button back into the window. (While it's pressed the
             // moves come as ordinary ones wherever the pointer is.)
             // SAFETY: a plain query.
@@ -220,6 +241,7 @@ mod win {
                 return LRESULT(0);
             }
             WM_NCMOUSELEAVE if OVER.replace(false) => {
+                GONE.set(true);
                 // SAFETY: passing a message on, from within the subclass procedure.
                 unsafe { DefSubclassProc(hwnd, WM_MOUSELEAVE, WPARAM(0), LPARAM(0)) };
             }
