@@ -164,9 +164,18 @@ function Test-Drawn($h) {
       if ($p.GetBrightness() -gt 0.5) { $light++ }
     }
   }
+  # The app's name in the title bar: light letters on a dark ground. Before the
+  # first picture there is only a dark window, or the desktop shows through.
+  $k = [Desk]::Dpi($h) / 96; $letters = 0; $ground = 0
+  for ($x = [int](42 * $k); $x -lt [int](107 * $k); $x++) {
+    for ($y = [int](10 * $k); $y -lt [int](28 * $k); $y++) {
+      $l = $b.GetPixel($x, $y).GetBrightness()
+      if ($l -gt 0.8) { $letters++ } elseif ($l -lt 0.5) { $ground++ }
+    }
+  }
   $b.Dispose()
   # Mostly light: that's still the desktop behind it.
-  return ($seen.Count -ge 12 -and $light -lt 100)
+  return ($seen.Count -ge 12 -and $light -lt 100 -and $letters -ge 30 -and $ground -gt 3 * $letters)
 }
 # What an ordinary window's maximise button does here: whether this machine shows the menu of layouts at all.
 function Test-Ordinary {
@@ -188,6 +197,17 @@ function Test-Ordinary {
 function Max-Button($h) {
   $c = [Desk]::Client($h); $k = [Desk]::Dpi($h) / 96
   return @(($c.Right - [int](68 * $k)), ($c.Top + [int](20 * $k)))
+}
+# How light the maximise button is around its picture: more when the pointer is on it.
+function Button-Light($h) {
+  $c = [Desk]::Client($h); $k = [Desk]::Dpi($h) / 96
+  $b = [Desk]::Capture($c.Right - [int](90 * $k), $c.Top, [int](44 * $k), [int](38 * $k))
+  $sum = 0.0; $n = 0
+  for ($y = [int](7 * $k); $y -lt [int](32 * $k); $y++) {
+    foreach ($x in 7, 9, 34, 36) { $sum += $b.GetPixel([int]($x * $k), $y).GetBrightness(); $n++ }
+  }
+  $b.Dispose()
+  return $sum / $n
 }
 function Test-Ready($h) { $p = Max-Button $h; return ([Desk]::HitTest($h, $p[0], $p[1]) -eq 9) }
 function Show-Log { Get-Content (Join-Path $Out 'scaling-stderr.log') -Tail 30 -Encoding UTF8 | ForEach-Object { Write-Host "    $_" } }
@@ -235,6 +255,9 @@ function Drag-Mini($h, $x, $y) {
 }
 
 Note "Fonts: $((Get-ChildItem C:\Windows\Fonts -Filter 'seg*' | ForEach-Object { $_.Name }) -join ', ')"
+# Only the desktop behind the app: its light picture shows through a window that has nothing in it yet.
+(New-Object -ComObject Shell.Application).MinimizeAll()
+Start-Sleep -Seconds 1
 foreach ($scale in $Scales) {
   $ok = Set-Scale $scale
   Note "=== $scale % (screen: $([Desk]::ScreenDpi()) dpi) ==="
@@ -257,7 +280,14 @@ foreach ($scale in $Scales) {
   $x, $y = Max-Button $h
   if ([Desk]::HitTest($h, $c.Right - [int](20 * $k), $y) -ne 1) { Fail 'the close button is not an ordinary part of the window any more' }
   $null = [Desk]::Focus($h)
-  [Desk]::Move($x - 200, $y + 100); Start-Sleep -Milliseconds 300
+  [Desk]::Move($x - 200, $y + 100); Start-Sleep -Milliseconds 1500
+  $plain = Button-Light $h
+  [Desk]::Move($x - 3, $y); Start-Sleep -Milliseconds 150; [Desk]::Move($x, $y)
+  if (-not (Wait-Until { (Button-Light $h) -gt $plain + 0.02 } 8)) { Fail "$scale %: the maximise button doesn't light up under the pointer ($(Button-Light $h), $plain before)" }
+  Start-Sleep -Milliseconds 1500
+  # Straight out of the window: no other part of it notices that.
+  [Desk]::Move($x, [Math]::Max(0, $c.Top - 20))
+  if (-not (Wait-Until { (Button-Light $h) -lt $plain + 0.02 } 8)) { Fail "$scale %: the maximise button stays lit when the pointer leaves ($(Button-Light $h), $plain before)" }
   [Desk]::Move($x - 3, $y); Start-Sleep -Milliseconds 150; [Desk]::Move($x, $y); Start-Sleep -Milliseconds 2500
   Shot "scale-$scale-snap-menu" ($c.Right - [int](420 * $k)) $c.Top ([int](520 * $k)) ([int](320 * $k)) -Log
   [Desk]::Click($x, $y)

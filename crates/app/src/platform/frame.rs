@@ -70,7 +70,7 @@ mod win {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TRACKMOUSEEVENT_FLAGS};
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetWindowLongW, IsIconic, IsWindowVisible, SetWindowLongW, ShowWindow, ShowWindowAsync, GWL_STYLE, HTMAXBUTTON, SC_MAXIMIZE, SIZE_MAXIMIZED, STYLESTRUCT, SW_RESTORE,
+        GetClientRect, GetCursorPos, GetWindowLongW, IsIconic, IsWindowVisible, SetWindowLongW, ShowWindow, ShowWindowAsync, WindowFromPoint, GWL_STYLE, HTMAXBUTTON, SC_MAXIMIZE, SIZE_MAXIMIZED, STYLESTRUCT, SW_RESTORE,
         WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SIZE, WM_STYLECHANGING,
         WM_SYSCOMMAND, WS_MAXIMIZEBOX,
     };
@@ -85,6 +85,8 @@ mod win {
         static BUTTON: Cell<Option<Button>> = const { Cell::new(None) };
         /// The pointer is on the maximise button, as far as winit was told.
         static OVER: Cell<bool> = const { Cell::new(false) };
+        /// Windows has said that it left the button while it was still there.
+        static MISSED: Cell<bool> = const { Cell::new(false) };
     }
 
     pub fn attach(hwnd: isize) {
@@ -136,13 +138,19 @@ mod win {
         p
     }
 
-    fn on_button(hwnd: HWND, lparam: LPARAM) -> bool {
+    fn on_button(hwnd: HWND, p: POINT) -> bool {
         let Some(button) = BUTTON.get().filter(|_| !FIXED.get()) else { return false };
-        let p = client_point(hwnd, lparam);
         let mut client = RECT::default();
         // SAFETY: plain queries about our own window.
         let (known, dpi) = unsafe { (GetClientRect(hwnd, &mut client).is_ok(), GetDpiForWindow(hwnd)) };
         known && dpi > 0 && button.holds(client.right, dpi as f32 / 96.0, p.x, p.y)
+    }
+
+    /// Whether the pointer is on the button now, whatever the messages say.
+    fn still_on_button(hwnd: HWND) -> bool {
+        let mut p = POINT::default();
+        // SAFETY: plain queries, into a point that outlives the calls.
+        unsafe { GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == hwnd && ScreenToClient(hwnd, &mut p).as_bool() && on_button(hwnd, p) }
     }
 
     /// Hands winit a pointer message as if the button were an ordinary part of the window.
@@ -179,7 +187,7 @@ mod win {
                 // SAFETY: a plain call; it only posts a request to this thread.
                 let _ = unsafe { ShowWindowAsync(hwnd, SW_RESTORE) };
             }
-            WM_NCHITTEST if on_button(hwnd, lparam) => return LRESULT(HTMAXBUTTON as isize),
+            WM_NCHITTEST if on_button(hwnd, client_point(hwnd, lparam)) => return LRESULT(HTMAXBUTTON as isize),
             // From here on the maximise button counts as part of the frame, so
             // the pointer's messages come in another form. winit, and with it
             // the button the app draws, gets them in the usual one.
@@ -187,6 +195,7 @@ mod win {
                 if !OVER.replace(true) {
                     track(hwnd, TME_LEAVE | TME_NONCLIENT);
                 }
+                MISSED.set(false);
                 as_client(hwnd, WM_MOUSEMOVE, lparam);
             }
             WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if max_button => return as_client(hwnd, WM_LBUTTONDOWN, lparam),
@@ -200,9 +209,28 @@ mod win {
                 OVER.set(false);
                 track(hwnd, TME_LEAVE);
             }
+            // winit holds on to the mouse while a button is down, and Windows
+            // says of that too that the pointer left the frame. Told so in the
+            // middle of a click, the app would think it had left the button.
+            WM_NCMOUSELEAVE if OVER.get() && still_on_button(hwnd) => {
+                // Ask for the real one: once, or a wrong answer could go round and round.
+                if !MISSED.replace(true) {
+                    track(hwnd, TME_LEAVE | TME_NONCLIENT);
+                }
+                return LRESULT(0);
+            }
             WM_NCMOUSELEAVE if OVER.replace(false) => {
                 // SAFETY: passing a message on, from within the subclass procedure.
                 unsafe { DefSubclassProc(hwnd, WM_MOUSELEAVE, WPARAM(0), LPARAM(0)) };
+            }
+            // Let go on the button: from here on its leaving can be told again.
+            WM_LBUTTONUP if OVER.get() => {
+                // SAFETY: passing the message on, from within the subclass procedure.
+                let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+                if still_on_button(hwnd) {
+                    track(hwnd, TME_LEAVE | TME_NONCLIENT);
+                }
+                return result;
             }
             WM_NCDESTROY => {
                 WINDOW.set(0);
