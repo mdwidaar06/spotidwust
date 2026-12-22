@@ -19,6 +19,7 @@ use crate::app::{App, Message};
 use crate::live;
 use crate::skin::{Pixmap, Rect, Skin};
 use crate::ui::theme;
+use crate::ui::touch::{claim, Zone};
 use iced::advanced::mouse::{click, Click};
 use iced::widget::canvas::{self, gradient, Cache, Frame, Geometry, Path, Stroke};
 use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, Space};
@@ -496,6 +497,13 @@ impl canvas::Program<Message> for Main<'_> {
         let inside = cursor.is_over(bounds);
         let mini = &self.app.mini;
         let message = |m: Mini| Action::publish(Message::Mini(m)).and_capture();
+        if let Some(p) = local {
+            let zone = match hit(p, shaded, skinned) {
+                Hit::Control(_) | Hit::Position | Hit::Volume => Zone::Direct,
+                Hit::Title | Hit::Empty | Hit::Inert => Zone::Handle { menu: true },
+            };
+            claim(zone, cursor, bounds);
+        }
         match event {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if inside => {
                 let p = local?;
@@ -1390,6 +1398,7 @@ impl canvas::Program<Message> for RightClick {
     type State = ();
 
     fn update(&self, _: &mut (), event: &iced::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<Message>> {
+        claim(Zone::Grab, cursor, bounds);
         match event {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if cursor.is_over(bounds) => {
                 Some(canvas::Action::publish(Message::Mini(Mini::Menu(cursor.position()))).and_capture())
