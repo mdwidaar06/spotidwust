@@ -752,8 +752,8 @@ on Enter or when the field loses focus), and Start or Stop with a live status li
 
 - Look at the glass on real graphics cards: that text over the player bar and menus stays readable with bright
   covers under it, what it costs in GPU time (every surface that sees copies and blurs part of the frame each
-  frame), and that the frame can be copied on each system. So far it is only known to compile and to match its
-  uniforms in tests (`glass.rs`).
+  frame), and that the frame can be copied on each system. So far it has been seen drawn in software on Linux
+  (every picture below), and GitHub's Windows and Mac machines start it.
 - Try Liked Songs, Save in and the browse pages against a real account. The demo catalogue stands in
   so far.
   - Until then, `web.rs` has tests that run the Save in calls against a stand-in server (`against_a_server`):
@@ -767,7 +767,9 @@ on Enter or when the field loses focus), and Start or Stop with a live status li
   uninstaller, and Windows reported all four as Valid with a DigiCert timestamp.
 - A Settings row for the optional Client Secret. For now it's set in `.env`
   ([SETUP-WINDOWS.md](../SETUP-WINDOWS.md#optional-secrets)). The playback engine and the Soloist API key
-  have theirs: Settings → Playback engine.
+  have theirs: Settings → Sound → Playback engine.
+- Say in the app when a new version is out. For now that takes a look at the Releases page.
+- Light versions of the looks. All four are dark.
 - Try touch on a real touchscreen, above all on Windows: so far it was tried with `SPOTIDWID_TOUCH_MOUSE=1`
   on Linux. Still to see: that promoted mouse clicks are dropped, and that a finger on the title bar drags
   the window.
