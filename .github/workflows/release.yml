@@ -85,9 +85,11 @@ jobs:
           - name: Windows
             os: windows-latest
             formats: nsis
-          - name: macOS
-            os: macos-latest
-            formats: dmg
+          # Left out for now, so that Windows and Linux don't wait for GitHub's Macs.
+          # With it back, the Mac's link in the notes below becomes $base again.
+          # - name: macOS
+          #   os: macos-latest
+          #   formats: dmg
           - name: Linux
             os: ubuntu-22.04
             formats: deb,appimage
@@ -293,7 +295,7 @@ jobs:
             echo "| | |"
             echo "|---|---|"
             echo "| **Windows** 10 and 11 | **[Spotidwid-Setup-x64.exe]($base/Spotidwid-Setup-x64.exe)**, the installer. Or the [portable version]($base/Spotidwid-Portable-x64.exe): one file, nothing to install. |"
-            echo "| **Mac** (macOS 11 or later) | **[Spotidwid-macOS.dmg]($base/Spotidwid-macOS.dmg)**, for every Mac |"
+            echo "| **Mac** (macOS 11 or later) | still version 0.7.0 for now: **[Spotidwid-macOS.dmg](https://github.com/$REPO/releases/download/v0.7.0/Spotidwid-macOS.dmg)** |"
             echo "| **Linux** (x86-64) | **[AppImage]($base/Spotidwid-Linux-x86_64.AppImage)**, or the **[.deb]($base/Spotidwid-Linux-amd64.deb)** for Debian and Ubuntu |"
             echo
             echo "> **\"Windows protected your PC\"?** Click **More info**, then **Run anyway**. Spotidwid isn't signed yet: [what that means, and how to check the file](https://github.com/$REPO/blob/$TAG/SETUP-WINDOWS.md#windows-warnings)."

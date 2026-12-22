@@ -8,7 +8,7 @@ Release. The download links in the README always point to the newest release:
 |---|---|
 | Windows installer | `https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Setup-x64.exe` |
 | Windows portable | `https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Portable-x64.exe` |
-| macOS (universal) | `https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-macOS.dmg` |
+| macOS (universal) | `https://github.com/mdwidaar06/spotidwust/releases/download/v0.7.0/Spotidwid-macOS.dmg` (left out since 0.7.1: see the matrix in the workflow) |
 | Linux AppImage | `https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-x86_64.AppImage` |
 | Linux .deb | `https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-amd64.deb` |
 

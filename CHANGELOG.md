@@ -8,7 +8,7 @@ the middle one for new features.
 
 Visualisers that move with what you hear, MilkDrop, colours and fonts of your
 own, calmer Settings, a check for updates, and text and icons that are sharp
-at every display scaling.
+at every display scaling. For Windows and Linux; the Mac version follows later.
 
 ### New
 - **New visualisers.** Every style is drawn anew, as light: soft edges, a real

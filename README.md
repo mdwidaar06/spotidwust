@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Setup-x64.exe"><img src="docs/pictures/get-windows.svg" height="60" alt="Download for Windows"></a>
-  <a href="https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-macOS.dmg"><img src="docs/pictures/get-mac.svg" height="60" alt="Download for Mac"></a>
+  <a href="https://github.com/mdwidaar06/spotidwust/releases/download/v0.7.0/Spotidwid-macOS.dmg"><img src="docs/pictures/get-mac.svg" height="60" alt="Download for Mac"></a>
   <a href="https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-x86_64.AppImage"><img src="docs/pictures/get-linux.svg" height="60" alt="Download for Linux"></a>
 </p>
 
@@ -17,7 +17,7 @@
 | | |
 |---|---|
 | **Windows** 10 and 11 | **[Download the installer](https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Setup-x64.exe)** and open it. Or get the [portable version](https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Portable-x64.exe): one file, nothing to install. |
-| **Mac** (macOS 11 or later) | **[Download the disk image](https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-macOS.dmg)**, open it, and drag Spotidwid to Applications. |
+| **Mac** (macOS 11 or later) | **[Download the disk image](https://github.com/mdwidaar06/spotidwust/releases/download/v0.7.0/Spotidwid-macOS.dmg)**, open it, and drag Spotidwid to Applications. (Version 0.7.0 for now; a newer one follows.) |
 | **Linux** (x86-64) | **[AppImage](https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-x86_64.AppImage)** (make it executable first), or the **[.deb](https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-amd64.deb)** for Debian and Ubuntu. |
 
 The first time, your computer warns you that it doesn't know the app. It isn't signed yet, because a certificate costs
