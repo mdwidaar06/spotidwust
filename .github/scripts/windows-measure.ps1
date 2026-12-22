@@ -73,6 +73,9 @@ foreach ($round in 1..3) {
   $env:SPOTIDWID_HOME = Join-Path $env:RUNNER_TEMP "measure-$Name"
   $env:SPOTIDWID_DEMO = '1'
   $env:SPOTIDWID_DEMO_OPEN = ''
+  # Smaller than this machine's screen: in the middle of it, the usual size has its title above the top edge.
+  New-Item -ItemType Directory -Force (Join-Path $env:SPOTIDWID_HOME 'config') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $env:SPOTIDWID_HOME 'config\settings.json'), '{"ui":{"native":{"window":{"x":10,"y":10,"width":1000,"height":640}}}}')
   $clock = [Diagnostics.Stopwatch]::StartNew()
   $p = Start-Process -FilePath $Exe -PassThru -RedirectStandardError $log
   $null = $p.Handle
@@ -81,6 +84,7 @@ foreach ($round in 1..3) {
   if ($h -eq [IntPtr]::Zero) { throw "$Name showed no window" }
   $null = [Look]::SetForegroundWindow($h)
   while (-not [Look]::Drawn($h) -and $clock.Elapsed.TotalSeconds -lt 120) { Start-Sleep -Milliseconds 20 }
+  if ($clock.Elapsed.TotalSeconds -ge 120) { throw "$Name`: its title never showed" }
   $starts += , @($window, $clock.Elapsed.TotalSeconds)
   if ($round -lt 3) { Start-Sleep -Seconds 1; Stop-Process -Id $p.Id -Force; $p.WaitForExit() }
 }
