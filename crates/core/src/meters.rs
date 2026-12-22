@@ -6,7 +6,9 @@ use crate::listen::{Heard, BANDS, SCOPE};
 
 /// How fast a bar follows, per second: up at once with the sound, down more gently.
 const UP: f32 = 75.0;
-const DOWN: f32 = 14.0;
+const DOWN: f32 = 10.0;
+/// Once the music has stopped they sink sooner, so that the window can rest.
+const SETTLE: f32 = 14.0;
 /// The peaks stay for this long, then fall faster and faster.
 const PEAK_HOLD: f32 = 0.3;
 const PEAK_FALL: f32 = 5.8;
@@ -104,7 +106,7 @@ impl Meters {
             let to = heard.map_or(0.0, |h| h.spectrum[i]);
             let (x, v) = (self.levels[i], &mut self.speed[i]);
             // A spring that never swings past where it's going. It turns round at once.
-            let pull = if to > x { UP } else { DOWN };
+            let pull = if to > x { UP } else if heard.is_some() { DOWN } else { SETTLE };
             if (to - x) * *v < 0.0 {
                 *v = 0.0;
             }

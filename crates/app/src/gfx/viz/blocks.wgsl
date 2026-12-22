@@ -20,9 +20,9 @@ fn vz_style(at: VzAt) -> vec4<f32> {
     let lit = step(row + 0.5, lit_rows);
     let top = step(lit_rows - 1.5, row) * lit;
     let peak = (1.0 - lit) * step(abs(row - peak_row), 0.5);
-    let tone = vz_hot(mix(c * 0.72, vz_hot(c, 0.3), high), top * (0.15 + 0.45 * at.beat) + peak * 0.4);
+    let tone = vz_hot(mix(c * 0.82, vz_hot(c, 0.3), high), top * (0.15 + 0.45 * at.beat) + peak * 0.4);
     // The unlit ones fade out towards the top, so the meter has no edge there.
-    var out = vec4<f32>(tone, 1.0) * cover * (0.08 * (1.0 - high * high) + 0.83 * lit + 0.6 * peak) * at.ink;
+    var out = vec4<f32>(tone, 1.0) * cover * (0.08 * (1.0 - high * high) + 0.92 * lit + 0.7 * peak) * at.ink;
     vz_spark = vec4<f32>(tone, 1.0) * cover * max(max(top, peak) * 0.6, lit * (0.15 + 0.3 * high));
     // Lit blocks shine into the gaps round them.
     out += vec4<f32>(c * exp(-max(sd, 0.0) / 2.5) * (1.0 - cover) * lit * at.glow * (0.14 + 0.1 * at.beat), 0.0);

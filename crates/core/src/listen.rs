@@ -30,9 +30,9 @@ pub const BEFORE: usize = 4096 + HOP;
 pub const AFTER: usize = 4096;
 
 /// A band this many dB below the song's loudest is at the bottom.
-const RANGE: f32 = 46.0;
+const RANGE: f32 = 52.0;
 /// Bends the scale, so what's loud stands out from what's just there.
-const BEND: f32 = 1.5;
+const BEND: f32 = 1.25;
 /// The quietest a song's loudest band is taken for, in dB: silence stays silent.
 const QUIETEST: f32 = -46.0;
 /// Music gets softer towards the treble, by about this many dB per octave

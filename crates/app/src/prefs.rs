@@ -646,7 +646,7 @@ pub enum VizStyle {
     Bars,
     /// The same standing on a floor that shows them again.
     Mirror,
-    /// Light without edges: a soft beam for every pitch.
+    /// Bars of light: a bright column for every pitch, with a soft beam round it.
     Glow,
     /// The lights of a meter: columns of blocks, the highest staying lit a while.
     Dots,

@@ -316,8 +316,10 @@ impl Show {
                     block.set(2, i, later.max(shown * 0.6));
                     most = most.max(shown).max(after * 1.1).max(later * 1.22);
                 } else {
-                    // The peak is never under the bar that's shown.
-                    block.set(1, i, pick(music.peaks).max(shown));
+                    // The peak is never under the bar that's shown. Round bars along the
+                    // player bar go without: lines over its text would only be in the way.
+                    let peak = if kind == Kind::Bars && lay.span == Span::Bar { shown } else { pick(music.peaks).max(shown) };
+                    block.set(1, i, peak);
                     most = most.max(shown);
                 }
             }
@@ -460,7 +462,9 @@ impl Lay {
         let mut more = [0.0; 4];
         match kind {
             Kind::Flat | Kind::Steps => each *= 0.85,
-            Kind::Beams => each *= 1.9,
+            Kind::Beams => each *= 1.2,
+            // Along the bar they are bars first, as clear as the square ones, and their glow comes second.
+            Kind::Bars if matches!(place, Place::Front { .. }) => (ink, glow) = (0.42, 0.3),
             Kind::Needles => {
                 each *= 0.6;
                 (reach, lift) = (h * 0.4, 1.0);
@@ -470,13 +474,17 @@ impl Lay {
             Kind::Blocks => {
                 // Whole blocks only.
                 let block = match place {
-                    Place::Full => (h / 52.0).clamp(6.0, 12.0),
+                    Place::Full => (h / 46.0).clamp(7.0, 13.0),
                     Place::Behind { reach, .. } => (reach / 12.0).max(4.0),
                     _ => (h / 11.0).clamp(3.0, 6.0),
                 };
                 let rows = ((reach + lift) / block).floor().max(2.0);
                 (reach, lift) = (rows * block - block * 0.6, block * 0.6);
                 more[0] = block;
+                if span == Span::Whole {
+                    // Wide ones: few enough to tell apart.
+                    each *= 1.4;
+                }
             }
             Kind::Radial => {
                 // A whole ring where there's room for one, half a ring over the floor of a wide strip.
@@ -498,8 +506,8 @@ impl Lay {
                     more = [PI, inner, w / 2.0, h / 2.0];
                 }
                 let [angle, inner, ..] = more;
-                // A bar for about every 5 px along the ring, on each side.
-                let count = ((angle * inner / 5.5).round() as usize).clamp(10, 64);
+                // A bar for about every 7 px along the ring, on each side.
+                let count = ((angle * inner / 7.0).round() as usize).clamp(10, 64);
                 return Self { stage, count, reach, lift, strength: strength.clamp(0.0, 1.0), ink, glow, fade: 0.0, taper, span, more };
             }
             _ => {}
