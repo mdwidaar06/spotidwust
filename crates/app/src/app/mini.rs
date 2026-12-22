@@ -185,6 +185,8 @@ pub struct MiniState {
     saved: Option<Saved>,
     /// The size last asked of the window.
     applied: Option<Size>,
+    /// How often it was asked again because the window had another one, and when last.
+    refits: (u8, Option<Instant>),
     volume_sent: Option<Instant>,
     /// The skin file being read.
     loading: Option<String>,
@@ -494,7 +496,11 @@ impl App {
         let size = self.mini_size();
         self.mini.applied = Some(size);
         let unmaximize = if self.maximized { window::maximize(id, false) } else { Task::none() };
+        // Off a side of the screen it was snapped to, and from now on Windows
+        // neither maximises nor snaps it.
+        let fix = window::run(id, |_| crate::platform::frame::set_fixed(true)).discard();
         let window = unmaximize
+            .chain(fix)
             .chain(window::set_min_size(id, None))
             .chain(window::set_resizable(id, false))
             .chain(window::resize(id, size))
@@ -529,7 +535,9 @@ impl App {
         let geometry = saved.and_then(|s| s.geometry);
         let size = geometry.map(|g| Size::new(g.width, g.height)).or(saved.map(|s| s.size)).unwrap_or(Size::new(1280.0, 820.0));
         // Some systems keep the fixed size as the largest one: clear it.
-        let mut task = window::set_level(id, window::Level::Normal)
+        let mut task = window::run(id, |_| crate::platform::frame::set_fixed(false))
+            .discard()
+            .chain(window::set_level(id, window::Level::Normal))
             .chain(window::set_resizable(id, true))
             .chain(window::set_max_size(id, None))
             .chain(window::resize(id, size))
@@ -573,6 +581,26 @@ impl App {
         }
         self.mini.applied = Some(size);
         window::resize(id, size)
+    }
+
+    /// The window has another size: the player's own, or one the system gave
+    /// it (maximised, moved to a screen with another scale, or put back to
+    /// what it was). Then it's asked again, a few times at most: some window
+    /// managers insist.
+    pub(super) fn mini_resized(&mut self, size: Size) -> Task<Message> {
+        let Some(id) = self.window else { return Task::none() };
+        let want = self.mini_size();
+        let pixel = 1.0 / self.mini.os_scale();
+        if (size.width - want.width).abs() < pixel && (size.height - want.height).abs() < pixel {
+            return Task::none();
+        }
+        let (tries, since) = self.mini.refits;
+        let tries = if since.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) { tries } else { 0 };
+        if tries >= 4 {
+            return Task::none();
+        }
+        self.mini.refits = (tries + 1, Some(Instant::now()));
+        window::maximize(id, false).chain(window::resize(id, want))
     }
 
     fn mini_load(&mut self, path: String) -> Task<Message> {

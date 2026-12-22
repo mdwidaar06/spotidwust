@@ -362,7 +362,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
         window_button(if app.maximized { Icon::WindowRestore } else { Icon::WindowMaximize }, Message::ToggleMaximize, false),
         window_button(Icon::WindowClose, Message::Close, true),
     ]
-    .spacing(2);
+    .spacing(BUTTON_GAP);
     let bar = container(
         row![
             mouse_area(row![logo, text("Spotidwid").size(theme::T_BODY).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center))
@@ -393,9 +393,15 @@ fn search_width(window: f32) -> f32 {
     ((window - 466.0) * 0.6 - 40.0).clamp(SEARCH_PILL + 60.0, 420.0)
 }
 
+const BUTTON_WIDTH: f32 = 44.0;
+const BUTTON_GAP: f32 = 2.0;
+
+/// Where `title_bar` puts the maximise button: the last but one.
+pub const MAXIMIZE_BUTTON: crate::platform::frame::Button = crate::platform::frame::Button { from_right: BUTTON_WIDTH + BUTTON_GAP, width: BUTTON_WIDTH, height: TITLE_BAR };
+
 fn window_button(i: Icon, message: Message, close: bool) -> Element<'static, Message> {
     button(container(icon(i, theme::ICON_ROW, theme::DIM)).center(Length::Fill))
-        .width(44)
+        .width(BUTTON_WIDTH)
         .height(TITLE_BAR)
         .padding(0)
         .style(theme::window_button(close))

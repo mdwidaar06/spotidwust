@@ -1,7 +1,8 @@
 # Starts the app at several display scales and looks at it from Windows' side:
-# is it drawn at the screen's own resolution, and does the Winamp player keep
-# its size when Windows tries to maximise or snap it? Writes close-ups to $Out
-# and to the log (as base64, since the artifact host isn't always reachable).
+# is it drawn at the screen's own resolution, does Windows know its maximise
+# button, and does the Winamp player keep its size whatever Windows or another
+# program does to it? Writes close-ups to $Out and to the log (as base64, since
+# the artifact host isn't always reachable).
 param(
   [Parameter(Mandatory = $true)] [string] $Exe,
   [string] $Out = 'smoke',
@@ -27,6 +28,7 @@ public static class Desk {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out RECT r);
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref POINT p);
@@ -84,14 +86,20 @@ public static class Desk {
     public static void Command(IntPtr h, int sc) { SendMessage(h, 0x0112, new IntPtr(sc), IntPtr.Zero); }
     public static long HitTest(IntPtr h, int x, int y) { Physical(); return SendMessage(h, 0x0084, IntPtr.Zero, new IntPtr((y << 16) | (x & 0xFFFF))).ToInt64(); }
     public static void Keys(params byte[] vks) {
-        foreach (byte k in vks) { keybd_event(k, 0, k == 0x26 ? 1u : 0u, UIntPtr.Zero); System.Threading.Thread.Sleep(40); }
-        for (int i = vks.Length - 1; i >= 0; i--) keybd_event(vks[i], 0, vks[i] == 0x26 ? 3u : 2u, UIntPtr.Zero);
+        foreach (byte k in vks) { keybd_event(k, 0, k == 0x26 || k == 0x25 ? 1u : 0u, UIntPtr.Zero); System.Threading.Thread.Sleep(40); }
+        for (int i = vks.Length - 1; i >= 0; i--) keybd_event(vks[i], 0, vks[i] == 0x26 || vks[i] == 0x25 ? 3u : 2u, UIntPtr.Zero);
     }
     public static void Drag(int x0, int y0, int x1, int y1) {
         Physical(); SetCursorPos(x0, y0); System.Threading.Thread.Sleep(150);
         mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(150);
         for (int i = 1; i <= 30; i++) { SetCursorPos(x0 + (x1 - x0) * i / 30, y0 + (y1 - y0) * i / 30); System.Threading.Thread.Sleep(20); }
         System.Threading.Thread.Sleep(700); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+    }
+    public static bool Maximised(IntPtr h) { return IsZoomed(h); }
+    public static void ShowMaximised(IntPtr h) { ShowWindowAsync(h, 3); }
+    public static void Click(int x, int y) {
+        Physical(); SetCursorPos(x, y); System.Threading.Thread.Sleep(150);
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
     }
     public static void Move(int x, int y) { Physical(); SetCursorPos(x, y); }
     public static System.Drawing.Bitmap Capture(int x, int y, int w, int h) {
@@ -108,6 +116,7 @@ public static class Desk {
 '@
 
 $steps = @{ 100 = 0; 125 = 1; 150 = 2; 175 = 3; 200 = 4 }
+$CTRL = 0x11; $M = 0x4D; $WIN = 0x5B; $LEFT = 0x25; $UP = 0x26
 $bad = New-Object System.Collections.ArrayList
 function Note($text) { Write-Host $text }
 function Fail($text) { [void]$bad.Add($text); Write-Host "[FAIL] $text" }
@@ -122,82 +131,166 @@ function Shot($name, $x, $y, $w, $h, [switch] $Log) {
     Write-Host 'END'
   }
 }
-function Start-App($scale, $open) {
-  $dir = Join-Path $env:RUNNER_TEMP "scaling-$scale-$open"
+function Set-Scale($scale) {
+  [void][Desk]::SetScale($steps[$scale])
+  Start-Sleep -Seconds 3
+  return ([Desk]::ScreenDpi() -eq 96 * $scale / 100)
+}
+# Something is drawn: more than a few colours along a diagonal of the window.
+function Test-Drawn($h) {
+  $c = [Desk]::Client($h)
+  $w = [Math]::Min(400, $c.Right - $c.Left); $t = [Math]::Min(300, $c.Bottom - $c.Top)
+  if ($w -lt 20 -or $t -lt 20) { return $false }
+  $b = [Desk]::Capture($c.Left, $c.Top, $w, $t)
+  $seen = @{}
+  for ($i = 0; $i -lt 100; $i++) { $seen[$b.GetPixel([int]($i * ($w - 1) / 99), [int]($i * ($t - 1) / 99)).ToArgb()] = 1 }
+  $b.Dispose()
+  return ($seen.Count -gt 4)
+}
+function Start-App($name) {
+  $dir = Join-Path $env:RUNNER_TEMP "scaling-$name"
   New-Item -ItemType Directory -Force (Join-Path $dir 'config') | Out-Null
   [IO.File]::WriteAllText((Join-Path $dir 'config\settings.json'), '{"ui":{"native":{"window":{"x":60,"y":40,"width":1100,"height":600}}}}')
   $env:SPOTIDWID_HOME = $dir
   $env:SPOTIDWID_DEMO = '1'
-  $env:SPOTIDWID_DEMO_OPEN = $open
+  $env:SPOTIDWID_DEMO_OPEN = ''
+  $clock = [Diagnostics.Stopwatch]::StartNew()
   $p = Start-Process -FilePath $Exe -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $Out 'scaling-stdout.log') -RedirectStandardError (Join-Path $Out 'scaling-stderr.log')
   $null = $p.Handle
-  $until = (Get-Date).AddSeconds(90)
-  do { Start-Sleep -Milliseconds 500; $h = [Desk]::MainWindow([uint32]$p.Id) } until ($h -ne [IntPtr]::Zero -or $p.HasExited -or (Get-Date) -gt $until)
-  Start-Sleep -Seconds 6
-  return @{ Process = $p; Window = [Desk]::MainWindow([uint32]$p.Id) }
+  do { Start-Sleep -Milliseconds 100; $h = [Desk]::MainWindow([uint32]$p.Id) } until ($h -ne [IntPtr]::Zero -or $p.HasExited -or $clock.Elapsed.TotalSeconds -gt 90)
+  $open = $clock.Elapsed.TotalSeconds
+  $drawn = $false
+  while (-not $drawn -and -not $p.HasExited -and $clock.Elapsed.TotalSeconds -lt 120) { Start-Sleep -Milliseconds 100; $drawn = Test-Drawn $h }
+  if ($drawn) { Note ("  window after {0:n1} s, drawn after {1:n1} s" -f $open, $clock.Elapsed.TotalSeconds) }
+  else {
+    Fail "$name`: nothing drawn after $([int]$clock.Elapsed.TotalSeconds) s"
+    Get-Content (Join-Path $Out 'scaling-stderr.log') -Tail 30 -Encoding UTF8 | ForEach-Object { Write-Host "    $_" }
+    Shot "blank-$name" 0 0 1920 1080
+  }
+  Start-Sleep -Seconds 3
+  return @{ Process = $p; Window = $h }
 }
-# The Winamp player's size, in Winamp's own pixels: 275 wide, a whole number of the screen's pixels each.
-function Check-Mini($h, $what, $want) {
-  $r = [Desk]::Client($h); $w = $r.Right - $r.Left; $t = $r.Bottom - $r.Top
-  Note ("  {0,-34} {1}" -f $what, [Desk]::Describe($h))
-  if ($want -and ($w -ne $want[0] -or $t -ne $want[1])) { Fail "$what`: the Winamp player is ${w}x${t}, not $($want[0])x$($want[1])" }
-  return @($w, $t)
+function Stop-App($app, $name) {
+  if ($app.Process.HasExited) { Fail "$name`: the app ended by itself (code $($app.Process.ExitCode))" } else { Stop-Process -Id $app.Process.Id -Force; $app.Process.WaitForExit() }
+}
+function Size($h) { $c = [Desk]::Client($h); return @(($c.Right - $c.Left), ($c.Bottom - $c.Top)) }
+# The Winamp player at its usual double size: a whole number of the screen's pixels for each of its own.
+function Mini-Size($scale) { $k = [int][Math]::Floor(2 * $scale / 100 + 0.5); return @((275 * $k), (232 * $k)) }
+function Check($h, $what, $want) {
+  $size = Size $h
+  Note ("  {0,-36} {1}" -f $what, [Desk]::Describe($h))
+  if ([Math]::Abs($size[0] - $want[0]) -gt 1 -or [Math]::Abs($size[1] - $want[1]) -gt 1) { Fail "$what`: $($size[0])x$($size[1]), not $($want[0])x$($want[1])" }
+}
+function Press($h, [byte[]] $keys, $seconds) { $null = [Desk]::Focus($h); [Desk]::Keys($keys); Start-Sleep -Seconds $seconds }
+# Drags the Winamp player by its title.
+function Drag-Mini($h, $x, $y) {
+  $c = [Desk]::Client($h); $w = $c.Right - $c.Left
+  [Desk]::Drag($c.Left + [int]($w * 0.3), $c.Top + [int]($w * 6 / 275), $x, $y); Start-Sleep -Seconds 2
 }
 
 Note "Fonts: $((Get-ChildItem C:\Windows\Fonts -Filter 'seg*' | ForEach-Object { $_.Name }) -join ', ')"
 foreach ($scale in $Scales) {
-  $ok = [Desk]::SetScale($steps[$scale])
-  Start-Sleep -Seconds 3
-  $dpi = [Desk]::ScreenDpi()
-  Note "=== $scale % (screen: $dpi dpi$(if (-not $ok) { ', the call was refused' })) ==="
-  if ($dpi -ne 96 * $scale / 100) { Note "This screen doesn't do $scale %: skipped"; continue }
-  $app = Start-App $scale ''
+  $ok = Set-Scale $scale
+  Note "=== $scale % (screen: $([Desk]::ScreenDpi()) dpi) ==="
+  if (-not $ok) { Note "This screen doesn't do $scale %: skipped"; continue }
+  $app = Start-App "$scale"
   $h = $app.Window
-  if ($h -eq [IntPtr]::Zero) { Fail "$scale %: no window"; Get-Content (Join-Path $Out 'scaling-stderr.log') -Tail 20; continue }
-  Note "  big window: $([Desk]::Describe($h))"
-  $c = [Desk]::Client($h)
+  if ($h -eq [IntPtr]::Zero) { continue }
   $k = $scale / 100
+  $big = @((1100 * $k), (600 * $k))
+  $mini = Mini-Size $scale
+  Check $h 'big window' $big
+  $c = [Desk]::Client($h)
   Shot "scale-$scale-whole" $c.Left $c.Top ($c.Right - $c.Left) ($c.Bottom - $c.Top)
   Shot "scale-$scale-left" $c.Left $c.Top ([int](440 * $k)) ([int](300 * $k)) -Log
   Shot "scale-$scale-right" ($c.Right - [int](330 * $k)) $c.Top ([int](330 * $k)) ([int](60 * $k)) -Log
   Shot "scale-$scale-bar" ($c.Left + [int](330 * $k)) ($c.Bottom - [int](90 * $k)) ([int](440 * $k)) ([int](90 * $k)) -Log
-  Note "  hit test on the maximise button: $([Desk]::HitTest($h, $c.Right - [int](68 * $k), $c.Top + [int](20 * $k))) (9: Windows' snap menu)"
 
-  Note "  focus: $([Desk]::Focus($h))"
-  [Desk]::Keys(0x11, 0x4D); Start-Sleep -Seconds 3
-  $size = Check-Mini $h 'Ctrl M' $null
-  if ($size[0] % 275 -ne 0) { Fail "$scale %: the Winamp player is $($size[0]) wide, not a multiple of 275" }
+  # The maximise button: known to Windows, and still a button of the app's.
+  $x = $c.Right - [int](68 * $k); $y = $c.Top + [int](20 * $k)
+  $hit = [Desk]::HitTest($h, $x, $y)
+  if ($hit -ne 9) { Fail "the maximise button is $hit to Windows, not 9 (no snap menu)" }
+  if ([Desk]::HitTest($h, $c.Right - [int](20 * $k), $y) -ne 1) { Fail 'the close button is not an ordinary part of the window any more' }
+  $null = [Desk]::Focus($h)
+  [Desk]::Move($x - 200, $y + 100); Start-Sleep -Milliseconds 300
+  [Desk]::Move($x - 3, $y); Start-Sleep -Milliseconds 150; [Desk]::Move($x, $y); Start-Sleep -Milliseconds 2500
+  Shot "scale-$scale-snap-menu" ($c.Right - [int](420 * $k)) $c.Top ([int](520 * $k)) ([int](320 * $k)) -Log
+  [Desk]::Click($x, $y); Start-Sleep -Seconds 2
+  Note ("  {0,-36} {1}" -f 'maximise button clicked', [Desk]::Describe($h))
+  if (-not [Desk]::Maximised($h)) { Fail "$scale %: a click on the maximise button did nothing" }
   $c = [Desk]::Client($h)
-  Shot "scale-$scale-mini" $c.Left $c.Top $size[0] $size[1]
+  [Desk]::Move($c.Left + 300, $c.Top + 300); Start-Sleep -Milliseconds 300
+  [Desk]::Click($c.Right - [int](68 * $k), $c.Top + [int](20 * $k)); Start-Sleep -Seconds 2
+  if ([Desk]::Maximised($h)) { Fail "$scale %: a second click on the maximise button did nothing" }
+  Check $h 'clicked again' $big
+
+  Press $h @($CTRL, $M) 3
+  Check $h 'Winamp player' $mini
+  $c = [Desk]::Client($h)
+  Shot "scale-$scale-mini" $c.Left $c.Top ($c.Right - $c.Left) ($c.Bottom - $c.Top)
   [Desk]::Command($h, 0xF030); Start-Sleep -Seconds 2
-  $null = Check-Mini $h 'maximised by a program' $size
-  [Desk]::Command($h, 0xF120); Start-Sleep -Seconds 1
-  $c = [Desk]::Client($h)
-  [Desk]::Drag($c.Left + [int]($size[0] / 2), $c.Top + [int](6 * $size[0] / 275), $c.Left + [int]($size[0] / 2), 0); Start-Sleep -Seconds 2
-  $null = Check-Mini $h 'dragged to the top of the screen' $size
-  [Desk]::Command($h, 0xF120); Start-Sleep -Seconds 1
-  $c = [Desk]::Client($h)
-  [Desk]::Drag($c.Left + [int]($size[0] / 2), $c.Top + [int](6 * $size[0] / 275), 0, 400); Start-Sleep -Seconds 2
-  $null = Check-Mini $h 'dragged to the left edge' $size
-  [Desk]::Keys(0x5B, 0x26); Start-Sleep -Seconds 2
-  $null = Check-Mini $h 'Windows key and Up' $size
-  [Desk]::Command($h, 0xF120); Start-Sleep -Seconds 1
+  Check $h '  maximised by a menu' $mini
+  [Desk]::ShowMaximised($h); Start-Sleep -Seconds 2
+  Check $h '  maximised by another program' $mini
+  Press $h @($WIN, $UP) 2
+  Check $h '  Windows key and Up' $mini
+  Press $h @($WIN, $LEFT) 2
+  Check $h '  Windows key and Left' $mini
+  Drag-Mini $h 700 0
+  Check $h '  dragged to the top' $mini
+  Drag-Mini $h 0 300
+  Check $h '  dragged to the left' $mini
+  Drag-Mini $h 500 200
+  Check $h '  dragged away again' $mini
   [Desk]::Command($h, 0xF020); Start-Sleep -Seconds 1
   [Desk]::Command($h, 0xF120); Start-Sleep -Seconds 1
-  $null = Check-Mini $h 'minimised and back' $size
-  $null = [Desk]::Focus($h)
-  [Desk]::Keys(0x11, 0x4D); Start-Sleep -Seconds 3
-  Note ("  {0,-34} {1}" -f 'big window again', [Desk]::Describe($h))
-  $c = [Desk]::Client($h)
-  if (-not $app.Process.HasExited -and (($c.Right - $c.Left) -ne 1100 * $k -or ($c.Bottom - $c.Top) -ne 600 * $k)) { Fail "$scale %: the big window came back as $($c.Right - $c.Left)x$($c.Bottom - $c.Top)" }
-  # Maximised, to the Winamp player and back.
+  Check $h '  minimised and back' $mini
+  Press $h @($CTRL, $M) 3
+  Check $h 'big window again' $big
+
+  # From the side of the screen it was snapped to.
+  Press $h @($WIN, $LEFT) 2
+  [Desk]::Keys(0x1B); Start-Sleep -Seconds 1
+  Note ("  {0,-36} {1}" -f 'snapped to the left', [Desk]::Describe($h))
+  $side = Size $h
+  Press $h @($CTRL, $M) 3
+  Check $h '  Winamp player from there' $mini
+  Drag-Mini $h 700 300
+  Check $h '  dragged' $mini
+  Press $h @($CTRL, $M) 3
+  Check $h '  big window again' $side
+  # And from maximised.
   [Desk]::Command($h, 0xF030); Start-Sleep -Seconds 2
-  $null = [Desk]::Focus($h)
-  [Desk]::Keys(0x11, 0x4D); Start-Sleep -Seconds 3
-  $null = Check-Mini $h 'Ctrl M from maximised' $size
-  [Desk]::Keys(0x11, 0x4D); Start-Sleep -Seconds 3
-  Note ("  {0,-34} {1}" -f 'back to maximised', [Desk]::Describe($h))
-  if ($app.Process.HasExited) { Fail "$scale %: the app ended by itself (code $($app.Process.ExitCode))" } else { Stop-Process -Id $app.Process.Id -Force }
+  Press $h @($CTRL, $M) 3
+  Check $h 'Winamp player from maximised' $mini
+  Drag-Mini $h 700 300
+  Check $h '  dragged' $mini
+  Press $h @($CTRL, $M) 3
+  Note ("  {0,-36} {1}" -f '  back', [Desk]::Describe($h))
+  if (-not [Desk]::Maximised($h)) { Fail "$scale %: the big window didn't come back maximised" }
+  Stop-App $app "$scale %"
+}
+
+# Another scaling (or a move to a screen that has one) while it's open.
+if (Set-Scale 100) {
+  Note '=== The scaling changes while the app is open ==='
+  $app = Start-App 'change'
+  $h = $app.Window
+  if ($h -ne [IntPtr]::Zero) {
+    foreach ($scale in 150, 100, 125) {
+      if (-not (Set-Scale $scale)) { continue }
+      Check $h "big window, now $scale %" @((1100 * $scale / 100), (600 * $scale / 100))
+    }
+    Press $h @($CTRL, $M) 3
+    Check $h 'Winamp player at 125 %' (Mini-Size 125)
+    foreach ($scale in 100, 150, 100) {
+      if (-not (Set-Scale $scale)) { continue }
+      Check $h "  now $scale %" (Mini-Size $scale)
+    }
+    Press $h @($CTRL, $M) 3
+    Note ("  {0,-36} {1}" -f 'big window again', [Desk]::Describe($h))
+    Stop-App $app 'change'
+  }
 }
 $null = [Desk]::SetScale(0)
 Note "=== $($bad.Count) problem(s) ==="

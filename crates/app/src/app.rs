@@ -1067,8 +1067,11 @@ impl App {
             Message::PlatformReady { see_through, hwnd } => {
                 self.see_through = see_through;
                 self.sync_scene();
-                // Every main window gets the taskbar's play buttons (Windows).
+                // Every main window gets the taskbar's play buttons and the
+                // snap menu on its maximise button (Windows).
                 platform::taskbar::attach(hwnd, self.player.playing);
+                platform::frame::set_maximize_button(Some(crate::view::MAXIMIZE_BUTTON));
+                platform::frame::attach(hwnd);
                 // Once only: a main window opened again after closing to the
                 // tray keeps the tray, media keys and overlay it had.
                 if self.tray.is_some() {
@@ -1099,10 +1102,12 @@ impl App {
                     // Up to the bottom of the window: lists may run on under the player bar.
                     self.set_list_heights((size.height - 100.0).max(300.0));
                     let lyrics = self.lyrics_relayout();
-                    return match self.window.filter(|_| self.visible && !self.mini.open) {
-                        Some(id) => Task::batch([lyrics, window::is_maximized(id).map(move |m| Message::Sized(size, m))]),
-                        None => lyrics,
+                    let more = match self.window.filter(|_| self.visible) {
+                        Some(_) if self.mini.open => self.mini_resized(size),
+                        Some(id) => window::is_maximized(id).map(move |m| Message::Sized(size, m)),
+                        None => Task::none(),
                     };
+                    return Task::batch([lyrics, more]);
                 }
                 window::Event::Focused => {
                     self.focused = true;
