@@ -117,7 +117,7 @@ fn activity<'a>(app: &App, line: &'a str) -> Element<'a, Message> {
 pub fn setup(app: &App) -> Element<'_, Message> {
     let e = &app.engine;
     let card = if e.setup { steps(app) } else { welcome() };
-    let card = container(card).padding(32).width(Length::Fill).max_width(CARD).style(theme::card);
+    let card = container(card).padding(32).width(Length::Fill).align_x(Alignment::Center).max_width(CARD).style(theme::card);
     let mut links = column![].spacing(theme::S2).align_x(Alignment::Center);
     // Those who set it up already, or came here on their own, can turn back.
     if e.setup && e.engine == Engine::BuiltIn && app.auth.playback {
