@@ -270,3 +270,11 @@ fn names_and_keys_are_kept_plain() {
     assert_eq!(clean_device_name(&"x".repeat(100)).len(), 60);
     assert!(looks_like_key(" abc.DEF-1 ") && !looks_like_key("") && !looks_like_key("a b"));
 }
+
+#[test]
+fn its_log_names_nobody() {
+    assert_eq!(private("GET https://spclient.wg.spotify.com/metadata?token=abc&market=x done"), "GET https://spclient.wg.spotify.com/metadata?… done");
+    assert_eq!(private("restored [session:31zz3bafwfzcoutttfs7rdg67ca4] id=5bda7d0a-e14f-490f-a362-06502dd229f2"), "restored [session:…] id=…");
+    let kept = "playing spotify:track:2q0pew6PrdLSZI2TYcJBMd \"Palisades\" [1:00 / 3:09] bitrate: 1400000 bits/s";
+    assert_eq!(private(kept), kept);
+}

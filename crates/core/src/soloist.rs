@@ -318,6 +318,8 @@ async fn run(config: &Config, start: &Start, tell: &Tell, mut stopped: watch::Re
                 let Some(current) = current.filter(|current| current.digest != build.digest) else { return Err(error) };
                 log::warn!("Soloist {} didn't start: {error:#}", build.label());
                 let _ = tokio::fs::remove_file(builds.join("pending.json")).await;
+                // It may have become the current one by now: then this one's end is final.
+                install::remember(&builds, "current.json", &current).await?;
                 build = current;
             }
         }
@@ -563,6 +565,23 @@ async fn look_for_newer(config: Config, builds: PathBuf, build: install::Build) 
 
 type Output = Box<dyn AsyncRead + Send + Unpin>;
 
+/// A line without what could be somebody's: the ends of addresses, which may
+/// hold sign-ins, and long identifiers. Song ids are shorter.
+fn private(line: &str) -> String {
+    const LONG: usize = 26;
+    let words = line.split_inclusive(char::is_whitespace).map(|word| match (word.find("://"), word.find('?')) {
+        (Some(_), Some(query)) => format!("{}?…{}", &word[..query], if word.ends_with(char::is_whitespace) { " " } else { "" }),
+        _ => word.to_string(),
+    });
+    let words: String = words.collect();
+    let part_of_id = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let parts = words.split_inclusive(|c| !part_of_id(c)).map(|part| match part.trim_end_matches(|c| !part_of_id(c)) {
+        id if id.len() >= LONG => format!("…{}", &part[id.len()..]),
+        _ => part.to_string(),
+    });
+    parts.collect()
+}
+
 /// Keeps what Soloist says in a file of its own, without the key. It has to be
 /// read in any case, or Soloist would wait for somebody to.
 async fn keep_output(path: PathBuf, key: String, outputs: impl Iterator<Item = Output>) {
@@ -573,7 +592,7 @@ async fn keep_output(path: PathBuf, key: String, outputs: impl Iterator<Item = O
             // By bytes: Windows programs don't always write UTF-8.
             let mut lines = BufReader::new(output).split(b'\n');
             while let Ok(Some(line)) = lines.next_segment().await {
-                let line = secrets::redact(String::from_utf8_lossy(&line).trim_end(), Some(&key)) + "\n";
+                let line = private(&secrets::redact(String::from_utf8_lossy(&line).trim_end(), Some(&key))) + "\n";
                 let mut file = file.lock().await;
                 file.1 += line.len();
                 if file.1 > LOG_LIMIT {

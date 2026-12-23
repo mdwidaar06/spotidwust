@@ -263,8 +263,6 @@ pub struct EngineState {
     pub bound: Option<Device>,
     bound_at: Option<Instant>,
     look_run: u64,
-    /// Once it's there, play there what plays here.
-    take_over: bool,
     /// It played when it stopped.
     resume: bool,
     /// Something chosen while it was away.
@@ -308,7 +306,6 @@ impl EngineState {
             bound: None,
             bound_at: None,
             look_run: 0,
-            take_over: false,
             resume: false,
             held: None,
             retries: 0,
@@ -517,11 +514,11 @@ impl App {
             Eng::Finish => self.engine.setup = false,
             Eng::Retry => {
                 self.engine.retries = 0;
-                return self.start_soloist(self.engine.take_over);
+                return self.start_soloist();
             }
             Eng::Again(run) => {
                 if self.engine.retrying && run == self.engine.run {
-                    return self.start_soloist(self.engine.take_over);
+                    return self.start_soloist();
                 }
             }
             Eng::PairAgain => return self.pair_again(),
@@ -567,7 +564,7 @@ impl App {
         self.engine_refresh();
         // Never paired yet: the setup goes on where it was left.
         self.engine.setup |= !self.core.settings().soloist_ready;
-        self.start_soloist(false)
+        self.start_soloist()
     }
 
     /// The focus check while the device name has unsaved edits.
@@ -638,7 +635,7 @@ impl App {
             return Task::none();
         }
         self.engine.retries = 0;
-        self.start_soloist(true)
+        self.start_soloist()
     }
 
     fn save_key(&mut self) -> Task<Message> {
@@ -660,7 +657,7 @@ impl App {
             return Task::none();
         }
         self.engine.retries = 0;
-        self.start_soloist(true)
+        self.start_soloist()
     }
 
     fn save_device_name(&mut self) -> Task<Message> {
@@ -669,7 +666,7 @@ impl App {
             self.toast(format!("Couldn't save the setting: {e}"));
         } else if self.engine.engine == Engine::Soloist && self.engine.status != Status::Off {
             // It goes by the new one from its next start on: now.
-            return self.start_soloist(self.on_soloist());
+            return self.start_soloist();
         }
         Task::none()
     }
@@ -690,7 +687,7 @@ impl App {
                 core.soloist_forget().await;
             }
         });
-        let start = self.start_soloist(true);
+        let start = self.start_soloist();
         Task::batch([away, forget.discard().chain(start)])
     }
 
@@ -700,11 +697,10 @@ impl App {
         self.engine.bound.is_some() && id(&self.engine.bound) == id(&self.ctl.devices.remote)
     }
 
-    /// Starts Soloist, anew if it runs. `take_over`: once it's there, play there.
-    fn start_soloist(&mut self, take_over: bool) -> Task<Message> {
+    /// Starts Soloist, anew if it runs.
+    fn start_soloist(&mut self) -> Task<Message> {
         let e = &mut self.engine;
         e.autostarted = true;
-        e.take_over = take_over;
         e.retrying = false;
         e.run += 1;
         let run = e.run;
@@ -765,7 +761,9 @@ impl App {
         let on = self.on_soloist();
         // It may stop in the middle of a song, which goes on when it's back.
         self.engine.resume |= on && self.ctl.devices.remote_playing;
-        if self.engine.bound.take().is_none() || !on {
+        let Some(bound) = self.engine.bound.take() else { return Task::none() };
+        self.ctl.devices.switching.take_if(|to| *to == Output::Device(bound.id));
+        if !on {
             return Task::none();
         }
         self.set_remote(None)
@@ -796,7 +794,9 @@ impl App {
         let Status::Ready { name, .. } = &self.engine.status else { return Task::none() };
         match result {
             Ok(found) => {
-                if let Some(device) = found.list.iter().find(|d| d.name == *name).cloned() {
+                // Two of that name: one of them is somebody else, or gone soon.
+                let mut named = found.list.iter().filter(|d| d.name == *name);
+                if let (Some(device), None) = (named.next().cloned(), named.next()) {
                     self.ctl.devices.list = found.list.clone();
                     return self.bind(device, &found);
                 }
@@ -824,7 +824,6 @@ impl App {
         e.setup &= e.chosen;
         let held = e.held.take();
         let resume = std::mem::take(&mut e.resume);
-        let take_over = std::mem::take(&mut e.take_over);
         if !self.demo && !self.core.settings().soloist_ready {
             if let Err(e) = self.core.update_settings(|s| s.soloist_ready = true) {
                 log::warn!("couldn't note that Soloist is set up: {e:#}");
@@ -833,14 +832,16 @@ impl App {
         // Whatever plays on another device stays there, unless something else is asked for.
         let elsewhere = found.playing && !device.active;
         if let Some(body) = held {
+            let stop = self.pause_here();
             let show = self.set_remote(Some(device.clone()));
-            return Task::batch([show, self.play_there(device.id, body)]);
+            return Task::batch([stop, show, self.play_there(device.id, body)]);
         }
-        let playing_here = self.ctl.devices.remote.is_none() && self.player.playing;
-        if resume && !found.playing {
+        // Spotify may still think that the one before plays.
+        if resume && !elsewhere {
             return self.go_on_there(device.id);
         }
-        if take_over && playing_here {
+        // What still plays in the built-in player moves over.
+        if self.ctl.devices.remote.is_none() && self.player.playing {
             return self.update(Message::Ctl(Ctl::UseDevice(Output::Device(device.id))));
         }
         self.ctl.devices.remote_playing = found.playing;
@@ -1050,5 +1051,121 @@ mod tests {
         let shown = format!("{:?}", Eng::KeyInput(draft.clone()));
         assert!(!shown.contains("test-key-123"), "{shown}");
         assert!(!draft.is_blank() && KeyDraft::new("  ".into()).is_blank());
+    }
+
+    // --- The whole way, on the app ---------------------------------------------
+
+    /// The app with Soloist as its player, on its way.
+    fn app(name: &str) -> App {
+        let dir = std::env::temp_dir().join(format!("spotidwid-engine-{name}-{}", std::process::id()));
+        let core = spotidwid_core::Core::new(dir.join("config"), dir.join("cache"), spotidwid_core::events::ignore()).unwrap();
+        core.update_settings(|s| s.engine = "soloist".into()).unwrap();
+        let (_, bus) = futures::channel::mpsc::unbounded();
+        let (mut app, _) = App::boot(core, bus, false);
+        app.engine.run = 1;
+        app.engine.key = Some(Source::Keyring);
+        let _ = app.soloist_told(1, Status::Starting);
+        let _ = app.soloist_told(1, ready());
+        app
+    }
+
+    fn found(list: Vec<Device>, playing: bool) -> Found {
+        Found { list, playing }
+    }
+
+    fn phone(active: bool) -> Device {
+        Device { id: "p".into(), name: "Phone".into(), kind: "Smartphone".into(), volume: None, active }
+    }
+
+    fn look(app: &mut App, found: Found) {
+        let run = app.engine.look_run;
+        let _ = app.soloist_looked(run, 0, Ok(found));
+    }
+
+    fn remote(app: &App) -> Option<&str> {
+        app.ctl.devices.remote.as_ref().map(|d| d.id.as_str())
+    }
+
+    fn song() -> Option<spotidwid_core::queue::Item> {
+        serde_json::from_value(serde_json::json!({ "uid": 1, "uri": "spotify:track:x", "name": "x", "artists": [], "album": null, "show": null, "image": null, "duration_ms": 1000, "explicit": false })).ok()
+    }
+
+    #[tokio::test]
+    async fn it_connects_by_itself() {
+        use super::super::Transport;
+        let mut app = app("connects");
+        assert!(app.soloist_away(Transport::Play) && app.soloist_away(Transport::Toggle));
+        look(&mut app, found(vec![phone(false)], false));
+        assert_eq!(remote(&app), None, "not listed yet");
+        look(&mut app, found(vec![device(), Device { id: "other".into(), ..device() }], false));
+        assert_eq!(remote(&app), None, "which one?");
+        look(&mut app, found(vec![phone(false), device()], false));
+        assert_eq!(remote(&app), Some("d"));
+        assert!(app.on_soloist() && !app.soloist_away(Transport::Play));
+        assert!(app.ctl.devices.switching.is_none(), "nothing starts by itself");
+        assert!(app.core.settings().soloist_ready, "from now on without the setup");
+        // News of an earlier start changes nothing.
+        let _ = app.soloist_told(0, Status::Failed(Failure::Stopped));
+        assert!(app.on_soloist());
+    }
+
+    #[tokio::test]
+    async fn music_on_another_device_stays_there() {
+        let mut app = app("elsewhere");
+        look(&mut app, found(vec![phone(true), device()], true));
+        assert_eq!(remote(&app), Some("p"));
+        assert!(app.engine.bound.is_some() && !app.on_soloist());
+    }
+
+    #[tokio::test]
+    async fn what_plays_here_moves_over() {
+        use super::super::Transport;
+        let mut app = app("moves");
+        app.player.item = song();
+        assert!(app.player.item.is_some());
+        app.player.playing = true;
+        assert!(!app.soloist_away(Transport::Toggle) && !app.soloist_away(Transport::Pause), "it can be paused until then");
+        look(&mut app, found(vec![device()], false));
+        assert!(!app.player.playing, "paused here");
+        assert!(app.ctl.devices.switching == Some(Output::Device("d".into())));
+        // If that fails, the controls go to Soloist all the same.
+        let _ = app.update(Ctl::Switched(Output::Device("d".into()), Err("no".into())).into());
+        assert_eq!(remote(&app), Some("d"));
+    }
+
+    #[tokio::test]
+    async fn a_song_chosen_early_waits_and_never_plays_twice() {
+        let mut app = app("held");
+        app.player.item = song();
+        app.player.playing = true;
+        let _ = app.update(Eng::Hold(serde_json::json!({ "uris": ["spotify:track:y"] })).into());
+        assert!(app.engine.held.is_some());
+        look(&mut app, found(vec![device()], false));
+        assert!(app.engine.held.is_none() && !app.ctl.devices.local.as_ref().unwrap().playing);
+        assert_eq!(remote(&app), Some("d"));
+        // A late word from the built-in player doesn't take the controls back.
+        let late = crate::app::PlayerState { playing: true, ..Default::default() };
+        assert!(app.local_state(late).is_none());
+        assert_eq!(remote(&app), Some("d"));
+    }
+
+    #[tokio::test]
+    async fn after_a_crash_it_goes_on() {
+        let mut app = app("crash");
+        look(&mut app, found(vec![device()], false));
+        app.ctl.devices.remote_playing = true;
+        let _ = app.soloist_told(1, Status::Failed(Failure::Stopped));
+        assert!(app.engine.retrying && app.engine.bound.is_none() && remote(&app).is_none());
+        let _ = app.engine_update(Eng::Again(1));
+        let run = app.engine.run;
+        assert_eq!(run, 2);
+        let _ = app.soloist_told(run, ready());
+        // Spotify still lists it as playing, as it was before.
+        look(&mut app, found(vec![Device { active: true, ..device() }], true));
+        assert!(app.ctl.devices.switching == Some(Output::Device("d".into())));
+        // Back to the built-in player meanwhile: the switch means nothing any more.
+        let _ = app.use_engine(Engine::BuiltIn);
+        let _ = app.update(Ctl::Switched(Output::Device("d".into()), Ok(())).into());
+        assert_eq!(remote(&app), None);
     }
 }

@@ -1492,6 +1492,9 @@ impl App {
             }
             Message::Save(msg) => return self.save_update(msg),
             Message::Transport(action) => {
+                if self.soloist_away(action) {
+                    return self.engine_update(Eng::NotYet);
+                }
                 // Answer at once; the engine confirms with a state event.
                 match action {
                     Transport::Toggle if self.player.item.is_some() => {
@@ -1923,8 +1926,8 @@ impl App {
         subs.extend(self.widget_subscription());
         subs.extend(self.engine_subscription());
         if self.ctl.devices.remote.is_some() && !self.demo {
-            // Ask the device in use what it plays; less often while hidden.
-            let every = if self.on_screen() { controls::REMOTE_POLL } else { controls::REMOTE_POLL * 5 };
+            // Ask the device in use what it plays; less often while hidden or paused.
+            let every = if self.on_screen() && self.player.playing { controls::REMOTE_POLL } else { controls::REMOTE_POLL * 5 };
             subs.push(time::every(every).map(|_| Message::Ctl(Ctl::Poll)));
         }
         if !self.on_screen() {

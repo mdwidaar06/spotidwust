@@ -78,8 +78,12 @@ pub fn run_if_asked() {
 #[cfg(windows)]
 fn allow(program: &Path) -> bool {
     use std::os::windows::process::CommandExt;
-    // Windows' own, wherever it was started from.
-    let netsh = Path::new(&std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32\\netsh.exe");
+    // Windows' own, whatever the environment says.
+    let mut system = [0u16; 260];
+    // SAFETY: it writes at most as much as the buffer holds.
+    let length = unsafe { windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut system)) } as usize;
+    let Some(system) = system.get(..length).filter(|s| !s.is_empty()) else { return false };
+    let netsh = Path::new(&String::from_utf16_lossy(system)).join("netsh.exe");
     // There may be nothing to forget: only the last answer counts.
     orders(program).map(|order| std::process::Command::new(&netsh).args(order).creation_flags(0x0800_0000).status().is_ok_and(|s| s.success())).last() == Some(&true)
 }

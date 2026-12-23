@@ -381,7 +381,8 @@ impl Engine {
                 self.emit_state();
                 (self.events)(Event::KeyRefused);
             }
-            PlayerEvent::Stopped { .. } => {
+            // Old news once the next song is on its way.
+            PlayerEvent::Stopped { .. } if self.stopped.load(Ordering::Relaxed) => {
                 self.set_clock(false, false, 0);
                 self.emit_state();
             }
@@ -845,6 +846,7 @@ mod tests {
         // The song is still there, and Play tries it again.
         assert!(engine.is_current(ONE));
         engine.play();
+        engine.handle(PlayerEvent::Stopped { play_request_id: 1, track_id: SpotifyUri::from_uri(&format!("spotify:track:{ONE}")).unwrap() });
         assert_eq!(engine.flags(), (true, true));
         engine.shutdown();
     }

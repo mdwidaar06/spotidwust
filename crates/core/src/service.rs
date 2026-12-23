@@ -11,7 +11,7 @@ use crate::queue::{Item, List, Repeat, Snapshot};
 use crate::secrets::{self, Secret};
 use crate::soloist::{self, Soloist};
 use crate::web::WebApi;
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Result, ensure};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,7 +30,7 @@ pub struct AuthStatus {
     pub redirect_uri: String,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Transport {
     Toggle,
     Play,
@@ -205,8 +205,10 @@ impl Core {
     /// signed in: its start failed before, and may work now. Not while
     /// Spotify Soloist plays instead.
     async fn started(&self) -> Result<Arc<Engine>> {
+        // Two players at once: never. What this one still plays can be stopped.
+        ensure!(self.settings.lock().engine != "soloist", "That doesn't work with Spotify Soloist");
         let engine = self.player().await;
-        if engine.is_ok() || self.settings.lock().engine == "soloist" || !self.playback_grant.has_refresh_token() {
+        if engine.is_ok() || !self.playback_grant.has_refresh_token() {
             return engine;
         }
         self.engine_start().await.map_err(|e| anyhow!("Playback couldn't start: {e:#}"))?;
@@ -288,10 +290,11 @@ impl Core {
             // Kept for the next start even if there's no player yet.
             self.update_settings(|s| s.volume = v.clamp(0.0, 1.0))?;
         }
-        let engine = match self.player().await {
-            Err(_) if matches!(action, Transport::Volume(_)) => return Ok(()),
-            Err(_) if matches!(action, Transport::Toggle | Transport::Play | Transport::Next | Transport::Previous) => self.started().await?,
-            engine => engine?,
+        let engine = match (self.player().await, action) {
+            (Err(_), Transport::Volume(_)) => return Ok(()),
+            (Ok(engine), Transport::Toggle) if engine.is_playing() => engine,
+            (_, Transport::Toggle | Transport::Play | Transport::Next | Transport::Previous) => self.started().await?,
+            (engine, _) => engine?,
         };
         let needs_spotify = match action {
             Transport::Toggle => !engine.is_playing(),
@@ -460,7 +463,7 @@ mod tests {
         core.transport(Transport::Volume(0.4)).await.unwrap();
         // With Spotify Soloist as the player, Play never starts this one, signed in or not.
         core.update_settings(|s| s.engine = "soloist".into()).unwrap();
-        assert!(core.transport(Transport::Play).await.unwrap_err().to_string().contains("isn't set up"));
+        assert!(core.transport(Transport::Play).await.unwrap_err().to_string().contains("Soloist"));
         assert!(core.engine.lock().await.is_none());
         assert_eq!(Settings::load(&dir.join("config")).volume, 0.4);
         let _ = std::fs::remove_dir_all(dir);

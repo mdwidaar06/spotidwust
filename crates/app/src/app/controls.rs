@@ -432,6 +432,8 @@ impl App {
                 }
             }
             Ctl::UseDevice(to) => return self.use_device(to),
+            // It isn't wanted any more: the player was changed meanwhile.
+            Ctl::Switched(to, _) if self.ctl.devices.switching.as_ref() != Some(&to) => {}
             Ctl::Switched(to, result) => {
                 self.ctl.devices.switching = None;
                 match result {
@@ -439,7 +441,13 @@ impl App {
                         self.ctl.popover = None;
                         return self.switched(to);
                     }
-                    Err(e) => self.toast(format!("Couldn't switch devices: {e}")),
+                    Err(e) => {
+                        self.toast(format!("Couldn't switch devices: {e}"));
+                        // Soloist is this computer's player all the same.
+                        if let (None, Some(bound)) = (&self.ctl.devices.remote, &self.engine.bound) {
+                            return self.set_remote(Some(bound.clone()));
+                        }
+                    }
                 }
             }
             Ctl::Poll => return self.poll_remote(),
@@ -677,7 +685,8 @@ impl App {
         if d.remote.is_none() {
             return Some(state);
         }
-        if state.playing {
+        // With Soloist it's about to stop.
+        if state.playing && self.engine.engine == Engine::BuiltIn {
             d.remote = None;
             d.remote_playing = false;
             d.local = None;
@@ -729,21 +738,33 @@ impl App {
         after
     }
 
+    /// This would play, and Soloist isn't there to do it. What the built-in
+    /// player still plays can be stopped until then, and the volume is kept.
+    pub(super) fn soloist_away(&self, action: Transport) -> bool {
+        let still = match action {
+            Transport::Volume(_) | Transport::Pause => true,
+            Transport::Toggle => self.player.playing,
+            _ => false,
+        };
+        self.engine.waiting() && self.ctl.devices.remote.is_none() && !still
+    }
+
     /// Sends a transport action to the device in use (None: none is).
     pub(super) fn remote_transport(&self, action: Transport) -> Option<Task<Message>> {
-        let Some(remote) = &self.ctl.devices.remote else {
-            // Soloist isn't there yet. The volume is kept for later.
-            // What the built-in player still plays can be stopped until then.
-            let wait = self.engine.waiting() && !self.player.playing && !matches!(action, Transport::Volume(_) | Transport::Pause);
-            return wait.then(|| Task::done(Eng::NotYet.into()));
+        // `Message::Transport` has already flipped `playing` to what's wanted.
+        let stop = action == Transport::Pause || action == Transport::Toggle && !self.player.playing && self.player.item.is_some();
+        let id = match (&self.ctl.devices.remote, &self.engine.bound) {
+            (Some(remote), _) => remote.id.clone(),
+            // Soloist is about to take over. What plays until then is the built-in player.
+            (None, Some(bound)) if !stop => bound.id.clone(),
+            _ if action != Transport::Toggle && self.soloist_away(action) => return Some(Task::done(Eng::NotYet.into())),
+            _ => return None,
         };
-        let id = remote.id.clone();
         if self.demo {
             return Some(Task::none());
         }
         use reqwest::Method;
         let play = match action {
-            // `Message::Transport` has already flipped `playing` to what's wanted.
             Transport::Toggle => Some(self.player.playing || self.player.item.is_none()),
             Transport::Play => Some(true),
             Transport::Pause => Some(false),
@@ -793,16 +814,16 @@ impl App {
     /// plays as itself, from the song picked; anything else as a list of songs.
     /// `at` starts the first one part-way in (an episode's resume point).
     pub(super) fn remote_play(&self, uris: Vec<String>, index: usize, context: Option<String>, at: u32) -> Option<Task<Message>> {
-        let soloist = self.engine.engine == Engine::Soloist;
-        if self.ctl.devices.remote.is_none() && !soloist {
+        let device = self.ctl.devices.remote.as_ref().or(self.engine.bound.as_ref());
+        if device.is_none() && self.engine.engine != Engine::Soloist {
             return None;
         }
         let mut body = remote_play_body(&uris, index, context.as_deref());
         if at > 0 {
             body["position_ms"] = json!(at);
         }
-        Some(match &self.ctl.devices.remote {
-            Some(remote) => self.play_there(remote.id.clone(), body),
+        Some(match device {
+            Some(device) => self.play_there(device.id.clone(), body),
             // It starts once Soloist is there.
             None => Task::done(Eng::Hold(body).into()),
         })
@@ -858,7 +879,7 @@ impl App {
     }
 
     /// Pauses the built-in player at once, as the play button would.
-    fn pause_here(&mut self) -> Task<Message> {
+    pub(super) fn pause_here(&mut self) -> Task<Message> {
         if !self.player.playing {
             return Task::none();
         }
