@@ -4,7 +4,7 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
-## [0.7.6] - 2026-12-22
+## [0.7.6] - 2026-12-23
 
 Spotify Soloist sets itself up and connects by itself each time, and the
 built-in player no longer loads for ever. For Windows and Linux; the Mac version
