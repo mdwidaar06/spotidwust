@@ -407,8 +407,8 @@ impl EngineState {
             Status::NeedsKey => Some(Banner { title: "Soloist needs your key", text: "The key you saved can't be found.".into(), busy: false, buttons: vec![("Add your key", Eng::SetUp), built_in] }),
             Status::Downloading { .. } => busy("Downloading Soloist", format!("{} Straight from Spotify.", self.line())),
             Status::Pairing { .. } if self.since.elapsed() >= PAIRING_GRACE => Some(Banner {
-                title: "Soloist needs to be connected again",
-                text: "Spotify signed it out. Choose it once more in the Spotify app.".into(),
+                title: "Connect Soloist in Spotify",
+                text: "It has to be chosen in the Spotify app before it can play here.".into(),
                 busy: false,
                 buttons: vec![("Connect", Eng::SetUp), built_in],
             }),

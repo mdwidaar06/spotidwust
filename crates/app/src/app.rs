@@ -735,6 +735,8 @@ impl App {
     }
 
     fn go(&mut self, page: Page, record: bool) -> Task<Message> {
+        // The setup makes way for the page. A banner leads back to it.
+        self.engine.setup = false;
         // Going anywhere leaves the full-screen view, the page shown included.
         let leave = if self.panel.full { self.panel_update(Pnl::Full(false)) } else { Task::none() };
         if page == self.page {
