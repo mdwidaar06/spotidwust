@@ -11,10 +11,16 @@ const LONG: Duration = Duration::from_secs(30);
 fn stand_in() -> &'static Vec<u8> {
     static PROGRAM: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     PROGRAM.get_or_init(|| {
-        let built = std::process::Command::new(env!("CARGO")).args(["build", "--offline", "-q", "--example", "fake_soloist"]).current_dir(env!("CARGO_MANIFEST_DIR")).status();
-        assert!(built.is_ok_and(|status| status.success()), "the stand-in doesn't build");
-        let examples = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("examples");
-        std::fs::read(examples.join(if cfg!(windows) { "fake_soloist.exe" } else { "fake_soloist" })).unwrap()
+        let built = std::process::Command::new(env!("CARGO"))
+            .args(["build", "--offline", "-q", "--example", "fake_soloist", "--message-format=json"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "the stand-in doesn't build: {}", String::from_utf8_lossy(&built.stderr));
+        // Where it is differs from one Cargo to the next, so Cargo has to say it.
+        let said = String::from_utf8(built.stdout).unwrap();
+        let program = said.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).find_map(|m| m["executable"].as_str().map(PathBuf::from));
+        std::fs::read(program.unwrap()).unwrap()
     })
 }
 
