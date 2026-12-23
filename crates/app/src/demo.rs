@@ -2,6 +2,8 @@
 //! generated covers and a playing song with a made-up waveform and tune,
 //! without signing in or playing audio. For screenshots, layout
 //! work and measuring the interface's own memory and CPU use.
+use crate::app::controls::{Device, Found};
+use crate::app::engine::{Eng, KeyDraft};
 use crate::app::updates::{running, Card};
 use crate::app::{App, Message, Mini, Page, Wgt};
 use crate::covers::Loaded;
@@ -12,6 +14,7 @@ use spotidwid_core::lyrics::{Line, Lyrics, Word};
 use spotidwid_core::queue::{Item, Named, Queue};
 use spotidwid_core::update::{newer, Asset, Platform, Release, Update, Version};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 mod tune;
 pub use tune::hear;
@@ -36,6 +39,11 @@ fn open_messages(wanted: &str) -> Vec<Message> {
         .filter_map(|what| match what.trim() {
             "mini" => Some(Message::Mini(Mini::Toggle)),
             "widget" => Some(Message::Widget(Wgt::Toggle)),
+            // Setting Soloist up, with a made-up key: it stops where the user would pair it for a while.
+            "soloist" => Some(Eng::SetUp.into()),
+            "soloist-key" => Some(Message::Engine(Eng::KeyInput(KeyDraft::new("demo-key".into())))),
+            "soloist-go" => Some(Eng::SaveKey.into()),
+            "soloist-help" => Some(Eng::Help.into()),
             _ => None,
         })
         .collect()
@@ -110,7 +118,8 @@ fn waveform(duration_ms: u32) -> Vec<f32> {
 
 pub fn fill(app: &mut App) {
     app.auth.web = true;
-    app.auth.playback = true;
+    // As after the first sign-in: it asks which player to use.
+    app.auth.playback = !std::env::var("SPOTIDWID_DEMO_OPEN").is_ok_and(|open| open.contains("soloist-welcome"));
     app.auth.engine_ready = true;
     app.auth.client_id_valid = true;
     app.user_name = Some("Demo".into());
@@ -381,6 +390,26 @@ fn words(text: &str, t: u32, step: u32) -> Vec<Word> {
 
 /// Spotify Connect devices for the devices menu, as `/me/player/devices`
 /// lists them.
+/// Soloist as it would come up, step by step.
+pub fn soloist(run: u64) -> Task<Message> {
+    use spotidwid_core::soloist::Status;
+    let name = || "Spotidwid (1a2b)".to_string();
+    let total = 30_000_000;
+    let steps = [
+        (900, Status::Downloading { received: 0, total }),
+        (500, Status::Downloading { received: total * 2 / 5, total }),
+        (700, Status::Downloading { received: total * 9 / 10, total }),
+        (500, Status::Pairing { name: name(), program: "soloist.exe".into() }),
+        (12_000, Status::Ready { name: name(), version: "1.0".into() }),
+    ];
+    steps.into_iter().fold(Task::none(), |before, (wait, status)| before.chain(Task::perform(tokio::time::sleep(Duration::from_millis(wait)), move |()| Eng::Told(run, status.clone()).into())))
+}
+
+pub fn soloist_found() -> Found {
+    let device = |id: &str, name: &str, kind: &str| Device { id: id.into(), name: name.into(), kind: kind.into(), volume: Some(80), active: false };
+    Found { list: vec![device("demosoloist", "Spotidwid (1a2b)", "Computer"), device("demodevice0", "Phone", "Smartphone")], playing: false }
+}
+
 pub fn devices() -> Vec<serde_json::Value> {
     [("Phone", "Smartphone", Some(62)), ("Kitchen speaker", "Speaker", Some(35)), ("Living room TV", "TV", None), ("Work laptop", "Computer", Some(80))]
         .iter()

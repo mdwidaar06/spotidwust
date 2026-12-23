@@ -2,17 +2,15 @@
 //! (Spotify's own Spotify Connect player for desktops; see
 //! `spotidwid_core::soloist`).
 //!
-//! Switching to Soloist: the choice is saved and,
-//! once Soloist and an API key are there, Soloist starts in the background.
-//! As soon as it shows up as a Spotify Connect device, what plays here moves
-//! to it, through the devices menu's own hand-over. Back to the built-in
-//! player: Soloist stops, the player bar comes back here if it showed
-//! Soloist, and the built-in player starts if it hasn't yet.
-//!
-//! With Soloist as the engine, Spotidwid starts it at launch instead of the
-//! built-in player. Then Soloist only becomes the device the controls drive:
-//! nothing starts playing by itself, and music playing
-//! on another device stays there.
+//! Setting Soloist up is one card with one job at a time (`Stage`): the key,
+//! the download, and choosing it once in the Spotify app. That's needed only
+//! the first time. From then on Spotidwid starts Soloist by itself at launch,
+//! instead of the built-in player, and it's connected a moment later: it
+//! becomes the device the controls drive. Nothing starts playing by itself,
+//! and music playing on another device stays there. If Soloist stops, it's
+//! started again a few times, and what it played goes on. A song chosen while
+//! it's away starts when it's back. What needs the user is said in a banner
+//! over the page (`Banner`). All this follows Spotifast.
 //!
 //! The API key goes straight from the field to the system keyring
 //! (`secrets::set`). The interface only ever learns where a key comes from,
@@ -20,33 +18,42 @@
 //! a pretend key in memory instead, so a demo profile never writes to the
 //! real keyring, and it pretends to start Soloist.
 //!
-//! Nothing here ticks unless Settings shows Soloist: then its status is read
-//! every 4 s.
-use super::controls::{parse_devices, Ctl, Found, Output};
+//! Nothing here ticks: Soloist's news comes by itself.
+use super::controls::{parse_devices, Ctl, Device, Found, Output};
 use super::{err, App, Message, Page};
-use crate::ui::progress::{Progress, RESULT_FOR};
 use iced::keyboard::{self, key::Named, Key};
 use iced::widget::operation as op;
-use iced::{event, mouse, time, Event, Subscription, Task};
+use iced::{event, mouse, Event, Subscription, Task};
 use serde_json::Value;
+use spotidwid_core::auth::Kind;
 use spotidwid_core::config::Settings;
 use spotidwid_core::secrets::{self, Secret, Source};
-use spotidwid_core::soloist::{self, Quality, Status};
+use spotidwid_core::soloist::{self, Failure, Quality, Status};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// How often Settings reads Soloist's status while it shows it.
-const POLL: Duration = Duration::from_secs(4);
-/// After Soloist starts: how many times, and how often, to look for it
-/// among the Spotify Connect devices (it takes a few seconds to appear).
+/// Signed in, Soloist shows up among the devices about a second later.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// After this many looks it takes its time: look less often, and after some
+/// minutes hardly ever.
 const LOOKS: u32 = 20;
-const LOOK_EVERY: Duration = Duration::from_millis(1500);
-/// How long the demo pretends a start takes.
-const DEMO_START: Duration = Duration::from_millis(900);
-/// Where Soloist is downloaded.
-pub const DOWNLOAD_URL: &str = "https://developer.spotify.com/documentation/soloist";
-/// Longest shown path, in characters, before its middle gives way to "…".
-const PATH_CHARS: usize = 64;
+/// How long a start may take before a banner says what it's doing.
+const GRACE: Duration = Duration::from_secs(10);
+/// Every start is "not signed in" until Soloist has answered, and a lost
+/// sign-in mostly comes back. Only after this does it need the user.
+const PAIRING_GRACE: Duration = Duration::from_secs(20);
+/// How long a step of the setup may be silent before it says why.
+const SLOW: Duration = Duration::from_secs(20);
+/// How long the setup waits to be paired before the help opens by itself.
+const HELP_AFTER: Duration = Duration::from_secs(45);
+/// The waits before a stopped Soloist is started again.
+const RETRIES: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(10), Duration::from_secs(30)];
+/// One that ran this long gets all of them again.
+const STABLE: Duration = Duration::from_secs(60);
+/// Where the user gets a key.
+pub const KEY_URL: &str = "https://developer.spotify.com/dashboard/soloist";
+/// The setup's steps.
+pub const STEPS: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
@@ -83,8 +90,8 @@ impl Engine {
     /// The Engine row's note: what each one means for the rest of the app.
     pub fn note(self) -> &'static str {
         match self {
-            Engine::BuiltIn => "Plays here at up to 320 kbps, with the live waveform, spectrum and EQ.",
-            Engine::Soloist => "Spotify's own Connect player, run in the background. The waveform, spectrum, EQ and queue editing need the built-in player.",
+            Engine::BuiltIn => "Plays here at up to 320 kbps, with the live waveform, spectrum and equalizer.",
+            Engine::Soloist => "Spotify's own player, in the background, up to lossless. The waveform, spectrum, equalizer and queue editing need the built-in player.",
         }
     }
 }
@@ -116,13 +123,42 @@ impl std::fmt::Debug for KeyDraft {
 pub enum Eng {
     /// The Engine segmented control.
     Use(Engine),
-    /// Browse… for soloist.exe, and what the dialog returned.
-    Browse,
-    Picked(Option<PathBuf>),
-    /// Forget the chosen path: look next to Spotidwid and on PATH again.
-    ResetPath,
+    // The setup
+    /// Open it, and go on as far as it gets.
+    SetUp,
+    NotNow,
     KeyInput(KeyDraft),
     SaveKey,
+    /// Enter a different key.
+    NewKey,
+    /// "Soloist isn't in the list" was pressed.
+    Help,
+    /// Let other devices reach Soloist through the Windows firewall, and what came of it.
+    Allow,
+    Allowed(Result<(), String>),
+    /// "Start listening".
+    Finish,
+    // Running
+    /// Start it again, now.
+    Retry,
+    /// Start it again by itself, if it's still that run that failed.
+    Again(u64),
+    /// Forget the sign-in and pair anew.
+    PairAgain,
+    /// What Soloist itself has come to, in which run.
+    Told(u64, Status),
+    /// It's time to look at the clock again: something may have taken long.
+    Late,
+    /// Look for Soloist among the Spotify Connect devices: which run of
+    /// looks, and which look of it.
+    Look { run: u64, attempt: u32 },
+    Looked { run: u64, attempt: u32, result: Result<Found, String> },
+    /// Something to play, once Soloist is there.
+    Hold(Value),
+    /// A button of the player while Soloist isn't there.
+    NotYet,
+    CloseRefused,
+    // Settings
     RemoveKey,
     DeviceName(String),
     SaveDeviceName,
@@ -130,17 +166,6 @@ pub enum Eng {
     /// field lose focus? (iced's text input has no blur message.)
     CheckBlur,
     Focused(bool),
-    Start,
-    Started(Result<Status, String>),
-    /// Look for Soloist among the Spotify Connect devices: which run of
-    /// looks, and which look of it.
-    Look { run: u64, attempt: u32 },
-    Looked { run: u64, attempt: u32, result: Result<Found, String> },
-    Stop,
-    /// Read Soloist's status again (Settings shows it).
-    Refresh,
-    /// The tick or cross on the Start button has shown long enough.
-    Ready,
 }
 
 impl From<Eng> for Message {
@@ -186,66 +211,210 @@ impl KeyStore {
     }
 }
 
-/// The Playback engine section, kept on the app.
+/// Where the setup is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stage {
+    /// A key is needed; or why the last one didn't do.
+    Key(Option<String>),
+    Starting,
+    /// How much of it, once that's known.
+    Downloading(Option<f32>),
+    /// To be chosen in the Spotify app under this name.
+    Pairing(String),
+    /// Signed in; Spotify has yet to list it.
+    Verifying(String),
+    Ready,
+    Failed(Failure),
+}
+
+impl Stage {
+    /// Which step that is; after the last one all are done.
+    pub fn step(&self) -> usize {
+        match self {
+            Stage::Key(_) => 1,
+            Stage::Starting | Stage::Downloading(_) | Stage::Failed(_) => 2,
+            Stage::Pairing(_) | Stage::Verifying(_) => 3,
+            Stage::Ready => STEPS + 1,
+        }
+    }
+}
+
+/// What the banner over the page says about the player.
+#[derive(Debug, Clone)]
+pub struct Banner {
+    pub title: &'static str,
+    pub text: String,
+    /// It's being worked on.
+    pub busy: bool,
+    /// The first is the one that helps most.
+    pub buttons: Vec<(&'static str, Eng)>,
+}
+
+/// The playback engine, kept on the app.
 #[derive(Debug)]
 pub struct EngineState {
     pub engine: Engine,
-    /// Soloist's status as last read (never while drawing).
     pub status: Status,
-    /// The path chosen in Settings; empty: next to Spotidwid, then PATH.
-    pub path: String,
+    /// Since when it's been that.
+    since: Instant,
+    /// Counts the starts, to tell their news apart.
+    run: u64,
+    /// Soloist among the devices, once Spotify lists it.
+    pub bound: Option<Device>,
+    bound_at: Option<Instant>,
+    look_run: u64,
+    /// Once it's there, play there what plays here.
+    take_over: bool,
+    /// It played when it stopped.
+    resume: bool,
+    /// Something chosen while it was away.
+    held: Option<Value>,
+    retries: usize,
+    /// It will be started again by itself.
+    pub retrying: bool,
+    /// It has failed or been slow since it was last there.
+    troubled: bool,
+    /// Started once at launch.
+    autostarted: bool,
+    /// The setup is open; whether the user opened it, and the help in it.
+    pub setup: bool,
+    chosen: bool,
+    pub new_key: bool,
+    help: Option<bool>,
+    /// The first question, which player to use, has been answered with the built-in one.
+    pub declined: bool,
     /// Where the API key comes from, if there is one.
     pub key: Option<Source>,
     pub key_input: KeyDraft,
+    key_error: Option<String>,
     pub device_input: String,
-    /// The device name as saved, cleaned.
+    /// The device name as saved, cleaned. Empty: one of Spotidwid's.
     pub device_saved: String,
-    pub start: Progress,
-    /// Looking for Soloist among the devices after it started.
-    pub looking: bool,
-    look_run: u64,
-    /// Once Soloist shows up, play there (started from Settings), rather
-    /// than only drive it (started at launch).
-    take_over: bool,
     /// How good what Soloist plays is, once it has said so.
     pub quality: Option<Quality>,
-    /// Why the last start failed.
-    pub error: Option<String>,
-    /// Soloist has been started once at launch.
-    autostarted: bool,
     store: KeyStore,
-    /// Demo mode's pretend Soloist is running.
-    demo_running: bool,
 }
 
 impl EngineState {
     /// From the saved settings. Reads nothing else: `App::engine_refresh`
-    /// fills in Soloist's status and the key.
+    /// looks for the key.
     pub fn new(settings: &Settings, demo: bool) -> Self {
         let device = soloist::clean_device_name(&settings.soloist_device_name);
         EngineState {
             engine: Engine::from_setting(&settings.engine),
-            status: Status::default(),
-            path: settings.soloist_path.clone(),
-            key: None,
-            key_input: KeyDraft::default(),
-            device_input: device.clone(),
-            device_saved: device,
-            start: Progress::Idle,
-            looking: false,
+            status: Status::Off,
+            since: Instant::now(),
+            run: 0,
+            bound: None,
+            bound_at: None,
             look_run: 0,
             take_over: false,
-            quality: None,
-            error: None,
+            resume: false,
+            held: None,
+            retries: 0,
+            retrying: false,
+            troubled: false,
             autostarted: false,
+            setup: false,
+            chosen: false,
+            new_key: false,
+            help: None,
+            declined: false,
+            key: None,
+            key_input: KeyDraft::default(),
+            key_error: None,
+            device_input: device.clone(),
+            device_saved: device,
+            quality: None,
             store: if demo { KeyStore::Demo { saved: false } } else { KeyStore::System },
-            demo_running: false,
         }
     }
 
-    /// Soloist can start: it's been found and there's a key.
-    pub fn ready(&self) -> bool {
-        self.status.binary.is_some() && self.key.is_some()
+    /// Soloist plays, and isn't there yet.
+    pub fn waiting(&self) -> bool {
+        self.engine == Engine::Soloist && self.bound.is_none()
+    }
+
+    pub fn stage(&self) -> Stage {
+        if self.new_key {
+            return Stage::Key(self.key_error.clone());
+        }
+        match &self.status {
+            // Not in use yet: it starts with the key.
+            Status::Off if self.engine == Engine::BuiltIn || self.key.is_none() => Stage::Key(self.key_error.clone()),
+            Status::Off | Status::Starting => Stage::Starting,
+            Status::NeedsKey => Stage::Key(self.key_error.clone()),
+            Status::Downloading { received, total } => Stage::Downloading((*total > 0).then(|| (*received as f32 / *total as f32).clamp(0.0, 1.0))),
+            Status::Failed(Failure::InvalidKey) => Stage::Key(Some(Failure::InvalidKey.message())),
+            Status::Failed(_) if self.retrying => Stage::Starting,
+            Status::Failed(failure) => Stage::Failed(failure.clone()),
+            Status::Pairing { name, .. } => Stage::Pairing(name.clone()),
+            Status::Ready { .. } if self.bound.is_some() => Stage::Ready,
+            Status::Ready { name, .. } => Stage::Verifying(name.clone()),
+        }
+    }
+
+    /// The setup's step takes longer than it should.
+    pub fn slow(&self) -> bool {
+        self.since.elapsed() >= SLOW
+    }
+
+    pub fn help_open(&self) -> bool {
+        self.help.unwrap_or(self.since.elapsed() >= HELP_AFTER)
+    }
+
+    /// The program the Windows firewall has to let through, while it waits to be paired.
+    pub fn program(&self) -> Option<&PathBuf> {
+        match &self.status {
+            Status::Pairing { program, .. } => Some(program),
+            _ => None,
+        }
+    }
+
+    /// In a few words, for the player bar and Settings.
+    pub fn line(&self) -> String {
+        match &self.status {
+            Status::Off | Status::Starting => "Starting Soloist…".into(),
+            Status::Failed(_) if self.retrying => "Starting Soloist again…".into(),
+            Status::NeedsKey => "Soloist needs your key".into(),
+            Status::Downloading { received, total } => format!("Downloading Soloist… {}%", received * 100 / (*total).max(1)),
+            Status::Pairing { .. } if self.since.elapsed() < PAIRING_GRACE => "Connecting Soloist…".into(),
+            Status::Pairing { name, .. } => format!("Choose “{name}” in the Spotify app"),
+            Status::Ready { name, .. } if self.bound.is_some() => format!("Connected as “{name}”"),
+            Status::Ready { .. } => "Connecting Soloist…".into(),
+            Status::Failed(failure) => failure.message(),
+        }
+    }
+
+    /// The banner over the page, if there's something to say about Soloist.
+    pub fn banner(&self) -> Option<Banner> {
+        if !self.waiting() || self.setup {
+            return None;
+        }
+        const BROWSE: &str = "Keep browsing: a song you choose now starts when it's back.";
+        let built_in = ("Use the built-in player", Eng::Use(Engine::BuiltIn));
+        let long = |limit: Duration| self.troubled || self.since.elapsed() >= limit;
+        let busy = |title, text: String| Some(Banner { title, text, busy: true, buttons: vec![] });
+        match &self.status {
+            Status::Failed(failure) if self.retrying => busy("Reconnecting Soloist…", format!("{} {BROWSE}", failure.message())),
+            Status::Failed(failure) => {
+                let mut buttons = vec![("Try again", Eng::Retry), built_in];
+                if *failure == Failure::BadBuild {
+                    buttons.reverse();
+                }
+                Some(Banner { title: "Soloist isn't running", text: failure.message(), busy: false, buttons })
+            }
+            Status::NeedsKey => Some(Banner { title: "Soloist needs your key", text: "The key you saved can't be found.".into(), busy: false, buttons: vec![("Add your key", Eng::SetUp), built_in] }),
+            Status::Downloading { .. } => busy("Downloading Soloist", format!("{} Straight from Spotify.", self.line())),
+            Status::Pairing { .. } if self.since.elapsed() >= PAIRING_GRACE => Some(Banner {
+                title: "Soloist needs to be connected again",
+                text: "Spotify signed it out. Choose it once more in the Spotify app.".into(),
+                busy: false,
+                buttons: vec![("Connect", Eng::SetUp), built_in],
+            }),
+            Status::Off | Status::Starting | Status::Pairing { .. } | Status::Ready { .. } if long(GRACE) => busy("Connecting Soloist…", BROWSE.into()),
+            _ => None,
+        }
     }
 
     /// The device name field has changes that aren't saved yet.
@@ -264,74 +433,28 @@ impl EngineState {
         Some(name)
     }
 
-    /// The name Soloist announces itself with: the one it was started with,
-    /// while it runs, else the saved one.
-    pub fn device_name(&self) -> &str {
-        if self.status.running && !self.status.device_name.is_empty() {
-            &self.status.device_name
-        } else {
-            &self.device_saved
+    /// Takes in a new status. True when it's of another kind than the last.
+    fn become_(&mut self, status: Status) -> bool {
+        let new = std::mem::discriminant(&status) != std::mem::discriminant(&self.status);
+        if new {
+            self.since = Instant::now();
+            self.help = None;
         }
+        self.status = status;
+        new
     }
 
-    /// The live status line next to Start and Stop.
-    pub fn status_line(&self) -> String {
-        if self.start == Progress::Busy {
-            return "Starting Soloist…".into();
+    /// How long until it's started again after this, if at all.
+    fn retry_after(&mut self, failure: &Failure, set_up: bool) -> Option<Duration> {
+        if self.bound_at.take().is_some_and(|at| at.elapsed() >= STABLE) {
+            self.retries = 0;
         }
-        if self.status.running {
-            let name = self.device_name();
-            return if self.looking {
-                format!("Running as “{name}”. Waiting for it to show up in Spotify Connect…")
-            } else if name != self.device_saved {
-                format!("Running as “{name}”. Stop and start it to use “{}”.", self.device_saved)
-            } else {
-                format!("Running as “{name}”")
-            };
-        }
-        if self.status.binary.is_none() {
-            return "Not found. Choose it with Browse… above.".into();
-        }
-        if self.key.is_none() {
-            return "No API key. Add yours above.".into();
-        }
-        match self.error.as_deref().or(self.status.error.as_deref()) {
-            Some(e) => e.to_string(),
-            None => "Stopped".into(),
-        }
+        // While it's being set up, the user should read what went wrong.
+        let wait = (set_up && failure.retries()).then(|| RETRIES.get(self.retries).copied()).flatten();
+        self.retries += 1;
+        self.retrying = wait.is_some();
+        wait
     }
-}
-
-/// The location row's label.
-pub fn location_label() -> &'static str {
-    if cfg!(windows) {
-        "soloist.exe location"
-    } else {
-        "Soloist location"
-    }
-}
-
-/// The location row's note: where Soloist was found, or that it wasn't.
-pub fn location_note(found: Option<&str>, chosen: &str) -> String {
-    let chosen = chosen.trim().trim_matches('"');
-    match found {
-        Some(path) => short_path(path, PATH_CHARS),
-        None if chosen.is_empty() => "Not found next to Spotidwid or on PATH".into(),
-        None => format!("Not found at {}", short_path(chosen, PATH_CHARS - 13)),
-    }
-}
-
-/// A path of at most `max` characters: the start, "…", then the file name
-/// (or as much of its end as fits).
-pub fn short_path(path: &str, max: usize) -> String {
-    let chars: Vec<char> = path.chars().collect();
-    if chars.len() <= max || max < 8 {
-        return path.to_string();
-    }
-    let name = chars.iter().rposition(|c| matches!(c, '/' | '\\')).map_or(chars.len(), |i| chars.len() - i);
-    let tail = name.min(max - 8);
-    let head = max - 1 - tail;
-    chars[..head].iter().chain(std::iter::once(&'…')).chain(&chars[chars.len() - tail..]).collect()
 }
 
 /// The API key row's note.
@@ -339,7 +462,7 @@ pub fn key_note(source: Option<Source>) -> &'static str {
     match source {
         Some(Source::Keyring) => "Saved in the system keyring",
         Some(Source::Env) => "Read from your .env file (SOLOIST_API_KEY). A key saved here takes its place.",
-        None => "Not set. Create one in Spotify for Developers (needs Premium).",
+        None => "Not set. Yours is on Spotify's Soloist page.",
     }
 }
 
@@ -358,11 +481,6 @@ pub fn quality_line(soloist: bool, quality: Option<Quality>, codec: &str, kbps: 
     how.map_or_else(|| "Plays on this computer".into(), |how| format!("{how} · plays on this computer"))
 }
 
-/// How to pair Soloist with your account the first time.
-pub fn pairing_hint(device: &str) -> String {
-    format!("The first time, open Spotify on your phone, tap the devices button and choose “{device}” to pair it.")
-}
-
 /// The device name field, for the focus check.
 pub fn device_input_id() -> iced::widget::Id {
     iced::widget::Id::new("soloist-device-name")
@@ -372,32 +490,55 @@ impl App {
     pub(super) fn engine_update(&mut self, msg: Eng) -> Task<Message> {
         match msg {
             Eng::Use(engine) => return self.use_engine(engine),
-            Eng::Browse => {
-                let pick = async {
-                    let mut dialog = rfd::AsyncFileDialog::new().set_title(if cfg!(windows) { "Choose soloist.exe" } else { "Choose Spotify Soloist" });
-                    if cfg!(windows) {
-                        dialog = dialog.add_filter("Spotify Soloist", &["exe"]);
-                    }
-                    let file = dialog.pick_file().await?;
-                    Some(file.path().to_path_buf())
-                };
-                return Task::perform(pick, |path| Eng::Picked(path).into());
+            Eng::SetUp => return self.set_up_soloist(),
+            Eng::NotNow => {
+                self.engine.setup = false;
+                self.engine.new_key = false;
+                self.engine.key_input = KeyDraft::default();
             }
-            Eng::Picked(None) => {}
-            Eng::Picked(Some(path)) => self.set_soloist_path(path.to_string_lossy().into_owned()),
-            Eng::ResetPath => self.set_soloist_path(String::new()),
-            Eng::KeyInput(draft) => self.engine.key_input = draft,
-            Eng::SaveKey => {
-                let draft = std::mem::take(&mut self.engine.key_input);
-                if draft.is_blank() {
-                    return Task::none();
-                }
-                match self.engine.store.save(draft.as_str()) {
-                    Ok(()) => self.engine.error = None,
-                    Err(e) => self.toast(format!("Couldn't save the key: {e}")),
-                }
-                self.engine.key = self.engine.store.source();
+            Eng::KeyInput(draft) => {
+                self.engine.key_error = None;
+                self.engine.key_input = draft;
             }
+            Eng::SaveKey => return self.save_key(),
+            Eng::NewKey => {
+                self.engine.new_key = true;
+                self.engine.setup = true;
+                self.engine.chosen = true;
+            }
+            Eng::Help => self.engine.help = Some(!self.engine.help_open()),
+            Eng::Allow => {
+                let Some(program) = self.engine.program().cloned() else { return Task::none() };
+                let allow = async move { tokio::task::spawn_blocking(move || crate::platform::firewall::ask(&program)).await.map_err(err)? };
+                return Task::perform(allow, |r| Eng::Allowed(r).into());
+            }
+            Eng::Allowed(Ok(())) => self.toast("Windows lets your devices reach Soloist now. Look for it in the Spotify app again."),
+            Eng::Allowed(Err(e)) => self.toast(e),
+            Eng::Finish => self.engine.setup = false,
+            Eng::Retry => {
+                self.engine.retries = 0;
+                return self.start_soloist(self.engine.take_over);
+            }
+            Eng::Again(run) => {
+                if self.engine.retrying && run == self.engine.run {
+                    return self.start_soloist(self.engine.take_over);
+                }
+            }
+            Eng::PairAgain => return self.pair_again(),
+            Eng::Told(run, status) => return self.soloist_told(run, status),
+            Eng::Late => {}
+            Eng::Look { run, attempt } => return self.look_for_soloist(run, attempt),
+            Eng::Looked { run, attempt, result } => return self.soloist_looked(run, attempt, result),
+            Eng::Hold(body) => {
+                self.engine.held = Some(body);
+                self.toast(match self.engine.status {
+                    Status::Pairing { .. } | Status::NeedsKey => self.engine.line(),
+                    Status::Failed(_) if !self.engine.retrying => return self.not_running(),
+                    _ => format!("{} Your music starts as soon as it's there.", self.engine.line()),
+                });
+            }
+            Eng::NotYet => self.toast(self.engine.line()),
+            Eng::CloseRefused => self.key_refused = false,
             Eng::RemoveKey => {
                 if let Err(e) = self.engine.store.clear() {
                     self.toast(format!("Couldn't remove the key: {e}"));
@@ -405,25 +546,16 @@ impl App {
                 self.engine.key = self.engine.store.source();
             }
             Eng::DeviceName(name) => self.engine.device_input = name.chars().take(60).collect(),
-            Eng::SaveDeviceName | Eng::Focused(false) => self.save_device_name(),
+            Eng::SaveDeviceName | Eng::Focused(false) => return self.save_device_name(),
             Eng::Focused(true) => {}
             Eng::CheckBlur => return op::is_focused(device_input_id()).map(|focused| Eng::Focused(focused).into()),
-            Eng::Start => return self.start_soloist(true),
-            Eng::Started(result) => return self.soloist_started(result),
-            Eng::Look { run, attempt } => return self.look_for_soloist(run, attempt),
-            Eng::Looked { run, attempt, result } => return self.soloist_looked(run, attempt, result),
-            Eng::Stop => return self.stop_soloist(),
-            Eng::Refresh => self.read_soloist(),
-            Eng::Ready => self.engine.start = Progress::Idle,
         }
         Task::none()
     }
 
-    /// Reads Soloist's status and where the key comes from. At launch, and
-    /// whenever Settings needs it fresh.
+    /// Looks where the key comes from.
     pub(super) fn engine_refresh(&mut self) {
         self.engine.key = self.engine.store.source();
-        self.read_soloist();
     }
 
     /// Signed in, with Soloist as the engine: start it, once per launch, as
@@ -432,149 +564,220 @@ impl App {
         if self.engine.engine != Engine::Soloist || self.engine.autostarted || self.demo {
             return Task::none();
         }
-        self.engine.autostarted = true;
+        self.engine_refresh();
+        // Never paired yet: the setup goes on where it was left.
+        self.engine.setup |= !self.core.settings().soloist_ready;
         self.start_soloist(false)
     }
 
-    /// The status poll while Settings shows Soloist, and the focus check
-    /// while the device name has unsaved edits.
+    /// The focus check while the device name has unsaved edits.
     pub(super) fn engine_subscription(&self) -> Vec<Subscription<Message>> {
-        let mut subs = Vec::new();
-        let shown = self.page == Page::Settings && self.visible && !self.in_tray && !self.mini.open;
-        if shown && self.engine.engine == Engine::Soloist {
-            subs.push(time::every(POLL).map(|_| Eng::Refresh.into()));
+        if self.page != Page::Settings || !self.engine.name_edited() {
+            return Vec::new();
         }
-        if self.engine.name_edited() {
-            subs.push(event::listen_with(|event, _, _| match event {
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) | Event::Keyboard(keyboard::Event::KeyPressed { key: Key::Named(Named::Escape | Named::Tab), .. }) => {
-                    Some(Message::Engine(Eng::CheckBlur))
-                }
-                _ => None,
-            }));
-        }
-        subs
+        vec![event::listen_with(|event, _, _| match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) | Event::Keyboard(keyboard::Event::KeyPressed { key: Key::Named(Named::Escape | Named::Tab), .. }) => {
+                Some(Message::Engine(Eng::CheckBlur))
+            }
+            _ => None,
+        })]
     }
 
-    fn read_soloist(&mut self) {
-        let mut status = self.core.soloist_status();
-        if self.demo {
-            // Nothing really runs in demo mode.
-            let name = std::mem::take(&mut self.engine.status.device_name);
-            status.running = self.engine.demo_running;
-            status.device_name = if status.running { name } else { String::new() };
+    /// Whether to ask first which player to use: signed in, and none is set up.
+    pub fn soloist_welcome(&self) -> bool {
+        self.auth.web && !self.auth.playback && self.engine.engine == Engine::BuiltIn && !self.engine.declined && soloist::supported()
+    }
+
+    fn save_engine(&mut self, engine: Engine) -> bool {
+        if engine != self.engine.engine {
+            if let Err(e) = self.core.update_settings(|s| s.engine = engine.setting().into()) {
+                self.toast(format!("Couldn't save the setting: {e}"));
+                return false;
+            }
+            self.engine.engine = engine;
         }
-        self.engine.status = status;
+        true
     }
 
     fn use_engine(&mut self, engine: Engine) -> Task<Message> {
-        if engine == self.engine.engine {
+        if engine == Engine::Soloist {
+            return if self.engine.engine == engine { Task::none() } else { self.set_up_soloist() };
+        }
+        self.engine.declined = true;
+        self.engine.setup = false;
+        self.engine.new_key = false;
+        if !self.save_engine(engine) {
             return Task::none();
         }
-        if let Err(e) = self.core.update_settings(|s| s.engine = engine.setting().into()) {
-            self.toast(format!("Couldn't save the setting: {e}"));
+        let stop = self.stop_soloist();
+        let play = match (self.auth.playback, self.auth.engine_ready) {
+            _ if self.demo => Task::none(),
+            (true, false) => self.start_engine(),
+            // It has a sign-in of its own.
+            (false, _) if self.auth.web => self.update(Message::SignIn(Kind::Playback)),
+            _ => Task::none(),
+        };
+        // Soloist lets go of the sound before the built-in player takes it.
+        stop.chain(play)
+    }
+
+    /// Opens the setup, unless there's nothing left to set up.
+    fn set_up_soloist(&mut self) -> Task<Message> {
+        if !soloist::supported() {
+            self.toast(Failure::Unsupported.message());
             return Task::none();
         }
-        self.engine.engine = engine;
-        self.engine.error = None;
-        match engine {
-            Engine::Soloist => {
-                self.engine_refresh();
-                if self.engine.ready() {
-                    return self.start_soloist(true);
-                }
-                Task::none()
-            }
-            Engine::BuiltIn => {
-                let mut tasks = vec![self.stop_soloist()];
-                if self.auth.playback && !self.auth.engine_ready && !self.demo {
-                    tasks.push(self.start_engine());
-                }
-                Task::batch(tasks)
-            }
+        self.engine_refresh();
+        self.engine.chosen = true;
+        self.engine.new_key = false;
+        self.engine.setup = !self.core.settings().soloist_ready || self.engine.key.is_none() || matches!(self.engine.status, Status::Pairing { .. });
+        if self.engine.key.is_none() || matches!(self.engine.status, Status::Pairing { .. } | Status::Ready { .. } | Status::Downloading { .. }) {
+            return Task::none();
         }
+        if !self.save_engine(Engine::Soloist) {
+            return Task::none();
+        }
+        self.engine.retries = 0;
+        self.start_soloist(true)
     }
 
-    fn set_soloist_path(&mut self, path: String) {
-        if let Err(e) = self.core.update_settings(|s| s.soloist_path = path.clone()) {
-            self.toast(format!("Couldn't save the setting: {e}"));
-            return;
+    fn save_key(&mut self) -> Task<Message> {
+        if !soloist::looks_like_key(self.engine.key_input.as_str()) {
+            self.engine.key_error = Some(Failure::InvalidKey.message());
+            return Task::none();
         }
-        self.engine.path = path;
-        self.engine.error = None;
-        self.read_soloist();
+        let draft = std::mem::take(&mut self.engine.key_input);
+        if let Err(e) = self.engine.store.save(draft.as_str()) {
+            log::warn!("saving the Soloist key: {e:#}");
+            self.engine.key_error = Some("The key couldn't be saved in this computer's keyring. Unlock it and try again.".into());
+            self.engine.key_input = draft;
+            return Task::none();
+        }
+        self.engine_refresh();
+        self.engine.key_error = None;
+        self.engine.new_key = false;
+        if !self.save_engine(Engine::Soloist) {
+            return Task::none();
+        }
+        self.engine.retries = 0;
+        self.start_soloist(true)
     }
 
-    fn save_device_name(&mut self) {
-        let Some(name) = self.engine.take_device_name() else { return };
+    fn save_device_name(&mut self) -> Task<Message> {
+        let Some(name) = self.engine.take_device_name() else { return Task::none() };
         if let Err(e) = self.core.update_settings(|s| s.soloist_device_name = name) {
             self.toast(format!("Couldn't save the setting: {e}"));
+        } else if self.engine.engine == Engine::Soloist && self.engine.status != Status::Off {
+            // It goes by the new one from its next start on: now.
+            return self.start_soloist(self.on_soloist());
         }
+        Task::none()
+    }
+
+    fn pair_again(&mut self) -> Task<Message> {
+        if let Err(e) = self.core.update_settings(|s| s.soloist_ready = false) {
+            self.toast(format!("Couldn't save the setting: {e}"));
+            return Task::none();
+        }
+        self.engine.setup = true;
+        self.engine.chosen = true;
+        self.engine.retries = 0;
+        let away = self.unbind();
+        let core = self.core.clone();
+        let demo = self.demo;
+        let forget = Task::future(async move {
+            if !demo {
+                core.soloist_forget().await;
+            }
+        });
+        let start = self.start_soloist(true);
+        Task::batch([away, forget.discard().chain(start)])
     }
 
     /// The device in use is Soloist.
     pub fn on_soloist(&self) -> bool {
-        let names = [self.engine.status.device_name.as_str(), self.engine.device_saved.as_str()];
-        self.ctl.devices.remote.as_ref().is_some_and(|r| names.contains(&r.name.as_str()))
+        let id = |d: &Option<Device>| d.as_ref().map(|d| d.id.clone());
+        self.engine.bound.is_some() && id(&self.engine.bound) == id(&self.ctl.devices.remote)
     }
 
-    /// Starts Soloist. `take_over`: once it shows up, play there.
+    /// Starts Soloist, anew if it runs. `take_over`: once it's there, play there.
     fn start_soloist(&mut self, take_over: bool) -> Task<Message> {
-        if self.engine.start != Progress::Idle {
-            return Task::none();
-        }
-        self.save_device_name();
-        self.engine.take_over = take_over;
-        self.engine.error = None;
-        self.engine.start = Progress::Busy;
+        let e = &mut self.engine;
+        e.autostarted = true;
+        e.take_over = take_over;
+        e.retrying = false;
+        e.run += 1;
+        let run = e.run;
+        let told = self.soloist_told(run, Status::Starting);
         if self.demo {
-            // Nothing to start in demo mode: pretend, as long as a start takes.
-            self.read_soloist();
-            let result = if self.engine.status.binary.is_none() {
-                Err(soloist::not_found_message())
-            } else if self.engine.key.is_none() {
-                Err(soloist::NO_KEY_MESSAGE.to_string())
-            } else {
-                Ok(Status { running: true, binary: self.engine.status.binary.clone(), device_name: self.engine.device_saved.clone(), ..Status::default() })
-            };
-            return Task::perform(tokio::time::sleep(DEMO_START), move |_| Eng::Started(result).into());
+            return Task::batch([told, crate::demo::soloist(run)]);
         }
         let core = self.core.clone();
-        Task::perform(async move { core.soloist_start().await.map_err(err) }, |r| Eng::Started(r).into())
+        Task::batch([told, Task::future(async move { core.soloist_start(run).await }).discard()])
     }
 
-    fn soloist_started(&mut self, result: Result<Status, String>) -> Task<Message> {
-        let ready = Task::perform(tokio::time::sleep(RESULT_FOR), |_| Eng::Ready.into());
-        match result {
-            Ok(status) => {
-                self.engine.start = Progress::Done;
-                self.engine.demo_running = self.demo;
-                self.engine.status = status;
+    /// News from Soloist.
+    fn soloist_told(&mut self, run: u64, status: Status) -> Task<Message> {
+        if run != self.engine.run || self.engine.engine != Engine::Soloist {
+            return Task::none();
+        }
+        let ready = matches!(status, Status::Ready { .. });
+        let mut tasks = Vec::new();
+        if !ready {
+            tasks.push(self.unbind());
+        }
+        if let Status::Failed(failure) = &status {
+            self.engine.troubled = true;
+            let set_up = self.core.settings().soloist_ready;
+            match self.engine.retry_after(failure, set_up) {
+                Some(wait) => tasks.push(Task::perform(tokio::time::sleep(wait), move |()| Eng::Again(run).into())),
+                None => self.give_up(),
+            }
+        }
+        if status == Status::NeedsKey {
+            self.engine_refresh();
+            self.give_up();
+        }
+        if self.engine.become_(status) {
+            // What's shown changes once this has taken long.
+            for after in [GRACE, SLOW, HELP_AFTER] {
+                tasks.push(Task::perform(tokio::time::sleep(after + Duration::from_millis(50)), |()| Eng::Late.into()));
+            }
+            if ready {
                 self.engine.look_run += 1;
-                self.engine.looking = true;
-                let look = self.look_for_soloist(self.engine.look_run, 0);
-                Task::batch([ready, look])
-            }
-            Err(e) => {
-                self.engine.start = Progress::Failed;
-                self.toast(e.clone());
-                self.engine.error = Some(e);
-                self.read_soloist();
-                ready
+                let run = self.engine.look_run;
+                tasks.push(self.look_for_soloist(run, 0));
             }
         }
+        Task::batch(tasks)
     }
 
-    /// One look for Soloist among the devices; the next follows until it's
-    /// there, Soloist stops, or the looks run out.
-    fn look_for_soloist(&mut self, run: u64, attempt: u32) -> Task<Message> {
-        if run != self.engine.look_run || !self.engine.looking {
+    /// Nothing brings it back by itself: a song held for it would only start
+    /// at some surprising later moment.
+    fn give_up(&mut self) {
+        self.engine.held = None;
+        self.engine.resume = false;
+    }
+
+    /// Soloist isn't there (any more).
+    fn unbind(&mut self) -> Task<Message> {
+        self.engine.look_run += 1;
+        let on = self.on_soloist();
+        // It may stop in the middle of a song, which goes on when it's back.
+        self.engine.resume |= on && self.ctl.devices.remote_playing;
+        if self.engine.bound.take().is_none() || !on {
             return Task::none();
         }
-        self.read_soloist();
-        // The demo has no devices to hand over to, and the devices need the library sign-in.
-        if !self.engine.status.running || self.demo || !self.auth.web {
-            self.engine.looking = false;
+        self.set_remote(None)
+    }
+
+    /// One look for Soloist among the devices; the next follows until it's there.
+    fn look_for_soloist(&mut self, run: u64, attempt: u32) -> Task<Message> {
+        if run != self.engine.look_run {
             return Task::none();
+        }
+        if self.demo {
+            return Task::done(Eng::Looked { run, attempt, result: Ok(crate::demo::soloist_found()) }.into());
         }
         let core = self.core.clone();
         Task::perform(
@@ -587,49 +790,95 @@ impl App {
     }
 
     fn soloist_looked(&mut self, run: u64, attempt: u32, result: Result<Found, String>) -> Task<Message> {
-        if run != self.engine.look_run || !self.engine.looking {
+        if run != self.engine.look_run {
             return Task::none();
         }
+        let Status::Ready { name, .. } = &self.engine.status else { return Task::none() };
         match result {
             Ok(found) => {
-                let name = self.engine.device_name().to_string();
-                if let Some(device) = found.list.iter().find(|d| d.name == name).cloned() {
-                    self.engine.looking = false;
-                    self.ctl.devices.list = found.list;
-                    if self.engine.take_over {
-                        // Started from Settings: play there, taking along what plays here
-                        // (the devices menu's hand-over).
-                        return self.update(Message::Ctl(Ctl::UseDevice(Output::Device(device.id))));
-                    }
-                    // Started at launch: the controls drive Soloist from now on, without
-                    // starting anything or taking over another device.
-                    return self.set_remote(Some(device));
+                if let Some(device) = found.list.iter().find(|d| d.name == *name).cloned() {
+                    self.ctl.devices.list = found.list.clone();
+                    return self.bind(device, &found);
                 }
             }
-            Err(e) => log::debug!("looking for Soloist among the devices: {e}"),
+            Err(e) => log::warn!("looking for Soloist among the devices: {e}"),
         }
-        if attempt + 1 >= LOOKS {
-            self.engine.looking = false;
-            let hint = pairing_hint(self.engine.device_name());
-            self.toast(format!("Soloist is running but hasn't shown up as a device yet. {hint}"));
-            return Task::none();
+        if attempt == LOOKS {
+            log::warn!("Soloist is signed in, but Spotify doesn't list it");
         }
-        Task::perform(tokio::time::sleep(LOOK_EVERY), move |_| Eng::Look { run, attempt: attempt + 1 }.into())
+        let wait = match attempt {
+            0..LOOKS => LOOK_EVERY,
+            LOOKS..50 => Duration::from_secs(10),
+            _ => Duration::from_secs(60),
+        };
+        Task::perform(tokio::time::sleep(wait), move |()| Eng::Look { run, attempt: attempt + 1 }.into())
+    }
+
+    /// Soloist is there: the controls drive it from now on.
+    fn bind(&mut self, device: Device, found: &Found) -> Task<Message> {
+        let e = &mut self.engine;
+        e.bound = Some(device.clone());
+        e.bound_at = Some(Instant::now());
+        e.troubled = false;
+        // A setup left open by an earlier start has nothing left to show.
+        e.setup &= e.chosen;
+        let held = e.held.take();
+        let resume = std::mem::take(&mut e.resume);
+        let take_over = std::mem::take(&mut e.take_over);
+        if !self.demo && !self.core.settings().soloist_ready {
+            if let Err(e) = self.core.update_settings(|s| s.soloist_ready = true) {
+                log::warn!("couldn't note that Soloist is set up: {e:#}");
+            }
+        }
+        // Whatever plays on another device stays there, unless something else is asked for.
+        let elsewhere = found.playing && !device.active;
+        if let Some(body) = held {
+            let show = self.set_remote(Some(device.clone()));
+            return Task::batch([show, self.play_there(device.id, body)]);
+        }
+        let playing_here = self.ctl.devices.remote.is_none() && self.player.playing;
+        if resume && !found.playing {
+            return self.go_on_there(device.id);
+        }
+        if take_over && playing_here {
+            return self.update(Message::Ctl(Ctl::UseDevice(Output::Device(device.id))));
+        }
+        self.ctl.devices.remote_playing = found.playing;
+        let shown = found.list.iter().find(|d| d.active && elsewhere).cloned().unwrap_or(device);
+        self.set_remote(Some(shown))
+    }
+
+    fn not_running(&mut self) -> Task<Message> {
+        self.engine.held = None;
+        self.toast(self.engine.line());
+        Task::none()
     }
 
     fn stop_soloist(&mut self) -> Task<Message> {
-        self.engine.looking = false;
         // The player bar comes back to this computer's own player.
-        let back = if self.on_soloist() { self.set_remote(None) } else { Task::none() };
+        let back = self.unbind();
+        self.give_up();
+        let e = &mut self.engine;
+        e.run += 1;
+        e.retrying = false;
+        e.troubled = false;
+        e.quality = None;
+        e.become_(Status::Off);
         if self.demo {
-            self.engine.demo_running = false;
-        } else {
-            self.core.soloist_stop();
+            return back;
         }
-        self.engine.quality = None;
-        self.engine.error = None;
-        self.read_soloist();
-        back
+        let core = self.core.clone();
+        Task::batch([back, Task::future(async move { core.soloist_stop().await }).discard()])
+    }
+
+    /// Signed out: Soloist was that account's as well.
+    pub(super) fn engine_sign_out(&mut self) -> Task<Message> {
+        if let Err(e) = self.core.update_settings(|s| s.soloist_ready = false) {
+            log::warn!("couldn't note that Soloist isn't set up any more: {e:#}");
+        }
+        self.engine.autostarted = false;
+        self.engine.setup = false;
+        self.stop_soloist()
     }
 }
 
@@ -647,7 +896,25 @@ mod tests {
 
     fn state() -> EngineState {
         let settings = Settings { engine: "soloist".into(), soloist_device_name: "Desk".into(), ..Settings::default() };
-        EngineState::new(&settings, true)
+        EngineState { key: Some(Source::Keyring), ..EngineState::new(&settings, true) }
+    }
+
+    fn pairing() -> Status {
+        Status::Pairing { name: "Desk".into(), program: "soloist".into() }
+    }
+
+    fn ready() -> Status {
+        Status::Ready { name: "Desk".into(), version: "1".into() }
+    }
+
+    fn device() -> Device {
+        Device { id: "d".into(), name: "Desk".into(), kind: "Computer".into(), volume: None, active: false }
+    }
+
+    /// As if the status had been that for this long.
+    fn after(mut s: EngineState, waited: Duration) -> EngineState {
+        s.since = Instant::now().checked_sub(waited).unwrap();
+        s
     }
 
     #[test]
@@ -655,40 +922,89 @@ mod tests {
         for engine in Engine::ALL {
             assert_eq!(Engine::from_setting(engine.setting()), engine);
         }
-        assert_eq!(Engine::from_setting("librespot"), Engine::BuiltIn);
         assert_eq!(Engine::from_setting("something else"), Engine::BuiltIn, "anything unknown is the built-in player");
     }
 
     #[test]
-    fn the_status_line_says_what_stops_soloist() {
+    fn the_setup_goes_one_step_at_a_time() {
         let mut s = state();
-        assert_eq!(s.status_line(), "Not found. Choose it with Browse… above.");
-        s.status.binary = Some("/opt/soloist/soloist".into());
-        assert_eq!(s.status_line(), "No API key. Add yours above.");
+        s.key = None;
+        assert_eq!(s.stage(), Stage::Key(None));
         s.key = Some(Source::Keyring);
-        assert!(s.ready());
-        assert_eq!(s.status_line(), "Stopped");
-        s.status.error = Some("Soloist stopped (exit status: 1)".into());
-        assert_eq!(s.status_line(), "Soloist stopped (exit status: 1)");
-        s.error = Some("couldn't start it".into());
-        assert_eq!(s.status_line(), "couldn't start it", "the last start's error comes first");
-        s.start = Progress::Busy;
-        assert_eq!(s.status_line(), "Starting Soloist…");
+        let steps = [
+            (Status::Starting, Stage::Starting, 2),
+            (Status::Downloading { received: 5, total: 0 }, Stage::Downloading(None), 2),
+            (Status::Downloading { received: 5, total: 10 }, Stage::Downloading(Some(0.5)), 2),
+            (pairing(), Stage::Pairing("Desk".into()), 3),
+            (ready(), Stage::Verifying("Desk".into()), 3),
+            (Status::Failed(Failure::Download), Stage::Failed(Failure::Download), 2),
+            (Status::Failed(Failure::InvalidKey), Stage::Key(Some(Failure::InvalidKey.message())), 1),
+        ];
+        for (status, stage, step) in steps {
+            s.become_(status);
+            assert_eq!((s.stage(), s.stage().step()), (stage, step));
+        }
+        s.become_(ready());
+        s.bound = Some(device());
+        assert_eq!((s.stage(), s.stage().step()), (Stage::Ready, STEPS + 1));
+        s.new_key = true;
+        assert_eq!(s.stage().step(), 1, "another key was asked for");
+    }
+
+    /// Every start goes by quietly, unless it takes long or fails.
+    #[test]
+    fn a_banner_only_says_what_matters() {
+        let mut s = state();
+        for status in [Status::Starting, pairing(), ready()] {
+            s.become_(status);
+            assert!(s.banner().is_none());
+        }
+        s = after(s, GRACE);
+        assert!(s.banner().unwrap().busy);
+        s.bound = Some(device());
+        assert!(s.banner().is_none(), "it's there");
+        s.bound = None;
+        s.become_(pairing());
+        s = after(s, PAIRING_GRACE);
+        let banner = s.banner().unwrap();
+        assert!(!banner.busy && matches!(banner.buttons[0].1, Eng::SetUp));
+        s.setup = true;
+        assert!(s.banner().is_none(), "the setup says it");
+        s.setup = false;
+        s.become_(Status::Failed(Failure::Stopped));
+        assert!(matches!(s.banner().unwrap().buttons[0].1, Eng::Retry));
+        s.become_(Status::Failed(Failure::BadBuild));
+        assert!(matches!(s.banner().unwrap().buttons[0].1, Eng::Use(Engine::BuiltIn)));
+        s.engine = Engine::BuiltIn;
+        assert!(s.banner().is_none());
     }
 
     #[test]
-    fn the_status_line_follows_a_running_soloist() {
+    fn it_is_started_again_a_few_times() {
         let mut s = state();
-        s.status = Status { running: true, binary: Some("soloist".into()), device_name: "Desk".into(), ..Status::default() };
-        s.looking = true;
-        assert_eq!(s.status_line(), "Running as “Desk”. Waiting for it to show up in Spotify Connect…");
-        s.looking = false;
-        assert_eq!(s.status_line(), "Running as “Desk”");
-        // Renamed while it runs: the new name needs a restart.
-        s.device_input = "Studio".into();
-        assert_eq!(s.take_device_name().as_deref(), Some("Studio"));
-        assert_eq!(s.device_name(), "Desk", "still announced as before");
-        assert_eq!(s.status_line(), "Running as “Desk”. Stop and start it to use “Studio”.");
+        for wait in RETRIES {
+            assert_eq!(s.retry_after(&Failure::Stopped, true), Some(wait));
+        }
+        assert_eq!(s.retry_after(&Failure::Stopped, true), None);
+        assert!(!s.retrying);
+        // It held for a while in between.
+        s.bound_at = Instant::now().checked_sub(STABLE);
+        assert_eq!(s.retry_after(&Failure::Stopped, true), Some(RETRIES[0]));
+        s.retries = 0;
+        assert_eq!(s.retry_after(&Failure::Stopped, false), None, "in the setup, it's said");
+        s.retries = 0;
+        assert_eq!(s.retry_after(&Failure::Expired, true), None, "that wouldn't help");
+    }
+
+    #[test]
+    fn the_help_opens_by_itself_and_stays_as_chosen() {
+        let mut s = state();
+        s.become_(pairing());
+        assert!(!s.help_open());
+        s = after(s, HELP_AFTER);
+        assert!(s.help_open());
+        s.help = Some(false);
+        assert!(!s.help_open());
     }
 
     #[test]
@@ -703,30 +1019,9 @@ mod tests {
         assert_eq!(s.take_device_name(), None, "nothing new to save");
         // Cleaning what was saved changes nothing.
         assert_eq!(soloist::clean_device_name(&s.device_saved), s.device_saved);
-        assert_eq!(pairing_hint(s.device_name()), "The first time, open Spotify on your phone, tap the devices button and choose “Living room” to pair it.");
-        // An empty name falls back to Spotidwid.
+        // Without one, Soloist gets a name from Spotidwid.
         s.device_input = "   ".into();
-        assert_eq!(s.take_device_name().as_deref(), Some("Spotidwid"));
-        assert_eq!(s.device_input, "Spotidwid");
-    }
-
-    #[test]
-    fn paths_show_whole_or_with_the_middle_left_out() {
-        assert_eq!(location_note(Some("C:\\Tools\\soloist.exe"), ""), "C:\\Tools\\soloist.exe");
-        assert_eq!(location_note(None, ""), "Not found next to Spotidwid or on PATH");
-        assert_eq!(location_note(None, " \"D:\\gone\\soloist.exe\" "), "Not found at D:\\gone\\soloist.exe");
-        let long = format!("C:\\Users\\someone\\{}\\soloist.exe", "Downloads\\".repeat(10));
-        let short = short_path(&long, 40);
-        assert_eq!(short.chars().count(), 40);
-        assert!(short.starts_with("C:\\Users\\some"), "{short}");
-        assert!(short.ends_with("…\\soloist.exe"), "{short}");
-        // A very long file name keeps as much of its end as fits.
-        let name = format!("/opt/{}", "x".repeat(80));
-        let short = short_path(&name, 30);
-        assert_eq!(short.chars().count(), 30);
-        assert!(short.starts_with("/opt/x") && short.contains('…'), "{short}");
-        // Multi-byte characters are never cut in half.
-        assert_eq!(short_path(&"é".repeat(50), 20).chars().count(), 20);
+        assert_eq!(s.take_device_name().as_deref(), Some(""));
     }
 
     #[test]

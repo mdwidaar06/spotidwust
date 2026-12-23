@@ -18,7 +18,7 @@ of each file says more than this page does.
 | `milk/` | MilkDrop: its preset files, the little language in them, and what one picture is made of |
 | `lyrics.rs` | Lyrics from Spotify, then from LRCLIB |
 | `color.rs` | The colours of a cover |
-| `soloist.rs` | Spotify Soloist, the other player it can use |
+| `soloist.rs` | Spotify Soloist, the other player it can use: fetched from Spotify, paired once, then started and connected each time |
 | `update.rs` | Finding, fetching and checking a new version |
 
 **`crates/app`** is the interface, made with [iced](https://iced.rs) 0.14 and drawn by the graphics card.
@@ -129,7 +129,7 @@ SPOTIDWID_DEMO=1 cargo run -p spotidwid
 | Variable | |
 |---|---|
 | `SPOTIDWID_HOME=<folder>` | Keeps settings and caches there |
-| `SPOTIDWID_DEMO_OPEN=mini,widget` | Starts with the Winamp player, or the pop-out player open |
+| `SPOTIDWID_DEMO_OPEN=mini,widget` | Starts with the Winamp player, or the pop-out player open; `soloist,soloist-key,soloist-go` goes through setting up Soloist |
 | `SPOTIDWID_DEMO_UPDATE=new` | Pretends there's a new version (`ask`: the question whether to look for one) |
 | `SPOTIDWID_TOUCH_MOUSE=1` | The left mouse button acts as a finger |
 | `ICED_BACKEND=tiny-skia` | Draws without the graphics card |

@@ -74,6 +74,7 @@ please [tell us](https://github.com/mdwidaar06/spotidwust/issues).
 | *User not registered in the Developer Dashboard*, or error 403 | Add the account under **User Management** in your developer app, or sign in with the account that owns the app. |
 | *port 8989 is in use* | Another program uses it. Close that, or restart the computer, then sign in again. |
 | The library is there but nothing plays | Click **Set up playback here**, and check that the account has Premium. |
+| *Spotify won't let the built-in player play this* | Spotify refuses its songs to players like this one on some accounts, mostly newer ones. Nothing is wrong with your sign-in. Use [Spotify Soloist](#spotify-soloist-optional). |
 | No sound | Look at the output device and the volume mixer. Spotidwid plays on the computer's default device. |
 | A section such as *Popular* is empty | Spotify has closed some things to new developer apps. Spotidwid hides them or finds another way. |
 | It feels slow, or the fan speeds up | *Settings → App → Performance → Low*, or fewer pictures a second in *Settings → Visualisers*. |
@@ -93,15 +94,27 @@ Nothing there helps? [Write to us](https://github.com/mdwidaar06/spotidwust/issu
 ## Spotify Soloist (optional)
 
 [Soloist](https://developer.spotify.com/documentation/soloist) is Spotify's own player without a window. Spotidwid can
-play through it instead of its built-in player. Then it also shows up in your phone's list of devices. What doesn't work
-with it yet: the waveform, the visualisers, the equalizer, and moving songs in the queue.
+play through it instead of its built-in player. It can do lossless, and it also plays on accounts where Spotify refuses
+its songs to the built-in player. What doesn't work with it yet: the waveform, the visualisers, the equalizer, and moving
+songs in the queue. It needs Spotify Premium.
 
-1. In *Settings → Sound → Playback engine*, set **Engine** to **Spotify Soloist**.
-2. **Open page** takes you to Spotify. Download Soloist for your computer there and make a **Soloist API key**.
-3. Click **Browse…** and choose the file you downloaded (`soloist.exe` on Windows).
-4. Paste the key into **API key** and click **Save**. It's kept by your computer's own password store.
-5. Click **Start**.
-6. The first time only: open Spotify on your phone, tap the devices button, and choose **Spotidwid**.
+Spotidwid sets it up with you, once:
+
+1. In *Settings → Sound → Playback engine*, set **Engine** to **Spotify Soloist**. (A new Spotidwid asks by itself.)
+2. Click **Open Spotify's Soloist page**, copy your key there, paste it into Spotidwid and click **Download Soloist**.
+   Your computer's own password store keeps the key. Spotidwid downloads Soloist straight from Spotify.
+3. Open the Spotify app **on this computer**, on the same account, and play a song. Click its devices button and choose
+   the name Spotidwid shows you, such as **Spotidwid (1a2b)**.
+
+From then on Spotidwid starts Soloist and connects to it by itself, each time. It also keeps it up to date.
+
+**It isn't in the list, or it's "unavailable"?**
+
+- Use the Spotify app on this computer for the first time, not the phone. On a phone the Windows firewall often gets in
+  the way. *Soloist isn't in the list* in the setup has a button that lets your own network reach Soloist.
+- Spotify, Spotidwid and the key have to be on the same Premium account.
+- Turn off a VPN for that moment. Close the Spotify app and open it again.
+- An old **Spotidwid** in the list, without letters and numbers after it, is one from before 0.7.6. Don't choose that one.
 
 To go back, set **Engine** to **Built-in**.
 

@@ -278,9 +278,12 @@ fn artist_links(app: &App) -> Element<'_, Message> {
 
 /// Under "Nothing playing". With Soloist, Spotify's own player plays: there's
 /// nothing to set up here.
-pub fn idle_line(app: &App) -> &'static str {
+pub fn idle_line(app: &App) -> String {
+    if app.engine.waiting() {
+        return app.engine.line();
+    }
     let ready = app.auth.engine_ready || app.demo || app.engine.engine == crate::app::engine::Engine::Soloist;
-    if ready { "Pick something to play" } else { "Playback isn't set up yet" }
+    if ready { "Pick something to play" } else { "Playback isn't set up yet" }.into()
 }
 
 /// Skip back or ahead in an episode: the arrow with "15" inside it.

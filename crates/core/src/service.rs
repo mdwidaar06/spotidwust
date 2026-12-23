@@ -8,6 +8,7 @@ use crate::eq::{EqSettings, Equalizer};
 use crate::events::Events;
 use crate::lyrics::{self, Lyrics};
 use crate::queue::{Item, List, Repeat, Snapshot};
+use crate::secrets::{self, Secret};
 use crate::soloist::{self, Soloist};
 use crate::web::WebApi;
 use anyhow::{anyhow, bail, Result};
@@ -52,7 +53,7 @@ pub struct Core {
     pub web: WebApi,
     engine: tokio::sync::Mutex<Option<Arc<Engine>>>,
     pub analyzer: Arc<Analyzer>,
-    soloist: Arc<Soloist>,
+    soloist: Soloist,
     eq: Arc<Equalizer>,
     events: Events,
 }
@@ -86,7 +87,10 @@ impl Core {
         let web_grant = Arc::new(Grant::new(Kind::Web, settings.client_id.trim(), http.clone()));
         let playback_grant = Arc::new(Grant::new(Kind::Playback, auth::PLAYBACK_CLIENT_ID, http.clone()));
         let eq = Arc::new(Equalizer::new(settings.equalizer.clone()));
+        // On Windows the settings folder may follow the user around a network: the program stays here.
+        let soloist_dir = if cfg!(windows) { &cache_dir } else { &config_dir }.join("soloist");
         Ok(Arc::new(Self {
+            soloist: Soloist::new(soloist_dir, http.clone(), events.clone()),
             analyzer: Analyzer::new(cache_dir.join("waveforms")),
             web: WebApi::new(http.clone(), web_grant.clone()),
             config_dir,
@@ -96,7 +100,6 @@ impl Core {
             web_grant,
             playback_grant,
             engine: tokio::sync::Mutex::new(None),
-            soloist: Arc::new(Soloist::default()),
             eq,
             events,
         }))
@@ -151,6 +154,9 @@ impl Core {
         if let Some(engine) = self.engine.lock().await.take() {
             engine.shutdown();
         }
+        // Soloist's sign-in and its key belong to the account as well.
+        self.soloist.forget().await;
+        let _ = secrets::clear(Secret::SoloistApiKey);
         self.web_grant.forget()?;
         self.playback_grant.forget()
     }
@@ -360,27 +366,22 @@ impl Core {
 
     // --- Secrets and Soloist -------------------------------------------------
 
-    pub fn soloist_status(&self) -> soloist::Status {
-        let path = self.settings.lock().soloist_path.clone();
-        self.soloist.status(&path)
-    }
-
-    pub async fn soloist_start(&self) -> Result<soloist::Status> {
-        let (path, name) = {
+    /// Starts Spotify Soloist, anew if it runs. What becomes of it comes as `Event::Soloist`.
+    pub async fn soloist_start(&self, run: u64) {
+        let start = {
             let s = self.settings.lock();
-            (s.soloist_path.clone(), s.soloist_device_name.clone())
+            soloist::Start { run, device_name: s.soloist_device_name.clone(), volume: s.volume }
         };
-        let soloist = self.soloist.clone();
-        let events = self.events.clone();
-        let worker_path = path.clone();
-        tokio::task::spawn_blocking(move || soloist.start(&events, &worker_path, &name)).await??;
-        self.soloist.listen(&self.events);
-        Ok(self.soloist.status(&path))
+        self.soloist.start(start).await;
     }
 
-    pub fn soloist_stop(&self) -> soloist::Status {
-        self.soloist.stop();
-        self.soloist_status()
+    /// Stops it and forgets its sign-in, so that it can be paired anew.
+    pub async fn soloist_forget(&self) {
+        self.soloist.forget().await;
+    }
+
+    pub async fn soloist_stop(&self) {
+        self.soloist.stop().await;
     }
 
     // --- Housekeeping --------------------------------------------------------
@@ -388,7 +389,7 @@ impl Core {
     /// Saves the waveform being recorded and stops Soloist. Call on exit.
     pub fn shutdown(&self) {
         self.analyzer.flush();
-        self.soloist.stop();
+        self.soloist.close();
         if let Ok(slot) = self.engine.try_lock() {
             if let Some(engine) = slot.as_ref() {
                 engine.shutdown();

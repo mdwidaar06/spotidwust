@@ -4,6 +4,35 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.6] - 2026-12-22
+
+Spotify Soloist sets itself up and connects by itself each time, and the
+built-in player no longer loads for ever. For Windows and Linux; the Mac version
+follows later.
+
+### New
+- **Spotify Soloist in three steps.** Paste your Soloist key, and Spotidwid
+  downloads Soloist from Spotify and shows you the name to choose, once, in the
+  Spotify app. After that it starts and connects by itself each time you open
+  Spotidwid, and it's kept up to date. Nothing to download or look for yourself.
+- If Soloist stops, Spotidwid starts it again and your song goes on. A song you
+  choose in the meantime starts as soon as it's back.
+- **Help when Soloist is "unavailable"** or not in the list, with a button that
+  lets your own network reach it through the Windows firewall.
+- If you already used Soloist, you choose it once more in the Spotify app. Its
+  new name has letters and numbers after it, such as "Spotidwid (1a2b)".
+
+### Fixed
+- **Endless loading with the built-in player.** Spotify refuses its songs to
+  players like this one on some accounts, mostly newer ones. Spotidwid now says
+  so and offers Soloist, which does play them, instead of loading for ever.
+- It connects on more networks: it tries every address of Spotify's servers, and
+  nothing waits without an end any more. A song that hangs is loaded again by
+  itself.
+- If you close the browser during the sign-in, you can click the button again
+  right away.
+- An account without Premium gets a clear message. Before, the app closed.
+
 ## [0.7.5] - 2026-12-22
 
 See how good what you hear is. For Windows and Linux; the Mac version follows

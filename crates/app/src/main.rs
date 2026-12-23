@@ -19,6 +19,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 fn main() -> iced::Result {
+    platform::firewall::run_if_asked();
     spotidwid_core::service::load_env_files(None);
 
     // A second launch shows the running window and exits. A separate profile

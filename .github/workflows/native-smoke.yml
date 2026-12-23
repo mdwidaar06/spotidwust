@@ -508,6 +508,31 @@ jobs:
           if ($failed.Count -gt 0) { Write-Host "Hard checks failed: $($failed.Count)"; exit 1 }
           exit 0
 
+      # The runner is an administrator, so Windows doesn't ask here.
+      - name: Letting Soloist through the firewall (Windows)
+        if: runner.os == 'Windows' && !cancelled()
+        shell: powershell
+        run: |
+          $exe = (Resolve-Path target/debug/spotidwid.exe).Path
+          $dir = Join-Path $env:RUNNER_TEMP 'a folder with spaces'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $soloist = Join-Path $dir 'soloist.exe'
+          $other = Join-Path $dir 'other.exe'
+          Set-Content $soloist 'x'; Set-Content $other 'x'
+          # A "no" from earlier, as Windows' own question leaves it.
+          New-NetFirewallRule -DisplayName 'old no' -Direction Inbound -Action Block -Program $soloist | Out-Null
+          function Rules($program) { @(Get-NetFirewallApplicationFilter -Program $program -ErrorAction SilentlyContinue | Get-NetFirewallRule) }
+          $p = Start-Process $exe -ArgumentList "--allow-soloist `"$soloist`"" -PassThru -Wait
+          $rules = Rules $soloist
+          $rules | Format-Table DisplayName, Direction, Action, Enabled, Profile | Out-String | Write-Host
+          if ($p.ExitCode -ne 0) { throw "it ended with $($p.ExitCode)" }
+          if ($rules.Count -ne 1 -or $rules[0].Action -ne 'Allow' -or $rules[0].Direction -ne 'Inbound') { throw 'not exactly one rule that allows it' }
+          $from = ($rules[0] | Get-NetFirewallAddressFilter).RemoteAddress
+          if ($from -ne 'LocalSubnet') { throw "open to $from" }
+          $p = Start-Process $exe -ArgumentList "--allow-soloist `"$other`"" -PassThru -Wait
+          if ($p.ExitCode -eq 0 -or (Rules $other).Count -ne 0) { throw 'it let another program through' }
+          $rules | Remove-NetFirewallRule
+
       - name: Display scaling and the Winamp player's size (Windows)
         if: runner.os == 'Windows' && !cancelled()
         shell: powershell

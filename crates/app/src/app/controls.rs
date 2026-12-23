@@ -12,7 +12,7 @@
 //! repeat, playing a list and adding to its queue. Its state is polled every
 //! 3 s (15 s while the window is hidden) and shown in the player bar; the
 //! built-in player's own state waits aside until playback comes back here.
-use super::engine::Engine;
+use super::engine::{Eng, Engine};
 use super::{err, App, Message};
 use crate::platform::Ext;
 use iced::{Rectangle, Size, Task};
@@ -422,6 +422,8 @@ impl App {
                         // The built-in player isn't a Spotify Connect device, so
                         // Spotify can't tell when it plays: then it's in use.
                         let active = if playing_here { None } else { found.list.iter().find(|x| x.active).cloned() };
+                        // Soloist is this computer's player, active or not.
+                        let active = active.or_else(|| self.engine.bound.clone());
                         d.remote_playing = active.is_some() && found.playing;
                         d.list = found.list;
                         return self.set_remote(active);
@@ -612,6 +614,17 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// Lets a device go on with what the account played last.
+    pub(super) fn go_on_there(&mut self, id: String) -> Task<Message> {
+        let to = Output::Device(id.clone());
+        if self.demo {
+            return self.switched(to);
+        }
+        self.ctl.devices.switching = Some(to.clone());
+        let core = self.core.clone();
+        Task::perform(async move { core.web.transfer(&id, true).await.map_err(err) }, move |r| Ctl::Switched(to, r).into())
+    }
+
     /// A switch went through.
     fn switched(&mut self, to: Output) -> Task<Message> {
         let d = &mut self.ctl.devices;
@@ -718,7 +731,13 @@ impl App {
 
     /// Sends a transport action to the device in use (None: none is).
     pub(super) fn remote_transport(&self, action: Transport) -> Option<Task<Message>> {
-        let id = self.ctl.devices.remote.as_ref()?.id.clone();
+        let Some(remote) = &self.ctl.devices.remote else {
+            // Soloist isn't there yet. The volume is kept for later.
+            // What the built-in player still plays can be stopped until then.
+            let wait = self.engine.waiting() && !self.player.playing && !matches!(action, Transport::Volume(_) | Transport::Pause);
+            return wait.then(|| Task::done(Eng::NotYet.into()));
+        };
+        let id = remote.id.clone();
         if self.demo {
             return Some(Task::none());
         }
@@ -774,16 +793,28 @@ impl App {
     /// plays as itself, from the song picked; anything else as a list of songs.
     /// `at` starts the first one part-way in (an episode's resume point).
     pub(super) fn remote_play(&self, uris: Vec<String>, index: usize, context: Option<String>, at: u32) -> Option<Task<Message>> {
-        let id = self.ctl.devices.remote.as_ref()?.id.clone();
-        if self.demo {
-            return Some(Task::none());
+        let soloist = self.engine.engine == Engine::Soloist;
+        if self.ctl.devices.remote.is_none() && !soloist {
+            return None;
         }
         let mut body = remote_play_body(&uris, index, context.as_deref());
         if at > 0 {
             body["position_ms"] = json!(at);
         }
+        Some(match &self.ctl.devices.remote {
+            Some(remote) => self.play_there(remote.id.clone(), body),
+            // It starts once Soloist is there.
+            None => Task::done(Eng::Hold(body).into()),
+        })
+    }
+
+    /// Plays that on a device.
+    pub(super) fn play_there(&self, id: String, body: Value) -> Task<Message> {
+        if self.demo {
+            return Task::none();
+        }
         let core = self.core.clone();
-        Some(Task::perform(
+        Task::perform(
             async move {
                 core.web.remote_play(&id, Some(body)).await.map_err(err)?;
                 tokio::time::sleep(AFTER_SKIP).await;
@@ -793,7 +824,7 @@ impl App {
                 Ok(()) => Ctl::Poll.into(),
                 Err(e) => Message::Done(Err(e)),
             },
-        ))
+        )
     }
 
     /// Adds songs to the end of the device's queue (None: no device in use).

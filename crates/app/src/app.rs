@@ -325,6 +325,8 @@ pub struct App {
     pub widget: widget::Widget,
     /// Settings → Playback engine: the built-in player or Spotify Soloist.
     pub engine: engine::EngineState,
+    /// Spotify refuses the built-in player its songs on this account.
+    pub key_refused: bool,
     /// New versions: the card, the check and the download.
     pub updates: updates::Updates,
     /// What the app uses of the computer, while Settings show it.
@@ -558,6 +560,7 @@ impl App {
             demo: crate::demo::enabled(),
             widget,
             engine: engine::EngineState::new(&settings, crate::demo::enabled()),
+            key_refused: false,
             updates: updates::Updates::default(),
             usage: Usage::default(),
         };
@@ -1649,7 +1652,7 @@ impl App {
                     },
                     Message::Auth,
                 );
-                return Task::batch([after, out]);
+                return Task::batch([after, self.engine_sign_out(), out]);
             }
             Message::Key(key, mods) => return self.key(key, mods),
             Message::Mouse(button) => match button {
@@ -1710,7 +1713,7 @@ impl App {
                     }
                 }
                 CoreEvent::SoloistQuality(quality) => self.engine.quality = quality,
-                CoreEvent::SoloistLog(line) => log::info!("soloist: {line}"),
+                CoreEvent::Soloist(run, status) => return self.engine_update(Eng::Told(run, status)),
             },
             Ext::Show => {
                 if let Some(id) = self.window {

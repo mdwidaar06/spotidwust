@@ -77,7 +77,7 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
     let title = item.map(|i| i.name.as_str()).unwrap_or("Nothing playing");
     let subtitle = item
         .map(crate::app::mini::artists)
-        .unwrap_or_else(|| super::player::idle_line(app).into());
+        .unwrap_or_else(|| super::player::idle_line(app));
     let names = column![
         one_line(title).size(theme::T_LABEL).font(SEMIBOLD),
         one_line(subtitle).size(theme::T_SMALL).color(theme::DIM),

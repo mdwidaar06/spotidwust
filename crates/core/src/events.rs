@@ -1,6 +1,6 @@
 //! What the core tells the interface. The interface hands the core a
 //! callback; the core calls it from whatever thread the news comes from
-//! (librespot's event task, Soloist's log readers), so it must be cheap and
+//! (librespot's event task, Soloist's task), so it must be cheap and
 //! thread-safe: typically it pushes into a channel the UI drains.
 use crate::engine::PlayerState;
 use crate::queue::Snapshot;
@@ -20,8 +20,8 @@ pub enum Event {
     Waveform { track: String, peaks: Vec<f32> },
     /// How good what Spotify Soloist plays is, or that it isn't known.
     SoloistQuality(Option<crate::soloist::Quality>),
-    /// A line from Spotify Soloist's output (secrets already redacted).
-    SoloistLog(String),
+    /// How far Spotify Soloist has got, and in which run of it (`soloist::Start::run`).
+    Soloist(u64, crate::soloist::Status),
 }
 
 pub type Events = Arc<dyn Fn(Event) + Send + Sync>;

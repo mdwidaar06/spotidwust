@@ -122,9 +122,20 @@ fn devices_card(app: &App) -> Element<'_, Message> {
 
     let here_status = remote.is_none().then_some(if app.player.playing { "Playing" } else { "Active" });
     let here_sub = if d.switching == Some(Output::Here) { "Connecting…".to_string() } else { "This computer".to_string() };
-    let mut rows = column![device_row(Icon::Laptop, "Spotidwid".to_string(), here_sub, here_status, pick(Output::Here)), divider()].spacing(2);
-
-    let soloist = soloist_name(app);
+    // With Soloist, that's this computer.
+    let soloist = (app.engine.engine == Engine::Soloist).then_some(app.engine.bound.as_ref());
+    let here = match soloist {
+        None => device_row(Icon::Laptop, "Spotidwid".to_string(), here_sub, here_status, pick(Output::Here)),
+        Some(None) => device_row(Icon::Laptop, "Spotidwid · Soloist".to_string(), app.engine.line(), None, None),
+        Some(Some(bound)) => {
+            let to = Output::Device(bound.id.clone());
+            let sub = if d.switching.as_ref() == Some(&to) { "Connecting…" } else { "This computer" };
+            let status = app.on_soloist().then_some(if d.remote_playing { "Playing" } else { "Active" });
+            device_row(Icon::Laptop, "Spotidwid · Soloist".to_string(), sub.to_string(), status, pick(to))
+        }
+    };
+    let mut rows = column![here, divider()].spacing(2);
+    let others = || d.list.iter().filter(|x| soloist.flatten().is_none_or(|bound| bound.id != x.id));
     let mut note: Option<Element<'_, Message>> = None;
     if let Some(e) = &d.error {
         note = Some(
@@ -137,17 +148,16 @@ fn devices_card(app: &App) -> Element<'_, Message> {
             .padding([theme::S2, theme::S2])
             .into(),
         );
-    } else if d.list.is_empty() {
+    } else if others().next().is_none() {
         let line = if d.loading { "Looking for devices…" } else { "Open Spotify on another device to see it here" };
         note = Some(container(text(line).size(theme::T_SMALL).color(theme::DIM)).padding([theme::S2, theme::S2]).into());
     } else {
-        for dev in &d.list {
+        for dev in others() {
             let active = remote.is_some_and(|r| r.id == dev.id);
             let status = active.then_some(if d.remote_playing { "Playing" } else { "Active" });
             let target = Output::Device(dev.id.clone());
             let sub = if d.switching.as_ref() == Some(&target) { "Connecting…".to_string() } else { device_sub(dev) };
-            let name = if soloist == Some(dev.name.as_str()) { "This computer · Spotify Soloist".to_string() } else { dev.name.clone() };
-            rows = rows.push(device_row(device_icon(&dev.kind), name, sub, status, pick(target)));
+            rows = rows.push(device_row(device_icon(&dev.kind), dev.name.clone(), sub, status, pick(target)));
         }
     }
     column![head, trail(rows, app.motion_on())].push(note).spacing(2).into()
@@ -159,11 +169,6 @@ fn device_sub(d: &Device) -> String {
         Some(v) => format!("{} · {v}%", device_label(&d.kind)),
         None => device_label(&d.kind).to_string(),
     }
-}
-
-/// With Spotify Soloist as the engine, the name it shows up under.
-fn soloist_name(app: &App) -> Option<&str> {
-    (app.engine.engine == Engine::Soloist).then_some(app.engine.device_saved.as_str())
 }
 
 fn device_row<'a>(i: Icon, name: String, sub: String, status: Option<&'static str>, on_press: Option<Message>) -> Element<'a, Message> {

@@ -3,6 +3,7 @@
 //! rate, notifications, reduced motion, window materials, what the app uses.
 //! Everything here reports back through one channel (`Bus`) that the app
 //! drains.
+pub mod firewall;
 pub mod frame;
 pub mod hotkeys;
 pub mod icon;

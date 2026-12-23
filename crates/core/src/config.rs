@@ -25,10 +25,9 @@ pub struct Settings {
     /// The last Winamp skin file loaded, if any.
     pub skin_path: Option<String>,
     pub window_effect: String,
-    /// Full path to Spotify Soloist (soloist.exe). Empty: look next to
-    /// Spotidwid, then on PATH.
-    pub soloist_path: String,
-    /// The Spotify Connect name Soloist announces itself with.
+    /// Soloist has been set up here: it only has to be started.
+    pub soloist_ready: bool,
+    /// The Spotify Connect name Soloist announces itself with. Empty: one of Spotidwid's.
     pub soloist_device_name: String,
     /// The close button hides Spotidwid in the tray and music keeps playing.
     pub close_to_tray: bool,
@@ -61,8 +60,8 @@ impl Default for Settings {
             engine: "librespot".into(),
             skin_path: None,
             window_effect: "mica".into(),
-            soloist_path: String::new(),
-            soloist_device_name: "Spotidwid".into(),
+            soloist_ready: false,
+            soloist_device_name: String::new(),
             close_to_tray: false,
             notifications: false,
             start_page: "home".into(),

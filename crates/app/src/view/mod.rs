@@ -655,8 +655,15 @@ fn nav_glass<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Messag
 fn main_panel(app: &App) -> Element<'_, Message> {
     // Spotify Soloist needs no sign-in of its own for playback, only the built-in player does.
     let playback_ready = app.auth.playback || app.engine.engine == crate::app::engine::Engine::Soloist;
-    let content = if !app.auth.web || !playback_ready {
-        if app.page == Page::Settings { settings::settings(app) } else { pages::onboarding(app) }
+    let content = if app.engine.setup {
+        engine::setup(app)
+    } else if !app.auth.web || !playback_ready {
+        match app.page {
+            Page::Settings => settings::settings(app),
+            // First which player to use, then what that one needs.
+            _ if app.soloist_welcome() => engine::setup(app),
+            _ => pages::onboarding(app),
+        }
     } else {
         match app.page {
             Page::Home => pages::home(app),
@@ -673,6 +680,7 @@ fn main_panel(app: &App) -> Element<'_, Message> {
     };
     // A new page rises into place, as a new panel does on the right.
     let content = crate::ui::rise::rise(content, key_of(&app.page), motion()).keep_state();
+    let content = column![engine::banner(app), content];
     container(content).width(Length::Fill).height(Length::Fill).style(theme::panel).clip(true).into()
 }
 
