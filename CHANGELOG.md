@@ -25,7 +25,9 @@ follows later.
 ### Fixed
 - **Endless loading with the built-in player.** Spotify refuses its songs to
   players like this one on some accounts, mostly newer ones. Spotidwid now says
-  so and offers Soloist, which does play them, instead of loading for ever.
+  so and offers Soloist, Spotify's own player, instead of loading for ever.
+- **Without speakers or headphones** every song loaded for ever. Now it says that
+  the sound output didn't open, and Play tries again.
 - It connects on more networks: it tries every address of Spotify's servers, and
   nothing waits without an end any more. A song that hangs is loaded again by
   itself.

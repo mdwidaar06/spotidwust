@@ -282,7 +282,7 @@ pub fn idle_line(app: &App) -> String {
     if app.engine.waiting() {
         return app.engine.line();
     }
-    let ready = app.auth.engine_ready || app.demo || app.engine.engine == crate::app::engine::Engine::Soloist;
+    let ready = app.auth.playback || app.demo || app.engine.engine == crate::app::engine::Engine::Soloist;
     if ready { "Pick something to play" } else { "Playback isn't set up yet" }.into()
 }
 

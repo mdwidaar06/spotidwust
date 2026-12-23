@@ -1,0 +1,15 @@
+# librespot's own small workspace: see README.md. The app takes the crates from
+# here through [patch.crates-io] in the Cargo.toml of the whole repository.
+[workspace]
+resolver = "3"
+members = ["audio", "core", "metadata", "playback", "protocol"]
+
+[workspace.package]
+rust-version = "1.85"
+authors = ["Librespot Org"]
+license = "MIT"
+repository = "https://github.com/librespot-org/librespot"
+edition = "2024"
+
+[workspace.lints]
+clippy.redundant_closure_for_method_calls = "warn"

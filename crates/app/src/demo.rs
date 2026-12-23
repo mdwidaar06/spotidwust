@@ -43,6 +43,7 @@ fn open_messages(wanted: &str) -> Vec<Message> {
             "soloist" => Some(Eng::SetUp.into()),
             "soloist-key" => Some(Message::Engine(Eng::KeyInput(KeyDraft::new("demo-key".into())))),
             "soloist-go" => Some(Eng::SaveKey.into()),
+            "refused" => Some(Message::Ext(crate::platform::Ext::Core(Box::new(spotidwid_core::Event::KeyRefused)))),
             "soloist-help" => Some(Eng::Help.into()),
             _ => None,
         })

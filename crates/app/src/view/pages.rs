@@ -82,12 +82,12 @@ pub fn onboarding(app: &App) -> Element<'_, Message> {
     .spacing(10);
     let sign_in = column![
         text("Your library, playlists and search use your own Client ID.").size(13).color(theme::DIM),
-        button(text("Sign in to Spotify").size(14)).padding([10, 18]).style(theme::pill(theme::accent())).on_press_maybe((a.client_id_valid && !a.web && app.busy.is_none()).then_some(Message::SignIn(Kind::Web))),
+        button(text("Sign in to Spotify").size(14)).padding([10, 18]).style(theme::pill(theme::accent())).on_press_maybe((a.client_id_valid && !a.web && app.may_sign_in(Kind::Web)).then_some(Message::SignIn(Kind::Web))),
     ]
     .spacing(10);
     let playback = column![
         text("Spotidwid plays Spotify's own streams on this computer (Premium needed).").size(13).color(theme::DIM),
-        button(text("Set up playback here").size(14)).padding([10, 18]).style(theme::pill(theme::accent())).on_press_maybe((!a.playback && app.busy.is_none()).then_some(Message::SignIn(Kind::Playback))),
+        button(text("Set up playback here").size(14)).padding([10, 18]).style(theme::pill(theme::accent())).on_press_maybe((!a.playback && app.may_sign_in(Kind::Playback)).then_some(Message::SignIn(Kind::Playback))),
     ]
     .spacing(10);
     let mut card = column![

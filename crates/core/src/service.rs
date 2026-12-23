@@ -144,10 +144,16 @@ impl Core {
     }
 
     /// Opens the browser at Spotify's consent page (through `open`) and waits
-    /// for the redirect.
-    pub async fn sign_in(&self, kind: Kind, open: impl Fn(&str)) -> Result<()> {
+    /// for the redirect. Beginning again drops the one waiting, which is then false.
+    pub async fn sign_in(&self, kind: Kind, open: impl Fn(&str)) -> Result<bool> {
         let grant = if kind == Kind::Playback { &self.playback_grant } else { &self.web_grant };
-        grant.sign_in(open).await
+        let result = grant.sign_in(open).await;
+        match &result {
+            Ok(true) => log::info!("signed in for {kind:?}"),
+            Ok(false) => log::info!("the sign-in for {kind:?} was started again"),
+            Err(e) => log::warn!("the sign-in for {kind:?} failed: {e:#}"),
+        }
+        result
     }
 
     pub async fn sign_out(&self) -> Result<()> {
@@ -165,10 +171,14 @@ impl Core {
 
     pub async fn engine_start(&self) -> Result<PlayerState> {
         let mut slot = self.engine.lock().await;
-        if let Some(engine) = slot.as_ref() {
+        if let Some(engine) = slot.as_ref().filter(|e| !e.is_broken()) {
             return Ok(engine.state());
         }
+        if let Some(broken) = slot.take() {
+            broken.shutdown();
+        }
         let s = self.settings();
+        log::info!("starting the built-in player");
         let engine = Engine::start(
             self.events.clone(),
             self.playback_grant.clone(),
@@ -177,7 +187,9 @@ impl Core {
             self.cache_dir.clone(),
             engine::Options { kbps: s.bitrate, normalisation: s.normalisation, gapless: s.gapless, volume: s.volume },
         )
-        .await?;
+        .await
+        .inspect_err(|e| log::warn!("the built-in player didn't start: {e:#}"))?;
+        log::info!("the built-in player is ready");
         let state = engine.state();
         *slot = Some(engine);
         Ok(state)
@@ -185,13 +197,28 @@ impl Core {
 
     /// The built-in player as it is, connected or not.
     async fn player(&self) -> Result<Arc<Engine>> {
-        let engine = self.engine.lock().await.clone();
+        let engine = self.engine.lock().await.clone().filter(|e| !e.is_broken());
         engine.ok_or_else(|| anyhow!("The built-in player isn't set up yet. Choose \"Set up playback here\"."))
+    }
+
+    /// The built-in player, started if it isn't there although playback is
+    /// signed in: its start failed before, and may work now. Not while
+    /// Spotify Soloist plays instead.
+    async fn started(&self) -> Result<Arc<Engine>> {
+        let engine = self.player().await;
+        if engine.is_ok() || self.settings.lock().engine == "soloist" || !self.playback_grant.has_refresh_token() {
+            return engine;
+        }
+        self.engine_start().await.map_err(|e| anyhow!("Playback couldn't start: {e:#}"))?;
+        let engine = self.player().await?;
+        // The interface learns from this that there's a player now.
+        engine.emit_state();
+        Ok(engine)
     }
 
     /// The built-in player with its connection to Spotify, for loading songs.
     async fn engine(&self) -> Result<Arc<Engine>> {
-        let engine = self.player().await?;
+        let engine = self.started().await?;
         engine.ensure_session().await?;
         Ok(engine)
     }
@@ -216,7 +243,7 @@ impl Core {
     }
 
     pub async fn queue_add(&self, items: Vec<Item>, next: bool) -> Result<()> {
-        let engine = self.player().await?;
+        let engine = self.started().await?;
         let start_now = engine.queue.lock().current().is_none();
         if start_now {
             return self.play_context(items, 0, None, None, 0).await;
@@ -263,6 +290,7 @@ impl Core {
         }
         let engine = match self.player().await {
             Err(_) if matches!(action, Transport::Volume(_)) => return Ok(()),
+            Err(_) if matches!(action, Transport::Toggle | Transport::Play | Transport::Next | Transport::Previous) => self.started().await?,
             engine => engine?,
         };
         let needs_spotify = match action {
@@ -352,7 +380,8 @@ impl Core {
     /// own (unofficial) friend feed, read with the playback session, so it
     /// needs playback set up here.
     pub async fn friend_activity(&self) -> Result<Vec<crate::friends::Friend>> {
-        let engine = self.engine().await?;
+        let engine = self.player().await?;
+        engine.ensure_session().await?;
         crate::friends::fetch(&engine.session()).await
     }
 
@@ -429,7 +458,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("spotidwid-test-{}", rand::random::<u32>()));
         let core = Core::new(dir.join("config"), dir.join("cache"), crate::events::ignore()).unwrap();
         core.transport(Transport::Volume(0.4)).await.unwrap();
-        assert!(core.transport(Transport::Play).await.is_err());
+        // With Spotify Soloist as the player, Play never starts this one, signed in or not.
+        core.update_settings(|s| s.engine = "soloist".into()).unwrap();
+        assert!(core.transport(Transport::Play).await.unwrap_err().to_string().contains("isn't set up"));
+        assert!(core.engine.lock().await.is_none());
         assert_eq!(Settings::load(&dir.join("config")).volume, 0.4);
         let _ = std::fs::remove_dir_all(dir);
     }

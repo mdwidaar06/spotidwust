@@ -275,7 +275,7 @@ pub fn banner(app: &App) -> Option<Element<'_, Message>> {
     let refused = || {
         (app.key_refused && app.engine.engine == Engine::BuiltIn).then(|| Banner {
             title: "Spotify won't let the built-in player play this",
-            text: "Spotify refuses its songs to players like this one on some accounts, mostly newer ones. Nothing is wrong with your sign-in. Spotify Soloist, Spotify's own player, does play them here.".into(),
+            text: "Spotify refuses some accounts, mostly newer ones. Your sign-in is fine. Spotify's own player, Soloist, should play it.".into(),
             busy: false,
             buttons: vec![("Set up Soloist", Eng::SetUp), ("Close", Eng::CloseRefused)],
         })

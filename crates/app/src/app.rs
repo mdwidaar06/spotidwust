@@ -248,6 +248,10 @@ pub struct App {
     pub auth: AuthStatus,
     pub client_id_input: String,
     pub busy: Option<&'static str>,
+    /// The sign-in waiting for the browser. Its button starts it again.
+    pub signing_in: Option<Kind>,
+    /// Spotify refused the built-in player a song's key, and nothing has played since.
+    pub key_refused: bool,
     pub player: PlayerState,
     /// When `player.position_ms` was, or will be, true: a song that has just
     /// begun or been moved is heard once the output gets to it.
@@ -325,8 +329,6 @@ pub struct App {
     pub widget: widget::Widget,
     /// Settings → Playback engine: the built-in player or Spotify Soloist.
     pub engine: engine::EngineState,
-    /// Spotify refuses the built-in player its songs on this account.
-    pub key_refused: bool,
     /// New versions: the card, the check and the download.
     pub updates: updates::Updates,
     /// What the app uses of the computer, while Settings show it.
@@ -363,7 +365,8 @@ pub enum Message {
     ClientId(String),
     SaveClientId,
     SignIn(Kind),
-    SignedIn(Kind, Result<(), String>),
+    /// False: it gave way to a newer one.
+    SignedIn(Kind, Result<bool, String>),
     Auth(AuthStatus),
     EngineStarted(Result<PlayerState, String>),
     OpenUrl(String),
@@ -449,6 +452,9 @@ pub enum Message {
     Updates(Upd),
 }
 
+/// While a sign-in waits for the browser.
+const IN_BROWSER: &str = "Waiting for Spotify in your browser. Nothing opened? Click again.";
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -487,6 +493,8 @@ impl App {
             settings: settings::State::default(),
             auth: AuthStatus::default(),
             busy: None,
+            signing_in: None,
+            key_refused: false,
             toasts_gone: 0,
             player: PlayerState { volume: settings.volume, ..PlayerState::default() },
             anchor: Instant::now(),
@@ -560,7 +568,6 @@ impl App {
             demo: crate::demo::enabled(),
             widget,
             engine: engine::EngineState::new(&settings, crate::demo::enabled()),
-            key_refused: false,
             updates: updates::Updates::default(),
             usage: Usage::default(),
         };
@@ -1377,7 +1384,8 @@ impl App {
                 return self.ask_auth();
             }
             Message::SignIn(kind) => {
-                self.busy = Some(if kind == Kind::Web { "Waiting for Spotify sign-in…" } else { "Setting up playback…" });
+                self.busy = Some(IN_BROWSER);
+                self.signing_in = Some(kind);
                 let core = self.core.clone();
                 return Task::perform(
                     async move {
@@ -1390,8 +1398,10 @@ impl App {
                     move |r| Message::SignedIn(kind, r),
                 );
             }
+            Message::SignedIn(_, Ok(false)) => {}
             Message::SignedIn(kind, result) => {
                 self.busy = None;
+                self.signing_in = None;
                 if let Err(e) = result {
                     self.toast(e);
                 }
@@ -1426,7 +1436,7 @@ impl App {
                 return Task::batch(tasks);
             }
             Message::EngineStarted(result) => {
-                self.busy = None;
+                self.busy = self.signing_in.map(|_| IN_BROWSER);
                 match result {
                     Ok(state) => {
                         self.auth.engine_ready = true;
@@ -1685,6 +1695,11 @@ impl App {
         Task::none()
     }
 
+    /// This sign-in can begin: nothing else is going on, or only itself.
+    pub fn may_sign_in(&self, kind: Kind) -> bool {
+        self.busy.is_none() || self.signing_in == Some(kind)
+    }
+
     fn start_engine(&mut self) -> Task<Message> {
         self.busy = Some("Starting playback…");
         let core = self.core.clone();
@@ -1695,6 +1710,9 @@ impl App {
         match ext {
             Ext::Core(event) => match *event {
                 CoreEvent::PlayerState(state) => {
+                    // It may have been started by pressing Play.
+                    self.auth.engine_ready |= state.ready;
+                    self.key_refused &= !state.playing || state.buffering;
                     // Kept aside while another device is shown.
                     let Some(state) = self.local_state(state) else { return Task::none() };
                     let old = self.follow_player(state);
@@ -1705,6 +1723,10 @@ impl App {
                     return self.queue_covers();
                 }
                 CoreEvent::PlayerError(e) => self.toast(e),
+                CoreEvent::KeyRefused => {
+                    self.key_refused = true;
+                    self.toast("Spotify won't let the built-in player play this.");
+                }
                 CoreEvent::PausedAfterSong => self.sleep_song_ended(),
                 CoreEvent::Waveform { track, peaks } => {
                     if track == self.waveform_track {
