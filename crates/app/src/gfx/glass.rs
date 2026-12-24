@@ -56,8 +56,8 @@ pub struct Scene {
     pub blur_scale: f32,
     /// The two other colours of the backdrop.
     pub palette: [[f32; 3]; 2],
-    /// The backdrop swells with the bass.
-    pub pulse: bool,
+    /// How hard the backdrop swells with the bass: 0 not at all, 1 gently, 2 wildly.
+    pub pulse: f32,
     pub look: Look,
     /// Animation allowed (beads fade in with a spring rather than appearing).
     pub motion: bool,
@@ -82,7 +82,7 @@ impl Default for Scene {
             blur: true,
             blur_scale: 1.0,
             palette: [[0.55, 0.2, 0.75], [0.95, 0.45, 0.3]],
-            pulse: false,
+            pulse: 0.0,
             look: Look::Glass,
             motion: true,
             canvas: None,
@@ -135,6 +135,19 @@ fn centres(t: f32, aspect: [f32; 2]) -> [[f32; 4]; 2] {
     let c3 = at((t * 0.07 + 4.2).cos(), (t * 0.10 + 4.2).sin(), 0.32);
     let c4 = at((t * 0.05).sin(), (t * 0.06).cos(), 0.14);
     [[c1[0], c1[1], c2[0], c2[1]], [c3[0], c3[1], c4[0], c4[1]]]
+}
+
+/// How far the backdrop's colours swell with the bass, and how much brighter
+/// they get, when it pulses this hard (0..2).
+///
+/// Up to 1 both only ever swell and ebb. Above that the shapes follow the kick
+/// itself, while the light mostly stays with the slow swell: a window that
+/// lights up with every beat flashes.
+fn pulse(v: &Values, hard: f32) -> [f32; 2] {
+    let more = (hard - 1.0).clamp(0.0, 1.0);
+    let hard = hard.clamp(0.0, 1.0);
+    let size = (v.bass + (v.thump - v.bass) * more * 0.85) * (1.0 + 1.5 * more);
+    [hard * size, hard * (v.bass * (1.0 + 0.8 * more) + v.thump * 0.25 * more)]
 }
 
 /// How to blur by about `spread` px (the standard deviation, as in a Gaussian
@@ -245,7 +258,8 @@ impl GlassPrimitive {
             // In the bar it stays inside the bar; in the window, and in a
             // picture of one, it runs along the bottom edge.
             let (stage, reach) = if self.visualiser {
-                (rect, rect.height * if s.viz_soft { 0.8 } else { 0.62 })
+                // With room above the highest for its peak.
+                (rect, rect.height - 9.0)
             } else {
                 // The blurred one glows on far above its highest point.
                 let high = if s.viz_soft { 400.0 } else { 240.0 };
@@ -253,10 +267,11 @@ impl GlassPrimitive {
             };
             // A picture of a theme is in that theme's colours, not in the ones in use.
             let ramp = if picture { [theme::rgb(s.album); 3] } else { theme::ramp(theme::key(s.album)) };
-            viz::Show { kind: s.viz_style.into(), place: viz::Place::Behind { reach, strength, soft: s.viz_soft }, ramp, bass_middle: !s.bass_left, still: s.still }.block(stage, px)
+            viz::Show { kind: s.viz_style.into(), place: viz::Place::Behind { reach, strength, soft: s.viz_soft, bar: self.visualiser }, ramp, bass_middle: !s.bass_left, still: s.still }.block(stage, px)
         } else {
             viz::Block::none()
         };
+        let [size_pulse, light_pulse] = pulse(v, s.pulse).map(|p| p * s.viz_light);
         let long = size.width.max(size.height).max(1.0);
         let (region, capture) = copy.map_or(([0.0; 4], [1.0, 1.0, 0.0, 0.0]), |c| {
             let r = c.region;
@@ -270,14 +285,14 @@ impl GlassPrimitive {
             tint: [tint[0], tint[1], tint[2], refraction * scale],
             base: s.base,
             extra: [self.shadow * scale, if self.shadow < 12.0 { 0.55 } else { 1.0 }, px, v.level],
-            palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], if s.pulse { v.bass * s.viz_light } else { 0.0 }],
-            palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], 0.0],
+            palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], size_pulse],
+            palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], light_pulse],
             style: [
                 0.0,
                 // The shader knows them by their number.
                 s.background as u8 as f32,
                 if s.look == Look::Acrylic { 1.0 } else { 0.0 },
-                if s.pulse { v.beat } else { 0.0 },
+                0.0,
             ],
             region,
             capture,
@@ -889,6 +904,39 @@ mod tests {
         assert!((scale - 0.9).abs() < 1e-6);
         assert!((placed.x - 59.0).abs() < 1e-4 && (placed.y - 49.0).abs() < 1e-4);
         assert!((placed.width - 72.0).abs() < 1e-4 && (placed.height - 21.6).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_pulse_goes_from_none_to_wild_and_never_flashes() {
+        use spotidwid_core::{listen::{Heard, BANDS}, meters::Meters};
+        // 126 kicks a minute: the light and the size at each strength, and their largest step.
+        let run = |hard: f32| {
+            let mut m = Meters::default();
+            let kick = Heard { spectrum: [0.9; BANDS], level: 0.9, beat: 1.0, ..Heard::default() };
+            let between = Heard { spectrum: [0.35; BANDS], level: 0.6, ..Heard::default() };
+            let (mut last, mut most, mut step) = ([0.0f32; 2], [0.0f32; 2], [0.0f32; 2]);
+            for frame in 0..360 {
+                m.step(Some(if frame % 14 < 4 { &kick } else { &between }), 1.0 / 30.0);
+                let now = pulse(&Values { time: 0.0, level: m.level, bass: m.swell, thump: m.thump }, hard);
+                if frame < 60 {
+                    // As strong as today at 100 %, which is the slow swell alone.
+                    assert!(hard != 1.0 || now == [m.swell; 2]);
+                } else {
+                    for i in 0..2 {
+                        (most[i], step[i]) = (most[i].max(now[i]), step[i].max((now[i] - last[i]).abs()));
+                    }
+                }
+                last = now;
+            }
+            (most, step)
+        };
+        assert_eq!(run(0.0).0, [0.0; 2]);
+        let (half, usual, wild) = (run(0.5), run(1.0), run(2.0));
+        assert!((half.0[0] - usual.0[0] / 2.0).abs() < 1e-4);
+        assert!(wild.0[0] > 2.0 * usual.0[0] && wild.1[0] > 3.0 * usual.1[0], "bigger and faster: {wild:?} {usual:?}");
+        // The light is a quarter of a pixel's brightness at most, so a step of
+        // this size changes it by less than a twentieth.
+        assert!(usual.1[1] < 0.06 && wild.1[1] < 0.2, "{usual:?} {wild:?}");
     }
 
     #[test]

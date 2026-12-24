@@ -1029,7 +1029,7 @@ impl App {
     }
 
     pub fn pulse_on(&self) -> bool {
-        self.prefs.pulse && self.motion_on() && self.prefs.performance.visuals()
+        self.prefs.pulse && self.prefs.pulse_strength > 0.0 && self.motion_on() && self.prefs.performance.visuals()
     }
 
     /// Something in the main window shows the music.
@@ -1127,7 +1127,7 @@ impl App {
         self.scene.viz_soft = self.prefs.viz_soft;
         self.scene.viz_light = self.prefs.viz_light.clamp(0.0, 2.0);
         live::set_sensitivity(self.prefs.viz_sensitivity.clamp(0.2, 2.0).powf(1.6));
-        self.scene.pulse = self.pulse_on();
+        self.scene.pulse = if self.pulse_on() { self.prefs.pulse_strength.clamp(0.0, 2.0) } else { 0.0 };
         self.scene.bass_left = self.prefs.visualiser_bass == crate::prefs::BassAt::Left;
         // With motion off they are as calm as they get.
         let moving = self.motion_on();
@@ -1135,6 +1135,7 @@ impl App {
             reaction: if moving { self.prefs.viz_reaction } else { crate::prefs::Reaction::Calm },
             beat: moving && self.prefs.viz_beat,
             colours: moving && self.prefs.viz_colours,
+            wild: moving && self.prefs.viz_wild,
         });
         self.scene.blur = self.prefs.performance.blur();
         self.scene.base[3] = if self.see_through { 0.72 } else { 1.0 };

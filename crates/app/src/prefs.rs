@@ -1061,6 +1061,10 @@ pub struct Prefs {
     pub visualiser_bass: BassAt,
     /// The backdrop swells and brightens with the bass.
     pub pulse: bool,
+    /// How hard: 1 gently, up to 2, 0 not at all.
+    pub pulse_strength: f32,
+    /// The full-screen spectrum bursts in loud passages.
+    pub viz_wild: bool,
     /// The visualiser behind the app is blurred (else sharp).
     pub viz_soft: bool,
     /// How strongly the visualisers take the music.
@@ -1170,6 +1174,8 @@ impl Default for Prefs {
             visualiser_style: VisualiserStyle::Liquid,
             visualiser_bass: BassAt::Middle,
             pulse: true,
+            pulse_strength: 1.0,
+            viz_wild: false,
             viz_soft: true,
             viz_reaction: Reaction::Normal,
             viz_beat: true,
@@ -1828,10 +1834,10 @@ mod tests {
         assert_eq!(ui["native"]["viz_reaction"], "calm");
         let back = Prefs::from_ui(&ui);
         assert_eq!((back.viz_reaction, back.viz_beat, back.viz_colours), (Reaction::Calm, false, false));
-        assert_eq!((old.viz_sensitivity, old.viz_light), (1.0, 1.0));
-        Prefs { viz_sensitivity: 1.5, viz_light: 0.5, ..Prefs::default() }.store(&mut ui);
+        assert_eq!((old.viz_sensitivity, old.viz_light, old.pulse_strength, old.viz_wild), (1.0, 1.0, 1.0, false));
+        Prefs { viz_sensitivity: 1.5, viz_light: 0.5, pulse_strength: 1.75, viz_wild: true, ..Prefs::default() }.store(&mut ui);
         let back = Prefs::from_ui(&ui);
-        assert_eq!((back.viz_sensitivity, back.viz_light), (1.5, 0.5));
+        assert_eq!((back.viz_sensitivity, back.viz_light, back.pulse_strength, back.viz_wild), (1.5, 0.5, 1.75, true));
         // One that a newer version saved.
         let newer = Prefs::from_ui(&serde_json::json!({ "native": { "viz_reaction": "wild", "viz_beat": false } }));
         assert_eq!((newer.viz_reaction, newer.viz_beat), (Reaction::Normal, false));

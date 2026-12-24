@@ -254,10 +254,11 @@ impl Live {
 pub struct Values {
     /// The gradient's own time, in seconds.
     pub time: f32,
-    /// How loud the music is, how its bass swells, and the light of the last beat: 0..1.
+    /// How loud the music is, and how its bass swells: 0..1.
     pub level: f32,
     pub bass: f32,
-    pub beat: f32,
+    /// The bass once more, quicker, for a harder pulse.
+    pub thump: f32,
 }
 
 /// How sensitive the visualisers are to the music. The app sets it as its settings change.
@@ -267,12 +268,12 @@ pub fn set_sensitivity(gain: f32) {
 
 /// The values of this moment.
 pub fn values() -> Values {
-    LIVE.with_borrow(|l| Values { time: l.time, level: l.meters.level, bass: l.meters.swell, beat: l.meters.beat })
+    LIVE.with_borrow(|l| Values { time: l.time, level: l.meters.level, bass: l.meters.swell, thump: l.meters.thump })
 }
 
 /// A moment of some song that stands still, for pictures in Settings.
 pub fn sample() -> Values {
-    Values { time: LIVE.with_borrow(|l| l.time), level: 0.35, bass: 0.0, beat: 0.0 }
+    Values { time: LIVE.with_borrow(|l| l.time), level: 0.35, bass: 0.0, thump: 0.0 }
 }
 
 /// The spectrum of that moment.

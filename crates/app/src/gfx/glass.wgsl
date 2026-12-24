@@ -33,12 +33,11 @@ struct Uniforms {
     // Shadow reach in px, shadow strength, how many pixels one px of what is
     // drawn takes (fewer in a picture than the scale factor), level (0..1).
     extra: vec4<f32>,
-    // Second gradient colour (rgb) and the smoothed bass for the pulse (a).
+    // Second gradient colour (rgb) and how far the bass makes the colours swell (a).
     palette_a: vec4<f32>,
-    // Third gradient colour (rgb).
+    // Third gradient colour (rgb) and how much brighter the bass makes them (a).
     palette_b: vec4<f32>,
-    // Nothing, background style, surface style (0 lens, 1 acrylic), and the
-    // light of the last beat (0..1).
+    // Nothing, background style, surface style (0 lens, 1 acrylic), nothing.
     style: vec4<f32>,
     // The copied part of the frame, in pixels: x, y, width, height.
     region: vec4<f32>,
@@ -157,7 +156,7 @@ fn ground(p: vec2<f32>) -> vec3<f32> {
         } else {
             g = flow(p, size, t);
         }
-        let bass = u.palette_a.w;
+        let bass = u.palette_b.w;
         // Kept deep so text on the panels stays readable; brighter on a kick.
         col = mix(col, g.rgb * (0.52 + 0.24 * bass), g.a * u.album.a);
         // A soft glow that breathes with the bass.
@@ -367,7 +366,7 @@ fn fs_lens(in: VsOut) -> @location(0) vec4<f32> {
     // colour, and only the line along a surface and the tips of bars, a few
     // pixels wide, are let through as light.
     let music = viz_light(at / scale + shift / scale * 0.5);
-    let allowed = 0.1 * music.a + 0.5 * vz_spark.a;
+    let allowed = 0.29 * music.a + 0.42 * vz_spark.a;
     let held = min(1.0, allowed / max(luminance(music.rgb), 1e-3));
     col = col * (1.0 - music.a * 0.8) + music.rgb * held;
     // The bezel is a little brighter where it gathers light, then dark just

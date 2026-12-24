@@ -34,7 +34,10 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         on: style == p.viz_style,
         message: Message::Panel(Pnl::VizStyle(style)),
     });
-    let playing = vec![under("Spectrum", "Under the big cover, and in the full-screen view.", tiles(width, spectra.collect()))];
+    let playing = vec![
+        under("Spectrum", "Under the big cover, and in the full-screen view.", tiles(width, spectra.collect())),
+        setting("Go wild when it's loud", format!("In the full-screen view, loud parts make the spectrum burst.{}", if app.motion_on() { "" } else { " Not while motion is off." }), switch(app, p.viz_wild, Set::Wild)),
+    ];
 
     let seconds = |every| match every {
         15 => "15 s",
@@ -57,7 +60,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     // With motion off they are calm whatever is chosen here.
     let still = if app.motion_on() { "" } else { " Motion is off, so they stay calm." };
     let percent = |v: f32| format!("{:.0}%", v * 100.0);
-    let music = vec![
+    let mut music = vec![
         setting("Sensitivity", "How high they rise for the same music.", slider(p.viz_sensitivity / 2.0, percent(p.viz_sensitivity), |v| Set::Sensitivity(v * 2.0))),
         setting("Light on the background", "How strongly the music colours the window behind the app.", slider(p.viz_light / 2.0, percent(p.viz_light), |v| Set::MusicLight(v * 2.0))),
         setting("Reaction", format!("{reaction}{still}"), one_of(&Reaction::ALL, p.viz_reaction, Reaction::label, Set::Reaction)),
@@ -65,6 +68,9 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         setting("Colours that move", "They drift a little with the bass, the treble and the time.", switch(app, p.viz_colours, Set::MovingColours)),
         setting("Pulse with the bass", pulse, switch(app, p.pulse, Set::Pulse)),
     ];
+    if p.pulse {
+        music.push(setting("Bass pulse", "How hard it hits, from not at all to really wild.", slider(p.pulse_strength / 2.0, percent(p.pulse_strength), |v| Set::PulseStrength(v * 2.0))));
+    }
     let rate = match p.frame_rate {
         FrameRate::Auto => "60, or 30 in the background and when the computer is busy.",
         FrameRate::Thirty => "Easy on the computer and the battery.",
