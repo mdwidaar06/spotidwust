@@ -4,6 +4,40 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.7] - 2026-12-24
+
+Everything works with Spotify Soloist and other devices again, artist pages load,
+and the bars along the player bar really move. For Windows and Linux; the Mac
+version follows later.
+
+### New
+- **Soloist does what the built-in player does:** volume, seeking, next and
+  previous, shuffle, repeat, and the queue: see it, add to it, jump to a song in
+  it. What it plays shows at once.
+- **Visualisers and the waveform with Soloist,** on Windows. Spotidwid hears only
+  Soloist, never your other apps or your microphone. The waveform fills in as a
+  song plays.
+- **A new devices menu.** It shows what you're listening on, and **Audio output**
+  chooses the speakers or headphones Spotidwid plays through.
+- **Livelier bars along the player bar.** They rise higher, differ more from each
+  other and follow quiet and loud parts, like the full-screen spectrum.
+- **Bass pulse:** a slider for how strongly the background moves with the bass,
+  from not at all to wild. In *Settings → Visualisers*.
+- **Go wild when it's loud:** lets the full-screen spectrum loose in loud parts.
+  It's off until you switch it on.
+
+### Fixed
+- **"Length Required (411)"** for nearly everything but playing a song: volume,
+  seeking, adding to the queue, saving songs, and going back from your phone.
+- **Artist pages:** popular songs, albums and singles load again. Spotify had
+  changed how apps may ask for them.
+- **Searching for only songs, artists or albums** finds things again, for the same
+  reason.
+
+### Good to know
+- Soloist itself has no equalizer, and no way to take songs out of its queue or
+  to move them. For those, use the built-in player.
+
 ## [0.7.6] - 2026-12-23
 
 Spotify Soloist sets itself up and connects by itself each time, and the

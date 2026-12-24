@@ -95,8 +95,9 @@ Nothing there helps? [Write to us](https://github.com/mdwidaar06/spotidwust/issu
 
 [Soloist](https://developer.spotify.com/documentation/soloist) is Spotify's own player without a window. Spotidwid can
 play through it instead of its built-in player. It can do lossless, and it also plays on accounts where Spotify refuses
-its songs to the built-in player. What doesn't work with it yet: the waveform, the visualisers, the equalizer, and moving
-songs in the queue. It needs Spotify Premium.
+its songs to the built-in player. Volume, seeking, skipping, shuffle, repeat, the queue, the waveform and the visualisers
+work as with the built-in player. Soloist itself has no way to use the equalizer, to take songs out of the queue or to
+move them. It needs Spotify Premium.
 
 Spotidwid sets it up with you, once:
 

@@ -1,6 +1,6 @@
 # Credits
 
-- **Spotifast** (MIT) by Carmine Paolino (crmne) — the idea and the feature list Spotidwid follows: an editable queue, librespot playback, Winamp skins. How Spotidwid sets up and runs Spotify Soloist is adapted from it (`crates/core/src/soloist`); its licence is below.
+- **Spotifast** (MIT) by Carmine Paolino (crmne) — the idea and the feature list Spotidwid follows: an editable queue, librespot playback, Winamp skins. How Spotidwid sets up, runs, controls and hears Spotify Soloist (`crates/core/src/soloist`) and finds an artist's popular songs (`crates/core/src/details.rs`) is adapted from it; its licence is below.
 - **librespot** (MIT) — Spotify Connect and audio streaming in Rust. `vendor/librespot` holds the parts Spotidwid plays with, from the fork Spotifast uses (crmne/librespot, MIT), with small changes described there.
 - **iced** (MIT) by Héctor Ramón and contributors — the interface. `vendor/iced_wgpu` is its renderer and `vendor/cryoglyph` (MIT, Apache 2.0 or Zlib) its text drawing, each with small changes described there.
 - **rustfft**, **keyring**, **souvlaki**, **tray-icon** and the other libraries in `Cargo.lock` come under their own licences.
