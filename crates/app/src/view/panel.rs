@@ -568,7 +568,7 @@ pub fn full(app: &App) -> Element<'_, Message> {
     // Over the right column, but not in it: in a small window that is too narrow for some typefaces.
     let place = Padding { left: p::FULL_PAD + p::full_art_width(inner) + p::FULL_GAP, top: p::FULL_PAD, ..Padding::ZERO };
     let close = icon_button(Icon::ChevronDown, "Close (Esc)", m(Pnl::Full(false)), false);
-    if app.panel.milk.is_some() {
+    if app.panel.tab == Tab::MilkDrop && app.panel.milk.is_some() {
         return super::milk::page(app, tabs, place, close);
     }
     let content = match app.panel.tab {

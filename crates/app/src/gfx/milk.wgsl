@@ -1,13 +1,14 @@
 // MilkDrop pictures: `bend` moves the last picture, `paint` draws on it, and
-// `show` puts the result on the screen.
+// `show` puts the result on the screen. Beside a preset with shaders of its own
+// that happens in two steps, `look` and `put`.
 
 struct Uniforms {
     fade: vec4<f32>,            // what is left of the last picture, and whether it goes round at its edges
     echo: vec4<f32>,            // gamma; the echo's zoom, strength and which way it's turned
     tone: vec4<f32>,            // how much to brighten, darken, solarize, invert
     shade: array<vec4<f32>, 4>, // the tint of each corner of the screen: top left, top right, bottom left, bottom right
-    place: vec4<f32>,           // the size on the screen and the radius of its corners, in pixels, and how much of it to show
     step: vec4<f32>,            // `share`, `along` and `decay`, see `milk::show::Picture`
+    places: array<vec4<f32>, 3>, // for each spot it's shown in: its size there and the radius of its corners, in pixels, and how much of it to show
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -80,32 +81,58 @@ fn fs_paint(in: Paint) -> @location(0) vec4<f32> {
 struct Shown {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(flat) spot: u32,
 }
 
 // One triangle over everything.
 @vertex
-fn vs_show(@builtin(vertex_index) i: u32) -> Shown {
+fn vs_show(@builtin(vertex_index) i: u32, @builtin(instance_index) spot: u32) -> Shown {
     let uv = vec2(f32((i << 1u) & 2u), f32(i & 2u));
-    return Shown(vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0), uv);
+    return Shown(vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0), uv, spot);
 }
 
-@fragment
-fn fs_show(in: Shown) -> @location(0) vec4<f32> {
-    var color = picture_at(in.uv);
+// The picture's last changes before it's shown.
+fn finished(uv: vec2<f32>) -> vec3<f32> {
+    var color = picture_at(uv);
     if u.echo.z > 0.001 {
         let turn = vec2(select(1.0, -1.0, u.echo.w % 2.0 > 0.5), select(1.0, -1.0, u.echo.w > 1.5));
-        let echo = textureSampleLevel(picture, going_round, (in.uv - 0.5) * turn / u.echo.y + 0.5, 0.0).rgb;
+        let echo = textureSampleLevel(picture, going_round, (uv - 0.5) * turn / u.echo.y + 0.5, 0.0).rgb;
         color = mix(color, min(echo, vec3(1.0)), u.echo.z);
     }
-    let shade = mix(mix(u.shade[0], u.shade[1], in.uv.x), mix(u.shade[2], u.shade[3], in.uv.x), in.uv.y).rgb;
+    let shade = mix(mix(u.shade[0], u.shade[1], uv.x), mix(u.shade[2], u.shade[3], uv.x), uv.y).rgb;
     color = clamp(color * u.echo.x * shade, vec3(0.0), vec3(1.0));
     color = mix(color, sqrt(color), u.tone.x);
     color = mix(color, color * color, u.tone.y);
     color = mix(color, color * (1.0 - color) * 4.0, u.tone.z);
-    color = mix(color, 1.0 - color, u.tone.w);
+    return mix(color, 1.0 - color, u.tone.w);
+}
+
+// Cuts the corners off.
+fn framed(plain: vec3<f32>, in: Shown) -> vec4<f32> {
+    let place = u.places[in.spot];
+    var color = plain;
     // A grain too fine to see keeps dark slopes from showing steps.
     color += (fract(52.9829189 * fract(dot(in.position.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
-    let away = abs(in.uv - 0.5) * u.place.xy - u.place.xy * 0.5 + u.place.z;
-    let cover = clamp(u.place.z + 0.5 - length(max(away, vec2(0.0))) - min(max(away.x, away.y), 0.0), 0.0, 1.0);
-    return vec4(color, 1.0) * cover * u.place.w;
+    if in.spot < 2u {
+        // Behind the app: the brighter, the more it's held back, so that white text can be read on white.
+        color /= 1.0 + 0.7 * dot(color, vec3(0.2126, 0.7152, 0.0722));
+    }
+    let away = abs(in.uv - 0.5) * place.xy - place.xy * 0.5 + place.z;
+    let cover = clamp(place.z + 0.5 - length(max(away, vec2(0.0))) - min(max(away.x, away.y), 0.0), 0.0, 1.0);
+    return vec4(color, 1.0) * cover * place.w;
+}
+
+@fragment
+fn fs_show(in: Shown) -> @location(0) vec4<f32> {
+    return framed(finished(in.uv), in);
+}
+
+@fragment
+fn fs_look(in: Shown) -> @location(0) vec4<f32> {
+    return vec4(finished(in.uv), 1.0);
+}
+
+@fragment
+fn fs_put(in: Shown) -> @location(0) vec4<f32> {
+    return framed(textureSampleLevel(picture, stopping, in.uv, 0.0).rgb, in);
 }

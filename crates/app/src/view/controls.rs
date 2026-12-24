@@ -19,7 +19,7 @@ use std::time::Instant;
 
 const DEVICES_WIDTH: f32 = 360.0;
 const SLEEP_WIDTH: f32 = 220.0;
-const PRESETS_WIDTH: f32 = 340.0;
+const PRESETS_WIDTH: f32 = 520.0;
 
 // The devices card: its heading, a device, the tile its icon stands on, and
 // one of this computer's speakers.

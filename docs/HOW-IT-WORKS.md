@@ -90,6 +90,13 @@ picture, and the waves, shapes and borders on top. `gfx/milk.rs` draws that. Pre
 never ends is stopped, numbers that aren't any become zero, and a preset that shows nothing makes way for the next one.
 Programs for the graphics card inside newer presets are left out.
 
+The library is one file in the program, `assets/milk/library.pack`: an index, and the presets in compressed blocks
+(`core/src/milk/pack.rs`). Nothing of it is read before MilkDrop is opened, and then only the index and the block with
+the preset. `core/examples/milk_pack.rs` makes the file; its first lines say how.
+
+Behind the app, a picture is at most 640 pixels wide, and there are 30 a second at most. The full-screen view and the
+window share it, and none of the app's rows or texts are laid out for it.
+
 ## Text and icons
 
 `ui/typeface.rs` loads the chosen font as the one every text asks for. Icons are [Lucide](https://lucide.dev), drawn at

@@ -50,7 +50,8 @@ screenshot if you can, your Windows version and the display's scaling.
 - [ ] Colours from the cover, one of your own, and a palette. Make a palette, change it, delete it.
 - [ ] A font from your computer, and one from a file. Lighter and stronger text. 90 and 125 % size. **Reset** undoes it all.
 - [ ] Every visualiser in the player bar, under the cover and in the full-screen view (Ctrl Shift F).
-- [ ] MilkDrop: change the preset, let it change by itself, and add `.milk` files of your own.
+- [ ] MilkDrop: change the preset, let it change by itself, search the library, pick a theme, add a favourite, and add
+  `.milk` files of your own. The same behind the whole app: text stays easy to read, and it rests while paused.
 - [ ] Lyrics in each movement, on a song timed by the line and on one timed by the word. Click a line.
 - [ ] Motion **Off**: nothing slides, pulses or flashes. Performance **Low**: everything still works.
 - [ ] A narrow window: nothing is cut off.

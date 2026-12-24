@@ -54,6 +54,8 @@ pub const INDEX: &[Entry] = &[
     at(Tab::Visualisers, "Go wild when it's loud", "viz visualiser spectrum full screen crazy burst loud noise energy"),
     at(Tab::Visualisers, "Sharper colours", "viz visualiser spectrum full screen now playing wild loud vivid color"),
     at(Tab::Visualisers, "How easily it bursts", "viz visualiser spectrum full screen wild loud sensitivity"),
+    at(Tab::Visualisers, "Behind the whole app", "milkdrop viz visualiser background backdrop wallpaper window"),
+    at(Tab::Visualisers, "Strength", "milkdrop background behind app dim bright visible readable"),
     at(Tab::Visualisers, "Change presets", "milkdrop viz visualiser full screen timer seconds"),
     at(Tab::Visualisers, "Shuffle presets", "milkdrop random order"),
     at(Tab::Visualisers, "Your own presets", "milkdrop milk files folder add import"),

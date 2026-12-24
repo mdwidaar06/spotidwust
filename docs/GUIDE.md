@@ -54,10 +54,17 @@ the bar. In the full-screen view (Ctrl Shift F) they get all the space:
 
 <img src="pictures/settings-visualisers.webp" width="800" alt="Settings: the visualisers' styles">
 
-**MilkDrop** is the famous visualiser from Winamp. Spotidwid comes with eight presets of its own and plays others, too:
-click the list button below the picture, then **Add your own…**, and put `.milk` files into the folder that opens. The
-older ones look as they should. Newer ones often bring programs for the graphics card along, which Spotidwid leaves out:
-these are marked, because they look simpler here.
+**MilkDrop** is the famous visualiser from Winamp. Spotidwid comes with eight presets of its own and
+thousands more by the people who have made them since: the [Cream of the
+Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) collection. The list button below the picture
+opens the library. Search it by name or by who made a preset, pick a theme on the left, and give the ones you like a
+heart. The arrows, the shuffle button and the timer stay within what you picked on the left.
+
+**Add your own…** opens a folder for `.milk` files of yours. Some bring programs for the graphics card along, which
+Spotidwid leaves out: these are marked, because they look simpler here.
+
+It can also be **the background of the whole app**: *Settings → Visualisers → Behind the whole app*. *Strength* says how
+clearly you see it. It rests while the music is paused, and while the window is out of sight.
 
 <img src="pictures/milkdrop.webp" width="800" alt="The MilkDrop preset Neon Canyon in the full-screen view">
 

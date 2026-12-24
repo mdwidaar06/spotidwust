@@ -59,3 +59,5 @@ libc = "0.2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
+# Checks what presets' shaders are turned into, as the graphics card's side does.
+naga = { version = "27", features = ["wgsl-in"] }

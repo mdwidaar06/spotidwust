@@ -7,20 +7,37 @@
 //! that and the next. When the window is drawn for another reason, only the
 //! last step is done again, putting the picture on the screen.
 //!
+//! Presets with shaders of their own (`milk_shaders`) bend the picture with
+//! those, may read blurred copies of it, and have another shader for the last
+//! step. That can be a lot of work, so it's done once for each picture, at the
+//! picture's size, and only the result is put on the screen.
+//!
 //! The pictures have a size of their own, whatever the size of the window. They
 //! and what is drawn on them are freed soon after MilkDrop is left.
+use super::milk_shaders::{Blurs, Kit, Made, Order, Workshop, APART};
 use iced::advanced::graphics::Viewport;
 use iced::wgpu;
 use iced::widget::shader::{self, Primitive};
 use iced::Rectangle;
 use spotidwid_core::milk::draw::{Drawing, Vertex, COLUMNS, ROWS};
 use spotidwid_core::milk::show::{Frame, Picture};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 /// Fine steps, as on a fast screen each picture fades and adds very little.
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Frames the pictures are kept without being drawn.
 const KEEP_FRAMES: u8 = 8;
+
+/// Where in the window a picture is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    /// Behind the whole window.
+    Window,
+    /// Behind the full-screen view, which rises over the window.
+    Sheet,
+    /// In the full-screen view, by itself.
+    Page,
+}
 
 /// A picture on its way to the screen.
 #[derive(Debug, Clone)]
@@ -31,34 +48,49 @@ pub struct Shot {
     pub radius: f32,
     /// How much of it there is over what is behind it, from 0 to 1.
     pub strength: f32,
+    pub spot: Spot,
+    /// The shaders of the presets it's made with, and those that are needed next.
+    pub made: Vec<Arc<Made>>,
+    pub order: Option<Arc<Order>>,
 }
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Uniforms {
     look: [[f32; 4]; 7],
-    place: [f32; 4],
     step: [f32; 4],
+    /// For each spot.
+    places: [[f32; 4]; 3],
 }
 
 impl Primitive for Shot {
     type Pipeline = Pipeline;
 
     fn prepare(&self, pipeline: &mut Pipeline, device: &wgpu::Device, queue: &wgpu::Queue, bounds: &Rectangle, viewport: &Viewport) {
+        if let Some(order) = &self.order {
+            order.begin(|| pipeline.workshop(device, queue));
+        }
         let Some(picture) = &self.picture else { return };
         let [width, height, radius] = [bounds.width, bounds.height, self.radius].map(|v| v * viewport.scale_factor());
         let place = [width, height, radius, self.strength];
         let step = [picture.share, picture.along, picture.decay, 0.0];
-        queue.write_buffer(&pipeline.uniforms, 0, bytemuck::bytes_of(&Uniforms { look: picture.look, place, step }));
+        queue.write_buffer(&pipeline.uniforms, 0, bytemuck::cast_slice(&[&picture.look[..], &[step]].concat()));
+        let spot = std::mem::offset_of!(Uniforms, places) + self.spot as usize * size_of_val(&place);
+        queue.write_buffer(&pipeline.uniforms, spot as u64, bytemuck::bytes_of(&place));
         pipeline.idle = 0;
-        pipeline.advance(device, queue, picture);
+        pipeline.advance(device, queue, picture, &self.made);
     }
 
     fn draw(&self, pipeline: &Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
         if let Some(canvas) = pipeline.canvas.as_ref().filter(|_| self.picture.is_some()) {
-            pass.set_pipeline(&pipeline.show);
-            pass.set_bind_group(0, &canvas.groups[canvas.last], &[]);
-            pass.draw(0..3, 0..1);
+            let (put, picture) = match &canvas.extra {
+                Some(extra) => (&extra.kit.put, &extra.group),
+                None => (&pipeline.show, &canvas.groups[canvas.last]),
+            };
+            pass.set_pipeline(put);
+            pass.set_bind_group(0, picture, &[]);
+            let spot = self.spot as u32;
+            pass.draw(0..3, spot..spot + 1);
         }
         true
     }
@@ -78,6 +110,19 @@ struct Canvas {
     mesh: wgpu::Buffer,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
+    /// Only while a preset with shaders shows.
+    extra: Option<Extra>,
+}
+
+/// What presets with shaders need besides.
+struct Extra {
+    kit: Arc<Kit>,
+    /// The picture as it's shown, and for reading it.
+    done: wgpu::TextureView,
+    group: wgpu::BindGroup,
+    /// What the shaders can read, for two presets.
+    values: wgpu::Buffer,
+    blurs: Blurs,
 }
 
 pub struct Pipeline {
@@ -90,43 +135,58 @@ pub struct Pipeline {
     grid: wgpu::Buffer,
     canvas: Option<Canvas>,
     idle: u8,
+    module: wgpu::ShaderModule,
+    pipelines: wgpu::PipelineLayout,
+    screen: wgpu::TextureFormat,
+    kit: Arc<Mutex<Weak<Kit>>>,
 }
 
 impl Pipeline {
     fn canvas(&self, device: &wgpu::Device, size: [u32; 2]) -> Canvas {
-        let views = [0, 1].map(|_| {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("spotidwid milkdrop picture"),
-                size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
-            texture.create_view(&wgpu::TextureViewDescriptor::default())
-        });
-        let groups = [0, 1].map(|i: usize| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("spotidwid milkdrop bindings"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&views[i]) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.samplers[0]) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.samplers[1]) },
-                ],
-            })
-        });
+        let views = [0, 1].map(|_| target(device, size));
+        let groups = [0, 1].map(|i: usize| self.group(device, &views[i]));
         let room = |size, usage| buffer(device, size, usage);
         let (mesh, vertices, indices) = (room(1 << 14, wgpu::BufferUsages::VERTEX), room(1 << 16, wgpu::BufferUsages::VERTEX), room(1 << 14, wgpu::BufferUsages::INDEX));
-        Canvas { size, views, groups, last: 0, shows: None, holds: None, mesh, vertices, indices }
+        Canvas { size, views, groups, last: 0, shows: None, holds: None, mesh, vertices, indices, extra: None }
+    }
+
+    /// For reading a picture.
+    fn group(&self, device: &wgpu::Device, view: &wgpu::TextureView) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("spotidwid milkdrop bindings"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.samplers[0]) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.samplers[1]) },
+            ],
+        })
+    }
+
+    pub fn workshop(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Workshop {
+        Workshop { device: device.clone(), queue: queue.clone(), module: self.module.clone(), layout: self.pipelines.clone(), screen: self.screen, kit: self.kit.clone() }
+    }
+
+    /// Makes room for what the shaders of a frame need, and sends them their values.
+    fn extra(&self, device: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2], old: Option<Extra>, frame: &Frame, kit: &Arc<Kit>) -> Extra {
+        let count = frame.passes.iter().filter_map(|pass| pass.program.as_ref()).map(|program| program.blurs()).max().unwrap_or(0);
+        let mut extra = old.filter(|old| Arc::ptr_eq(&old.kit, kit)).unwrap_or_else(|| {
+            let done = target(device, size);
+            Extra { kit: kit.clone(), group: self.group(device, &done), done, values: buffer(device, APART * 2, wgpu::BufferUsages::UNIFORM), blurs: Blurs::new(device, size, count) }
+        });
+        if extra.blurs.count() != count {
+            extra.blurs = Blurs::new(device, size, count);
+        }
+        for (pass, slot) in frame.passes.iter().zip(0..2) {
+            queue.write_buffer(&extra.values, slot * APART, bytemuck::cast_slice(&pass.values[..]));
+        }
+        extra
     }
 
     /// Makes the next picture, unless it's there already: as each is made from
     /// the one before, that has to happen exactly once.
-    fn advance(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, picture: &Arc<Picture>) {
+    fn advance(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, picture: &Arc<Picture>, made: &[Arc<Made>]) {
         let old = self.canvas.take_if(|canvas| canvas.size != picture.size);
         let mut canvas = self.canvas.take().unwrap_or_else(|| self.canvas(device, picture.size));
         if canvas.shows.as_ref().is_none_or(|shown| !Arc::ptr_eq(shown, picture)) {
@@ -141,6 +201,10 @@ impl Pipeline {
                 fill(device, queue, &mut canvas.indices, &[bytemuck::cast_slice(&under.indices), bytemuck::cast_slice(&over.indices)]);
                 canvas.holds = print.is_none().then(|| frame.clone());
             }
+            // Whose shaders are used, one after the other; none if there are none.
+            let shaders: Vec<Option<&Arc<Made>>> = frame.passes.iter().map(|pass| made.iter().find(|made| pass.program.as_ref().is_some_and(|program| Arc::ptr_eq(program, &made.program)))).collect();
+            let kit = shaders.iter().flatten().next().map(|made| made.kit.clone());
+            canvas.extra = kit.map(|kit| self.extra(device, queue, picture.size, canvas.extra.take(), frame, &kit));
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("spotidwid milkdrop") });
             let (last, next) = (canvas.last, 1 - canvas.last);
             let (middle, end) = (under.indices.len() as u32, (under.indices.len() + over.indices.len()) as u32);
@@ -149,17 +213,50 @@ impl Pipeline {
                 self.paint(&mut pass, &canvas, old.as_ref().map_or(&canvas.groups[next], |old| &old.groups[old.last]), 0..middle, 0);
             }
             let mut pass = begin(&mut encoder, &canvas.views[next], wgpu::LoadOp::Clear(wgpu::Color::BLACK));
-            pass.set_pipeline(&self.bend);
-            pass.set_bind_group(0, &canvas.groups[last], &[]);
             pass.set_vertex_buffer(0, canvas.mesh.slice(..));
             pass.set_index_buffer(self.grid.slice(..), wgpu::IndexFormat::Uint16);
-            pass.draw_indexed(0..(COLUMNS * ROWS * 6) as u32, 0, 0..1);
+            let corners = (COLUMNS * ROWS * 6) as u32;
+            if let Some(extra) = &canvas.extra {
+                self.layers(device, &mut pass, extra, &shaders, frame.mix, false, (&canvas.views[last], &canvas.groups[last]), |pass| pass.draw_indexed(0..corners, 0, 0..1));
+            } else {
+                pass.set_pipeline(&self.bend);
+                pass.set_bind_group(0, &canvas.groups[last], &[]);
+                pass.draw_indexed(0..corners, 0, 0..1);
+            }
             self.paint(&mut pass, &canvas, &canvas.groups[last], middle..end, start as i32);
             drop(pass);
+            if let Some(extra) = &canvas.extra {
+                extra.blurs.make(device, &mut encoder, &extra.kit, &extra.values, &canvas.views[next]);
+                let mut pass = begin(&mut encoder, &extra.done, wgpu::LoadOp::Clear(wgpu::Color::BLACK));
+                self.layers(device, &mut pass, extra, &shaders, frame.mix, true, (&canvas.views[next], &canvas.groups[next]), |pass| pass.draw(0..3, 0..1));
+            }
             queue.submit([encoder.finish()]);
             (canvas.last, canvas.shows) = (next, Some(picture.clone()));
         }
         self.canvas = Some(canvas);
+    }
+
+    /// One step of a frame with shaders, the first preset's and over it the
+    /// second's: bending the picture, or the last changes to it.
+    #[allow(clippy::too_many_arguments)]
+    fn layers(&self, device: &wgpu::Device, pass: &mut wgpu::RenderPass<'_>, extra: &Extra, shaders: &[Option<&Arc<Made>>], mix: f32, last: bool, (picture, group): (&wgpu::TextureView, &wgpu::BindGroup), draw: impl Fn(&mut wgpu::RenderPass<'_>)) {
+        let blurs = extra.blurs.views();
+        for (slot, made) in shaders.iter().enumerate() {
+            let strength = if slot == 0 { 1.0 } else { f64::from(mix) };
+            pass.set_blend_constant(wgpu::Color { r: strength, g: strength, b: strength, a: strength });
+            let own = made.and_then(|made| Some((made, if last { made.comp.as_ref() } else { made.warp.as_ref() }?)));
+            match own {
+                Some((made, pipeline)) => {
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, &made.bindings(device, &extra.values, slot as u64, picture, &blurs), &[]);
+                }
+                None => {
+                    pass.set_pipeline(if last { &extra.kit.look } else { &extra.kit.bend });
+                    pass.set_bind_group(0, group, &[]);
+                }
+            }
+            draw(pass);
+        }
     }
 
     fn paint(&self, pass: &mut wgpu::RenderPass<'_>, canvas: &Canvas, picture: &wgpu::BindGroup, indices: std::ops::Range<u32>, start: i32) {
@@ -171,7 +268,28 @@ impl Pipeline {
     }
 }
 
-fn begin<'a>(encoder: &'a mut wgpu::CommandEncoder, target: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
+/// A picture to draw to and read from.
+pub fn target(device: &wgpu::Device, size: [u32; 2]) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("spotidwid milkdrop picture"),
+        size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// How the corners of the grid are laid out.
+pub fn corners() -> [wgpu::VertexBufferLayout<'static>; 1] {
+    const FROM: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4];
+    [wgpu::VertexBufferLayout { array_stride: 16, step_mode: wgpu::VertexStepMode::Vertex, attributes: &FROM }]
+}
+
+pub fn begin<'a>(encoder: &'a mut wgpu::CommandEncoder, target: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("spotidwid milkdrop"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: target, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
@@ -272,6 +390,10 @@ impl shader::Pipeline for Pipeline {
             grid,
             canvas: None,
             idle: 0,
+            module,
+            pipelines,
+            screen: format,
+            kit: Arc::default(),
         }
     }
 

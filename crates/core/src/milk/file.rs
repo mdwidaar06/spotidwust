@@ -2,8 +2,8 @@
 //!
 //! They look like old Windows settings files (`zoom=1.01`), with the code cut
 //! into numbered lines (`per_frame_1=…`, `per_frame_2=…`). MilkDrop 1 and 2 use
-//! the same names. MilkDrop 2 added pixel shaders a preset brings along; those
-//! are only noticed here, not run.
+//! the same names. MilkDrop 2 added pixel shaders a preset brings along; `shader`
+//! makes sense of those.
 use std::collections::HashMap;
 
 /// A name in the file, the variable that code knows it by, and what it is when
@@ -12,7 +12,7 @@ pub type Setting = (&'static str, &'static str, f64);
 
 /// The whole picture. The first ten say how the last picture moves; code for
 /// single corners of the grid can change those.
-pub const PICTURE: [Setting; 60] = [
+pub const PICTURE: [Setting; 67] = [
     ("zoom", "zoom", 1.0), ("fzoomexponent", "zoomexp", 1.0), ("rot", "rot", 0.0), ("warp", "warp", 1.0), ("cx", "cx", 0.5), ("cy", "cy", 0.5),
     ("dx", "dx", 0.0), ("dy", "dy", 0.0), ("sx", "sx", 1.0), ("sy", "sy", 1.0),
     ("fdecay", "decay", 0.98), ("fgammaadj", "gamma", 2.0), ("fvideoechozoom", "echo_zoom", 2.0), ("fvideoechoalpha", "echo_alpha", 0.0), ("nvideoechoorientation", "echo_orient", 0.0),
@@ -25,6 +25,7 @@ pub const PICTURE: [Setting; 60] = [
     ("mv_r", "mv_r", 1.0), ("mv_g", "mv_g", 1.0), ("mv_b", "mv_b", 1.0), ("mv_a", "mv_a", 0.0),
     ("fwavescale", "@wave_scale", 1.0), ("fwavesmoothing", "@wave_smoothing", 0.75), ("bmodwavealphabyvolume", "@by_volume", 0.0), ("fmodwavealphastart", "@quiet", 0.75), ("fmodwavealphaend", "@loud", 0.95),
     ("fwarpanimspeed", "@warp_speed", 1.0), ("fwarpscale", "@warp_scale", 1.0), ("fshader", "@shade", 0.0),
+    ("b1n", "blur1_min", 0.0), ("b2n", "blur2_min", 0.0), ("b3n", "blur3_min", 0.0), ("b1x", "blur1_max", 1.0), ("b2x", "blur2_max", 1.0), ("b3x", "blur3_max", 1.0), ("b1ed", "blur1_edge_darken", 0.25),
 ];
 
 /// A wave of the preset's own, in the order `show` reads them.
@@ -58,14 +59,20 @@ pub struct Preset {
     pub picture: Section,
     pub waves: Vec<Section>,
     pub shapes: Vec<Section>,
-    /// Whether it brings pixel shaders for bending the last picture and for the
-    /// last pass. They aren't run, so it looks simpler than it should.
-    pub shaders: [bool; 2],
+    /// The text of its pixel shaders for bending the last picture and for the
+    /// last pass; empty if it has none.
+    pub shaders: [String; 2],
 }
 
 impl Preset {
+    pub fn has_shaders(&self) -> bool {
+        self.shaders.iter().any(|text| !text.is_empty())
+    }
+
+    /// Whether its shaders want pictures from files, which there are none of. It
+    /// runs without them then, so it looks simpler than it should.
     pub fn simplified(&self) -> bool {
-        self.shaders != [false; 2]
+        self.shaders.iter().any(|text| super::shader::wants_pictures(text))
     }
 
     /// Reads what is in a file. None if it isn't a preset.
@@ -98,7 +105,7 @@ impl Preset {
             picture,
             waves: enabled("wavecode").iter().map(|i| section(&WAVE, format!("wavecode_{i}_"), ["init", "per_frame", "per_point"].map(|part| format!("wave_{i}_{part}")))).collect(),
             shapes: enabled("shapecode").iter().map(|i| section(&SHAPE, format!("shapecode_{i}_"), ["init", "per_frame", "per_point"].map(|part| format!("shape_{i}_{part}")))).collect(),
-            shaders: ["warp_1", "comp_1"].map(|name| lines.contains_key(name)),
+            shaders: ["warp_", "comp_"].map(|name| code(name.into())),
         })
     }
 }
@@ -142,11 +149,12 @@ mod tests {
     }
 
     #[test]
-    fn presets_with_shaders_are_marked() {
-        for (file, shaders) in [(&b"zoom=1\nwarp_1=`shader_body {\n"[..], [true, false]), (b"zoom=1\ncomp_1=`shader_body {\n", [false, true])] {
-            let preset = Preset::read(file).unwrap();
-            assert!(preset.simplified() && preset.shaders == shaders);
-        }
+    fn shaders_are_kept_and_those_that_want_pictures_marked() {
+        let preset = Preset::read(b"zoom=1\nwarp_1=`shader_body {\nwarp_2=`ret=tex2D(sampler_fw_main,uv);}\n").unwrap();
+        assert_eq!(preset.shaders, ["`shader_body {\n`ret=tex2D(sampler_fw_main,uv);}", ""]);
+        assert!(preset.has_shaders() && !preset.simplified());
+        let preset = Preset::read(b"zoom=1\ncomp_1=`shader_body {ret=tex2D(sampler_worms,uv);}\n").unwrap();
+        assert!(preset.has_shaders() && preset.simplified());
     }
 
     #[test]

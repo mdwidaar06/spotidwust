@@ -637,6 +637,8 @@ pub struct Glass<'a, Message> {
     shadow: f32,
     see_through: bool,
     painted: bool,
+    /// Between the backdrop and the content, over all of it.
+    under: Option<Element<'a, Message>>,
 }
 
 /// When it is drawn.
@@ -662,17 +664,22 @@ impl Default for HoverState {
 }
 
 pub fn backdrop<'a, Message>(scene: Scene, content: impl Into<Element<'a, Message>>) -> Glass<'a, Message> {
-    Glass { key: 0, mode: Mode::Backdrop, scene, content: content.into(), show: Show::Always, shadow: 0.0, see_through: false, painted: false }
+    Glass { key: 0, mode: Mode::Backdrop, scene, content: content.into(), show: Show::Always, shadow: 0.0, see_through: false, painted: false, under: None }
 }
 
 /// `key` must be unique among the glass elements on screen at once.
 pub fn glass<'a, Message>(key: u64, mode: Mode, scene: Scene, content: impl Into<Element<'a, Message>>) -> Glass<'a, Message> {
-    Glass { key, mode, scene, content: content.into(), show: Show::Always, shadow: SHADOW, see_through: false, painted: false }
+    Glass { key, mode, scene, content: content.into(), show: Show::Always, shadow: SHADOW, see_through: false, painted: false, under: None }
 }
 
-impl<Message> Glass<'_, Message> {
+impl<'a, Message> Glass<'a, Message> {
     pub fn show(mut self, show: Show) -> Self {
         self.show = show;
+        self
+    }
+    /// Something of its own on top of the backdrop.
+    pub fn under(mut self, under: Option<Element<'a, Message>>) -> Self {
+        self.under = under;
         self
     }
     /// Room around the slab for its shadow, in px.
@@ -703,11 +710,11 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
     }
 
     fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.content)]
+        std::iter::once(&self.content).chain(&self.under).map(Tree::new).collect()
     }
 
     fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.content));
+        tree.diff_children(&std::iter::once(&self.content).chain(&self.under).collect::<Vec<_>>());
     }
 
     fn tag(&self) -> tree::Tag {
@@ -721,7 +728,11 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
     fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
         let child = self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits);
         let size = child.size();
-        layout::Node::with_children(size, vec![child])
+        let mut children = vec![child];
+        if let Some(under) = &mut self.under {
+            children.push(under.as_widget_mut().layout(&mut tree.children[1], renderer, &layout::Limits::new(size, size)));
+        }
+        layout::Node::with_children(size, children)
     }
 
     fn draw(
@@ -781,6 +792,9 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
             area,
             GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, values, mode: self.mode, rect: bounds, area, painted: self.painted },
         );
+        if let Some((under, layout)) = self.under.as_ref().zip(layout.children().nth(1)) {
+            under.as_widget().draw(&tree.children[1], renderer, theme, style, layout, cursor, viewport);
+        }
         renderer.with_layer(*viewport, content);
     }
 
@@ -834,6 +848,9 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
                 }
                 _ => {}
             }
+        }
+        if let Some((under, layout)) = self.under.as_mut().zip(layout.children().nth(1)) {
+            under.as_widget_mut().update(&mut tree.children[1], event, layout, cursor, renderer, clipboard, shell, viewport);
         }
         let child = layout.children().next().unwrap();
         self.content

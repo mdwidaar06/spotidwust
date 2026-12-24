@@ -1428,20 +1428,53 @@ impl Default for WidgetPrefs {
     }
 }
 
-/// MilkDrop, in the full-screen view.
+/// Which of MilkDrop's presets are gone through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Shelf {
+    #[default]
+    All,
+    Favourites,
+    /// The ones made for Spotidwid.
+    Ours,
+    /// The files in the user's folder.
+    Yours,
+    /// A theme of the library, by its name.
+    Theme(String),
+}
+
+impl Shelf {
+    pub fn label(&self) -> &str {
+        match self {
+            Shelf::All => "All",
+            Shelf::Favourites => "Favourites",
+            Shelf::Ours => "Spotidwid",
+            Shelf::Yours => "Your own",
+            Shelf::Theme(name) => name,
+        }
+    }
+}
+
+/// MilkDrop, in the full-screen view and behind the app.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MilkPrefs {
-    /// The last preset: the name of one of ours, or a file in the folder.
+    /// The last preset, as `app::milk` calls it.
     pub preset: String,
     /// Seconds until the next one comes by itself (0: never).
     pub every: u32,
     pub shuffle: bool,
+    pub shelf: Shelf,
+    pub favourites: Vec<String>,
+    /// It moves behind the whole app, too.
+    pub behind: bool,
+    /// How much of it there is behind the app, 0..1.
+    pub strength: f32,
 }
 
 impl Default for MilkPrefs {
     fn default() -> Self {
-        Self { preset: String::new(), every: 30, shuffle: false }
+        Self { preset: String::new(), every: 30, shuffle: false, shelf: Shelf::All, favourites: Vec::new(), behind: false, strength: 0.5 }
     }
 }
 
@@ -1452,7 +1485,7 @@ mod tests {
     #[test]
     fn round_trips_through_ui_json() {
         let mut ui = serde_json::json!({ "theme": "keep me" });
-        let milk = MilkPrefs { preset: "pack/One.milk".into(), every: 0, shuffle: true };
+        let milk = MilkPrefs { preset: "pack/One.milk".into(), every: 0, shuffle: true, shelf: Shelf::Theme("Dancer".into()), favourites: vec!["Halo".into()], behind: true, strength: 0.3 };
         let prefs = Prefs { performance: Performance::Rich, last_page: Some("liked".into()), panel: Some(Panel::NowPlaying), milk, ..Prefs::default() };
         prefs.store(&mut ui);
         assert_eq!(ui["theme"], "keep me");

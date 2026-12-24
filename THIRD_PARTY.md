@@ -5,6 +5,7 @@
 - **iced** (MIT) by Héctor Ramón and contributors — the interface. `vendor/iced_wgpu` is its renderer and `vendor/cryoglyph` (MIT, Apache 2.0 or Zlib) its text drawing, each with small changes described there.
 - **rustfft**, **keyring**, **souvlaki**, **tray-icon** and the other libraries in `Cargo.lock` come under their own licences.
 - **LRCLIB** — free synced lyrics, used when Spotify has none.
+- **Cream of the Crop** — the MilkDrop presets in `crates/app/assets/milk/library.pack`, from the projectM team's collection ([presets-cream-of-the-crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop)), chosen and sorted by ISOSCELES. The presets belong to their authors, whose names are in the presets' names. Almost none came with a licence; they were released freely and have been part of many programs for two decades, so the collection treats them as public domain. If you made one and don't want it here, please say so: it will be taken out.
 - Winamp `.wsz` skins belong to their authors. Spotidwid ships none; its built-in mini player look is original.
 
 Spotidwid is a personal project. It is not made by, endorsed by or affiliated with Spotify AB or Apple Inc. "Spotify" and "Apple Music" are their owners' trademarks.

@@ -185,7 +185,7 @@ pub struct PanelState {
     /// Demo mode keeps a real queue here and edits it in place.
     pub demo_queue: Option<Queue>,
     pub tab: Tab,
-    /// MilkDrop, while the full-screen view shows it.
+    /// MilkDrop, while it's to be seen: in the full-screen view, or behind the app.
     pub milk: Option<super::milk::Milk>,
 }
 
@@ -494,7 +494,7 @@ impl App {
             Pnl::Full(on) => {
                 let was_full = std::mem::replace(&mut self.panel.full, on);
                 let restore = if was_full && !on { self.restore_scroll() } else { Task::none() };
-                return Task::batch([self.panel_follow_song(), restore, self.milk_open()]);
+                return Task::batch([self.panel_follow_song(), restore]);
             }
             Pnl::Jump(list, index) => {
                 if let Some(q) = &mut self.panel.demo_queue {
@@ -595,9 +595,8 @@ impl App {
             }
             Pnl::Tab(tab) => {
                 self.panel.tab = tab;
-                self.panel.milk = None;
                 // Back on the lyrics: fetch them if the song changed meanwhile, and centre the line.
-                return Task::batch([self.panel_follow_song(), self.milk_open()]);
+                return self.panel_follow_song();
             }
             Pnl::VizStyle(style) => {
                 self.prefs.viz_style = style;

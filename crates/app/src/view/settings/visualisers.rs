@@ -52,11 +52,22 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         60 => "60 s",
         _ => "Never",
     };
-    let milk = vec![
-        setting("Change presets", "By themselves, in the full-screen view.", one_of(&EVERY, p.milk.every, seconds, |every| Set::Milk(Mlk::Every(every)))),
-        setting("Shuffle presets", "Otherwise one after the other, as in the list.", switch(app, p.milk.shuffle, |on| Set::Milk(Mlk::Shuffle(on)))),
+    let behind = if !p.performance.visuals() {
+        "Off for now: Performance is set to Low."
+    } else if !app.motion_on() {
+        "Off for now: motion is off."
+    } else {
+        "In place of the moving colours. More work for the computer."
+    };
+    let mut milk = vec![setting("Behind the whole app", behind, switch(app, p.milk.behind, |on| Set::Milk(Mlk::Behind(on))))];
+    if p.milk.behind {
+        milk.push(setting("Strength", "How clearly you see it behind the app.", slider(p.milk.strength, percent(p.milk.strength), |v| Set::Milk(Mlk::Strength(v)))));
+    }
+    milk.extend([
+        setting("Change presets", "By themselves, while music plays.", one_of(&EVERY, p.milk.every, seconds, |every| Set::Milk(Mlk::Every(every)))),
+        setting("Shuffle presets", "Otherwise one after the other, as in the library.", switch(app, p.milk.shuffle, |on| Set::Milk(Mlk::Shuffle(on)))),
         setting("Your own presets", "Put .milk files in the folder that opens.", action("Open folder", Message::Milk(Mlk::Folder))),
-    ];
+    ]);
 
     let pulse = if p.performance.visuals() { "The background swells and glows with the bass." } else { "Off for now: Performance is set to Low." };
     let reaction = match p.viz_reaction {

@@ -5446,6 +5446,7 @@ dependencies = [
  "librespot-playback",
  "librespot-protocol",
  "log",
+ "naga",
  "parking_lot",
  "protobuf",
  "rand 0.8.8",

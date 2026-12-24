@@ -14,6 +14,7 @@
 use super::draw::{smooth, Color, Drawing, Point, Shape, Stage, Wave, COLUMNS, PRINTED, ROWS};
 use super::eel::{Code, Machine, Part};
 use super::file::{Preset, Section, Setting, PICTURE, SHAPE, WAVE};
+use super::shader::{Program, ROTATIONS, VALUES};
 use rustfft::{num_complex::Complex, Fft, FftPlanner};
 use std::ops::Range;
 use std::sync::Arc;
@@ -74,9 +75,23 @@ pub struct Frame {
     pub under: Drawing,
     /// Goes on top.
     pub over: Drawing,
+    /// The shaders of the preset that goes and the one that comes, or of the only
+    /// one; none if they have none, and then `Picture::look` is all there is.
+    pub passes: Vec<Pass>,
+    /// How much there is of the second of them, from 0 to 1.
+    pub mix: f32,
     look: Look,
     /// It can't be taken in smaller steps.
     whole: bool,
+}
+
+/// What a preset's shaders bring to a frame.
+#[derive(Debug)]
+pub struct Pass {
+    /// None if it has none, but the other one does.
+    pub program: Option<Arc<Program>>,
+    /// What they can read, laid out as `shader` has it.
+    pub values: Box<[[f32; 4]; VALUES]>,
 }
 
 /// What makes the next picture out of the last.
@@ -260,8 +275,9 @@ struct Running {
     began: f64,
     /// Four numbers from 0 to 1 that stay with it.
     chance: [f32; 4],
-    /// See `Preset::shaders`.
+    /// Whether it comes with shaders, and the shaders if they work.
     shaders: [bool; 2],
+    program: Option<Arc<Program>>,
 }
 
 impl Running {
@@ -273,7 +289,7 @@ impl Running {
         let q = &picture.start[..Q.len()];
         let waves = preset.waves.iter().map(|wave| Run::new(wave, &WAVE, &POINT, q, inputs, &mut machine)).collect();
         let shapes = preset.shapes.iter().map(|shape| Run::new(shape, &SHAPE, &[], q, inputs, &mut machine)).collect();
-        Self { waves, shapes, picture, machine, began: inputs[0], chance, shaders: preset.shaders }
+        Self { waves, shapes, picture, machine, began: inputs[0], chance, shaders: preset.shaders.each_ref().map(|text| !text.is_empty()), program: None }
     }
 
     /// Runs the code for one frame of the whole picture.
@@ -304,15 +320,7 @@ impl Running {
         // Eight bits, as the original had, or long trails would never go.
         let decay = (get("decay").clamp(0.0, 1.0) * 255.0).floor() / 255.0;
         let amount = get("@shade");
-        // Every corner of the screen drifts through colours of its own.
-        let shade = |i: usize| {
-            let wave = |speed: f64, from: f32, chance: f32| 0.6 + 0.3 * ((time * speed) as f32 + from + chance * 64.0).sin();
-            let i = i as f32;
-            let [r, g, b] = [wave(0.429, 3.0 + i * 21.0, self.chance[3]), wave(0.321, 1.0 + i * 13.0, self.chance[1]), wave(0.387, 6.0 + i * 9.0, self.chance[2])];
-            let most = r.max(g).max(b);
-            let [r, g, b] = [r, g, b].map(|v| 1.0 + amount * (0.5 * v / most - 0.5));
-            [r, g, b, 1.0]
-        };
+        let shade = |i: usize| self.shade(time, i, amount);
         [
             [decay, get("wrap").clamp(0.0, 1.0), 0.0, 0.0],
             [get("gamma").clamp(0.0, 8.0), get("echo_zoom").clamp(0.001, 1000.0), get("echo_alpha").clamp(0.0, 1.0), get("echo_orient").trunc().rem_euclid(4.0)],
@@ -322,6 +330,80 @@ impl Running {
             shade(2),
             shade(3),
         ]
+    }
+
+    /// Every corner of the screen drifts through colours of its own.
+    fn shade(&self, time: f64, i: usize, amount: f32) -> [f32; 4] {
+        let wave = |speed: f64, from: f32, chance: f32| 0.6 + 0.3 * ((time * speed) as f32 + from + chance * 64.0).sin();
+        let i = i as f32;
+        let [r, g, b] = [wave(0.429, 3.0 + i * 21.0, self.chance[3]), wave(0.321, 1.0 + i * 13.0, self.chance[1]), wave(0.387, 6.0 + i * 9.0, self.chance[2])];
+        let most = r.max(g).max(b);
+        let [r, g, b] = [r, g, b].map(|v| 1.0 + amount * (0.5 * v / most - 0.5));
+        [r, g, b, 1.0]
+    }
+
+    /// How dark and how bright each blur can be, and how much the first darkens at the edges.
+    fn blurs(&self) -> [[f32; 4]; 3] {
+        let edge = self.get("blur1_edge_darken").clamp(0.0, 1.0);
+        [["blur1_min", "blur1_max"], ["blur2_min", "blur2_max"], ["blur3_min", "blur3_max"]].map(|names| {
+            let [least, most] = names.map(|name| self.get(name));
+            [least, most.max(least + 0.1), edge, 0.0]
+        })
+    }
+
+    /// Everything its shaders can read, in the order of `Values` in `shader`.
+    fn values(&mut self, stage: &Stage, inputs: &[f64; 16], blurs: &[[f32; 4]; 3]) -> Box<[[f32; 4]; VALUES]> {
+        let mut values = Box::new([[0.0; 4]; VALUES]);
+        let time = inputs[0] - self.began;
+        let [bass, mid, treb, bass_att, mid_att, treb_att] = std::array::from_fn(|i| inputs[4 + i] as f32);
+        let around = |speeds: [f64; 4], wave: fn(f64) -> f64| speeds.map(|speed| (0.5 + 0.5 * wave(time * speed)) as f32);
+        let (fast, slow) = ([0.3, 1.3, 5.0, 20.0], [0.005, 0.008, 0.013, 0.022]);
+        let ([wide, tall], [w, h]) = (stage.aspect, stage.size);
+        values[..11].copy_from_slice(&[
+            [time as f32, inputs[1] as f32, inputs[2] as f32, inputs[3] as f32],
+            [bass, mid, treb, (bass + mid + treb) / 3.0],
+            [bass_att, mid_att, treb_att, (bass_att + mid_att + treb_att) / 3.0],
+            [wide, tall, 1.0 / wide, 1.0 / tall],
+            [w, h, 1.0 / w, 1.0 / h],
+            std::array::from_fn(|_| self.machine.chance() as f32),
+            self.chance,
+            around(fast, f64::cos),
+            around(fast, f64::sin),
+            around(slow, f64::cos),
+            around(slow, f64::sin),
+        ]);
+        for (i, four) in values[11..19].iter_mut().enumerate() {
+            *four = std::array::from_fn(|k| finite(self.picture.part.cells[Q.start + i * 4 + k]));
+        }
+        for (i, corner) in values[19..23].iter_mut().enumerate() {
+            *corner = self.shade(inputs[0], i, 1.0);
+        }
+        values[23..26].copy_from_slice(blurs);
+        values[26][0] = self.get("wrap");
+        if self.program.as_ref().is_some_and(|program| program.rotations()) {
+            self.rotations(time, &mut values[ROTATIONS..]);
+        }
+        values
+    }
+
+    /// Turns around some axis and a small shift each: four that stay, four each
+    /// that turn slowly, faster, fast and very fast, and four that are new in every frame.
+    fn rotations(&mut self, time: f64, rows: &mut [[f32; 4]]) {
+        for (i, rows) in rows.chunks_mut(4).enumerate() {
+            let speed = [0.0, 0.12, 0.6, 3.0, 15.0, 0.0][i / 4];
+            let mut chance = |k: usize| match i / 4 {
+                5 => self.machine.chance() as f32,
+                // Always the same for this preset.
+                _ => ((i * 6 + k) as f32 * 0.618_034 + self.chance[k % 4] * 97.0).fract(),
+            };
+            let [x, y, z] = std::array::from_fn(|k| (f64::from(chance(k) * std::f32::consts::TAU) + time * speed * f64::from(chance(k + 3) * 2.0 - 1.0)).sin_cos()).map(|(sin, cos)| (sin as f32, cos as f32));
+            rows.copy_from_slice(&[
+                [y.1 * z.1, y.1 * z.0, -y.0, 0.0],
+                [x.0 * y.0 * z.1 - x.1 * z.0, x.0 * y.0 * z.0 + x.1 * z.1, x.0 * y.1, 0.0],
+                [x.1 * y.0 * z.1 + x.0 * z.0, x.1 * y.0 * z.0 - x.0 * z.1, x.1 * y.1, 0.0],
+                [chance(6) * 2.0 - 1.0, chance(7) * 2.0 - 1.0, chance(8) * 2.0 - 1.0, 0.0],
+            ]);
+        }
     }
 
     /// Works out where every corner of the grid takes its colour from.
@@ -572,6 +654,17 @@ impl Show {
         self.tune_in(preset);
     }
 
+    /// Gives the preset that came last its shaders, which `Program::new` made of it.
+    /// Until then it does without.
+    pub fn dress(&mut self, program: Arc<Program>) {
+        self.now.program = Some(program);
+    }
+
+    /// Whether one preset is still turning into the next.
+    pub fn fading(&self) -> bool {
+        self.before.is_some()
+    }
+
     /// Only measures pitches if some wave draws them.
     fn tune_in(&mut self, preset: &Preset) {
         let place = WAVE.iter().position(|(_, name, _)| *name == "@spectrum").unwrap_or(0);
@@ -638,24 +731,38 @@ impl Show {
 
         let mut frame = Frame::default();
         let mut meshes = [Vec::new(), Vec::new()];
+        let blurs = match &self.before {
+            Some(before) => {
+                let (before, now) = (before.blurs(), self.now.blurs());
+                std::array::from_fn(|i| std::array::from_fn(|k| before[i][k] + (now[i][k] - before[i][k]) * mix))
+            }
+            None => self.now.blurs(),
+        };
+        let shaded = self.now.program.is_some() || self.before.as_ref().is_some_and(|before| before.program.is_some());
         let (mut looks, mut from) = (Vec::new(), [0, 0]);
         for ((running, strength), mesh) in self.before.iter_mut().map(|old| (old, 1.0 - mix)).chain([(&mut self.now, mix)]).zip(&mut meshes) {
             let inputs = running.frame(&self.ears);
             looks.push(running.look(time));
+            if shaded {
+                let values = running.values(&self.stage, &inputs, &blurs);
+                frame.passes.push(Pass { program: running.program.clone(), values });
+            }
             from = [&frame.under, &frame.over].map(|drawing| drawing.vertices.len());
             running.arrows(&self.stage, &self.frame.mesh, strength, &mut frame.under);
             running.bend(&self.stage, time, mesh);
             running.draw(&self.stage, &self.ears, &inputs, strength, &mut frame.over);
         }
         let drawn = frame.under.vertices[from[0]..].iter().chain(&frame.over.vertices[from[1]..]);
-        self.seen = self.seen || drawn.into_iter().any(|[_, _, _, _, r, g, b, a, edge, ..]| *edge != PRINTED && a * r.max(*g).max(*b) > 0.0);
+        self.seen = self.seen || self.now.program.is_some() || drawn.into_iter().any(|[_, _, _, _, r, g, b, a, edge, ..]| *edge != PRINTED && a * r.max(*g).max(*b) > 0.0);
         let [old, new] = meshes;
         (frame.mesh, frame.look) = match looks[..] {
             [before, now] => (old.iter().zip(&new).map(|(a, b)| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * mix)).collect(), blend(&before, &now, mix)),
             _ => (old, looks[0]),
         };
         // A picture made of copies of itself belongs to whole frames, too.
-        frame.whole = bends(&mut frame.mesh) || frame.over.copied > 0.1;
+        // So do shaders, which take whole steps.
+        frame.whole = bends(&mut frame.mesh) || frame.over.copied > 0.1 || shaded;
+        frame.mix = mix;
         frame.under.follow(&self.frame.under);
         frame.over.follow(&self.frame.over);
         self.last_look = if self.frame.mesh.is_empty() { frame.look } else { self.frame.look };
@@ -707,6 +814,34 @@ mod tests {
 
     fn middle(vertices: &[Vertex]) -> [f32; 2] {
         [0, 1].map(|k| vertices.iter().map(|v| v[k]).sum::<f32>() / vertices.len() as f32)
+    }
+
+    #[test]
+    fn shaders_get_what_they_read_and_take_whole_frames() {
+        let preset = |text: &str| Preset::read(format!("{STILL}{text}").as_bytes()).unwrap();
+        let shaded = preset("b1n=0.2\nper_frame_1=q6=time+bass;\ncomp_1=`shader_body { ret = rot_s1[0] + GetBlur2(uv); }");
+        let mut show = Show::new(&shaded, 1);
+        assert!(step(&mut show, &[]).passes.is_empty(), "not without shaders that are ready");
+        show.dress(Arc::new(Program::new(&shaded).unwrap()));
+        let counts = [(); 8].map(|()| picture(&mut show, 0.25 / RATE, &[]).map(|picture| picture.share));
+        assert_eq!(counts.iter().flatten().collect::<Vec<_>>(), [&1.0; 2], "a picture for every whole frame");
+        let frame = step(&mut show, &[]);
+        let [pass] = &frame.passes[..] else { panic!("one preset, one pass") };
+        let values = &pass.values;
+        assert!(pass.program.as_ref().unwrap().rotations() && pass.program.as_ref().unwrap().blurs() == 2);
+        assert_eq!((values[1][0], values[3], values[4][..2].to_vec()), (2.0, [1.0, 0.625, 1.0, 1.6], vec![640.0, 400.0]));
+        assert!((values[12][1] - values[0][0] - 2.0).abs() < 1e-3 && values[23][0] == 0.2, "q6 and the least of the first blur");
+        let [a, b, ..] = values[ROTATIONS..] else { panic!() };
+        let dot = |a: [f32; 4], b: [f32; 4]| (0..3).map(|i| a[i] * b[i]).sum::<f32>();
+        assert!((dot(a, a) - 1.0).abs() < 1e-5 && dot(a, b).abs() < 1e-5, "a rotation");
+        // The next one has none: both are drawn while one turns into the other.
+        show.change(&preset(""));
+        let frame = step(&mut show, &[]);
+        assert_eq!(frame.passes.iter().map(|pass| pass.program.is_some()).collect::<Vec<_>>(), [true, false]);
+        while show.fading() {
+            step(&mut show, &[]);
+        }
+        assert!(step(&mut show, &[]).passes.is_empty());
     }
 
     #[test]

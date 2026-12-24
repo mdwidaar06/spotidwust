@@ -797,10 +797,6 @@ impl App {
         for (spring, on) in targets {
             glide(animate, spring, if on { 1.0 } else { 0.0 });
         }
-        // MilkDrop goes with the full-screen view, once that is out of sight.
-        if !self.panel.full && self.motion.full.settled() {
-            self.panel.milk = None;
-        }
     }
 
     /// Opens the search pill to its full width and puts the cursor in it.
@@ -1128,13 +1124,17 @@ impl App {
         // Out of sight nothing moves.
         let seen = pop_out || self.visible;
         let playhead = self.playhead();
+        // MilkDrop behind the app needs fewer pictures than what else moves with the music.
+        let (music, behind) = (self.shows_music(), !pop_out && self.milk_behind());
+        let few = if behind && !music { Duration::from_secs_f32(1.0 / milk::BEHIND.1) } else { Duration::ZERO };
         Pace {
-            frame: lasting(p.frame_rate),
+            frame: lasting(p.frame_rate).max(few),
             eased: (p.frame_rate == FrameRate::Auto).then(|| lasting(FrameRate::Thirty)),
-            visuals: !pop_out && seen && self.shows_music(),
+            visuals: !pop_out && seen && (music || behind),
             // Another device's audio never reaches the visualisers.
             here: self.music_heard(),
-            flow: if drift.is_some() { p.flow_speed } else { 0.0 },
+            // Where MilkDrop is behind the app, the gradient isn't seen.
+            flow: if drift.is_some() && !behind { p.flow_speed } else { 0.0 },
             drift: drift.unwrap_or_default(),
             playhead: Playhead { playing: playhead.playing && seen, ..playhead },
         }
@@ -1236,6 +1236,7 @@ impl App {
             self.widget.dragging = false;
         }
         self.sync_surfaces();
+        let task = Task::batch([task, self.sync_milk()]);
         self.sync_page_colour();
         // Whatever changed the window, the panel or the setting, the sidebar follows.
         match self.sync_sidebar() {

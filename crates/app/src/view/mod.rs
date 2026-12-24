@@ -32,13 +32,14 @@ use crate::app::library::{Entry, Lib, Target};
 use crate::app::menu::{Mnu, On};
 use crate::app::{nav_index, App, Message, Page};
 use crate::gfx::glass::{self, Mode};
+use crate::gfx::milk::Spot;
 use crate::live;
-use crate::prefs::Look;
+use crate::prefs::{Background, Look};
 use crate::ui::icons::{self, Icon};
 use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, mouse_area, row, space, stack, svg, text, text_input, tooltip, Space};
-use crate::app::panel::SIDEBAR_NARROW;
+use crate::app::panel::{Tab, SIDEBAR_NARROW};
 use crate::ui::edge::{edge, Side};
 use iced::{window, Alignment, Element, Font, Length, Padding, Point, Rectangle, Size};
 
@@ -201,6 +202,11 @@ fn tip_at<'a>(content: impl Into<Element<'a, Message>>, tip: impl text::IntoFrag
         .into()
 }
 
+/// What the backdrop is drawn from: one quiet colour where MilkDrop goes on top of it.
+fn ground(app: &App) -> glass::Scene {
+    if app.milk_behind() { glass::Scene { background: Background::Solid, pulse: 0.0, ..app.scene } } else { app.scene }
+}
+
 /// Full-screen Now Playing, the album gradient behind big lyrics: a sheet that
 /// rises out of the player bar and sinks back into it.
 fn full_sheet(app: &App, sides: Padding) -> Element<'_, Message> {
@@ -211,7 +217,7 @@ fn full_sheet(app: &App, sides: Padding) -> Element<'_, Message> {
     let (w, h) = (app.window_size.width, app.window_size.height);
     let bar = bar_rect(app.window_size);
     let body = Rectangle::new(Point::new(0.0, TITLE_BAR), Size::new(w, (h - TITLE_BAR - BAR_ROOM + under_bar()).max(0.0)));
-    let gradient = glass::glass(key_of("full-sheet"), glass::Mode::Backdrop, app.scene, Space::new().width(Length::Fill).height(Length::Fill)).shadow(0.0);
+    let gradient = glass::glass(key_of("full-sheet"), glass::Mode::Backdrop, ground(app), Space::new().width(Length::Fill).height(Length::Fill)).shadow(0.0).under(milk::behind(app, Spot::Sheet));
     let content = column![
         Space::new().height(TITLE_BAR),
         container(panel::full(app)).padding(sides).height(Length::Fill),
@@ -298,7 +304,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if !app.maximized {
         layers = layers.push(resize_edges());
     }
-    glass::backdrop(app.scene, layers).into()
+    // MilkDrop's own page covers it.
+    let under = if covered && app.panel.tab == Tab::MilkDrop { None } else { milk::behind(app, Spot::Window) };
+    glass::backdrop(ground(app), layers).under(under).into()
 }
 
 fn title_bar(app: &App) -> Element<'_, Message> {
