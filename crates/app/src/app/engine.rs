@@ -773,8 +773,13 @@ impl App {
         match (was, heard.active) {
             // The music came to it from another device, by the Spotify app for one.
             (false, true) if !self.player.playing || self.ctl.devices.remote.is_some() => self.set_remote(Some(bound)),
-            // It went to another one: Spotify knows which.
-            (true, false) if self.on_soloist() => self.poll_after(Duration::from_millis(500)),
+            // It went to another one, and Spotify knows which. Nothing plays
+            // here until it says so: Spotify may know of none at all.
+            (true, false) if self.on_soloist() => {
+                let old = self.show_paused();
+                self.ctl.devices.remote_playing = false;
+                Task::batch([self.after_player_change(&old), self.poll_after(Duration::from_millis(500))])
+            }
             _ => Task::none(),
         }
     }
@@ -1243,5 +1248,124 @@ mod tests {
         let _ = app.use_engine(Engine::BuiltIn);
         let _ = app.update(Ctl::Switched(Output::Device("d".into()), Ok(())).into());
         assert_eq!(remote(&app), None);
+    }
+
+    fn named(uri: &str, name: &str) -> Item {
+        Item { uri: format!("spotify:track:{uri}"), name: name.into(), duration_ms: 200_000, ..Item::default() }
+    }
+
+    /// Soloist saying that it plays that, 10 s in.
+    fn plays(name: &str, active: bool, playing: bool) -> Heard {
+        let player = crate::app::PlayerState { ready: true, playing, position_ms: 10_000, item: Some(named(name, name)), ..Default::default() };
+        Heard { active, player, ..Heard::default() }
+    }
+
+    fn shown(app: &App) -> Option<&str> {
+        app.player.item.as_ref().map(|item| item.name.as_str())
+    }
+
+    /// What `/me/player` says when that device plays that song.
+    fn spotify_says(device: &str, song: &str) -> Value {
+        serde_json::json!({
+            "is_playing": true, "progress_ms": 5000, "device": { "id": device, "name": device, "type": "Smartphone" },
+            "item": { "uri": format!("spotify:track:{song}"), "id": song, "name": song, "duration_ms": 200_000, "artists": [], "album": { "name": "Album", "images": [] } }
+        })
+    }
+
+    #[tokio::test]
+    async fn the_player_bar_shows_what_soloist_says() {
+        let mut app = app("heard");
+        look(&mut app, found(vec![device()], false));
+        let _ = app.soloist_heard(1, plays("a", true, true));
+        assert!(app.soloist_plays() && app.player.playing && app.ctl.devices.remote_playing);
+        assert_eq!(shown(&app), Some("a"));
+        assert!((10_000..11_000).contains(&app.position_ms()));
+        // Spotify lags behind.
+        let _ = app.update(Ctl::Polled(Ok(spotify_says("d", "b"))).into());
+        assert_eq!(shown(&app), Some("a"));
+        // An earlier run of Soloist has nothing to say any more.
+        let _ = app.soloist_heard(0, plays("old", true, false));
+        assert!(shown(&app) == Some("a") && app.player.playing);
+        let _ = app.soloist_heard(1, plays("a", true, false));
+        assert!(!app.player.playing && !app.ctl.devices.remote_playing);
+        // With the built-in player it isn't listened to.
+        let _ = app.use_engine(Engine::BuiltIn);
+        let run = app.engine.run;
+        let _ = app.soloist_heard(run, plays("late", true, true));
+        assert!(shown(&app) != Some("late") && !app.player.playing);
+    }
+
+    #[tokio::test]
+    async fn what_soloist_said_before_it_was_listed_is_shown_then() {
+        let mut app = app("early");
+        let _ = app.soloist_heard(1, plays("a", true, true));
+        assert_eq!(shown(&app), None);
+        look(&mut app, found(vec![Device { active: true, ..device() }], true));
+        assert!(app.on_soloist() && app.player.playing);
+        assert_eq!(shown(&app), Some("a"));
+    }
+
+    #[tokio::test]
+    async fn nothing_plays_here_once_the_music_went_to_another_device() {
+        let mut app = app("inactive");
+        look(&mut app, found(vec![device()], false));
+        let _ = app.soloist_heard(1, plays("a", true, true));
+        // It may still say "playing", but not here.
+        let _ = app.soloist_heard(1, plays("a", false, true));
+        assert!(!app.soloist_plays() && !app.player.playing && !app.ctl.devices.remote_playing);
+        // Spotify knows of nothing that plays: it stays that way.
+        let _ = app.update(Ctl::Polled(Ok(Value::Null)).into());
+        assert!(shown(&app) == Some("a") && !app.player.playing);
+        // Or it knows where: the bar follows.
+        let _ = app.update(Ctl::Polled(Ok(spotify_says("p", "b"))).into());
+        assert_eq!((remote(&app), shown(&app)), (Some("p"), Some("b")));
+        assert!(app.player.playing && !app.on_soloist());
+        // And back again.
+        let _ = app.soloist_heard(1, plays("c", true, true));
+        assert_eq!((remote(&app), shown(&app)), (Some("d"), Some("c")));
+    }
+
+    #[tokio::test]
+    async fn soloists_queue_is_shown_with_every_name() {
+        let mut app = app("queue");
+        look(&mut app, found(vec![device()], false));
+        let _ = app.soloist_heard(1, plays("a", true, true));
+        let next = Snapshot { queue: vec![named("b", "b")], upcoming: vec![Item { uid: 7, ..named("c", "") }, named("d", "d")], ..Snapshot::default() };
+        let _ = app.soloist_queue(0, next.clone());
+        assert!(app.queue.upcoming.is_empty(), "from an earlier run");
+        let _ = app.soloist_queue(1, next.clone());
+        assert_eq!(app.queue.current.as_ref().map(|item| item.name.as_str()), Some("a"));
+        assert_eq!((app.queue.queue.len(), app.queue.upcoming.len()), (1, 2));
+        assert_eq!(app.queue.upcoming[0].name, "");
+        let _ = app.update(Eng::Named(vec![named("c", "Found")]).into());
+        assert_eq!((app.queue.upcoming[0].uid, app.queue.upcoming[0].name.as_str()), (7, "Found"));
+        // Said again, it's known already.
+        let _ = app.soloist_queue(1, next);
+        assert_eq!(app.queue.upcoming[0].name, "Found");
+        // Spotify's own list is behind, and the built-in player's is another one.
+        let _ = app.update(Ctl::Next(Ok(serde_json::json!({ "queue": [] }))).into());
+        assert_eq!(app.queue.upcoming.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn another_device_shows_its_own_queue() {
+        let mut app = app("their-queue");
+        look(&mut app, found(vec![phone(true), device()], true));
+        let _ = app.update(Ctl::Polled(Ok(spotify_says("p", "a"))).into());
+        let song = |name: &str| spotify_says("p", name)["item"].clone();
+        let _ = app.update(Ctl::Next(Ok(serde_json::json!({ "currently_playing": song("a"), "queue": [song("b"), song("c")] }))).into());
+        let names = |app: &App| app.queue.upcoming.iter().map(|item| item.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&app), ["b", "c"]);
+        assert_eq!(app.queue.current.as_ref().map(|item| item.name.as_str()), Some("a"));
+        // What the built-in player and Soloist have next isn't what plays there.
+        let own = Snapshot { upcoming: vec![named("x", "x")], ..Snapshot::default() };
+        let _ = app.update(Message::Ext(crate::platform::Ext::Core(Box::new(spotidwid_core::Event::Queue(own.clone())))));
+        let _ = app.soloist_queue(1, own.clone());
+        assert_eq!(names(&app), ["b", "c"]);
+        // Back here, it is.
+        let _ = app.use_engine(Engine::BuiltIn);
+        let _ = app.set_remote(None);
+        let _ = app.update(Message::Ext(crate::platform::Ext::Core(Box::new(spotidwid_core::Event::Queue(own)))));
+        assert_eq!(names(&app), ["x"]);
     }
 }

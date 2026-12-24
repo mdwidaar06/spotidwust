@@ -1016,7 +1016,7 @@ impl App {
     }
 
     /// Shows the player as paused, right where it is. Returns how it was.
-    fn show_paused(&mut self) -> PlayerState {
+    pub(super) fn show_paused(&mut self) -> PlayerState {
         let old = self.player.clone();
         self.player.position_ms = self.position_ms();
         self.player.playing = false;
