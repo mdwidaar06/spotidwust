@@ -40,11 +40,25 @@ const QUIETEST: f32 = -46.0;
 const TILT: f32 = 1.4;
 const LEVEL_FROM: f32 = 160.0;
 
+/// The player bar's spectrum, as Winamp's and Spotifast's (`vis.rs` there,
+/// MIT): a bar for each semitone's worth of a short window's bins, as high as
+/// the sound is strong, not as many dB. So a hit fills the bar and what's a
+/// little softer stands clearly lower: that is what makes it leap about.
+pub const COLUMNS: usize = 75;
+/// The strength that fills a column. Winamp's is 15; the bar is low, so it stands a little higher.
+const FULL: f32 = 12.0;
+/// Lifts what's soft a little, so that there's life between the hits too.
+const COLUMN_BEND: f32 = 0.75;
+/// How loud a song's loudest pitch is taken to be there, in dB, at least: a quiet song leaps as high.
+const COLUMNS_AT: f32 = -14.0;
+
 /// What can be heard at a moment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heard {
     /// How loud each pitch is, 0..1.
     pub spectrum: [f32; BANDS],
+    /// How strong each of the player bar's columns is, 0..1.
+    pub columns: [f32; COLUMNS],
     /// The wave around the moment, -1..1. It stays in step with itself, so a
     /// steady tone stands still.
     pub scope: [f32; SCOPE],
@@ -61,7 +75,7 @@ pub struct Heard {
 
 impl Default for Heard {
     fn default() -> Self {
-        Self { spectrum: [0.0; BANDS], scope: [0.0; SCOPE], level: 0.0, energy: [0.0; 3], energy_att: [0.0; 3], beat: 0.0 }
+        Self { spectrum: [0.0; BANDS], columns: [0.0; COLUMNS], scope: [0.0; SCOPE], level: 0.0, energy: [0.0; 3], energy_att: [0.0; 3], beat: 0.0 }
     }
 }
 
@@ -95,6 +109,29 @@ fn pitch(i: usize, n: usize) -> f32 {
     LOW * (HIGH / LOW).powf(i as f32 / (n - 1) as f32)
 }
 
+/// The bin where column `i` begins, of a window with 256 of them.
+fn column(i: usize) -> f32 {
+    let step = 255.0 / 2f32.powf(COLUMNS as f32 / 12.0);
+    1.0 + (2f32.powf(i as f32 / 12.0) - 1.0) * step
+}
+
+/// The strength in `bins` from `from` to `to`, which may lie within one of them.
+fn strength(bins: &[f32], from: f32, to: f32) -> f32 {
+    let bin = |i: usize| bins.get(i).map_or(0.0, |p| p.sqrt());
+    // Between two bins, a curve through them and the ones beside them.
+    let at = |x: f32| {
+        let (i, t) = (x as usize, x.fract());
+        let (a, b, c, d) = (bin(i.saturating_sub(1)), bin(i), bin(i + 1), bin(i + 2));
+        let (slope, bend) = (0.5 * (c - a), 1.5 * (b - c) + 0.5 * (d - a));
+        ((bend * t + a - b + slope - bend) * t + slope) * t + b
+    };
+    let (first, last) = (from as usize, to as usize);
+    if first == last {
+        return at(from) * (to - from);
+    }
+    at(from) * (first as f32 + 1.0 - from) + (first + 1..last).map(bin).sum::<f32>() + at(last as f32) * (to - last as f32)
+}
+
 /// How alike two waves are. Eight sums side by side, for the processor's wide lanes.
 fn alike(a: &[f32], b: &[f32]) -> f32 {
     let mut sums = [0.0f32; 8];
@@ -107,7 +144,7 @@ fn alike(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// How much of the way `x` is from `a` to `b`, eased at both ends.
-fn ease(a: f32, b: f32, x: f32) -> f32 {
+pub(crate) fn ease(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -349,6 +386,8 @@ pub struct Listener {
     lenses: [Lens; 3],
     /// How much each band trusts each of them.
     trust: [[f32; 3]; BANDS],
+    /// The bins between which each column lies.
+    edges: [f32; COLUMNS + 1],
     /// What evens out each band, in dB.
     tilt: [f32; BANDS],
     beats: Beats,
@@ -379,6 +418,7 @@ impl Default for Listener {
         Self {
             lenses: [Lens::new(&mut planner, 2048, 4, BANDS), Lens::new(&mut planner, 2048, 1, BANDS), Lens::new(&mut planner, 512, 1, BANDS)],
             trust,
+            edges: std::array::from_fn(column),
             tilt: std::array::from_fn(|b| TILT * (pitch(b, BANDS) / LEVEL_FROM).log2().max(0.0)),
             beats: Beats::new(&mut planner),
             last: None,
@@ -421,6 +461,11 @@ impl Listener {
 
         self.beats.listen(sound, 10f32.powf(self.loudest.0 / 10.0));
 
+        // A tone of full volume is 128 strong in Winamp's window, and has a power of 0.67 in one bin of ours.
+        let up = 128.0 / 0.667f32.sqrt() * 10f32.powf((COLUMNS_AT - self.loudest.0) / 20.0).clamp(1.0, 6.0) / FULL;
+        let quick = &self.lenses[2].bins;
+        let columns = std::array::from_fn(|i| (strength(quick, self.edges[i], self.edges[i + 1]) * up).clamp(0.0, 1.0).powf(COLUMN_BEND));
+
         let middle = &self.lenses[1];
         let whole = decibels(middle.between(30.0, 15_000.0));
         self.loudest_all.follow(whole, dt, self.since);
@@ -438,6 +483,7 @@ impl Listener {
 
         Heard {
             spectrum,
+            columns,
             scope: self.scope(sound, now),
             level: self.loudest_all.place(whole, 30.0),
             energy,
@@ -524,6 +570,29 @@ mod tests {
                 assert!((pitch(b, BANDS) / hz).log2().abs() < 2.0 || *v < 0.1, "{hz} Hz: {v} at {} Hz", pitch(b, BANDS));
             }
         }
+    }
+
+    #[test]
+    fn the_columns_leap_and_stand_apart() {
+        // A strong tone, a softer one 12 dB below, and a faint one.
+        let wave = |t: f32| 0.2 * (TAU * 700.0 * t).sin() + 0.05 * (TAU * 2400.0 * t).sin() + 0.004 * (TAU * 7000.0 * t).sin();
+        let see = |volume: f32| {
+            let mut last = Heard::default();
+            listen(&render(1.0, |t| volume * wave(t)), |t, heard| if t < 0.8 { last = heard.clone() });
+            last.columns
+        };
+        let columns = see(1.0);
+        let near = |hz: f32| {
+            let bin = hz * 512.0 / SAMPLE_RATE as f32;
+            let i = (0..COLUMNS).find(|i| column(i + 1) > bin).unwrap();
+            columns[i.saturating_sub(2)..(i + 3).min(COLUMNS)].iter().copied().fold(0.0, f32::max)
+        };
+        assert!(near(700.0) > 0.7 && (0.2..0.9).contains(&near(2400.0)) && near(7000.0) < 0.2, "{} {} {}", near(700.0), near(2400.0), near(7000.0));
+        // A song four times as quiet looks the same, and silence is empty.
+        assert!(see(0.5).iter().zip(see(0.125)).all(|(a, b)| (a - b).abs() < 0.05));
+        assert_eq!(see(0.0), [0.0; COLUMNS]);
+        // They lie side by side, from the lowest bin to the highest.
+        assert!(column(0) == 1.0 && (column(COLUMNS) - 252.6).abs() < 3.0, "{}", column(COLUMNS));
     }
 
     #[test]

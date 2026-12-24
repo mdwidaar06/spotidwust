@@ -222,6 +222,8 @@ pub enum Set {
     SoftVisualiser(bool),
     Sensitivity(f32),
     MusicLight(f32),
+    PulseStrength(f32),
+    Wild(bool),
     MovingColours(bool),
     FrameRate(FrameRate),
     /// What can be set of MilkDrop, here as well as in its own bar.
@@ -418,6 +420,7 @@ impl App {
                 }
             }
             Set::Pulse(on) => self.prefs.pulse = on,
+            Set::Wild(on) => self.prefs.viz_wild = on,
             Set::Reaction(reaction) => self.prefs.viz_reaction = reaction,
             Set::BeatLight(on) => self.prefs.viz_beat = on,
             Set::SoftVisualiser(on) => self.prefs.viz_soft = on,
@@ -490,7 +493,7 @@ impl App {
                 self.prefs.gradient_colors = n;
                 self.apply_colors();
             }
-            Set::ColorStrength(_) | Set::Blur(_) | Set::PanelOpacity(_) | Set::FlowSpeed(_) | Set::Sensitivity(_) | Set::MusicLight(_) => {
+            Set::ColorStrength(_) | Set::Blur(_) | Set::PanelOpacity(_) | Set::FlowSpeed(_) | Set::Sensitivity(_) | Set::MusicLight(_) | Set::PulseStrength(_) => {
                 match set {
                     Set::ColorStrength(v) => self.prefs.color_strength = v.clamp(0.0, 1.0),
                     Set::Blur(v) => self.prefs.blur = v.clamp(0.0, 1.0),
@@ -498,6 +501,7 @@ impl App {
                     // In steps of 5 %, so that 100 % is easy to find again.
                     Set::Sensitivity(v) => self.prefs.viz_sensitivity = ((v * 20.0).round() / 20.0).clamp(0.2, 2.0),
                     Set::MusicLight(v) => self.prefs.viz_light = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
+                    Set::PulseStrength(v) => self.prefs.pulse_strength = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
                     Set::FlowSpeed(v) => self.prefs.flow_speed = v.clamp(0.0, 2.0),
                     _ => {}
                 }

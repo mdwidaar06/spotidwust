@@ -41,6 +41,7 @@ struct Viz {
     more: vec4<f32>,
     // Five layers of 64 heights, 0..1: now, a moment ago or the peaks, a
     // moment before that, one that is free, and now without the small waves.
+    // More than 64 bars have two layers of 128 instead of the first four.
     // The oscilloscope's wave (-1..1) takes the first four together.
     data: array<vec4<f32>, 80>,
 };
@@ -58,7 +59,9 @@ var<private> vz_spark: vec4<f32>;
 // Height `i` of `layer`.
 fn vz(layer: i32, i: i32) -> f32 {
     let count = i32(u.viz.shape.y);
-    let j = clamp(i, 0, select(count, min(count, 64), layer > 0) - 1) + layer * 64;
+    // More bars than 64 take two layers for each of theirs; the calm one stays.
+    let long = select(64, 128, count > 64 && layer < CALM);
+    let j = clamp(i, 0, select(count, min(count, long), layer > 0) - 1) + layer * long;
     return u.viz.data[j / 4][j % 4];
 }
 

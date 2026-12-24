@@ -11,7 +11,8 @@ fn vz_within(d: f32, soft: f32) -> f32 {
 fn vz_style(at: VzAt) -> vec4<f32> {
     let form = u.viz.more.x;
     let c = vz_tone(vz_pitch(at.x / at.width));
-    let soft = at.reach * 0.2;
+    // Low in the player bar the heights would run together with as soft an edge.
+    let soft = at.reach * select(0.2, 0.13, at.reach < 100.0);
     let calm = max(vz_height(at, CALM, 0.0).x, 1.0);
     var inside = 0.0;
     var depth = 0.0;
@@ -47,6 +48,6 @@ fn vz_style(at: VzAt) -> vec4<f32> {
     let glow = exp(-above / (at.reach * 0.3)) * (1.0 - inside);
     out += vec4<f32>(c * glow * 0.22 * at.glow, 0.0);
     // Under the lens a part of it is let through as light.
-    vz_spark = vec4<f32>(c, 1.0) * inside * 0.1;
+    vz_spark = vec4<f32>(c, 1.0) * inside * 0.34;
     return out;
 }

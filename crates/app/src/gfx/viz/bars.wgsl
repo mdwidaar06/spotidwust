@@ -52,7 +52,7 @@ fn vz_style(at_in: VzAt) -> vec4<f32> {
     let body = vz_hot(c * mix(0.74, 1.0, rel), tip * (0.16 + 0.4 * at.beat));
     var out = vec4<f32>(body, 1.0) * cover * mix(0.9, 0.98, rel) * at.ink;
     out = vz_over(out, vec4<f32>(vz_hot(c, 0.25), 1.0) * cap * 0.55 * at.ink);
-    vz_spark = vec4<f32>(vz_hot(c, 0.25 + 0.4 * at.beat), 1.0) * cover * (0.08 + 0.6 * tip * tip * tip) * faint;
+    vz_spark = vec4<f32>(vz_hot(c, 0.25 + 0.4 * at.beat), 1.0) * max(cover * (0.08 + 0.6 * tip * tip * tip), cap * 0.6) * faint;
     out += vec4<f32>(c * glow * (1.0 - cover) * at.glow * (0.13 + 0.17 * at.beat), 0.0);
     if mirrored {
         // The floor itself catches a little light.
