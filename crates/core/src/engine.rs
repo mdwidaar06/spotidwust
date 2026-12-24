@@ -4,7 +4,7 @@ use crate::analysis::Analyzer;
 use crate::auth::Grant;
 use crate::eq::Equalizer;
 use crate::queue::{Item, List, Queue, Repeat, Snapshot};
-use crate::sink::TapSink;
+use crate::sink::{Speaking, TapSink, Wanted};
 use anyhow::{anyhow, bail, Context, Result};
 use librespot_core::{authentication::Credentials, cache::Cache, config::SessionConfig, error::ErrorKind, session::Session, SpotifyUri};
 use librespot_playback::{
@@ -222,17 +222,19 @@ fn device_id(dir: &Path) -> String {
 }
 
 impl Engine {
+    #[allow(clippy::too_many_arguments)]
     pub async fn start(
         events: Events,
         grant: Arc<Grant>,
         analyzer: Arc<Analyzer>,
         eq: Arc<Equalizer>,
         cache_dir: PathBuf,
+        speakers: Arc<Wanted>,
         options: Options,
     ) -> Result<Arc<Self>> {
         let backend = audio_backend::find(None).ok_or_else(|| anyhow!("no audio output available"))?;
         let session = connect(&grant, &cache_dir).await?;
-        Self::with(session, move || backend(None, AudioFormat::default()), events, grant, analyzer, eq, cache_dir, options).await
+        Self::with(session, move || Box::new(Speaking::new(move |name| backend(name, AudioFormat::default()), speakers)), events, grant, analyzer, eq, cache_dir, options).await
     }
 
     /// A player for this session that plays to what `output` opens.

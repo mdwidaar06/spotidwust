@@ -1063,7 +1063,7 @@ impl App {
             eased: (p.frame_rate == FrameRate::Auto).then(|| lasting(FrameRate::Thirty)),
             visuals: !pop_out && seen && self.shows_music(),
             // Another device's audio never reaches the visualisers.
-            here: self.ctl.devices.remote.is_none(),
+            here: self.music_heard(),
             flow: if drift.is_some() { p.flow_speed } else { 0.0 },
             drift: drift.unwrap_or_default(),
             playhead: Playhead { playing: playhead.playing && seen, ..playhead },
@@ -1723,6 +1723,8 @@ impl App {
                     let old = self.follow_player(state);
                     return self.after_player_change(&old);
                 }
+                // The device in use has a queue of its own.
+                CoreEvent::Queue(_) if self.ctl.devices.remote.is_some() => {}
                 CoreEvent::Queue(snapshot) => {
                     self.queue = snapshot;
                     return self.queue_covers();
@@ -1740,6 +1742,8 @@ impl App {
                     }
                 }
                 CoreEvent::SoloistQuality(quality) => self.engine.quality = quality,
+                CoreEvent::SoloistPlays(run, heard) => return self.soloist_heard(run, heard),
+                CoreEvent::SoloistQueue(run, next) => return self.soloist_queue(run, next),
                 CoreEvent::Soloist(run, status) => return self.engine_update(Eng::Told(run, status)),
             },
             Ext::Show => {
@@ -1925,7 +1929,7 @@ impl App {
         subs.push(Subscription::run(crate::gfx::programs::ready).map(|()| Message::DrawAgain));
         subs.extend(self.widget_subscription());
         subs.extend(self.engine_subscription());
-        if self.ctl.devices.remote.is_some() && !self.demo {
+        if self.ctl.devices.remote.is_some() && !self.soloist_plays() && !self.demo {
             // Ask the device in use what it plays; less often while hidden or paused.
             let every = if self.on_screen() && self.player.playing { controls::REMOTE_POLL } else { controls::REMOTE_POLL * 5 };
             subs.push(time::every(every).map(|_| Message::Ctl(Ctl::Poll)));

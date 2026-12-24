@@ -27,6 +27,8 @@ pub struct Settings {
     pub window_effect: String,
     /// Soloist has been set up here: it only has to be started.
     pub soloist_ready: bool,
+    /// The speakers to play on. `None`: the computer's default ones.
+    pub speakers: Option<crate::speakers::Speakers>,
     /// The Spotify Connect name Soloist announces itself with. Empty: one of Spotidwid's.
     pub soloist_device_name: String,
     /// The close button hides Spotidwid in the tray and music keeps playing.
@@ -61,6 +63,7 @@ impl Default for Settings {
             skin_path: None,
             window_effect: "mica".into(),
             soloist_ready: false,
+            speakers: None,
             soloist_device_name: String::new(),
             close_to_tray: false,
             notifications: false,

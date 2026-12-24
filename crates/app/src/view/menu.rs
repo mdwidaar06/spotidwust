@@ -68,7 +68,7 @@ impl<'a> Card<'a> {
         }
         tiles.push(tile(Icon::ListStart, "Play next", Act::PlayNext));
         tiles.push(match on {
-            On::Queue(..) => tile(Icon::ListX, "Remove", Act::RemoveFromQueue),
+            On::Queue(..) if app.queue_editable() => tile(Icon::ListX, "Remove", Act::RemoveFromQueue),
             _ => tile(Icon::ListPlus, "Queue", Act::AddToQueue),
         });
         let episode = item.uri.starts_with("spotify:episode:");

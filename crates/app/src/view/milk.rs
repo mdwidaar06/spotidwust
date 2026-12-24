@@ -36,7 +36,7 @@ pub fn page<'a>(app: &'a App, tabs: Element<'a, Message>, place: Padding, close:
         projector: milk.projector.clone(),
         swing,
         // Another device's music can't be heard here.
-        playing: app.player.playing && app.ctl.devices.remote.is_none(),
+        playing: app.player.playing && app.music_heard(),
         change: app.milk_every().map(|seconds| (seconds, m(Mlk::Next))),
         longest: app.milk_longest(),
         radius: theme::radius(),

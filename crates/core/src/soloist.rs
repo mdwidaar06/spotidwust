@@ -6,29 +6,38 @@
 //! in the Spotify app, which signs it in ("pairing"). Soloist keeps that
 //! sign-in, so from then on it's connected a moment after each start. It's a
 //! Spotify Connect device like any other, and the interface plays to it
-//! through the Web API.
+//! through the Web API. Its own line to Spotidwid ([`line`]) tells what it plays
+//! and takes the controls.
 //!
 //! How it's set up, run and recovered follows Spotifast, and parts are adapted
 //! from it (MIT, see THIRD_PARTY.md).
+mod ears;
 mod install;
+mod line;
 mod owned;
 mod quality;
 
+pub use line::Heard;
 pub use quality::Quality;
 
+use crate::analysis::Analyzer;
+use crate::Transport;
+use ears::Ears;
 use crate::events::{Event, Events};
 use crate::secrets::{self, Secret};
 use anyhow::{bail, ensure, Context, Result};
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
 /// How long Soloist may take to open its line to Spotidwid.
@@ -111,6 +120,11 @@ pub fn supported() -> bool {
     install::supported()
 }
 
+/// Whether it can be told which speakers to use, by the names `speakers` has for them.
+pub fn chooses_speakers() -> bool {
+    cfg!(windows)
+}
+
 /// Whether this can be a key at all.
 pub fn looks_like_key(key: &str) -> bool {
     let key = key.trim();
@@ -134,6 +148,8 @@ pub struct Start {
     pub device_name: String,
     /// 0 to 1.
     pub volume: f64,
+    /// The speakers to play on, by the computer's own name for them. `None`: its default ones.
+    pub speakers: Option<String>,
 }
 
 pub struct Soloist {
@@ -148,9 +164,13 @@ struct Config {
     events: Events,
     source: String,
     key: fn() -> Option<String>,
+    analyzer: Arc<Analyzer>,
+    /// The visualisers get what it plays.
+    audible: Arc<AtomicBool>,
 }
 
 struct Running {
+    orders: mpsc::UnboundedSender<Vec<Value>>,
     stop: watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -163,8 +183,8 @@ impl Drop for Running {
 
 impl Soloist {
     /// `dir` holds the program and its sign-in.
-    pub fn new(dir: PathBuf, http: reqwest::Client, events: Events) -> Self {
-        let config = Config { dir, http, events, source: install::SOURCE.into(), key: || secrets::get(Secret::SoloistApiKey) };
+    pub fn new(dir: PathBuf, http: reqwest::Client, events: Events, analyzer: Arc<Analyzer>) -> Self {
+        let config = Config { dir, http, events, source: install::SOURCE.into(), key: || secrets::get(Secret::SoloistApiKey), analyzer, audible: Arc::default() };
         Self { config, running: tokio::sync::Mutex::default() }
     }
 
@@ -173,16 +193,49 @@ impl Soloist {
         let mut running = self.running.lock().await;
         finish(running.take()).await;
         let (stop, stopped) = watch::channel(false);
+        let (orders, ordered) = mpsc::unbounded_channel();
         let config = self.config.clone();
         let task = tokio::spawn(async move {
             let tell = Tell { run: start.run, events: config.events.clone() };
-            if let Err(error) = run(&config, &start, &tell, stopped).await {
+            if let Err(error) = run(&config, &start, &tell, stopped, ordered).await {
                 log::warn!("Soloist failed: {error:#}");
                 let failure = error.downcast_ref::<Failure>().cloned().unwrap_or_else(|| Failure::Other(format!("Soloist couldn't start: {error}")));
                 tell.status(Status::Failed(failure));
             }
         });
-        *running = Some(Running { stop, task });
+        *running = Some(Running { orders, stop, task });
+    }
+
+    /// Asks it for `action`. `playing`: whether it plays now.
+    pub async fn transport(&self, action: Transport, playing: bool) -> Result<()> {
+        self.order(line::commands(action, playing)).await
+    }
+
+    /// Adds songs to its queue: after those added before, ahead of the list that plays.
+    pub async fn queue_add(&self, uris: &[String]) -> Result<()> {
+        self.order(uris.iter().map(|uri| line::add(uri)).collect()).await
+    }
+
+    /// Plays the `n`th of the songs to come.
+    pub async fn skip(&self, n: usize) -> Result<()> {
+        self.order(vec![line::ask("skip_next"); n]).await
+    }
+
+    /// Asks it to say again what it plays.
+    pub async fn say_again(&self) -> Result<()> {
+        self.order(vec![line::ask("get_state")]).await
+    }
+
+    async fn order(&self, orders: Vec<Value>) -> Result<()> {
+        let running = self.running.lock().await;
+        let sent = running.as_ref().is_some_and(|running| running.orders.send(orders).is_ok());
+        ensure!(sent, "Soloist isn't running");
+        Ok(())
+    }
+
+    /// Whether the visualisers get what it plays.
+    pub fn audible(&self) -> bool {
+        self.config.audible.load(Ordering::Relaxed)
     }
 
     pub async fn stop(&self) {
@@ -241,6 +294,7 @@ struct Player<'a> {
     name: &'a str,
     key: &'a str,
     volume: u32,
+    speakers: Option<&'a str>,
     tell: &'a Tell,
 }
 
@@ -252,7 +306,7 @@ enum Outcome {
     Crashed { early: bool },
 }
 
-async fn run(config: &Config, start: &Start, tell: &Tell, mut stopped: watch::Receiver<bool>) -> Result<()> {
+async fn run(config: &Config, start: &Start, tell: &Tell, mut stopped: watch::Receiver<bool>, mut ordered: mpsc::UnboundedReceiver<Vec<Value>>) -> Result<()> {
     ensure!(install::supported(), Failure::Unsupported);
     tell.status(Status::Starting);
     let get = config.key;
@@ -276,7 +330,7 @@ async fn run(config: &Config, start: &Start, tell: &Tell, mut stopped: watch::Re
         name => name,
     };
     let volume = (start.volume.clamp(0.0, 1.0) * 100.0).round() as u32;
-    let player = Player { config, builds: &builds, data: &data, name: &name, key: key.trim(), volume, tell };
+    let player = Player { config, builds: &builds, data: &data, name: &name, key: key.trim(), volume, speakers: start.speakers.as_deref(), tell };
     let mut build = tokio::select! {
         _ = stopped.changed() => return Ok(()),
         build = installed(&player) => build?,
@@ -288,7 +342,7 @@ async fn run(config: &Config, start: &Start, tell: &Tell, mut stopped: watch::Re
             return Ok(());
         }
         let current = install::saved(&builds, "current.json").await;
-        match play(&player, &build, stopped.clone()).await {
+        match play(&player, &build, stopped.clone(), &mut ordered).await {
             Ok(Outcome::Stopped) => return Ok(()),
             Ok(Outcome::Expired) if !renewed => {
                 renewed = true;
@@ -376,8 +430,12 @@ async fn connect(port: u16) -> Result<Line> {
     tokio::time::timeout(Duration::from_secs(5), work).await.context("Soloist's line didn't open in time")?
 }
 
+async fn send(line: &mut Line, what: &Value) -> Result<()> {
+    Ok(line.send(Message::text(what.to_string())).await?)
+}
+
 async fn ask(line: &mut Line, what: &str) -> Result<()> {
-    Ok(line.send(Message::text(json!({ "command": what }).to_string())).await?)
+    send(line, &line::ask(what)).await
 }
 
 /// What Soloist says next.
@@ -396,7 +454,7 @@ async fn hear(line: &mut Line) -> Result<Value> {
 }
 
 /// Runs the program until it ends or is stopped.
-async fn play(player: &Player<'_>, build: &install::Build, mut stopped: watch::Receiver<bool>) -> Result<Outcome> {
+async fn play(player: &Player<'_>, build: &install::Build, mut stopped: watch::Receiver<bool>, ordered: &mut mpsc::UnboundedReceiver<Vec<Value>>) -> Result<Outcome> {
     let Player { builds, data, name, key, tell, .. } = *player;
     for file in ["ws.addr", "ws.port"] {
         let _ = tokio::fs::remove_file(data.join(file)).await;
@@ -417,6 +475,9 @@ async fn play(player: &Player<'_>, build: &install::Build, mut stopped: watch::R
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if let Some(speakers) = player.speakers {
+        command.args(["--audio-device", speakers]);
+    }
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // no window
     let (mut child, bond) = owned::spawn(command).await.context(Failure::NotReady)?;
@@ -449,6 +510,13 @@ async fn play(player: &Player<'_>, build: &install::Build, mut stopped: watch::R
         let mut signed_in = false;
         let mut proven = false;
         let mut quality = None;
+        let mut heard = Heard::default();
+        let mut heard_at = Instant::now();
+        let mut volume = line::Volume::new(player.volume, Instant::now());
+        // The answer to `get_queue` looks like the news that there's another queue.
+        let mut asked_queue = false;
+        let mut knows = false;
+        let mut ears: Option<Ears> = None;
         let mut checked = build.checked;
         let mut broke: Option<Instant> = None;
         let mut newer: Option<tokio::task::JoinHandle<()>> = None;
@@ -474,6 +542,24 @@ async fn play(player: &Player<'_>, build: &install::Build, mut stopped: watch::R
                     }
                     ask(&mut line, "get_auth_state").await
                 }
+                orders = ordered.recv() => {
+                    // Its other end goes with `Running`, which stops this as well.
+                    let Some(orders) = orders else { return Ok(Outcome::Stopped) };
+                    let mut sent = Ok(());
+                    for order in &orders {
+                        if let Some(percent) = order["volume"].as_u64() {
+                            volume.set(percent as u32);
+                            if let Some(ears) = &ears {
+                                ears.volume(percent as u32);
+                            }
+                        }
+                        sent = send(&mut line, order).await;
+                        if sent.is_err() {
+                            break;
+                        }
+                    }
+                    sent
+                }
                 said = hear(&mut line) => match said {
                     Ok(said) => {
                         let kind = said["type"].as_str().unwrap_or_default();
@@ -481,6 +567,7 @@ async fn play(player: &Player<'_>, build: &install::Build, mut stopped: watch::R
                             let now = said["logged_in"].as_bool().unwrap_or(false);
                             if now != signed_in {
                                 signed_in = now;
+                                knows = false;
                                 tell.status(if now {
                                     Status::Ready { name: name.into(), version: build.version.clone() }
                                 } else {
@@ -500,8 +587,61 @@ async fn play(player: &Player<'_>, build: &install::Build, mut stopped: watch::R
                                 (tell.events)(Event::SoloistQuality(now));
                             }
                         }
+                        let mut answers = Vec::new();
                         // Being signed in, it can say what it plays.
-                        if kind == "auth_state" && signed_in { ask(&mut line, "get_state").await } else { Ok(()) }
+                        if kind == "auth_state" && signed_in {
+                            answers.push(line::ask("get_state"));
+                            if !std::mem::replace(&mut knows, true) {
+                                answers.push(line::ask_queue());
+                                asked_queue = true;
+                            }
+                        }
+                        if kind == "error" {
+                            let why = said["message"].as_str().unwrap_or("something went wrong");
+                            log::warn!("Soloist: {why}");
+                            (tell.events)(Event::PlayerError(format!("Soloist couldn't do that: {why}")));
+                            asked_queue = false;
+                            answers.push(line::ask("get_state"));
+                        }
+                        if kind == "queue_changed" {
+                            // On its own it only tells the next ten.
+                            if std::mem::take(&mut asked_queue) {
+                                (tell.events)(Event::SoloistQueue(tell.run, line::queue(&said, &heard)));
+                            } else {
+                                asked_queue = true;
+                                answers.push(line::ask_queue());
+                            }
+                        }
+                        if let Some(percent) = volume.heard(&said, Instant::now()) {
+                            answers.push(line::set_volume(percent));
+                        }
+                        let now = Instant::now();
+                        let since = now - std::mem::replace(&mut heard_at, now);
+                        if heard.take(&said, since) {
+                            heard.player.volume = f64::from(volume.kept()) / 100.0;
+                            let playing = heard.active && heard.player.playing && !heard.player.buffering;
+                            if let (true, Some(item)) = (playing, &heard.player.item) {
+                                player.config.analyzer.check_position(item.track_id(), heard.player.position_ms);
+                                if let (None, Some(pid)) = (&ears, child.id()) {
+                                    ears = Some(Ears::open(pid, player.config.analyzer.clone(), player.config.audible.clone()));
+                                }
+                            }
+                            if let Some(ears) = &ears {
+                                ears.volume(volume.kept());
+                                ears.listen(playing);
+                            }
+                            if signed_in {
+                                (tell.events)(Event::SoloistPlays(tell.run, heard.clone()));
+                            }
+                        }
+                        let mut sent = Ok(());
+                        for answer in &answers {
+                            sent = send(&mut line, answer).await;
+                            if sent.is_err() {
+                                break;
+                            }
+                        }
+                        sent
                     }
                     Err(error) => Err(error),
                 },
@@ -514,6 +654,9 @@ async fn play(player: &Player<'_>, build: &install::Build, mut stopped: watch::R
                 broke = Some(Instant::now());
                 log::warn!("Soloist's line broke: {error:#}");
                 line = connect(port).await.context(Failure::Unstable)?;
+                // It says again how things are.
+                knows = false;
+                asked_queue = false;
             }
         }
     };

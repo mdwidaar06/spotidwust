@@ -9,13 +9,18 @@ use crate::events::Events;
 use crate::lyrics::{self, Lyrics};
 use crate::queue::{Item, List, Repeat, Snapshot};
 use crate::secrets::{self, Secret};
+use crate::sink::Wanted;
 use crate::soloist::{self, Soloist};
+use crate::speakers::{self, Speakers};
 use crate::web::WebApi;
 use anyhow::{anyhow, bail, Result, ensure};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// How long the player's connection has to answer before the Web API is asked.
+const PATIENCE: Duration = Duration::from_secs(8);
 
 /// The folder settings and caches have been in since the first version.
 pub const APP_ID: &str = "com.dwidar.spotidwid";
@@ -54,6 +59,8 @@ pub struct Core {
     engine: tokio::sync::Mutex<Option<Arc<Engine>>>,
     pub analyzer: Arc<Analyzer>,
     soloist: Soloist,
+    /// The speakers the built-in player plays on.
+    wanted: Arc<Wanted>,
     eq: Arc<Equalizer>,
     events: Events,
 }
@@ -89,9 +96,12 @@ impl Core {
         let eq = Arc::new(Equalizer::new(settings.equalizer.clone()));
         // On Windows the settings folder may follow the user around a network: the program stays here.
         let soloist_dir = if cfg!(windows) { &cache_dir } else { &config_dir }.join("soloist");
+        let analyzer = Analyzer::new(cache_dir.join("waveforms"));
+        let wanted = Arc::new(Wanted::new(settings.speakers.as_ref().map(|s| s.name.clone())));
         Ok(Arc::new(Self {
-            soloist: Soloist::new(soloist_dir, http.clone(), events.clone()),
-            analyzer: Analyzer::new(cache_dir.join("waveforms")),
+            wanted,
+            soloist: Soloist::new(soloist_dir, http.clone(), events.clone(), analyzer.clone()),
+            analyzer,
             web: WebApi::new(http.clone(), web_grant.clone()),
             config_dir,
             cache_dir,
@@ -185,6 +195,7 @@ impl Core {
             self.analyzer.clone(),
             self.eq.clone(),
             self.cache_dir.clone(),
+            self.wanted.clone(),
             engine::Options { kbps: s.bitrate, normalisation: s.normalisation, gapless: s.gapless, volume: s.volume },
         )
         .await
@@ -388,6 +399,51 @@ impl Core {
         crate::friends::fetch(&engine.session()).await
     }
 
+    /// An artist's popular songs. The built-in player's connection knows them,
+    /// as Spotify's own apps do. Without it, or if it takes long, the Web API's
+    /// search finds songs that name the artist.
+    pub async fn popular_songs(&self, artist: &str, name: &str) -> crate::web::ApiResult<Vec<Item>> {
+        let ask = async {
+            let engine = self.player().await?;
+            engine.ensure_session().await?;
+            crate::details::popular(&engine.session(), artist).await
+        };
+        match tokio::time::timeout(PATIENCE, ask).await {
+            Ok(Ok(songs)) if !songs.is_empty() => return Ok(songs),
+            Ok(Ok(_)) => log::debug!("no popular songs over the player's connection"),
+            Ok(Err(e)) => log::info!("popular songs over the player's connection: {e:#}"),
+            Err(_) => log::info!("popular songs over the player's connection took too long"),
+        }
+        let found = self.web.artist_top_tracks(artist, Some(name)).await?;
+        Ok(found.iter().filter_map(|track| crate::web::to_item(track, None)).collect())
+    }
+
+    /// These songs with their names and covers, as many as can be found.
+    pub async fn songs(&self, uris: &[String]) -> Vec<Item> {
+        let ask = async {
+            let engine = self.player().await?;
+            engine.ensure_session().await?;
+            crate::details::songs(&engine.session(), uris).await
+        };
+        match tokio::time::timeout(PATIENCE, ask).await {
+            Ok(Ok(songs)) => return songs,
+            Ok(Err(e)) => log::info!("songs over the player's connection: {e:#}"),
+            Err(_) => log::info!("songs over the player's connection took too long"),
+        }
+        // The Web API has them one by one only: the next few will do.
+        let mut found = Vec::new();
+        for uri in uris.iter().filter(|uri| uri.starts_with("spotify:track:")).take(15) {
+            match self.web.track(crate::web::id_of(uri)).await {
+                Ok(track) => found.extend(crate::web::to_item(&track, None).map(|item| Item { uri: uri.clone(), ..item })),
+                Err(e) => {
+                    log::debug!("looking up a song: {e}");
+                    break;
+                }
+            }
+        }
+        found
+    }
+
     /// Applies equalizer settings straight away and saves them.
     pub fn set_equalizer(&self, equalizer: EqSettings) -> Result<EqSettings> {
         let equalizer = equalizer.sanitized();
@@ -400,10 +456,16 @@ impl Core {
 
     /// Starts Spotify Soloist, anew if it runs. What becomes of it comes as `Event::Soloist`.
     pub async fn soloist_start(&self, run: u64) {
-        let start = {
+        let mut start = {
             let s = self.settings.lock();
-            soloist::Start { run, device_name: s.soloist_device_name.clone(), volume: s.volume }
+            let speakers = s.speakers.as_ref().map(|s| s.id.clone()).filter(|_| soloist::chooses_speakers());
+            soloist::Start { run, device_name: s.soloist_device_name.clone(), volume: s.volume, speakers }
         };
+        // Ones that aren't plugged in now would leave it silent.
+        if let Some(id) = start.speakers.take() {
+            let there = tokio::task::spawn_blocking(speakers::list).await.unwrap_or_default();
+            start.speakers = there.into_iter().map(|s| s.id).find(|there| *there == id);
+        }
         self.soloist.start(start).await;
     }
 
@@ -414,6 +476,41 @@ impl Core {
 
     pub async fn soloist_stop(&self) {
         self.soloist.stop().await;
+    }
+
+    /// Asks Soloist itself for `action`. `playing`: whether it plays now.
+    pub async fn soloist_transport(&self, action: Transport, playing: bool) -> Result<()> {
+        if let Transport::Volume(v) = action {
+            self.update_settings(|s| s.volume = v.clamp(0.0, 1.0))?; // for its next start
+        }
+        self.soloist.transport(action, playing).await
+    }
+
+    pub async fn soloist_queue_add(&self, uris: &[String]) -> Result<()> {
+        self.soloist.queue_add(uris).await
+    }
+
+    /// Has Soloist play the `n`th of the songs to come.
+    pub async fn soloist_skip(&self, n: usize) -> Result<()> {
+        self.soloist.skip(n).await
+    }
+
+    /// Has Soloist say again what it plays.
+    pub async fn soloist_say_again(&self) -> Result<()> {
+        self.soloist.say_again().await
+    }
+
+    /// Whether the visualisers get what Soloist plays.
+    pub fn hears_soloist(&self) -> bool {
+        self.soloist.audible()
+    }
+
+    /// Chooses the speakers to play on; `None` for the computer's default
+    /// ones. Soloist takes them up from its next start on.
+    pub fn set_speakers(&self, speakers: Option<Speakers>) -> Result<()> {
+        self.update_settings(|s| s.speakers = speakers.clone())?;
+        self.wanted.set(speakers.map(|s| s.name));
+        Ok(())
     }
 
     // --- Housekeeping --------------------------------------------------------

@@ -277,7 +277,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let mut layers = stack![layout, full_sheet(app, sides), player].width(Length::Fill).height(Length::Fill);
     // The visualiser in front of the bar, over it exactly; it never takes the pointer.
     let strength = app.motion.viz.value;
-    if app.prefs.visualiser.front() && strength > 0.01 && app.ctl.devices.elsewhere().is_none() {
+    if app.prefs.visualiser.front() && strength > 0.01 && app.music_heard() {
         let surface = crate::gfx::viz::over_bar(app.prefs.visualiser_style, theme::key(app.scene.album), strength, theme::radius_bar(), app.scene.bass_left);
         layers = layers.push(in_bar_place(app, surface.into()));
     }

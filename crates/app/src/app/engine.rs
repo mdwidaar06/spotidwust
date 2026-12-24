@@ -28,7 +28,8 @@ use serde_json::Value;
 use spotidwid_core::auth::Kind;
 use spotidwid_core::config::Settings;
 use spotidwid_core::secrets::{self, Secret, Source};
-use spotidwid_core::soloist::{self, Failure, Quality, Status};
+use spotidwid_core::queue::{Item, Snapshot};
+use spotidwid_core::soloist::{Heard, self, Failure, Quality, Status};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -91,7 +92,7 @@ impl Engine {
     pub fn note(self) -> &'static str {
         match self {
             Engine::BuiltIn => "Plays here at up to 320 kbps, with the live waveform, spectrum and equalizer.",
-            Engine::Soloist => "Spotify's own player, in the background, up to lossless. The waveform, spectrum, equalizer and queue editing need the built-in player.",
+            Engine::Soloist => "Spotify's own player, in the background, up to lossless. The equalizer, and changing the order of the queue, need the built-in player.",
         }
     }
 }
@@ -155,6 +156,8 @@ pub enum Eng {
     Looked { run: u64, attempt: u32, result: Result<Found, String> },
     /// Something to play, once Soloist is there.
     Hold(Value),
+    /// Songs of Soloist's queue it had no names for.
+    Named(Vec<Item>),
     /// A button of the player while Soloist isn't there.
     NotYet,
     CloseRefused,
@@ -290,6 +293,10 @@ pub struct EngineState {
     pub device_saved: String,
     /// How good what Soloist plays is, once it has said so.
     pub quality: Option<Quality>,
+    /// What it says it plays, and since when; and what comes next.
+    pub heard: Option<Heard>,
+    pub heard_at: Option<Instant>,
+    pub next: Option<Snapshot>,
     store: KeyStore,
 }
 
@@ -323,6 +330,9 @@ impl EngineState {
             device_input: device.clone(),
             device_saved: device,
             quality: None,
+            heard: None,
+            heard_at: None,
+            next: None,
             store: if demo { KeyStore::Demo { saved: false } } else { KeyStore::System },
         }
     }
@@ -534,6 +544,7 @@ impl App {
                     _ => format!("{} Your music starts as soon as it's there.", self.engine.line()),
                 });
             }
+            Eng::Named(found) => return self.songs_named(&found),
             Eng::NotYet => self.toast(self.engine.line()),
             Eng::CloseRefused => self.key_refused = false,
             Eng::RemoveKey => {
@@ -698,7 +709,7 @@ impl App {
     }
 
     /// Starts Soloist, anew if it runs.
-    fn start_soloist(&mut self) -> Task<Message> {
+    pub(super) fn start_soloist(&mut self) -> Task<Message> {
         let e = &mut self.engine;
         e.autostarted = true;
         e.retrying = false;
@@ -748,6 +759,70 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// Soloist said what it plays.
+    pub(super) fn soloist_heard(&mut self, run: u64, heard: Heard) -> Task<Message> {
+        if run != self.engine.run || self.engine.engine != Engine::Soloist {
+            return Task::none();
+        }
+        let was = self.engine.heard.replace(heard.clone()).is_some_and(|h| h.active);
+        self.engine.heard_at = Some(Instant::now());
+        let Some(bound) = self.engine.bound.clone() else { return Task::none() };
+        if let Some(shown) = self.show_soloist() {
+            return shown;
+        }
+        match (was, heard.active) {
+            // The music came to it from another device, by the Spotify app for one.
+            (false, true) if !self.player.playing || self.ctl.devices.remote.is_some() => self.set_remote(Some(bound)),
+            // It went to another one: Spotify knows which.
+            (true, false) if self.on_soloist() => self.poll_after(Duration::from_millis(500)),
+            _ => Task::none(),
+        }
+    }
+
+    /// Soloist said what comes next. It names the first ones only: the others
+    /// are looked up, here if they're known, else at Spotify.
+    pub(super) fn soloist_queue(&mut self, run: u64, mut next: Snapshot) -> Task<Message> {
+        if run != self.engine.run || self.engine.engine != Engine::Soloist {
+            return Task::none();
+        }
+        let mut unknown = Vec::new();
+        for item in next.queue.iter_mut().chain(&mut next.upcoming).filter(|item| item.name.is_empty()) {
+            match self.known_song(&item.uri) {
+                Some(known) => *item = Item { uid: item.uid, ..known },
+                None => unknown.push(item.uri.clone()),
+            }
+        }
+        self.engine.next = Some(next.clone());
+        let covers = if self.soloist_plays() {
+            self.queue = Snapshot { current: self.player.item.clone(), ..next };
+            self.queue_covers()
+        } else {
+            Task::none()
+        };
+        if unknown.is_empty() || self.demo {
+            return covers;
+        }
+        let core = self.core.clone();
+        Task::batch([covers, Task::perform(async move { core.songs(&unknown).await }, |found| Eng::Named(found).into())])
+    }
+
+    fn known_song(&self, uri: &str) -> Option<Item> {
+        let next = self.engine.next.iter().flat_map(|q| q.queue.iter().chain(&q.upcoming).chain(&q.history));
+        let lists = self.collections.values().flat_map(|c| &c.all).chain(&self.home.items);
+        next.chain(lists).find(|item| item.uri == uri && !item.name.is_empty()).cloned()
+    }
+
+    fn songs_named(&mut self, found: &[Item]) -> Task<Message> {
+        for q in [Some(&mut self.queue), self.engine.next.as_mut()].into_iter().flatten() {
+            for item in q.queue.iter_mut().chain(&mut q.upcoming).filter(|item| item.name.is_empty()) {
+                if let Some(known) = found.iter().find(|known| known.uri == item.uri) {
+                    *item = Item { uid: item.uid, ..known.clone() };
+                }
+            }
+        }
+        self.queue_covers()
+    }
+
     /// Nothing brings it back by itself: a song held for it would only start
     /// at some surprising later moment.
     fn give_up(&mut self) {
@@ -758,6 +833,7 @@ impl App {
     /// Soloist isn't there (any more).
     fn unbind(&mut self) -> Task<Message> {
         self.engine.look_run += 1;
+        (self.engine.heard, self.engine.heard_at, self.engine.next) = (None, None, None);
         let on = self.on_soloist();
         // It may stop in the middle of a song, which goes on when it's back.
         self.engine.resume |= on && self.ctl.devices.remote_playing;

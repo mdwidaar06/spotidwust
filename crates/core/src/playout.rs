@@ -64,6 +64,17 @@ impl Playout {
         silence
     }
 
+    /// `samples` were just heard. A pause before them counts as silence, but
+    /// not that some come a little early or late.
+    pub fn live(&mut self, samples: usize, now: Instant) -> u64 {
+        let gap = if self.heard.is_some() { self.exactly(now) - self.given as f64 } else { 0.0 };
+        let silence = if gap > RATE / 4.0 { gap as u64 } else { 0 };
+        self.given += silence + samples as u64;
+        self.heard = Some(((self.given - samples as u64) as f64, now));
+        self.packets.clear();
+        silence
+    }
+
     /// The output took the last packet only after a wait.
     pub fn waited(&mut self, now: Instant) {
         if self.packets.len() < QUEUE {

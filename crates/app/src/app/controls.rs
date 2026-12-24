@@ -19,7 +19,8 @@ use iced::{Rectangle, Size, Task};
 use serde_json::{json, Value};
 use spotidwid_core::engine::PlayerState;
 use spotidwid_core::eq::{EqSettings, Preset};
-use spotidwid_core::queue::{Item, Repeat};
+use spotidwid_core::queue::{Item, List, Repeat, Snapshot};
+use spotidwid_core::speakers::{self, Speakers};
 use spotidwid_core::{Event as CoreEvent, Transport};
 use std::time::{Duration, Instant};
 
@@ -59,6 +60,14 @@ pub enum Ctl {
     /// Ask the device in use what it plays.
     Poll,
     Polled(Result<Value, String>),
+    /// What comes next on the device in use.
+    Next(Result<Value, String>),
+    // This computer's speakers
+    /// The list of speakers was opened or closed.
+    ShowSpeakers,
+    Speakers(Vec<Speakers>),
+    /// Play on these; `None` for the computer's default ones.
+    UseSpeakers(Option<Speakers>),
 }
 
 impl From<Ctl> for Message {
@@ -152,6 +161,9 @@ pub struct DeviceMenu {
     pub remote_playing: bool,
     /// The built-in player's own state while the device's is shown.
     pub local: Option<PlayerState>,
+    /// The speakers and headphones of this computer, and whether they're listed.
+    pub speakers: Vec<Speakers>,
+    pub show_speakers: bool,
 }
 
 impl DeviceMenu {
@@ -401,13 +413,19 @@ impl App {
                 self.ctl.popover = Some(p);
                 self.menu = None;
                 match p.kind {
-                    PopoverKind::Devices => return self.fetch_devices(),
+                    PopoverKind::Devices => {
+                        self.ctl.devices.show_speakers = false;
+                        return Task::batch([self.fetch_devices(), self.fetch_speakers()]);
+                    }
                     PopoverKind::Presets => return self.milk_list(),
                     PopoverKind::Sleep => {}
                 }
             }
             Ctl::Close => self.ctl.popover = None,
-            Ctl::RefreshDevices => return self.fetch_devices(),
+            Ctl::RefreshDevices => return Task::batch([self.fetch_devices(), self.fetch_speakers()]),
+            Ctl::ShowSpeakers => self.ctl.devices.show_speakers ^= true,
+            Ctl::Speakers(found) => self.ctl.devices.speakers = found,
+            Ctl::UseSpeakers(chosen) => return self.use_speakers(chosen),
             Ctl::Devices(seq, _) if seq != self.ctl.devices.seq => {}
             Ctl::Devices(_, result) => {
                 // While a device is shown, the player bar mirrors it: what plays
@@ -454,6 +472,12 @@ impl App {
             Ctl::Polled(Ok(playback)) => return self.apply_remote(&playback),
             // A missed poll changes nothing; the next one tries again.
             Ctl::Polled(Err(e)) => log::debug!("polling the device in use: {e}"),
+            Ctl::Next(Ok(next)) if self.ctl.devices.remote.is_some() && !self.soloist_plays() => {
+                self.queue = remote_queue(&next, &self.player);
+                return self.queue_covers();
+            }
+            Ctl::Next(Ok(_)) => {}
+            Ctl::Next(Err(e)) => log::debug!("asking for the queue of the device in use: {e}"),
             Ctl::Sleep(choice) => {
                 self.ctl.popover = None;
                 let was_on = self.ctl.sleep.mode != Sleep::Off;
@@ -523,11 +547,40 @@ impl App {
         if self.demo {
             return Task::none();
         }
+        if self.soloist_plays() {
+            let core = self.core.clone();
+            return Task::future(async move { core.soloist_say_again().await }).discard();
+        }
         if self.ctl.devices.remote.is_some() {
             return self.poll_remote();
         }
         let core = self.core.clone();
         Task::perform(async move { core.player_state().await }, |state| Message::Ext(Ext::Core(Box::new(CoreEvent::PlayerState(state)))))
+    }
+
+    /// Lists the speakers, off the interface's thread: it may take a moment.
+    fn fetch_speakers(&self) -> Task<Message> {
+        if self.demo {
+            return Task::done(Ctl::Speakers(crate::demo::speakers()).into());
+        }
+        Task::perform(tokio::task::spawn_blocking(speakers::list), |found| Ctl::Speakers(found.unwrap_or_default()).into())
+    }
+
+    fn use_speakers(&mut self, chosen: Option<Speakers>) -> Task<Message> {
+        self.ctl.devices.show_speakers = false;
+        if self.core.settings().speakers == chosen {
+            return Task::none();
+        }
+        if let Err(e) = self.core.set_speakers(chosen) {
+            self.toast(format!("Couldn't save the setting: {e}"));
+            return Task::none();
+        }
+        // Soloist only takes them up as it starts. It goes on where it was.
+        if self.engine.engine == Engine::Soloist && self.engine.bound.is_some() && !self.demo {
+            self.toast("Soloist starts again to use them. The music comes back in a moment.");
+            return self.start_soloist();
+        }
+        Task::none()
     }
 
     fn fetch_devices(&mut self) -> Task<Message> {
@@ -655,26 +708,68 @@ impl App {
     pub(super) fn set_remote(&mut self, device: Option<Device>) -> Task<Message> {
         let d = &mut self.ctl.devices;
         let was = d.remote.is_some();
+        let same = d.remote.as_ref().map(|r| &r.id) == device.as_ref().map(|r| &r.id);
         d.remote = device;
         match (was, d.remote.is_some()) {
             (false, true) => {
                 // Keep what the built-in player has, to put back later.
                 d.local = Some(self.player.clone());
-                self.poll_remote()
+                self.queue = Snapshot::default();
+                self.show_soloist().unwrap_or_else(|| self.poll_remote())
             }
             (true, false) => {
                 d.remote_playing = false;
-                match d.local.take() {
+                let shown = match d.local.take() {
                     Some(local) => {
                         let old = std::mem::replace(&mut self.player, local);
                         self.anchor = Instant::now();
                         self.after_player_change(&old)
                     }
                     None => Task::none(),
-                }
+                };
+                Task::batch([shown, self.own_queue()])
             }
+            (true, true) if !same => self.show_soloist().unwrap_or_else(|| self.poll_remote()),
             _ => Task::none(),
         }
+    }
+
+    /// Asks the built-in player for its queue, to show that again.
+    pub(super) fn own_queue(&self) -> Task<Message> {
+        if self.demo {
+            return Task::none();
+        }
+        let core = self.core.clone();
+        Task::perform(async move { core.queue().await }, |q| Message::Ext(Ext::Core(Box::new(CoreEvent::Queue(q)))))
+    }
+
+    /// Soloist is the device in use, and tells what it plays by itself.
+    pub fn soloist_plays(&self) -> bool {
+        self.on_soloist() && self.engine.heard.as_ref().is_some_and(|h| h.active)
+    }
+
+    /// The visualisers can hear what plays: the built-in player, or Soloist on Windows.
+    pub fn music_heard(&self) -> bool {
+        self.ctl.devices.remote.is_none() || self.on_soloist() && (self.demo || self.core.hears_soloist())
+    }
+
+    /// Shows what Soloist plays, if it's the one in use.
+    pub(super) fn show_soloist(&mut self) -> Option<Task<Message>> {
+        if !self.soloist_plays() {
+            return None;
+        }
+        let heard = self.engine.heard.clone()?;
+        // It was said a moment ago at most, unless it's shown again.
+        let mut state = heard.player;
+        if state.playing && !state.buffering {
+            let since = self.engine.heard_at.map_or(0, |at| at.elapsed().as_millis() as u32);
+            state.position_ms = state.position_ms.saturating_add(since);
+        }
+        if let Some(next) = &self.engine.next {
+            self.queue = next.clone();
+        }
+        self.queue.current = state.item.clone();
+        Some(self.show_remote(state))
     }
 
     /// A state report from the built-in player. While a device is shown it
@@ -696,15 +791,25 @@ impl App {
         None
     }
 
+    /// Asks the device in use what comes next, if that's on screen or may be soon.
+    pub(super) fn poll_queue(&self) -> Task<Message> {
+        if self.demo || self.ctl.devices.remote.is_none() || self.soloist_plays() {
+            return Task::none();
+        }
+        let core = self.core.clone();
+        Task::perform(async move { core.web.playback_queue().await.map_err(err) }, |r| Ctl::Next(r).into())
+    }
+
     fn poll_remote(&self) -> Task<Message> {
-        if self.demo || self.ctl.devices.remote.is_none() {
+        // Soloist says it by itself, sooner than Spotify does.
+        if self.soloist_plays() || self.demo || self.ctl.devices.remote.is_none() {
             return Task::none();
         }
         let core = self.core.clone();
         Task::perform(async move { core.web.playback().await.map_err(err) }, |r| Ctl::Polled(r).into())
     }
 
-    fn poll_after(&self, after: Duration) -> Task<Message> {
+    pub(super) fn poll_after(&self, after: Duration) -> Task<Message> {
         if self.demo {
             return Task::none();
         }
@@ -713,6 +818,9 @@ impl App {
 
     /// What the device in use reported: show it in the player bar.
     fn apply_remote(&mut self, playback: &Value) -> Task<Message> {
+        if self.soloist_plays() {
+            return Task::none();
+        }
         let Some(state) = remote_state(playback, &self.player) else { return Task::none() };
         let device = &playback["device"];
         let d = &mut self.ctl.devices;
@@ -724,14 +832,22 @@ impl App {
             remote.kind = device["type"].as_str().unwrap_or_default().to_string();
         }
         remote.volume = device["volume_percent"].as_u64().map(|v| v.min(100) as u32);
-        d.remote_playing = state.playing;
+        self.show_remote(state)
+    }
+
+    /// Shows what the device in use plays.
+    fn show_remote(&mut self, state: PlayerState) -> Task<Message> {
+        self.ctl.devices.remote_playing = state.playing;
         // Another device only says what it plays every few seconds: its song
         // ended if it was about to when something else (or it again) started.
         let was_at = self.position_ms();
         let old = std::mem::replace(&mut self.player, state);
         self.anchor = Instant::now();
         let ended = song_over(&old, was_at, &self.player);
-        let after = self.after_player_change(&old);
+        let mut after = self.after_player_change(&old);
+        if old.item.as_ref().map(|i| &i.uri) != self.player.item.as_ref().map(|i| &i.uri) {
+            after = Task::batch([after, self.poll_queue()]);
+        }
         if ended && self.ctl.sleep.song_ended() {
             return Task::batch([after, self.sleep_pause(SONG_ENDED)]);
         }
@@ -762,6 +878,11 @@ impl App {
         };
         if self.demo {
             return Some(Task::none());
+        }
+        if self.soloist_plays() {
+            // `Toggle` was flipped already, so it plays now if it's to stop.
+            let core = self.core.clone();
+            return Some(Task::perform(async move { core.soloist_transport(action, stop).await.map_err(err) }, Message::Done));
         }
         use reqwest::Method;
         let play = match action {
@@ -852,13 +973,17 @@ impl App {
     /// Other devices can't take a song to play next, only at the end.
     pub(super) fn remote_queue_add(&self, uris: Vec<String>, next: bool) -> Option<Task<Message>> {
         self.ctl.devices.remote.as_ref()?;
-        let note = if next { "Added to the end of the queue (other devices can't play next)" } else { "Added to queue" };
+        let note = if next { "Added to the queue, after what you added before" } else { "Added to queue" };
         let applied = move |r: Result<(), String>| Message::Lib(super::library::Lib::Applied(None, r.map(|()| note.to_string())));
         if self.demo {
             return Some(Task::done(applied(Ok(()))));
         }
         let core = self.core.clone();
-        Some(Task::perform(
+        // Soloist itself only takes songs.
+        if self.soloist_plays() && uris.iter().all(|uri| uri.starts_with("spotify:track:")) {
+            return Some(Task::perform(async move { core.soloist_queue_add(&uris).await.map_err(err) }, applied));
+        }
+        let add = Task::perform(
             async move {
                 for uri in uris {
                     core.web.remote(reqwest::Method::POST, "queue", &[("uri", uri)]).await.map_err(err)?;
@@ -866,7 +991,28 @@ impl App {
                 Ok(())
             },
             applied,
-        ))
+        );
+        Some(add.chain(self.poll_queue()))
+    }
+
+    /// Plays a song of the device's queue. In the playlist or album that plays,
+    /// that goes at once; to one added by hand it skips there.
+    pub(super) fn remote_jump(&self, list: List, index: usize) -> Option<Task<Message>> {
+        let device = self.ctl.devices.remote.as_ref()?;
+        let core = self.core.clone();
+        let q = &self.queue;
+        if let (List::Context, Some(item), Some(context)) = (list, q.upcoming.get(index), &q.context_uri) {
+            if !context.contains(":collection") {
+                return Some(self.play_there(device.id.clone(), json!({ "context_uri": context, "offset": { "uri": item.uri } })));
+            }
+        }
+        let n = index + 1 + if list == List::Context { q.queue.len() } else { 0 };
+        if self.soloist_plays() {
+            return Some(Task::perform(async move { core.soloist_skip(n).await.map_err(err) }, Message::Done));
+        }
+        // Elsewhere each skip goes through Spotify: as a list it's one step.
+        let uris: Vec<&String> = q.queue.iter().chain(&q.upcoming).skip(n - 1).map(|i| &i.uri).collect();
+        Some(self.play_there(device.id.clone(), json!({ "uris": uris })))
     }
 
     /// Shows the player as paused, right where it is. Returns how it was.
@@ -969,6 +1115,19 @@ pub fn remote_state(playback: &Value, shown: &PlayerState) -> Option<PlayerState
         bitrate: 0,
         item,
     })
+}
+
+/// What comes next on another device, from `/me/player/queue`. It doesn't
+/// tell songs added by hand from the list's own.
+fn remote_queue(next: &Value, shown: &PlayerState) -> Snapshot {
+    let item = |v: &Value| spotidwid_core::web::to_item(v, None).map(Item::fresh);
+    Snapshot {
+        current: item(&next["currently_playing"]).or_else(|| shown.item.clone()),
+        upcoming: next["queue"].as_array().map(|all| all.iter().filter_map(item).collect()).unwrap_or_default(),
+        shuffle: shown.shuffle,
+        repeat: shown.repeat,
+        ..Snapshot::default()
+    }
 }
 
 fn repeat_state(r: spotidwid_core::queue::Repeat) -> &'static str {

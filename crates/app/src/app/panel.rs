@@ -364,7 +364,12 @@ impl App {
 
     /// The queue can be edited: playback runs on this computer.
     pub fn queue_editable(&self) -> bool {
-        self.demo || self.auth.engine_ready
+        self.demo || self.auth.engine_ready && self.ctl.devices.remote.is_none()
+    }
+
+    /// A song of the queue can be played at once.
+    pub fn queue_playable(&self) -> bool {
+        self.queue_editable() || self.ctl.devices.remote.is_some()
     }
 
     /// The lyrics are on screen there.
@@ -445,6 +450,9 @@ impl App {
                         Some(item) => self.demo_play(item),
                         None => Task::none(),
                     };
+                }
+                if let Some(task) = self.remote_jump(list, index) {
+                    return task;
                 }
                 let core = self.core.clone();
                 return Task::perform(async move { core.queue_jump(list, index).await.map_err(err) }, Message::Done);

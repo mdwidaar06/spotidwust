@@ -54,6 +54,9 @@ impl ApiError {
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
+/// The most Spotify gives of an artist's albums or of what's found at once.
+const TEN: u32 = 10;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Route {
     New,
@@ -209,6 +212,40 @@ impl WebApi {
         }
         out.truncate(max);
         Ok(out)
+    }
+
+    /// Up to `max` items of a list Spotify hands out by at most ten: an
+    /// artist's albums, and what's found (since February 2026). `list` finds the
+    /// list in an answer; what comes back is the first answer with all of them.
+    /// A few pages are asked for at a time. If a later one fails, there's at
+    /// least what came before it.
+    async fn tens(&self, path: &str, query: Query<'_>, from: u32, max: u32, list: impl Fn(&mut Value) -> &mut Value) -> ApiResult<Value> {
+        let ask = |at: u32| {
+            let mut q = query.to_vec();
+            q.extend([("limit", TEN.min(from + max - at).to_string()), ("offset", at.to_string())]);
+            async move { self.get(path, &q).await }
+        };
+        let mut first = ask(from).await?;
+        let total = list(&mut first)["total"].as_u64().unwrap_or(0).min((from + max).into()) as u32;
+        let starts: Vec<u32> = (from + TEN..total).step_by(TEN as usize).collect();
+        'all: for some in starts.chunks(4) {
+            for page in futures_util::future::join_all(some.iter().map(|at| ask(*at))).await {
+                let mut page = match page {
+                    Ok(page) => page,
+                    Err(e) => {
+                        log::warn!("the rest of {path}: {e}");
+                        break 'all;
+                    }
+                };
+                if let (Some(all), Some(more)) = (list(&mut first)["items"].as_array_mut(), list(&mut page)["items"].as_array_mut()) {
+                    all.append(more);
+                }
+            }
+        }
+        if let Some(all) = list(&mut first)["items"].as_array_mut() {
+            all.retain(|v| !v.is_null());
+        }
+        Ok(first)
     }
 
     async fn either<T, F1, F2, Fut1, Fut2>(&self, key: &str, fresh: F1, old: F2) -> ApiResult<T>
@@ -389,13 +426,12 @@ impl WebApi {
             Some(n) => n.to_string(),
             None => self.artist(id).await?["name"].as_str().unwrap_or_default().to_string(),
         };
-        let q = [("q", format!("artist:\"{name}\"")), ("type", "track".into()), ("limit", "50".into())];
-        let r = self.get("/search", &q).await?;
+        let r = self.search(&format!("artist:\"{name}\""), "track", 50, 0).await?;
         Ok(credited_top(r["tracks"]["items"].as_array().cloned().unwrap_or_default(), id))
     }
     pub async fn artist_albums(&self, id: &str) -> ApiResult<Vec<Value>> {
         let q = [("include_groups", "album,single,compilation,appears_on".to_string())];
-        self.pages(&format!("/artists/{id}/albums"), &q, 400, None).await
+        self.tens(&format!("/artists/{id}/albums"), &q, 0, 300, |v| v).await.map(|mut all| all["items"].as_array_mut().map(std::mem::take).unwrap_or_default())
     }
     pub async fn show(&self, id: &str) -> ApiResult<Value> {
         self.get(&format!("/shows/{id}"), &[]).await
@@ -410,8 +446,11 @@ impl WebApi {
         self.get(&format!("/tracks/{id}"), &[]).await
     }
     pub async fn search(&self, q: &str, types: &str, limit: u32, offset: u32) -> ApiResult<Value> {
-        let q = [("q", q.to_string()), ("type", types.to_string()), ("limit", limit.to_string()), ("offset", offset.to_string())];
-        self.get("/search", &q).await
+        self.tens("/search", &[("q", q.to_string()), ("type", types.to_string())], offset, limit, |v| {
+            // One kind of thing is asked for more of; all kinds come by ten.
+            if v.as_object().is_some_and(|kinds| kinds.len() == 1) { v.as_object_mut().and_then(|kinds| kinds.values_mut().next()).expect("there's one") } else { v }
+        })
+        .await
     }
     pub async fn recently_played(&self) -> ApiResult<Value> {
         self.get("/me/player/recently-played", &[("limit", "50".into())]).await
@@ -495,6 +534,10 @@ impl WebApi {
     }
     pub async fn playback(&self) -> ApiResult<Value> {
         self.get("/me/player", &[("additional_types", "track,episode".into())]).await
+    }
+    /// The song playing and what comes next, on whichever device.
+    pub async fn playback_queue(&self) -> ApiResult<Value> {
+        self.get("/me/player/queue", &[]).await
     }
     pub async fn transfer(&self, device_id: &str, play: bool) -> ApiResult<()> {
         let body = Body::Json(json!({ "device_ids": [device_id], "play": play }));
@@ -883,6 +926,33 @@ mod against_a_server {
         let items = api.playlist_items("P", 100).await.unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(calls(&log), ["GET /playlists/P/items?limit=50&additional_types=track,episode", "GET /playlists/P/tracks?limit=50&additional_types=track,episode"]);
+    }
+
+    /// Answers as Spotify does since February 2026: at most ten at a time, and
+    /// an artist's top songs are gone.
+    #[tokio::test]
+    async fn an_artist_and_a_search_come_ten_at_a_time() {
+        let (api, log) = serve(|r| {
+            let number = |key: &str| r.target.split(['?', '&']).find_map(|p| p.strip_prefix(key)).and_then(|v| v.parse::<usize>().ok());
+            let (limit, offset) = (number("limit=").unwrap_or(5), number("offset=").unwrap_or(0));
+            if r.target.contains("/top-tracks") {
+                return (404, String::new());
+            }
+            if limit > 10 {
+                return (400, r#"{"error":{"status":400,"message":"Invalid limit"}}"#.into());
+            }
+            let items: Vec<Value> = (offset..(offset + limit).min(23)).map(|i| json!({ "id": i.to_string(), "name": i.to_string(), "artists": [{ "id": "A" }] })).collect();
+            let page = json!({ "items": items, "total": 23, "next": null });
+            (200, if r.target.starts_with("/search") { json!({ "tracks": page }) } else { page }.to_string())
+        })
+        .await;
+        let ids = |all: &[Value]| all.iter().map(|v| v["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let every: Vec<String> = (0..23).map(|i| i.to_string()).collect();
+        assert_eq!(ids(&api.artist_albums("A").await.unwrap()), every);
+        assert_eq!(calls(&log).len(), 3);
+        assert_eq!(ids(&api.artist_top_tracks("A", Some("Paper")).await.unwrap()), every[..10]);
+        assert_eq!(api.search("x", "track", 8, 0).await.unwrap()["tracks"]["items"].as_array().unwrap().len(), 8);
+        assert_eq!(api.search("x", "track", 15, 0).await.unwrap()["tracks"]["items"].as_array().unwrap().len(), 15);
     }
 
     #[tokio::test]

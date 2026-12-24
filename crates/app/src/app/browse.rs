@@ -602,7 +602,7 @@ fn saved_message(save: bool) -> &'static str {
 pub enum Browse {
     // Artist pages
     ArtistInfo(Page, Result<Value, String>),
-    ArtistTop(Page, Result<Vec<Value>, String>),
+    ArtistTop(Page, Result<Vec<Item>, String>),
     ArtistReleases(Page, Result<Vec<Value>, String>),
     MorePopular(Page),
     ShowAll(Page, Group),
@@ -725,7 +725,7 @@ impl App {
             let (info, top, releases) = crate::demo::artist(id.as_str());
             return Task::batch([
                 self.browse_update(Browse::ArtistInfo(page, Ok(info))),
-                self.browse_update(Browse::ArtistTop(page, Ok(top))),
+                self.browse_update(Browse::ArtistTop(page, Ok(top.iter().filter_map(|t| to_item(t, None)).collect()))),
                 self.browse_update(Browse::ArtistReleases(page, Ok(releases))),
             ]);
         }
@@ -1108,7 +1108,7 @@ impl App {
                         let mut tasks = vec![self.artist_covers(page)];
                         if !demo {
                             let core = self.core.clone();
-                            tasks.push(Task::perform(async move { core.web.artist_top_tracks(&id, Some(&name)).await.map_err(err) }, move |r| {
+                            tasks.push(Task::perform(async move { core.popular_songs(&id, &name).await.map_err(err) }, move |r| {
                                 Message::Browse(Browse::ArtistTop(page, r))
                             }));
                         }
@@ -1124,7 +1124,7 @@ impl App {
                 let Some(a) = self.browse.artists.get_mut(&page) else { return Task::none() };
                 a.top.loading = false;
                 match r {
-                    Ok(list) => a.top.items = list.iter().filter_map(|t| to_item(t, None)).take(10).collect(),
+                    Ok(list) => a.top.items = list.into_iter().take(10).map(Item::fresh).collect(),
                     Err(e) => a.top.error = Some(e),
                 }
                 return self.visible_covers(page);

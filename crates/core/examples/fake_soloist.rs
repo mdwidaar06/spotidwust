@@ -2,6 +2,7 @@
 //! and speaks the same way, but plays nothing and never leaves this computer.
 //! What it does is written behind the program itself: `build=<when>;mode=<how>;`.
 use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
@@ -41,6 +42,7 @@ async fn main() {
     // The Spotify app "pairs" it with this file, which stays, like the real one's sign-in.
     let session = data.join("session");
     let mut signed_in = None;
+    let mut orders: Vec<Value> = Vec::new();
     loop {
         let now = session.exists();
         if signed_in != Some(now) {
@@ -50,14 +52,29 @@ async fn main() {
         if said("mode") == "crash" {
             std::process::exit(3);
         }
-        if let Ok(asked) = tokio::time::timeout(Duration::from_millis(30), line.next()).await {
-            match asked {
-                Some(Ok(Message::Text(text))) if text.contains("get_state") => {
-                    line.send(Message::text(r#"{"type":"playback_state","status":"idle","audio_quality":{"tier":"lossless","source_bit_depth":24}}"#)).await.unwrap();
-                }
-                Some(Ok(_)) => {}
-                _ => return,
-            }
+        let Ok(asked) = tokio::time::timeout(Duration::from_millis(30), line.next()).await else { continue };
+        let Some(Ok(Message::Text(text))) = asked else { return };
+        let asked: Value = serde_json::from_str(&text).unwrap();
+        // The real one is just as strict.
+        let what = asked["command"].as_str().filter(|_| asked["type"] == "command").unwrap_or_default();
+        if !what.starts_with("get_") {
+            orders.push(asked.clone());
+            std::fs::write(data.join("orders"), serde_json::to_string(&orders).unwrap()).unwrap();
+        }
+        let song = json!({ "uri": "spotify:track:one", "entity_type": "track", "decorations": { "identity": { "name": "One" }, "playback": { "duration_ms": 200000 } } });
+        let answers = match what {
+            "get_auth_state" => vec![json!({ "type": "auth_state", "logged_in": now })],
+            "get_state" => vec![json!({ "type": "playback_state", "status": "playing", "is_active": true, "volume": 50, "item": song, "position": { "position_ms": 7000 },
+                "options": { "shuffle": false, "repeat": "off" }, "audio_quality": { "tier": "lossless", "source_bit_depth": 24 } })],
+            "get_queue" => vec![json!({ "type": "queue_changed", "upcoming": [{ "uid": "2", "source": "queue", "item": { "uri": "spotify:track:two" } }] })],
+            "pause" => vec![json!({ "type": "command_result", "command": what }), json!({ "type": "playback_changed", "status": "paused" })],
+            "set_volume" => vec![json!({ "type": "volume_changed", "volume": asked["volume"] })],
+            "seek" => vec![json!({ "type": "error", "message": "seek failed" })],
+            "skip_next" | "add_to_queue" => vec![json!({ "type": "command_result", "command": what }), json!({ "type": "queue_changed", "upcoming": [] })],
+            _ => vec![json!({ "type": "error", "message": "unknown command" })],
+        };
+        for answer in answers {
+            line.send(Message::text(answer.to_string())).await.unwrap();
         }
     }
 }

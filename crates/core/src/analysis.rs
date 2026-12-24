@@ -27,6 +27,9 @@ pub const WAVE: usize = 576;
 /// The picture shows what is heard this many samples (20 ms) later: that's
 /// about how long it takes to reach the screen.
 const AHEAD: u64 = SAMPLE_RATE as u64 / 50;
+/// Sound that is heard already is shown this many samples (45 ms) late: the
+/// spectrum needs some of what follows. The speakers are about as late.
+const BEHIND: u64 = 2048;
 /// The player's word for where it is counts only if ours is further off, in ms.
 const NEAR: u64 = 300;
 
@@ -68,6 +71,8 @@ struct State {
     /// is at `n % RING`. Empty until there are any.
     ring: Vec<f32>,
     playout: Playout,
+    /// It comes as it is heard, rather than ahead of that.
+    live: bool,
     /// Where the song is in the stream: its sample `song` is number `at`.
     song: u64,
     at: u64,
@@ -136,6 +141,7 @@ impl Analyzer {
             state: Mutex::new(State {
                 ring: Vec::new(),
                 playout: Playout::default(),
+                live: false,
                 song: 0,
                 at: 0,
                 track: String::new(),
@@ -300,16 +306,26 @@ impl Analyzer {
         self.push_at(samples, gain, Instant::now());
     }
 
+    /// Samples another program just played, before its volume.
+    pub fn push_live(&self, samples: &[f64]) {
+        self.take(samples, 1.0, Instant::now(), true);
+    }
+
     fn push_at(&self, samples: &[f64], gain: f64, now: Instant) {
+        self.take(samples, gain, now, false);
+    }
+
+    fn take(&self, samples: &[f64], gain: f64, now: Instant, live: bool) {
         let mut state = self.state.lock();
         let state = &mut *state;
+        state.live = live;
         let (frames, _) = samples.as_chunks::<2>();
         if state.ring.is_empty() {
             state.ring = vec![0.0; RING];
         }
         let end = state.playout.given();
         let mut song = state.song_given();
-        let silence = state.playout.give(frames.len(), now);
+        let silence = if live { state.playout.live(frames.len(), now) } else { state.playout.give(frames.len(), now) };
         if silence > 0 {
             for n in 0..silence.min(RING as u64) {
                 state.ring[(end + n) as usize % RING] = 0.0;
@@ -347,7 +363,9 @@ impl Analyzer {
 
     /// The output has played all it was given, and stopped.
     pub fn ended(&self) {
-        self.state.lock().playout.ended(Instant::now());
+        let mut state = self.state.lock();
+        state.live = false;
+        state.playout.ended(Instant::now());
     }
 
     /// What can be heard now. After the music has stopped, the last of it
@@ -361,7 +379,10 @@ impl Analyzer {
         let ear = ear.get_or_insert_default();
         let (now, from) = {
             let state = self.state.lock();
-            let now = state.playout.heard(now) + AHEAD;
+            let mut now = state.playout.heard(now) + AHEAD;
+            if state.live {
+                now = now.min(state.playout.given().saturating_sub(BEHIND));
+            }
             let to = (now + AFTER as u64).min(state.playout.given());
             (now, state.copy(now.saturating_sub(BEFORE as u64), to, &mut ear.samples))
         };
@@ -516,6 +537,27 @@ mod tests {
         assert_eq!(at(6250), (30_000, 250));
         // The waveform has its values where the song was.
         assert_eq!(a.waveform("next").len(), 10);
+    }
+
+    /// Another program's sound comes as it is heard, in small pieces, some a little late.
+    #[test]
+    fn sound_that_is_heard_already_is_shown_too() {
+        let a = analyzer("live");
+        a.set_position("song", 0);
+        let t = Instant::now();
+        let tone: Vec<f64> = (0..SAMPLE_RATE).flat_map(|i| [0.4 * (std::f64::consts::TAU * 880.0 * i as f64 / SAMPLE_RATE as f64).sin(); 2]).collect();
+        for (n, packet) in tone.chunks(882).enumerate() {
+            a.take(packet, 1.0, t + Duration::from_millis(10 * n as u64 + n as u64 % 3), true);
+        }
+        let moment = a.hear_at(t + Duration::from_millis(995));
+        assert!(moment.heard.level > 0.1, "{}", moment.heard.level);
+        // Nothing was put between the pieces.
+        let wave = a.waveform("song");
+        assert_eq!(wave.len(), 10);
+        assert!(wave.iter().all(|v| (v - 0.283).abs() < 0.01), "{wave:?}");
+        // Paused: it fades, and then rests.
+        a.ended();
+        assert!(a.hear_at(Instant::now() + Duration::from_secs(1)).heard.level < 0.01);
     }
 
     #[test]

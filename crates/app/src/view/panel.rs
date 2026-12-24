@@ -301,7 +301,7 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
     };
     let fade = if lifted { 0.35 } else { 1.0 };
     // Hovered, the cover becomes a play button: one click jumps there.
-    let cover: Element<'a, Message> = if editable && hovered {
+    let cover: Element<'a, Message> = if app.queue_playable() && hovered {
         let play = button(container(super::icon_filled(Icon::Play, 14.0, Color::WHITE)).center(40))
             .padding(0)
             .style(|_, st| button::Style {
@@ -510,7 +510,7 @@ fn now_playing(app: &App) -> Element<'_, Message> {
     };
     let quality = quality.map(|(line, color)| text(line).size(theme::T_CAPTION).color(color));
     // Another device's audio never reaches the spectrum.
-    if app.panel_spectrum() && app.ctl.devices.elsewhere().is_none() {
+    if app.panel_spectrum() && app.music_heard() {
         let spectrum = container(viz::spectrum(viz::Place::Strip, app.prefs.viz_style, theme::accent())).height(60).width(Length::Fill);
         let mut block = column![spectrum].spacing(theme::S1 + 2.0);
         if let Some(q) = quality {

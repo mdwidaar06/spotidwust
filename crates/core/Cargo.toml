@@ -27,12 +27,15 @@ dotenvy = "0.15"
 librespot-core = "0.8"
 librespot-playback = { version = "0.8", features = ["rodio-backend"] }
 librespot-metadata = "0.8"
+# What Spotify tells its own players about artists and songs.
+librespot-protocol = "0.8"
+protobuf = "3.7"
 librespot-audio = "0.8"
 # Only for the decoder hint; librespot-playback picks the codecs.
 symphonia = { version = "0.5", default-features = false }
 # Hears from Spotify Soloist how good what it plays is, with what librespot uses for its own.
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
-futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
 # Spotify Soloist: unpacks it (the app reads skins with zip already), and stops one an earlier Spotidwid left running
 # (librespot uses sysinfo too).
 sysinfo = { version = "0.36", default-features = false, features = ["system"] }
@@ -41,7 +44,15 @@ tar = { version = "0.4", default-features = false }
 flate2 = "1"
 
 [target.'cfg(windows)'.dependencies]
+# Hears what Soloist plays, and lists the speakers. The version the app uses.
+windows = { version = "0.62", features = ["Win32_Devices_FunctionDiscovery", "Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem"] }
+# The path its `implement` writes.
+windows-core = "0.62"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[target.'cfg(not(windows))'.dependencies]
+# Lists the speakers, as librespot's own output knows them.
+cpal = "0.16"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

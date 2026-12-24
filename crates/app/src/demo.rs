@@ -852,6 +852,11 @@ pub fn top(range: &str) -> (serde_json::Value, serde_json::Value) {
     (serde_json::json!({ "items": pool.iter().take(50).map(track_json).collect::<Vec<_>>() }), serde_json::json!({ "items": artists }))
 }
 
+/// This computer's speakers, made up.
+pub fn speakers() -> Vec<spotidwid_core::speakers::Speakers> {
+    ["Speakers (Realtek Audio)", "Headphones (USB Audio)", "Living room TV (HDMI)"].map(|name| spotidwid_core::speakers::Speakers { id: name.into(), name: name.into() }).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

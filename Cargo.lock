@@ -5433,6 +5433,7 @@ version = "0.7.6"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "cpal",
  "dirs",
  "dotenvy",
  "flate2",
@@ -5443,8 +5444,10 @@ dependencies = [
  "librespot-core",
  "librespot-metadata",
  "librespot-playback",
+ "librespot-protocol",
  "log",
  "parking_lot",
+ "protobuf",
  "rand 0.8.8",
  "reqwest",
  "rustfft",
@@ -5457,6 +5460,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "urlencoding",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
  "windows-sys 0.59.0",
  "zip",
 ]

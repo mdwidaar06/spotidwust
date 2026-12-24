@@ -133,7 +133,7 @@ impl App {
             },
             Act::PlayNext | Act::AddToQueue => {
                 let next = matches!(act, Act::PlayNext);
-                if let (true, Some((list, index))) = (next, in_queue) {
+                if let (true, Some((list, index)), true) = (next, in_queue, self.queue_editable()) {
                     // It is in the queue already: it moves to the front.
                     let payload = Payload::Queue { list, index, uri: item.uri, label: item.name };
                     return self.queue_drop(payload, Target::Queue(List::Queue, 0));

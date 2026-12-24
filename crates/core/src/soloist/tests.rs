@@ -82,6 +82,8 @@ struct Bench {
     soloist: Soloist,
     dir: PathBuf,
     told: UnboundedReceiver<(u64, Status)>,
+    /// What it plays and what's next, and what went wrong.
+    news: UnboundedReceiver<Event>,
     shop: Shop,
 }
 
@@ -89,16 +91,17 @@ impl Bench {
     async fn new(goods: Vec<u8>) -> Self {
         let dir = std::env::temp_dir().join(format!("spotidwid-soloist-{:x}", rand::random::<u64>()));
         let (tell, told) = unbounded_channel();
-        let events: Events = Arc::new(move |event| {
-            if let Event::Soloist(run, status) = event {
-                let _ = tell.send((run, status));
-            }
+        let (more, news) = unbounded_channel();
+        let events: Events = Arc::new(move |event| match event {
+            Event::Soloist(run, status) => drop(tell.send((run, status))),
+            event => drop(more.send(event)),
         });
+        let analyzer = Analyzer::new(dir.join("waveforms"));
         let shop = Shop::open(goods).await;
-        let mut soloist = Soloist::new(dir.clone(), reqwest::Client::builder().no_proxy().build().unwrap(), events);
+        let mut soloist = Soloist::new(dir.clone(), reqwest::Client::builder().no_proxy().build().unwrap(), events, analyzer);
         soloist.config.source = shop.address.clone();
         soloist.config.key = || Some("test-key".into());
-        Self { soloist, dir, told, shop }
+        Self { soloist, dir, told, news, shop }
     }
     async fn start(&self, run: u64) {
         self.soloist.start(Start { run, volume: 0.5, ..Start::default() }).await;
@@ -119,6 +122,17 @@ impl Bench {
             Ok(found) => found,
             Err(_) => panic!("never {what}, but {heard:?}"),
         }
+    }
+    /// Waits for news like this.
+    async fn news<T>(&mut self, what: &str, like: impl Fn(Event) -> Option<T>) -> T {
+        let wait = async {
+            loop {
+                if let Some(found) = like(self.news.recv().await.unwrap()) {
+                    return found;
+                }
+            }
+        };
+        tokio::time::timeout(LONG, wait).await.unwrap_or_else(|_| panic!("never {what}"))
     }
     fn account(&self) -> PathBuf {
         data_dir(&self.dir)
@@ -189,6 +203,37 @@ async fn it_is_paired_once_and_connects_by_itself_from_then_on() {
     bench.done().await;
 }
 
+/// Everything the player bar and the queue do goes straight to Soloist, and
+/// what it answers comes back.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_says_what_it_plays_and_does_what_it_is_told() {
+    let mut bench = Bench::new(archive(install::now(), "ok")).await;
+    assert!(bench.soloist.transport(Transport::Next, true).await.is_err(), "not running");
+    std::fs::create_dir_all(bench.account()).unwrap();
+    std::fs::write(bench.account().join("session"), "").unwrap();
+    bench.start(7).await;
+    let plays = |e| if let Event::SoloistPlays(7, heard) = e { heard.active.then_some(heard) } else { None };
+    let heard = bench.news("playing", plays).await;
+    assert!(heard.player.playing && heard.player.position_ms >= 7000);
+    assert_eq!(heard.player.item.unwrap().name, "One");
+    let queue = bench.news("a queue", |e| if let Event::SoloistQueue(7, q) = e { Some(q) } else { None }).await;
+    assert_eq!((queue.current.unwrap().name.as_str(), queue.queue[0].uri.as_str()), ("One", "spotify:track:two"));
+
+    let soloist = &bench.soloist;
+    soloist.transport(Transport::Volume(0.3), true).await.unwrap();
+    soloist.transport(Transport::Repeat(crate::queue::Repeat::Track), true).await.unwrap();
+    soloist.queue_add(&["spotify:track:a".into(), "spotify:track:b".into()]).await.unwrap();
+    soloist.skip(2).await.unwrap();
+    soloist.transport(Transport::Seek(9000), true).await.unwrap();
+    soloist.transport(Transport::Toggle, true).await.unwrap();
+    let heard = bench.news("paused", |e| plays(e).filter(|h| !h.player.playing)).await;
+    assert!((heard.player.volume - 0.3).abs() < 1e-9, "{}", heard.player.volume);
+    let orders: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(bench.account().join("orders")).unwrap()).unwrap();
+    let orders: Vec<_> = orders.iter().map(|o| o["command"].as_str().unwrap()).collect();
+    assert_eq!(orders, ["set_volume", "set_repeat_context", "set_repeat_track", "add_to_queue", "add_to_queue", "skip_next", "skip_next", "seek", "pause"]);
+    bench.done().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_start_stops_one_left_running() {
     let mut bench = Bench::new(archive(install::now(), "ok")).await;
@@ -202,7 +247,7 @@ async fn a_new_start_stops_one_left_running() {
             let _ = tell.send(status);
         }
     });
-    let mut other = Soloist::new(bench.dir.clone(), reqwest::Client::new(), events);
+    let mut other = Soloist::new(bench.dir.clone(), reqwest::Client::new(), events, bench.soloist.config.analyzer.clone());
     other.config = Config { events: other.config.events.clone(), ..bench.soloist.config.clone() };
     other.start(Start::default()).await;
     bench.until("stopped", failed).await;

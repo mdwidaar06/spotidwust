@@ -23,6 +23,10 @@ pub enum Event {
     Waveform { track: String, peaks: Vec<f32> },
     /// How good what Spotify Soloist plays is, or that it isn't known.
     SoloistQuality(Option<crate::soloist::Quality>),
+    /// What Spotify Soloist plays, as it says itself, in which run of it.
+    SoloistPlays(u64, crate::soloist::Heard),
+    /// What comes next there.
+    SoloistQueue(u64, Snapshot),
     /// How far Spotify Soloist has got, and in which run of it (`soloist::Start::run`).
     Soloist(u64, crate::soloist::Status),
 }
