@@ -43,6 +43,8 @@ async fn main() {
     let session = data.join("session");
     let mut signed_in = None;
     let mut orders: Vec<Value> = Vec::new();
+    // Asked how things are, it says what it was told, like the real one.
+    let (mut volume, mut status) = (json!(50), "playing");
     loop {
         let now = session.exists();
         if signed_in != Some(now) {
@@ -62,9 +64,14 @@ async fn main() {
             std::fs::write(data.join("orders"), serde_json::to_string(&orders).unwrap()).unwrap();
         }
         let song = json!({ "uri": "spotify:track:one", "entity_type": "track", "decorations": { "identity": { "name": "One" }, "playback": { "duration_ms": 200000 } } });
+        match what {
+            "set_volume" => volume = asked["volume"].clone(),
+            "pause" => status = "paused",
+            _ => {}
+        }
         let answers = match what {
             "get_auth_state" => vec![json!({ "type": "auth_state", "logged_in": now })],
-            "get_state" => vec![json!({ "type": "playback_state", "status": "playing", "is_active": true, "volume": 50, "item": song, "position": { "position_ms": 7000 },
+            "get_state" => vec![json!({ "type": "playback_state", "status": status, "is_active": true, "volume": volume, "item": song, "position": { "position_ms": 7000 },
                 "options": { "shuffle": false, "repeat": "off" }, "audio_quality": { "tier": "lossless", "source_bit_depth": 24 } })],
             "get_queue" => vec![json!({ "type": "queue_changed", "upcoming": [{ "uid": "2", "source": "queue", "item": { "uri": "spotify:track:two" } }] })],
             "pause" => vec![json!({ "type": "command_result", "command": what }), json!({ "type": "playback_changed", "status": "paused" })],
