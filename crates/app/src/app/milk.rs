@@ -9,7 +9,7 @@ use super::controls::PopoverKind;
 use super::panel::Tab;
 use super::{App, Message};
 use crate::gfx::projector::Projector;
-use crate::prefs::{Performance, Shelf};
+use crate::prefs::{FrameRate, Performance, Shelf};
 use crate::ui::theme;
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{Size, Task};
@@ -19,6 +19,7 @@ use std::cell::RefCell;
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 macro_rules! ours {
     ($($name:literal),*) => { [$(($name, include_str!(concat!("../../assets/milk/", $name, ".milk")))),*] };
@@ -45,9 +46,8 @@ pub const EVERY: [u32; 4] = [0, 15, 30, 60];
 /// The height of the list's rows, in px.
 pub const ROW: f32 = 44.0;
 
-/// The longer side of the pictures behind the app, in pixels, and how many
-/// there are in a second at most.
-pub const BEHIND: (f32, f32) = (640.0, 30.0);
+/// The longer side of the pictures behind the app, in pixels.
+pub const BEHIND: f32 = 640.0;
 
 /// How much of the list shows: less in low windows, so all of its card fits above the bar.
 pub fn list_height(window: Size) -> f32 {
@@ -516,6 +516,16 @@ impl App {
                 self.toast(format!("Couldn't read the preset \"{name}\""));
             }
         }
+    }
+
+    /// How long a picture behind the app lasts at least: 30 a second are
+    /// enough there, unless more were asked for.
+    pub fn milk_behind_each(&self) -> Duration {
+        let rate = match self.prefs.frame_rate {
+            FrameRate::Auto | FrameRate::Thirty => 30.0,
+            _ => 60.0,
+        };
+        Duration::from_secs_f32(1.0 / rate)
     }
 
     /// The colours the app takes from MilkDrop, if it does.

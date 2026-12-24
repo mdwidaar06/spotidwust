@@ -34,7 +34,6 @@ fn screen(app: &App, spot: Spot) -> Option<Screen<Message>> {
         Reaction::Lively => 1.4,
     };
     let page = spot == Spot::Page;
-    let (longest, rate) = BEHIND;
     Some(Screen {
         projector: app.panel.milk.as_ref()?.projector.clone(),
         swing,
@@ -42,8 +41,8 @@ fn screen(app: &App, spot: Spot) -> Option<Screen<Message>> {
         playing: app.player.playing && app.music_heard() && app.visible,
         colours: app.prefs.milk.colours.then_some(|seen| m(Mlk::Seen(seen))),
         change: app.milk_every().map(|seconds| (seconds, m(Mlk::Next))),
-        longest: if page { app.milk_longest() } else { longest },
-        each: if page { Duration::ZERO } else { Duration::from_secs_f32(1.0 / rate) },
+        longest: if page { app.milk_longest() } else { BEHIND },
+        each: if page { Duration::ZERO } else { app.milk_behind_each() },
         radius: if page { theme::radius() } else { 0.0 },
         // Behind the app never so much that its text would be hard to read.
         strength: if page { 1.0 } else { app.prefs.milk.strength * 0.7 },

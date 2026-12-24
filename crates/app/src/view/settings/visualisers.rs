@@ -116,7 +116,12 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         FrameRate::OneTwenty => "For fast screens. Twice the work of 60.",
         FrameRate::Screen => "As many as your screen shows: the smoothest, and the most work.",
     };
+    // More than the screen shows would only be work.
+    let most = match (p.frame_rate, app.screen_rate()) {
+        (FrameRate::Sixty | FrameRate::OneTwenty | FrameRate::Screen, Some(most)) => format!(" Your screen shows {most:.0} at most."),
+        _ => String::new(),
+    };
     let now = live::rate().map(|rate| format!(" Right now: {rate:.0}.")).unwrap_or_default();
-    let smooth = vec![setting("Frames per second", format!("{rate}{now}"), one_of(&FrameRate::ALL, p.frame_rate, FrameRate::label, Set::FrameRate))];
+    let smooth = vec![setting("Frames per second", format!("{rate}{most}{now}"), one_of(&FrameRate::ALL, p.frame_rate, FrameRate::label, Set::FrameRate))];
     column![section("In the player bar", bar), section("In Now Playing", playing), section("MilkDrop", milk), section("With the music", music), section("How smooth", smooth)]
 }

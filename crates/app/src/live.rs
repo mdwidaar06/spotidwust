@@ -394,8 +394,11 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Pacer {
                 due => beat(due, now, frame),
             };
             (live.due, live.frame) = (next, frame);
-            let moving = live.step(now, pace, || if crate::demo::enabled() { crate::demo::hear(&self.core, playhead) } else { self.core.hear() });
-            if !again && pace.visuals {
+            // Drawn sooner for something else, the music stays as it was: it
+            // moves as often as chosen, whatever else does.
+            let early = live.listened.0.is_some_and(|last| now.saturating_duration_since(last) < frame.mul_f32(0.6));
+            let moving = if early { pace.visuals && live.meters.active } else { live.step(now, pace, || if crate::demo::enabled() { crate::demo::hear(&self.core, playhead) } else { self.core.hear() }) };
+            if !again && !early && pace.visuals {
                 live.count.one_more(now);
                 if state.due.is_none_or(|due| now >= due) {
                     if let Some(before) = state.kept.replace(now).filter(|_| moving && pace.eased.is_some()) {

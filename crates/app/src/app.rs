@@ -1133,7 +1133,7 @@ impl App {
         let playhead = self.playhead();
         // MilkDrop behind the app needs fewer pictures than what else moves with the music.
         let (music, behind) = (self.shows_music(), !pop_out && self.milk_behind());
-        let few = if behind && !music { Duration::from_secs_f32(1.0 / milk::BEHIND.1) } else { Duration::ZERO };
+        let few = if behind && !music { self.milk_behind_each() } else { Duration::ZERO };
         Pace {
             frame: lasting(p.frame_rate).max(few),
             eased: (p.frame_rate == FrameRate::Auto).then(|| lasting(FrameRate::Thirty)),
@@ -1145,6 +1145,10 @@ impl App {
             drift: drift.unwrap_or_default(),
             playhead: Playhead { playing: playhead.playing && seen, ..playhead },
         }
+    }
+
+    pub fn screen_rate(&self) -> Option<f32> {
+        self.screen_rate
     }
 
     /// Asks how many pictures a second the screen shows: again after a move,
