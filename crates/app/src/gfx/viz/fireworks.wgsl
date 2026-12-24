@@ -10,7 +10,7 @@ fn vz_style(at: VzAt) -> vec4<f32> {
     let p = vec2<f32>(at.x, at.up);
     var light = vec3<f32>(0.0);
     var spark = vec3<f32>(0.0);
-    let size = min(at.height * 0.7, at.width * 0.3);
+    let size = min(at.height * 0.7, at.width * 0.4);
     let thick = clamp(size * 0.012, 0.6, 2.4);
     for (var b = 0; b < 3; b = b + 1) {
         let shot = u.viz.more[b];
@@ -56,7 +56,7 @@ fn vz_style(at: VzAt) -> vec4<f32> {
             head = max(head, exp(-to_head * to_head / (thick * thick * 3.0)));
         }
         let c = vz_tone(vz_hash(n * 3.1 + 2.0));
-        light += (c * (near_line * 0.95 + head * 0.5) + vec3<f32>(head * (0.35 + 0.4 * at.beat))) * fade;
+        light += (c * (near_line * 1.2 + head * 0.6) + vec3<f32>(head * (0.35 + 0.4 * at.beat))) * fade;
         spark += vz_hot(c, 0.4) * head * fade;
         // A soft bloom as it opens.
         light += c * exp(-r * r / (radius * radius * 0.12)) * fade * fade * 0.16;
@@ -68,7 +68,7 @@ fn vz_style(at: VzAt) -> vec4<f32> {
     let cycle = floor(when);
     let t = when - cycle;
     let which = i * 57.0 + cycle % 512.0;
-    let radius = min(cell, at.height) * 0.22;
+    let radius = min(cell, at.height) * 0.28;
     let middle = vec2<f32>((i + 0.3 + 0.4 * vz_hash(which)) * cell, at.height * (0.25 + 0.55 * vz_hash(which + 4.0)));
     var rel = p - middle;
     rel.y += radius * 0.5 * t * t;
@@ -80,7 +80,7 @@ fn vz_style(at: VzAt) -> vec4<f32> {
         let a = atan2(rel.y, rel.x) + vz_hash(which + 2.0);
         let off = vec2<f32>((a - (floor(a / step_by) + 0.5) * step_by) * r, r - radius * (1.0 - exp(-4.0 * t)));
         let dot_light = exp(-dot(off, off) / (thick * thick * 2.2));
-        light += vz_tone(vz_pitch(middle.x / at.width)) * dot_light * strong * 1.1;
+        light += vz_tone(vz_pitch(middle.x / at.width)) * dot_light * strong * 1.8;
     }
     light *= max(at.ink, 0.5);
     let most = max(light.r, max(light.g, light.b));
