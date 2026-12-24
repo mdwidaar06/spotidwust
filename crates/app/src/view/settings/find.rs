@@ -60,6 +60,7 @@ pub const INDEX: &[Entry] = &[
     at(Tab::Visualisers, "Colours that move", "viz color colour change hue drift shift"),
     at(Tab::Visualisers, "Pulse with the bass", "background beat glow swell"),
     at(Tab::Visualisers, "Frames per second", "fps frame rate smooth performance 30 60 120 screen refresh hz"),
+    at(Tab::Colours, "Pages take their cover's colour", "album playlist page color tint"),
     at(Tab::Lyrics, "Movement", "lyrics animation pulse glide fade bounce stage"),
     at(Tab::Lyrics, "Lyrics size", "text large small"),
     at(Tab::Lyrics, "Alignment", "lyrics left centre center"),

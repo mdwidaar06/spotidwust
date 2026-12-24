@@ -38,6 +38,8 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, mouse_area, row, space, stack, svg, text, text_input, tooltip, Space};
+use crate::app::panel::SIDEBAR_NARROW;
+use crate::ui::edge::{edge, Side};
 use iced::{window, Alignment, Element, Font, Length, Padding, Point, Rectangle, Size};
 
 pub const BOLD: Font = Font { weight: iced::font::Weight::Bold, ..Font::DEFAULT };
@@ -45,9 +47,6 @@ pub const SEMIBOLD: Font = Font { weight: iced::font::Weight::Semibold, ..Font::
 
 const NAV_ITEM: f32 = 34.0;
 const NAV_GAP: f32 = 2.0;
-const SIDEBAR: f32 = 220.0;
-/// The collapsed sidebar: icons and covers only.
-const SIDEBAR_NARROW: f32 = 76.0;
 pub const TITLE_BAR: f32 = 38.0;
 /// Gap between the panels and around the window edge (Spotify-like).
 pub const GAP: f32 = theme::S2;
@@ -263,7 +262,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let body: Element<'_, Message> = if covered {
         Space::new().height(Length::Fill).into()
     } else {
-        let mut body = row![row![sidebar(app), main_panel(app)].spacing(GAP).width(Length::Fill)];
+        // Folded to covers, Your Library has one width only.
+        let beside: Element<'_, Message> = if app.sidebar_collapsed() {
+            Space::new().width(GAP).into()
+        } else {
+            edge(GAP, Side::Left, app.sidebar_width(), |pull| Message::PullEdge(false, pull)).into()
+        };
+        let mut body = row![row![sidebar(app), beside, main_panel(app)].width(Length::Fill)];
         if let Some(right) = panel::right(app) {
             body = body.push(right);
         }
@@ -429,7 +434,8 @@ fn window_button(i: Icon, message: Message, close: bool) -> Element<'static, Mes
 fn sidebar(app: &App) -> Element<'_, Message> {
     // Past the middle of the glide the names go and only icons and covers stay.
     let narrow = app.sidebar_narrow();
-    let width = (SIDEBAR - (SIDEBAR - SIDEBAR_NARROW) * app.motion.side.value).clamp(SIDEBAR_NARROW - 8.0, SIDEBAR + 8.0);
+    let wide = app.sidebar_width();
+    let width = (wide - (wide - SIDEBAR_NARROW) * app.motion.side.value).clamp(SIDEBAR_NARROW - 8.0, wide + 8.0);
     // Liked Songs is a playlist, pinned at the top of Your playlists below.
     let items: [(Page, Icon, &str); 3] = [(Page::Home, Icon::House, "Home"), (Page::Search, Icon::Search, "Search"), (Page::Library, Icon::LibraryBig, "Your Library")];
     let nav_button = |page: Page, i: Icon, label: &'static str| -> Element<'_, Message> {
@@ -681,7 +687,8 @@ fn main_panel(app: &App) -> Element<'_, Message> {
     // A new page rises into place, as a new panel does on the right.
     let content = crate::ui::rise::rise(content, key_of(&app.page), motion()).keep_state();
     let content = column![engine::banner(app), content];
-    container(content).width(Length::Fill).height(Length::Fill).style(theme::panel).clip(true).into()
+    let colour = app.page_colour();
+    container(content).width(Length::Fill).height(Length::Fill).style(move |t| theme::page(t, colour)).clip(true).into()
 }
 
 /// The bottom right corner above the player bar: toasts, and under them the

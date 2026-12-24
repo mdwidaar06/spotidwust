@@ -1,5 +1,6 @@
 pub mod bounce;
 pub mod drawer;
+pub mod edge;
 pub mod glide;
 pub mod grab;
 pub mod grow;

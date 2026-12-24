@@ -64,6 +64,8 @@ pub const ROW_HEIGHT: f32 = 48.0;
 const MAGNET_X: f32 = 2.0;
 /// The gradient before any song has played: the house rose with violet and
 /// coral (the same colours the springs start at).
+/// Of the Liked Songs cover.
+const LIKED_COLOR: Rgb = Rgb(0x4f, 0x2d, 0xf5);
 const HOUSE_COLORS: [Rgb; 3] = [Rgb(0xfa, 0x2d, 0x48), Rgb(140, 51, 191), Rgb(242, 115, 77)];
 const MAGNET_Y: f32 = 1.0;
 
@@ -204,6 +206,8 @@ pub struct Motion {
     pub heart: Spring,
     /// Album colour channels.
     pub album: [Spring; 3],
+    /// The colour of the page shown, and how much of it.
+    pub page: [Spring; 4],
     /// The two other gradient colours (rgb, rgb).
     pub palette: [Spring; 6],
     /// Visualiser strength (fades in/out with playback).
@@ -224,10 +228,11 @@ impl Motion {
             .into_iter()
             .chain(self.album.iter_mut())
             .chain(self.palette.iter_mut())
+            .chain(self.page.iter_mut())
     }
     pub fn moving(&self) -> bool {
         let s = [&self.nav, &self.play_x, &self.play_y, &self.play_scale, &self.play_shape, &self.heart, &self.viz, &self.side, &self.search, &self.full, &self.panel];
-        s.iter().any(|s| !s.settled()) || self.album.iter().chain(&self.palette).any(|s| !s.settled())
+        s.iter().any(|s| !s.settled()) || self.album.iter().chain(&self.palette).chain(&self.page).any(|s| !s.settled())
     }
 }
 
@@ -381,6 +386,8 @@ pub enum Message {
     Save(saving::Save),
     Cover(String, Option<covers::Loaded>),
     AlbumColor(String, Option<covers::Loaded>),
+    /// The edge of the panel on the right (true) or of Your Library was dragged.
+    PullEdge(bool, crate::ui::edge::Pull),
     /// Read the account again, after a try that failed.
     AskMe,
     /// The window moved here; whether it's maximised.
@@ -542,6 +549,7 @@ impl App {
                 play_shape: Spring::bouncy(0.0),
                 heart: Spring::bouncy(1.0),
                 album: rose.map(Spring::new),
+                page: [0.0; 4].map(Spring::new),
                 palette: [0.55, 0.2, 0.75, 0.95, 0.45, 0.3].map(Spring::new),
                 viz: Spring::new(0.0),
                 // Close to critically damped: a width that overshoots looks loose.
@@ -967,6 +975,40 @@ impl App {
         spotidwid_core::color::blend(found, self.prefs.gradient_colors.blend())
     }
 
+    /// The colour the page shown takes from its cover: r, g, b and how much.
+    pub fn page_colour(&self) -> [f32; 4] {
+        [0, 1, 2, 3].map(|i| self.motion.page[i].value.clamp(0.0, 1.0))
+    }
+
+    /// Whichever way another page came up, or its cover: its colour follows.
+    fn sync_page_colour(&mut self) {
+        let shown = self.prefs.page_colors && self.auth.web && !self.engine.setup;
+        let colour = match self.page {
+            Page::Liked if shown => Some(LIKED_COLOR),
+            Page::Album(_) | Page::Playlist(_) if shown => {
+                let cover = self.collections.get(&self.page).and_then(|c| c.image.as_deref());
+                cover.and_then(|url| self.covers.color(url).or_else(|| self.covers.color(&covers::thumb_url(url))))
+            }
+            _ => None,
+        };
+        let motion = self.motion_on();
+        let page = &mut self.motion.page;
+        let Some(Rgb(r, g, b)) = colour else {
+            if page[3].target != 0.0 {
+                glide(motion, &mut page[3], 0.0);
+            }
+            return;
+        };
+        let want = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0];
+        // From no colour it only fades in.
+        let fresh = page[3].value < 0.01 && page[3].target == 0.0;
+        for (i, (spring, want)) in page.iter_mut().zip(want).enumerate() {
+            if spring.target != want {
+                glide(motion && !(fresh && i < 3), spring, want);
+            }
+        }
+    }
+
     fn set_palette(&mut self, p: [Rgb; 3]) {
         let f = |c: Rgb| [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0];
         // The very bright ones calmed, so the text on the panels over them
@@ -1173,6 +1215,7 @@ impl App {
             self.widget.dragging = false;
         }
         self.sync_surfaces();
+        self.sync_page_colour();
         // Whatever changed the window, the panel or the setting, the sidebar follows.
         match self.sync_sidebar() {
             Some(relayout) => Task::batch([task, relayout]),
@@ -1505,6 +1548,7 @@ impl App {
                 }
                 self.covers.put(url, loaded);
             }
+            Message::PullEdge(panel, pull) => return self.pull_edge(panel, pull),
             Message::Save(msg) => return self.save_update(msg),
             Message::Transport(action) => {
                 if let Some(task) = self.go_on_with_last(action) {

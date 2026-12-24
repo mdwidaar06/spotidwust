@@ -29,6 +29,10 @@ version follows later.
   Windows version and the Linux AppImage. This starts with the update after 0.7.7.
 - **It remembers your last song.** Open Spotidwid and the song you played last is
   there, paused where you left it, with its queue. Works with Soloist too.
+- **Albums and playlists in their own colour.** Each page takes the colour of its
+  cover, on that page only.
+- **Drag the panels wider.** Pull the edge of Now playing, Lyrics, the queue or
+  Your Library. Double-click the edge for the usual width.
 - **A page for Soloist** in *Settings → Sound* that confirms what is connected
   and works, and lets you choose its sound quality and normalize the volume.
 - **Your account and Client ID** in *Settings → App*: who is signed in, your

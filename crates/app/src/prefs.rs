@@ -1077,6 +1077,8 @@ pub struct Prefs {
     pub viz_light: f32,
     /// Accent and panels follow the colours of the album that's playing.
     pub album_colors: bool,
+    /// An album's or playlist's page takes the colour of its own cover.
+    pub page_colors: bool,
     /// The gradient (and accent) from the album's cover or a colour you choose.
     #[serde(deserialize_with = "known_or_default")]
     pub color_source: ColorSource,
@@ -1146,6 +1148,9 @@ pub struct Prefs {
     pub panel: Option<Panel>,
     /// Your Library shrinks to icons and covers (Ctrl B).
     pub sidebar_collapsed: bool,
+    /// How wide the panel on the right and Your Library were dragged (none: as usual).
+    pub panel_width: Option<f32>,
+    pub sidebar_width: Option<f32>,
     /// The pop-out player (Ctrl Shift P).
     pub widget: WidgetPrefs,
     pub milk: MilkPrefs,
@@ -1177,6 +1182,7 @@ impl Default for Prefs {
             viz_sensitivity: 1.0,
             viz_light: 1.0,
             album_colors: false,
+            page_colors: true,
             color_source: ColorSource::Album,
             custom_color: SWATCHES[0].to_string(),
             palette: String::new(),
@@ -1209,6 +1215,8 @@ impl Default for Prefs {
             recent_searches: Vec::new(),
             panel: Some(Panel::Queue),
             sidebar_collapsed: false,
+            panel_width: None,
+            sidebar_width: None,
             widget: WidgetPrefs::default(),
             milk: MilkPrefs::default(),
             updates: UpdatePrefs::default(),

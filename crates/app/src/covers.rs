@@ -17,6 +17,7 @@ const RETRY: Duration = Duration::from_secs(20);
 #[derive(Default)]
 pub struct Covers {
     map: HashMap<String, Entry>,
+    colors: HashMap<String, Rgb>,
 }
 
 #[derive(Debug, Clone)]
@@ -71,7 +72,18 @@ impl Covers {
         self.map.insert(key, Entry::Ready(handle));
     }
 
+    /// The strongest colour of a cover, once it has loaded.
+    pub fn color(&self, url: &str) -> Option<Rgb> {
+        self.colors.get(url).copied()
+    }
+
     pub fn put(&mut self, url: String, loaded: Option<Loaded>) {
+        if self.colors.len() >= MAX * 4 {
+            self.colors.clear();
+        }
+        if let Some(color) = loaded.as_ref().and_then(|l| l.color) {
+            self.colors.insert(url.clone(), color);
+        }
         self.map.insert(url, loaded.map(|l| Entry::Ready(l.handle)).unwrap_or_else(|| Entry::Failed(Instant::now())));
     }
 }

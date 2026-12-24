@@ -1287,4 +1287,26 @@ mod tests {
         let _ = app.or_last_song(crate::app::PlayerState { item: song(), ..Default::default() });
         assert!(app.last.is_none() && app.song_to_keep().is_some(), "it plays: a new one to keep");
     }
+
+    #[tokio::test]
+    async fn dragged_panels_leave_room_for_the_page() {
+        use crate::ui::edge::Pull;
+        let mut app = app("edges");
+        app.window_size = iced::Size::new(1600.0, 900.0);
+        let usual = (app.panel_width(), app.sidebar_width());
+        let _ = app.update(crate::app::Message::PullEdge(true, Pull::To(5000.0)));
+        let _ = app.update(crate::app::Message::PullEdge(true, Pull::Done));
+        assert_eq!((app.panel_width(), app.prefs.panel_width), (640.0, Some(640.0)));
+        let _ = app.update(crate::app::Message::PullEdge(false, Pull::To(10.0)));
+        assert_eq!(app.sidebar_width(), 180.0);
+        // In a smaller window it gives way, and comes back with it.
+        app.window_size.width = 1280.0;
+        assert!(app.panel_width() < 640.0 && app.panel_width() >= 320.0);
+        app.window_size.width = 1600.0;
+        assert_eq!(app.panel_width(), 640.0);
+        for panel in [true, false] {
+            let _ = app.update(crate::app::Message::PullEdge(panel, Pull::Reset));
+        }
+        assert_eq!((app.panel_width(), app.sidebar_width()), usual);
+    }
 }

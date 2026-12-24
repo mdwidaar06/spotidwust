@@ -16,6 +16,7 @@
 use super::library::{Lib, Payload, Target};
 use super::{err, App, Message};
 use crate::prefs::{LyricsMotion, Panel, Prefs, VizStyle};
+use crate::ui::edge::Pull;
 use crate::ui::lyric;
 use crate::ui::progress::{Progress, RESULT_FOR};
 use crate::view::{GAP, PLAYER_HEIGHT, TITLE_BAR};
@@ -40,6 +41,15 @@ pub const LYRICS_FOOT: f32 = 30.0;
 pub const LINE_PAD_X: f32 = 12.0;
 pub const LINE_PAD_Y: f32 = 6.0;
 pub const LINE_HEIGHT: f32 = 1.3;
+/// Your Library: its usual width, folded to covers, and how far it can be dragged.
+pub const SIDEBAR: f32 = 220.0;
+pub const SIDEBAR_NARROW: f32 = 76.0;
+const SIDEBAR_LEAST: f32 = 180.0;
+const SIDEBAR_MOST: f32 = 420.0;
+const PANEL_LEAST: f32 = 260.0;
+const PANEL_MOST: f32 = 640.0;
+/// The page between them keeps at least this.
+const PAGE_LEAST: f32 = 530.0;
 /// Padding around the full-screen view and the gap between its two columns.
 pub const FULL_PAD: f32 = 48.0;
 pub const FULL_GAP: f32 = 56.0;
@@ -52,7 +62,7 @@ pub const QUEUE_HEAD: f32 = 40.0;
 /// "Next from" lists this many songs, then "and N more".
 pub const UPCOMING_MAX: usize = 1000;
 
-/// The right panel is 280–340 px wide, narrower in small windows.
+/// The right panel is 280–340 px wide, narrower in small windows, until it's dragged.
 pub fn panel_width(window_width: f32) -> f32 {
     if window_width >= 1400.0 {
         340.0
@@ -404,6 +414,50 @@ impl App {
         }
     }
 
+    /// How wide the panel on the right is, with room left for the page.
+    pub fn panel_width(&self) -> f32 {
+        let window = self.window_size.width;
+        let usual = panel_width(window);
+        let Some(chosen) = self.prefs.panel_width else { return usual };
+        let side = if self.sidebar_collapsed() { SIDEBAR_NARROW } else { self.sidebar_width() };
+        chosen.clamp(PANEL_LEAST, (window - side - PAGE_LEAST - GAP * 4.0).clamp(usual, PANEL_MOST))
+    }
+
+    /// How wide Your Library is when it isn't folded.
+    pub fn sidebar_width(&self) -> f32 {
+        let Some(chosen) = self.prefs.sidebar_width else { return SIDEBAR };
+        let panel = if self.prefs.panel.is_some() { panel_width(self.window_size.width) } else { 0.0 };
+        chosen.clamp(SIDEBAR_LEAST, (self.window_size.width - panel - PAGE_LEAST - GAP * 4.0).clamp(SIDEBAR, SIDEBAR_MOST))
+    }
+
+    /// The edge of the panel on the right, or else of Your Library, was dragged.
+    pub(super) fn pull_edge(&mut self, panel: bool, pull: Pull) -> Task<Message> {
+        let width = match pull {
+            Pull::To(width) => Some(width),
+            Pull::Reset => None,
+            Pull::Done => {
+                // As far as it went, not as far as the pointer did.
+                if panel {
+                    self.prefs.panel_width = Some(self.panel_width());
+                } else {
+                    self.prefs.sidebar_width = Some(self.sidebar_width());
+                }
+                self.save_prefs();
+                return self.panel_follow_song();
+            }
+        };
+        if panel {
+            self.prefs.panel_width = width;
+        } else {
+            self.prefs.sidebar_width = width;
+        }
+        if pull == Pull::Reset {
+            self.save_prefs();
+        }
+        self.lyrics_relayout();
+        Task::none()
+    }
+
     pub fn lyrics_geom(&self) -> LyricsGeom {
         self.lyrics_geom_in(self.panel.full)
     }
@@ -418,7 +472,7 @@ impl App {
             let column = inner - full_art_width(inner) - FULL_GAP;
             LyricsGeom::new(&self.prefs, 30.0, column, body - FULL_PAD * 2.0 - FULL_TABS)
         } else {
-            let column = panel_width(w) - PANEL_PAD * 2.0;
+            let column = self.panel_width() - PANEL_PAD * 2.0;
             LyricsGeom::new(&self.prefs, 20.0, column, body - PANEL_PAD * 2.0 - PANEL_HEAD - LYRICS_FOOT)
         }
     }

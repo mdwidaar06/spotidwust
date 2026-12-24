@@ -10,6 +10,7 @@ use crate::app::{App, Message, Page, Sid, Wgt};
 use crate::gfx::viz;
 use crate::live::Playhead;
 use crate::prefs::{LyricsAlign, LyricsMotion, Panel, Performance};
+use crate::ui::edge::{edge, Side};
 use crate::ui::drawer::drawer;
 use crate::ui::rise::rise;
 use crate::ui::grab::grab;
@@ -62,11 +63,11 @@ pub fn right(app: &App) -> Option<Element<'_, Message>> {
         Panel::NowPlaying => now_playing(app),
         Panel::Friends => super::friends::panel(app),
     };
-    let width = p::panel_width(app.window_size.width);
+    let width = app.panel_width();
     let content = rise(content, panel as u64, super::motion());
     let boxed = container(content).padding(p::PANEL_PAD).width(width).height(Length::Fill).style(theme::panel).clip(true);
     // The gap before the panel slides with it, so the main panel meets the edge when it's gone.
-    let slab = row![Space::new().width(super::GAP), boxed];
+    let slab = row![edge(super::GAP, Side::Right, width, |pull| Message::PullEdge(true, pull)), boxed];
     Some(drawer(slab, width + super::GAP, shown).into())
 }
 
@@ -488,7 +489,7 @@ fn now_playing(app: &App) -> Element<'_, Message> {
         return column![header("Now playing", None), message(Icon::Music, "Nothing is playing. Pick a song and it shows here.")].into();
     };
     let title = q.context_name.clone().or_else(|| item.album.as_ref().map(|a| a.name.clone())).unwrap_or_else(|| "Now playing".into());
-    let inner = p::panel_width(app.window_size.width) - p::PANEL_PAD * 2.0 - theme::S2 * 2.0;
+    let inner = app.panel_width() - p::PANEL_PAD * 2.0 - theme::S2 * 2.0;
     let album = item.album.as_ref().and_then(|a| Sid::new(&a.id));
     let name = text(item.name.as_str()).size(22).font(BOLD).wrapping(text::Wrapping::WordOrGlyph);
     let name: Element<'_, Message> = match album {

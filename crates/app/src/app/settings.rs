@@ -227,6 +227,7 @@ pub enum Set {
     /// What can be set of MilkDrop, here as well as in its own bar.
     Milk(Mlk),
     AlbumColors(bool),
+    PageColors(bool),
     /// Colours from the album or your own.
     ColorSource(ColorSource),
     /// A swatch was picked: #rrggbb.
@@ -424,6 +425,7 @@ impl App {
             Set::FrameRate(rate) => self.prefs.frame_rate = rate,
             Set::Milk(message) => return self.milk_update(message),
             Set::AlbumColors(on) => self.prefs.album_colors = on,
+            Set::PageColors(on) => self.prefs.page_colors = on,
             Set::ColorSource(source) => {
                 self.prefs.color_source = source;
                 self.settings.editing = None;

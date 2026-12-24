@@ -49,6 +49,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     if in_use.is_none() && source != ColorSource::Custom && p.look != Look::Material {
         fine.push(setting("Album colours on buttons", "Highlights and switches take the cover's colour too.", switch(app, p.album_colors, Set::AlbumColors)));
     }
+    fine.push(setting("Pages take their cover's colour", "Albums, playlists and Liked Songs, each on its own page only.", switch(app, p.page_colors, Set::PageColors)));
     let mut rows = vec![fold(app, Fold::Colours, "Fine-tune", "How strong the colours are, and where they go.", None)];
     if app.settings.open(Fold::Colours) {
         rows.extend(fine);

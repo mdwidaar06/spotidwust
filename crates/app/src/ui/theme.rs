@@ -567,6 +567,24 @@ pub fn panel(_: &Theme) -> container::Style {
     }
 }
 
+/// The page's panel, in the colour of the album or playlist it shows: most at
+/// the top, a hint of it further down. The last of `colour` is how much.
+pub fn page(theme: &Theme, colour: [f32; 4]) -> container::Style {
+    let plain = panel(theme);
+    let [r, g, b, much] = colour;
+    if much < 0.005 {
+        return plain;
+    }
+    let base = surface();
+    let [r, g, b] = calmed([r, g, b]);
+    let with = |part: f32, solid: f32| {
+        let part = part * much;
+        Color { a: base.a + (1.0 - base.a) * solid * much, ..mix(base, Color::from_rgb(r, g, b), part) }
+    };
+    let down = iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI)).add_stop(0.0, with(0.8, 0.55)).add_stop(0.4, with(0.4, 0.35)).add_stop(1.0, with(0.2, 0.2));
+    container::Style { background: Some(Background::Gradient(down.into())), ..plain }
+}
+
 pub fn card(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(surface_strong())),
