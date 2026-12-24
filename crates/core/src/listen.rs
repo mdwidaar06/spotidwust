@@ -589,7 +589,7 @@ mod tests {
         };
         assert!(near(700.0) > 0.7 && (0.2..0.9).contains(&near(2400.0)) && near(7000.0) < 0.2, "{} {} {}", near(700.0), near(2400.0), near(7000.0));
         // A song four times as quiet looks the same, and silence is empty.
-        assert!(columns.iter().zip(see(0.25)).all(|(a, b)| (a - b).abs() < 0.05));
+        assert!(see(0.5).iter().zip(see(0.125)).all(|(a, b)| (a - b).abs() < 0.05));
         assert_eq!(see(0.0), [0.0; COLUMNS]);
         // They lie side by side, from the lowest bin to the highest.
         assert!(column(0) == 1.0 && (column(COLUMNS) - 252.6).abs() < 3.0, "{}", column(COLUMNS));
