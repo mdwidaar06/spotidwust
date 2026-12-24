@@ -67,7 +67,7 @@ pub(super) fn play_button<'a>(playing: bool, message: Option<Message>) -> Elemen
         .padding(0)
         .style(|_, st| {
             let mut s = theme::pill(theme::accent())(&iced::Theme::Dark, st);
-            s.border.radius = 22.0.into();
+            s.border.radius = theme::round(22.0).into();
             s
         })
         .on_press_maybe(message);
@@ -479,7 +479,7 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
         .padding(0)
         .style(move |_, st| {
             let mut s = theme::pill(fill)(&iced::Theme::Dark, st);
-            s.border.radius = 14.0.into();
+            s.border.radius = theme::round(14.0).into();
             s.shadow = Shadow::default();
             s
         })
@@ -589,6 +589,58 @@ fn top_body(app: &App, width: f32) -> Element<'_, Message> {
     col.push(Space::new().height(PAGE.bottom + theme::S5)).into()
 }
 
+// --- Home ------------------------------------------------------------------------
+
+/// Home: `head`, then Spotify's shelves for you, then what you played recently.
+pub fn home<'a>(app: &'a App, head: Element<'a, Message>) -> Element<'a, Message> {
+    let measured = sensor(column![head, responsive(move |size| home_shelves(app, size.width)).height(Length::Shrink)]).on_resize(|s| m(Browse::Measured(Page::Home, s.height)));
+    let mut col = column![measured].width(Length::Fill);
+    let list = &app.home;
+    if list.loading && list.items.is_empty() {
+        col = col.push(container(skeleton_rows(6)).padding(rows_pad()));
+    } else if let Some(e) = &list.error {
+        col = col.push(container(text(format!("What you played didn't load: {e}")).size(theme::T_BODY).color(theme::DIM)).padding(sides(PAGE.left, PAGE.right)));
+    } else {
+        let range = list.window();
+        let mut rows: Vec<Element<'_, Message>> = Vec::with_capacity(range.len() + 2);
+        rows.push(Space::new().height(range.start as f32 * crate::app::ROW_HEIGHT).into());
+        rows.extend(range.clone().map(|i| tracklist::row(app, Page::Home, i, &list.items[i], true)));
+        rows.push(Space::new().height((list.items.len() - range.end) as f32 * crate::app::ROW_HEIGHT).into());
+        col = col.push(container(column(rows)).padding(rows_pad()));
+    }
+    let list = scrollable(col.push(Space::new().height(super::foot()))).id(Page::Home.scroll_id()).on_scroll(|v| m(Browse::Scrolled(Page::Home, v)));
+    crate::ui::bounce::bounce(list.style(theme::scroll).auto_scroll(true).width(Length::Fill).height(Length::Fill), app.motion_on()).into()
+}
+
+fn home_shelves(app: &App, width: f32) -> Element<'_, Message> {
+    let s = &app.browse.shelves;
+    let n = fit(width - PAGE.left - PAGE.right + theme::S2 * 2.0);
+    let mut col = column![].spacing(theme::S5);
+    if s.list.is_empty() {
+        if s.loading {
+            col = col.push(shelf(section_title("Made for you"), None, (0..n).map(|_| card_skeleton()).collect(), false));
+        } else if !app.auth.playback && !app.demo {
+            let allow = button(text("Allow").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::ghost);
+            let words = text("Your mixes and what Spotify makes for you come over Spotidwid's own connection. It has to be allowed once, in your browser.").size(theme::T_BODY).color(theme::DIM);
+            let allow = allow.on_press_maybe(app.may_sign_in(Kind::Playback).then_some(Message::SignIn(Kind::Playback)));
+            col = col.push(container(column![section_title("Made for you"), words, allow].spacing(theme::S3)).padding(sides(theme::S2, 0.0)));
+        } else if let Some(e) = &s.error {
+            let again = button(text("Try again").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::ghost).on_press(m(Browse::Retry(Page::Home)));
+            let words = text(format!("Your mixes didn't load: {e}")).size(theme::T_BODY).color(theme::DIM);
+            col = col.push(container(column![section_title("Made for you"), words, again].spacing(theme::S3)).padding(sides(theme::S2, 0.0)));
+        }
+    }
+    for (i, part) in s.list.iter().enumerate() {
+        let more = (part.cards.len() > n).then(|| (part.open, m(Browse::AllOf(i))));
+        let cards = part.cards.iter().take(if part.open { GRID_MAX } else { n }).map(|e| card(app, e, e.name.clone())).collect();
+        col = col.push(shelf(section_title(part.name), more, cards, part.open));
+    }
+    if !app.home.items.is_empty() || app.home.loading || app.home.error.is_some() {
+        col = col.push(container(section_title("Recently played")).padding(sides(theme::S2, 0.0)));
+    }
+    container(col).padding(Padding { bottom: theme::S2, ..rows_pad() }).into()
+}
+
 // --- Ways in ---------------------------------------------------------------------
 
 /// Art for Your top music and Your Episodes: the accent colour, deepening.
@@ -600,7 +652,7 @@ fn art<'a>(i: Icon, size: f32, angle: f32) -> Element<'a, Message> {
         .center(size)
         .style(move |_| container::Style {
             background: Some(Background::Gradient(gradient::Linear::new(Radians(angle)).add_stop(0.0, deep).add_stop(1.0, a).into())),
-            border: Border { radius: radius.into(), ..Border::default() },
+            border: Border { radius: theme::round(radius).into(), ..Border::default() },
             ..container::Style::default()
         })
         .into()

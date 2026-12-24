@@ -260,6 +260,9 @@ impl WebApi {
         let total = list(&mut first)["total"].as_u64().unwrap_or(0).min((from + max).into()) as u32;
         let starts: Vec<u32> = (from + TEN..total).step_by(TEN as usize).collect();
         'all: for some in starts.chunks(4) {
+            if until.is_some_and(|until| Instant::now() >= until) {
+                break;
+            }
             let asked = futures_util::future::join_all(some.iter().map(|at| ask(*at)));
             let pages = match until {
                 Some(until) => match tokio::time::timeout_at(until, asked).await {

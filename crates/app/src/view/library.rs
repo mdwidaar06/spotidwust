@@ -23,10 +23,10 @@ fn m(l: Lib) -> Message {
 pub(super) fn cover<'a>(app: &'a App, url: Option<String>, size: f32, round: bool, placeholder: Icon) -> Element<'a, Message> {
     let radius = if round { size / 2.0 } else if size > 100.0 { 8.0 } else { 4.0 };
     match url.and_then(|u| app.covers.get(&u).cloned()) {
-        Some(h) => image(h).width(size).height(size).border_radius(radius).into(),
+        Some(h) => image(h).width(size).height(size).border_radius(theme::round(radius)).into(),
         None => container(icon(placeholder, (size * 0.38).clamp(14.0, 48.0), theme::FAINT))
             .center(size)
-            .style(move |_| container::Style { background: Some(Background::Color(theme::well())), border: Border { radius: radius.into(), ..Border::default() }, ..Default::default() })
+            .style(move |_| container::Style { background: Some(Background::Color(theme::well())), border: Border { radius: theme::round(radius).into(), ..Border::default() }, ..Default::default() })
             .into(),
     }
 }
@@ -55,7 +55,7 @@ pub fn liked_art<'a>(size: f32) -> Element<'a, Message> {
             background: Some(Background::Gradient(
                 gradient::Linear::new(Radians(2.4)).add_stop(0.0, Color::from_rgb8(0x4f, 0x2d, 0xf5)).add_stop(1.0, Color::from_rgb8(0xc6, 0xb8, 0xf7)).into(),
             )),
-            border: Border { radius: radius.into(), ..Border::default() },
+            border: Border { radius: theme::round(radius).into(), ..Border::default() },
             ..container::Style::default()
         })
         .into()
@@ -305,7 +305,7 @@ fn search_home(app: &App) -> Element<'_, Message> {
                 .style(|_, _| button::Style { text_color: theme::TEXT, ..Default::default() })
                 .on_press(m(Lib::Recent(q.clone())));
             let x = button(icon(Icon::X, 12.0, theme::FAINT)).padding([6.0, theme::S2]).style(|_, _| button::Style::default()).on_press(m(Lib::ForgetRecent(Some(q.clone()))));
-            container(row![main, x].align_y(Alignment::Center)).style(|_| container::Style { background: Some(Background::Color(theme::well())), border: Border { radius: 999.0.into(), ..Border::default() }, ..Default::default() }).into()
+            container(row![main, x].align_y(Alignment::Center)).style(|_| container::Style { background: Some(Background::Color(theme::well())), border: Border { radius: theme::round(999.0).into(), ..Border::default() }, ..Default::default() }).into()
         }))
         .spacing(theme::S2)
         .wrap();
@@ -494,7 +494,7 @@ pub fn editor(app: &App) -> Option<Element<'_, Message>> {
     let c: Option<&Collection> = app.collection(e.page);
     let owned = c.is_some_and(|c| c.owned(app.me()));
     let picture: Element<'_, Message> = match &e.cover {
-        Some((h, _)) => image(h.clone()).width(160).height(160).border_radius(8).into(),
+        Some((h, _)) => image(h.clone()).width(160).height(160).border_radius(theme::round(8.0)).into(),
         None => cover(app, c.and_then(|c| c.image.clone()), 160.0, false, Icon::ImagePlus),
     };
     let pick_label = if e.picking { "Opening…" } else { "Choose picture" };

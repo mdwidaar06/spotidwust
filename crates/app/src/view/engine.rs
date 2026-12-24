@@ -319,7 +319,7 @@ fn bar<'a>(done: f32) -> Element<'a, Message> {
         .style(|_| iced::widget::progress_bar::Style {
             background: Background::Color(theme::active()),
             bar: Background::Color(theme::accent()),
-            border: Border { radius: 4.0.into(), ..Border::default() },
+            border: Border { radius: theme::round(4.0).into(), ..Border::default() },
         })
         .into()
 }

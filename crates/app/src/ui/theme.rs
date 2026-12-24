@@ -109,12 +109,17 @@ fn by_look<T: Copy>(values: [T; 4]) -> T {
 
 /// The Corners setting: every corner tighter or rounder than the look's own.
 pub fn set_corners(scale: f32) {
-    CORNERS.with(|c| c.set(scale.clamp(0.4, 1.6)));
+    CORNERS.with(|c| c.set(scale.clamp(0.0, 1.6)));
 }
 
 /// A corner of the look's own, as the Corners setting has it, in whole pixels.
 fn corner(values: [f32; 4]) -> f32 {
     (by_look(values) * CORNERS.with(Cell::get)).round()
+}
+
+/// Fixed corners, and anything round: `r`, unless the Corners setting is square.
+pub fn round(r: f32) -> f32 {
+    if CORNERS.with(Cell::get) > 0.0 { r } else { 0.0 }
 }
 
 /// The corners of panels, dialogs and cards.
@@ -149,7 +154,7 @@ fn radius_segment() -> f32 {
 
 /// Buttons with a label: pills, except in Acrylic.
 pub fn radius_button() -> f32 {
-    by_look([999.0, 4.0, 999.0, 999.0])
+    round(by_look([999.0, 4.0, 999.0, 999.0]))
 }
 
 // --- Material's palette ----------------------------------------------------------
@@ -596,6 +601,7 @@ pub fn card(_: &Theme) -> container::Style {
 }
 
 pub fn rounded(radius: f32, color: Color) -> impl Fn(&Theme) -> container::Style {
+    let radius = round(radius);
     move |_| container::Style {
         background: Some(Background::Color(color)),
         border: Border { radius: radius.into(), ..Border::default() },
@@ -695,7 +701,7 @@ pub fn option(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
 /// The well of a segmented control.
 pub fn segment_well(_: &Theme) -> container::Style {
     let material = look() == Look::Material;
-    let radius = if material { 999.0 } else { radius_segment() + 2.0 };
+    let radius = if material { round(999.0) } else { radius_segment() + round(2.0) };
     container::Style {
         background: Some(Background::Color(if material { tones().high } else { well() })),
         border: Border { radius: radius.into(), width: by_look([0.0, 1.0, 0.0, 1.0]), color: border() },
@@ -714,7 +720,7 @@ pub fn segment_pill(_: &Theme) -> container::Style {
     };
     container::Style {
         background: Some(Background::Color(fill)),
-        border: Border { radius: if look() == Look::Material { 999.0 } else { radius_segment() }.into(), width: if rim.a > 0.0 { 1.0 } else { 0.0 }, color: rim },
+        border: Border { radius: if look() == Look::Material { round(999.0) } else { radius_segment() }.into(), width: if rim.a > 0.0 { 1.0 } else { 0.0 }, color: rim },
         shadow: self::shadow(Color::from_rgba(0.0, 0.0, 0.0, shadow), 1.0, 4.0),
         ..container::Style::default()
     }
@@ -826,7 +832,7 @@ pub fn raised(radius: f32, tint: Color, amount: f32, see_through: bool, reach: f
 pub fn play_ball(color: Color, d: f32, playing: f32) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(color)),
-        border: Border { radius: (d * by_look([0.5, 0.5, 0.5 - 0.2 * playing.clamp(-0.2, 1.4), 0.5])).max(0.0).into(), ..Border::default() },
+        border: Border { radius: round((d * by_look([0.5, 0.5, 0.5 - 0.2 * playing.clamp(-0.2, 1.4), 0.5])).max(0.0)).into(), ..Border::default() },
         shadow: if look().floats() { shadow(with_alpha(color, 0.4), 3.0, 12.0) } else { Shadow::default() },
         ..container::Style::default()
     }
@@ -868,7 +874,7 @@ pub fn pill(color: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
         button::Style {
             background: Some(Background::Color(c)),
             text_color: text,
-            border: Border { radius: if pressed { 12.0 } else { radius_button() }.into(), ..Border::default() },
+            border: Border { radius: if pressed { round(12.0) } else { radius_button() }.into(), ..Border::default() },
             shadow: if look() == Look::Glass { shadow(with_alpha(color, 0.35), 6.0, 18.0) } else { Shadow::default() },
             ..button::Style::default()
         }
@@ -887,7 +893,7 @@ pub fn ghost(_: &Theme, status: button::Status) -> button::Style {
     button::Style {
         background: Some(Background::Color(if material { over(tones().secondary, if matches!(status, button::Status::Active) { white(0.0) } else { wash }) } else { wash })),
         text_color: TEXT,
-        border: Border { color: outline(), width: 1.0, radius: if pressed { 12.0 } else { radius_button() }.into() },
+        border: Border { color: outline(), width: 1.0, radius: if pressed { round(12.0) } else { radius_button() }.into() },
         ..button::Style::default()
     }
 }
@@ -913,7 +919,7 @@ pub fn scroll(_: &Theme, status: scrollable::Status) -> scrollable::Style {
         border: Border::default(),
         scroller: scrollable::Scroller {
             background: Background::Color(Color::from_rgba(1.0, 1.0, 1.0, if hovered { 0.28 } else { 0.14 })),
-            border: Border { radius: 4.0.into(), ..Border::default() },
+            border: Border { radius: round(4.0).into(), ..Border::default() },
         },
     };
     scrollable::Style {
@@ -950,7 +956,7 @@ pub fn chip(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
             _ => (TEXT, Color::from_rgb(0.07, 0.07, 0.08)),
         };
         // In Material a chip is square until it is chosen.
-        let radius = if look() == Look::Material && !on { 10.0 } else { radius_button() };
+        let radius = if look() == Look::Material && !on { round(10.0) } else { radius_button() };
         button::Style {
             background: Some(Background::Color(if on { chosen } else if hovered { active() } else { well() })),
             text_color: if on { text } else { TEXT },

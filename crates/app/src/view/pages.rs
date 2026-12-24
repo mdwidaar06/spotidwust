@@ -1,5 +1,5 @@
 //! Pages: Home, Liked Songs, onboarding.
-use super::{icon, icon_filled, tracklist, BOLD, SEMIBOLD};
+use super::{icon, icon_filled, BOLD, SEMIBOLD};
 use crate::app::{App, Message, Page};
 use crate::ui::icons::Icon;
 use crate::ui::line::one_line;
@@ -46,14 +46,11 @@ pub fn home(app: &App) -> Element<'_, Message> {
         Some(n) => format!("{greeting}, {n}"),
         None => greeting.to_string(),
     };
-    let top = row![
-        header("HOME", title, greeting, "Jump back in: what you played recently.".into()),
-        play_pill(false, (!app.home.items.is_empty()).then_some(Message::PlayRow(Page::Home, 0))),
-    ]
-    .spacing(theme::S3)
-    .align_y(Alignment::End);
+    let playing = app.player.playing && app.context_is(Page::Home);
+    let press = if playing { Some(Message::PlayPress) } else { (!app.home.items.is_empty()).then_some(Message::PlayRow(Page::Home, 0)) };
+    let top = row![header("HOME", title, greeting, "Your mixes, what's new, and what you played recently.".into()), play_pill(playing, press)].spacing(theme::S3).align_y(Alignment::End);
     let tiles = container(super::browse::home_tiles()).padding(iced::Padding { top: 0.0, ..HEADER });
-    column![container(top).padding(HEADER), tiles, tracklist::list(app, Page::Home, &app.home)].into()
+    super::browse::home(app, column![container(top).padding(HEADER), tiles].into())
 }
 
 fn step<'a>(n: u32, done: bool, title: &'a str, body: Element<'a, Message>) -> Element<'a, Message> {
@@ -61,7 +58,7 @@ fn step<'a>(n: u32, done: bool, title: &'a str, body: Element<'a, Message>) -> E
         .center(28)
         .style(move |_| container::Style {
             background: Some(Background::Color(if done { theme::accent() } else { theme::active() })),
-            border: Border { radius: 14.0.into(), ..Border::default() },
+            border: Border { radius: theme::round(14.0).into(), ..Border::default() },
             text_color: Some(theme::TEXT),
             ..container::Style::default()
         });

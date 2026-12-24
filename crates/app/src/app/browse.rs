@@ -14,6 +14,7 @@ use spotidwid_core::queue::Item;
 use spotidwid_core::web::{self, img, to_item, Kind};
 use spotidwid_core::Transport;
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 /// Episode rows: cover, title, two lines of description and a footer.
 pub const EPISODE_ROW: f32 = 128.0;
@@ -545,12 +546,50 @@ pub struct State {
     /// Header heights last measured on artist, podcast and top music pages:
     /// a new page starts from them, so its rows are placed right before the
     /// header is measured again.
-    heads: [f32; 3],
+    heads: [f32; 4],
+    /// What Spotify has on Home for you.
+    pub shelves: Shelves,
+}
+
+/// Home's shelves of cards: what Spotify makes for you, your mixes, new releases.
+#[derive(Debug, Default)]
+pub struct Shelves {
+    pub list: Vec<Shelf>,
+    pub loading: bool,
+    pub error: Option<String>,
+    /// When they were last asked for.
+    asked: Option<Instant>,
+    /// The built-in player has started, or failed to: nothing to wait for.
+    pub(super) may_ask: bool,
+}
+
+#[derive(Debug)]
+pub struct Shelf {
+    pub name: &'static str,
+    pub cards: Vec<Entry>,
+    pub open: bool,
+}
+
+/// Spotify changes its mixes a few times a day: old ones are asked for again when Home opens.
+const SHELVES_LAST: Duration = Duration::from_secs(30 * 60);
+
+impl Shelves {
+    fn of(found: &spotidwid_core::home::Shelves) -> Vec<Shelf> {
+        // A mix says who is in it, as on Spotify's Home.
+        let mix = |p: &Value| {
+            let entry = Entry::from_playlist(p)?;
+            let about = plain(p["description"].as_str().unwrap_or_default(), 120);
+            Some(if about.is_empty() { entry } else { Entry { sub: about, ..entry } })
+        };
+        let of = |list: &[Value], read: &dyn Fn(&Value) -> Option<Entry>| list.iter().filter_map(read).collect::<Vec<_>>();
+        let all = [("Made for you", of(&found.made_for_you, &mix)), ("Your top mixes", of(&found.top_mixes, &mix)), ("New releases", of(&found.new_releases, &Entry::from_album))];
+        all.into_iter().filter(|(_, cards)| !cards.is_empty()).map(|(name, cards)| Shelf { name, cards, open: false }).collect()
+    }
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { artists: HashMap::new(), shows: HashMap::new(), saved: Episodes::new(0.0, 0.0, None), saved_loaded: false, top: TopPage::default(), heads: [0.0; 3] }
+        State { artists: HashMap::new(), shows: HashMap::new(), saved: Episodes::new(0.0, 0.0, None), saved_loaded: false, top: TopPage::default(), heads: [0.0; 4], shelves: Shelves::default() }
     }
 }
 
@@ -572,6 +611,7 @@ fn head_slot(page: Page) -> Option<usize> {
         Page::Artist(_) => Some(0),
         Page::Show(_) => Some(1),
         Page::Top => Some(2),
+        Page::Home => Some(3),
         _ => None,
     }
 }
@@ -618,6 +658,9 @@ pub enum Browse {
     Measured(Page, f32),
     DemoPlay(Page, usize),
     Retry(Page),
+    /// Spotify's shelves for Home, and one of them opened or closed.
+    Shelves(Result<spotidwid_core::home::Shelves, String>),
+    AllOf(usize),
 }
 
 impl From<Browse> for Message {
@@ -699,6 +742,10 @@ impl App {
     }
 
     fn load_artist(&mut self, page: Page, id: Sid) -> Task<Message> {
+        // Coming back to one whose albums didn't load tries again.
+        if self.browse.artists.get(&page).is_some_and(|a| !a.releases_loading && a.releases_error.is_some()) {
+            self.browse.artists.remove(&page);
+        }
         if let Some(a) = self.browse.artists.get(&page) {
             let following = if a.following.is_none() { self.ask_following(page, Kind::Artist, id) } else { Task::none() };
             return Task::batch([self.visible_covers(page), self.artist_covers(page), following]);
@@ -865,8 +912,37 @@ impl App {
             Page::Artist(_) => Task::batch([self.visible_covers(page), self.artist_covers(page)]),
             Page::Show(_) | Page::Episodes => self.show_covers(page),
             Page::Top => self.top_covers(),
+            Page::Home => Task::batch([self.visible_covers(page), self.shelf_covers()]),
             _ => Task::none(),
         }
+    }
+
+    fn shelf_covers(&mut self) -> Task<Message> {
+        let fit = self.cards_fit();
+        let shown = self.browse.shelves.list.iter().flat_map(|s| s.cards.iter().take(if s.open { GRID_MAX } else { fit }));
+        let urls = shown.filter_map(Entry::thumb).map(|u| (u, crate::covers::THUMB_PX)).collect();
+        self.covers_for(urls)
+    }
+
+    /// Asks for Home's shelves, unless they are here and fresh.
+    pub(super) fn load_shelves(&mut self) -> Task<Message> {
+        let s = &mut self.browse.shelves;
+        if s.loading || s.error.is_none() && s.asked.is_some_and(|at| at.elapsed() < SHELVES_LAST) {
+            return self.shelf_covers();
+        }
+        if self.demo {
+            s.asked = Some(Instant::now());
+            return self.browse_update(Browse::Shelves(Ok(crate::demo::shelves())));
+        }
+        // The built-in player is about to connect, and one connection will do.
+        let starting = self.engine.engine != super::engine::Engine::Soloist && !self.auth.engine_ready && !s.may_ask;
+        if !self.auth.playback || starting {
+            return Task::none();
+        }
+        s.asked = Some(Instant::now());
+        s.loading = true;
+        let core = self.core.clone();
+        Task::perform(async move { core.home().await.map_err(err) }, |r| Message::Browse(Browse::Shelves(r)))
     }
 
     // --- Saved episodes ------------------------------------------------------
@@ -1359,8 +1435,29 @@ impl App {
                 self.queue.context_name = name;
                 self.queue.context_uri = uri;
             }
+            Browse::Shelves(result) => {
+                let s = &mut self.browse.shelves;
+                s.loading = false;
+                s.error = None;
+                match result {
+                    Ok(found) => s.list = Shelves::of(&found),
+                    // Those from before stay.
+                    Err(e) => s.error = Some(e),
+                }
+                return self.shelf_covers();
+            }
+            Browse::AllOf(i) => {
+                if let Some(s) = self.browse.shelves.list.get_mut(i) {
+                    s.open = !s.open;
+                }
+                return self.shelf_covers();
+            }
             Browse::Retry(page) => {
                 match page {
+                    Page::Home => {
+                        self.browse.shelves.asked = None;
+                        return self.load_shelves();
+                    }
                     Page::Artist(_) => {
                         self.browse.artists.remove(&page);
                     }

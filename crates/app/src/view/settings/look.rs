@@ -28,7 +28,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     let themes = column![
         row![heading("Themes"), space::horizontal(), surprise].align_y(Alignment::Center),
         gallery(app, width),
-        remark("A theme changes the styles below and those for the player and the lyrics. Your colours and sound stay as they are."),
+        remark("A theme sets everything at once, all of it yours to change after. How the visualisers move and light up, corners, blur and more come with it. Your colours, sizes and sound stay as they are, and a mix of your own is kept under Yours."),
     ]
     .spacing(theme::S3);
 
@@ -143,12 +143,12 @@ fn picture<'a>(app: &App, styles: &Styles, height: f32) -> Element<'a, Message> 
         let ball = container(Space::new().width(12).height(12)).style(theme::rounded(if look == Look::Material { 4.0 } else { 6.0 }, album));
         let seek = crate::ui::slider::slider(0.42, |_| Message::Set(Set::Save)).wave(&WAVE, WAVE.len()).wave_style(styles.seek_style, true, false).height(styles.seek_style.height(true).min(14.0)).color(album);
         let (fill, rim, radius) = match look {
-            Look::Glass => (Color::from_rgba(1.0, 1.0, 1.0, 0.16), Color::from_rgba(1.0, 1.0, 1.0, 0.5), 12.0),
+            Look::Glass => (Color::from_rgba(1.0, 1.0, 1.0, 0.16), Color::from_rgba(1.0, 1.0, 1.0, 0.5), 12.0f32),
             Look::Acrylic => (theme::with_alpha(theme::surface_strong(), 0.86), Color::from_rgba(1.0, 1.0, 1.0, 0.12), 3.0),
             Look::Material => (theme::tones().container, Color::TRANSPARENT, 12.0),
             Look::Clean => (theme::surface_strong(), theme::border(), 5.0),
         };
-        let bar = container(row![ball, crate::view::choice::still(seek)].spacing(7).align_y(Alignment::Center)).padding([0.0, 8.0]).height(24).center_y(24).width(Length::Fill).style(edged(fill, radius, rim));
+        let bar = container(row![ball, crate::view::choice::still(seek)].spacing(7).align_y(Alignment::Center)).padding([0.0, 8.0]).height(24).center_y(24).width(Length::Fill).style(edged(fill, theme::round(radius), rim));
         // Glass floats over the page; the others sit under it.
         let window: Element<'a, Message> = if look == Look::Glass {
             stack![panel, column![space::vertical(), container(bar).padding(Padding { bottom: 5.0, left: 7.0, right: 7.0, top: 0.0 })]].into()
@@ -156,6 +156,6 @@ fn picture<'a>(app: &App, styles: &Styles, height: f32) -> Element<'a, Message> 
             column![panel, bar].spacing(4).into()
         };
         let window = container(window).padding(6).width(Length::Fill).height(height).clip(true);
-        glass::glass(key, Mode::Picture { radius: PICTURE_RADIUS }, scene, window).shadow(0.0).into()
+        glass::glass(key, Mode::Picture { radius: theme::round(PICTURE_RADIUS) }, scene, window).shadow(0.0).into()
     })
 }

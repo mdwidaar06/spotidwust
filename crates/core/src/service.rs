@@ -17,12 +17,48 @@ use crate::web::WebApi;
 use anyhow::{anyhow, bail, Result, ensure};
 use librespot_core::Session;
 use parking_lot::Mutex;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 /// How long the player's connection has to answer before the Web API is asked.
 const PATIENCE: Duration = Duration::from_secs(12);
+
+/// How long it has to itself with an artist's releases, before the Web API is asked as well.
+const HEAD_START: Duration = Duration::from_secs(4);
+
+/// What `best` finds, or `other`, which starts when that fails or `head_start`
+/// is over: whichever has something first.
+async fn first_with_something<T>(
+    best: impl Future<Output = Result<Vec<T>>>,
+    head_start: Duration,
+    other: impl Future<Output = crate::web::ApiResult<Vec<T>>>,
+) -> crate::web::ApiResult<Vec<T>> {
+    let (mut best, mut other) = (std::pin::pin!(best), std::pin::pin!(other));
+    match tokio::time::timeout(head_start, &mut best).await {
+        Ok(Ok(found)) => return Ok(found),
+        Ok(Err(e)) => {
+            log::info!("an artist's releases over the player's connection: {e:#}");
+            return other.await;
+        }
+        Err(_) => log::info!("an artist's releases take long over the player's connection"),
+    }
+    tokio::select! {
+        found = &mut best => match found {
+            Ok(found) => Ok(found),
+            Err(e) => {
+                log::info!("an artist's releases over the player's connection: {e:#}");
+                other.await
+            }
+        },
+        found = &mut other => match found {
+            Ok(found) if !found.is_empty() => Ok(found),
+            // The player's connection may still tell.
+            nothing => best.await.or(nothing),
+        },
+    }
+}
 
 /// The folder settings and caches have been in since the first version.
 pub const APP_ID: &str = "com.dwidar.spotidwid";
@@ -178,7 +214,7 @@ impl Core {
         if let Some(engine) = self.engine.lock().await.take() {
             engine.shutdown();
         }
-        self.hang_up().await;
+        self.hang_up(Duration::ZERO).await;
         // Soloist's sign-in and its key belong to the account as well.
         self.soloist.forget().await;
         let _ = secrets::clear(Secret::SoloistApiKey);
@@ -199,7 +235,7 @@ impl Core {
             *self.kept.lock() = Some(broken.kept()).filter(|k| k.queue.current().is_some());
             broken.shutdown();
         }
-        self.hang_up().await;
+        self.hang_up(PATIENCE * 2).await;
         let s = self.settings();
         let kept = self.kept.lock().clone();
         log::info!("starting the built-in player");
@@ -266,10 +302,17 @@ impl Core {
         connecting.await?
     }
 
-    /// Closes the connection that only asks.
-    async fn hang_up(&self) {
+    /// Closes the connection that only asks, once what was asked had time `after` this to come.
+    async fn hang_up(&self, after: Duration) {
         if let Some(session) = self.asking.lock().await.take() {
-            session.shutdown();
+            if after.is_zero() {
+                session.shutdown();
+                return;
+            }
+            tokio::spawn(async move {
+                tokio::time::sleep(after).await;
+                session.shutdown();
+            });
         }
     }
 
@@ -500,21 +543,62 @@ impl Core {
         Ok(found.iter().filter_map(|track| crate::web::to_item(track, None)).collect())
     }
 
-    /// What an artist released and appears on. The built-in player's connection
-    /// tells it in a few answers. The Web API takes one for every ten, and soon
-    /// has enough of being asked.
+    /// What an artist released and appears on. The player's connection tells it
+    /// in a few answers, or else Spotify's own artist page has the newest. The
+    /// Web API takes an answer for every ten, and soon has enough of being
+    /// asked: it's for when those fail, or take long.
     pub async fn releases(&self, artist: &str) -> crate::web::ApiResult<Vec<serde_json::Value>> {
+        let over_player = async {
+            let ask = async {
+                let session = self.connection().await?;
+                match crate::details::releases(&session, artist).await {
+                    Ok(found) if !found.is_empty() => return Ok(found),
+                    Ok(_) => log::info!("no releases over the player's connection"),
+                    Err(e) => log::info!("releases over the player's connection: {e:#}"),
+                }
+                let found = crate::details::overview(&session, &self.http, artist).await?;
+                ensure!(!found.is_empty(), "nothing on Spotify's artist page");
+                Ok(found)
+            };
+            tokio::time::timeout(PATIENCE * 2, ask).await.unwrap_or_else(|_| Err(anyhow!("it took too long")))
+        };
+        first_with_something(over_player, HEAD_START, self.web.artist_albums(artist)).await
+    }
+
+    /// What Spotify has on its own Home for the account.
+    pub async fn home(&self) -> Result<crate::home::Shelves> {
         let ask = async {
             let session = self.connection().await?;
-            crate::details::releases(&session, artist).await
+            let token = self.web_grant.token().await?;
+            crate::home::shelves(&session, &self.http, &token).await
         };
-        match tokio::time::timeout(PATIENCE, ask).await {
-            Ok(Ok(found)) if !found.is_empty() => return Ok(found),
-            Ok(Ok(_)) => log::info!("no releases over the player's connection"),
-            Ok(Err(e)) => log::info!("releases over the player's connection: {e:#}"),
-            Err(_) => log::info!("releases over the player's connection took too long"),
+        tokio::time::timeout(PATIENCE * 2, ask).await.unwrap_or_else(|_| Err(anyhow!("it took too long")))
+    }
+
+    /// A playlist and its songs. The Web API has those that are yours; others',
+    /// and Spotify's own, come over the player's connection.
+    pub async fn playlist(&self, id: &str) -> crate::web::ApiResult<(serde_json::Value, Vec<serde_json::Value>)> {
+        let over_player = || async {
+            let ask = async { crate::home::playlist(&self.connection().await?, id).await };
+            let found = tokio::time::timeout(PATIENCE * 3, ask).await.unwrap_or_else(|_| Err(anyhow!("it took too long")));
+            found.inspect_err(|e| log::info!("a playlist over the player's connection: {e:#}")).ok()
+        };
+        // What Spotify makes itself: the Web API has none of them.
+        let spotifys = id.starts_with("37i9");
+        if spotifys {
+            if let Some(found) = over_player().await {
+                return Ok(found);
+            }
         }
-        self.web.artist_albums(artist).await
+        let (info, items) = tokio::join!(self.web.playlist(id), self.web.playlist_items(id, 10_000));
+        match (info, items) {
+            (Ok(info), Ok(items)) if !items.is_empty() || spotifys => Ok((info, items)),
+            (info, items) => match over_player().await.filter(|_| !spotifys) {
+                // The Web API knows more about the list itself.
+                Some((told, songs)) => Ok((info.unwrap_or(told), songs)),
+                None => Ok((info?, items?)),
+            },
+        }
     }
 
     /// These songs with their names and covers, as many as can be found.
@@ -636,6 +720,22 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_artists_releases_come_from_whoever_has_them_first() {
+        use crate::web::ApiError;
+        let short = Duration::from_millis(5);
+        let busy = || async { Err::<Vec<u8>, _>(ApiError { status: 429, message: "busy".into() }) };
+        // At once, and the other isn't asked.
+        assert_eq!(first_with_something(async { Ok(vec![1]) }, short, async { unreachable!() }).await.unwrap(), [1]);
+        assert_eq!(first_with_something(async { bail!("no") }, short, async { Ok(vec![2]) }).await.unwrap(), [2]);
+        // Too slow, but the only one with an answer.
+        let slow = async { tokio::time::sleep(short * 6).await; Ok(vec![3]) };
+        assert_eq!(first_with_something(slow, short, busy()).await.unwrap(), [3]);
+        let never = async { std::future::pending::<()>().await; Ok(vec![]) };
+        assert_eq!(first_with_something(never, short, async { Ok(vec![4]) }).await.unwrap(), [4]);
+        assert_eq!(first_with_something(async { bail!("no") }, short, busy()).await.unwrap_err().message, "busy");
+    }
 
     #[tokio::test]
     async fn without_a_sign_in_nothing_is_connected_to_ask() {

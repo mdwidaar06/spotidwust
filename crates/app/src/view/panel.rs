@@ -82,7 +82,7 @@ pub(super) fn header<'a>(title: impl text::IntoFragment<'a>, extra: Option<Eleme
 
 fn thumb<'a>(app: &'a App, item: &Item, size: f32) -> Element<'a, Message> {
     match app.covers.thumb(item.image.as_deref()) {
-        Some(h) => image(h).width(size).height(size).border_radius(5).into(),
+        Some(h) => image(h).width(size).height(size).border_radius(theme::round(5.0)).into(),
         None => container(icon(Icon::Music, 16.0, theme::FAINT)).center(size).style(theme::rounded(5.0, theme::well())).into(),
     }
 }
@@ -92,6 +92,14 @@ fn message<'a>(i: Icon, body: impl text::IntoFragment<'a>) -> Element<'a, Messag
         .padding(theme::S5)
         .center(Length::Fill)
         .into()
+}
+
+/// A few faint words where the lyrics would be. Full screen has none at all.
+fn quiet<'a>(words: &'a str, full: bool) -> Element<'a, Message> {
+    if full {
+        return Space::new().width(Length::Fill).height(Length::Fill).into();
+    }
+    container(text(words).size(theme::T_CAPTION).color(theme::FAINT)).padding(theme::S5).center(Length::Fill).into()
 }
 
 // --- Queue ---------------------------------------------------------------------------
@@ -307,7 +315,7 @@ fn queue_row<'a>(app: &'a App, list: List, index: usize, item: &'a Item, surface
             .padding(0)
             .style(|_, st| button::Style {
                 background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, if matches!(st, button::Status::Hovered | button::Status::Pressed) { 0.55 } else { 0.42 }))),
-                border: Border { radius: 4.0.into(), ..Border::default() },
+                border: Border { radius: theme::round(4.0).into(), ..Border::default() },
                 ..button::Style::default()
             })
             .on_press(m(Pnl::Jump(list, index)));
@@ -396,11 +404,12 @@ pub fn lyrics_body<'a>(app: &'a App, geom: LyricsGeom, surface: Surface) -> Elem
     if item.uri.starts_with("spotify:episode:") {
         return message(Icon::Podcast, "Episodes don't have lyrics.");
     }
+    let full = surface == Surface::Panel && geom == app.lyrics_geom_in(true);
     if l.loading || l.uri != item.uri {
-        return message(Icon::MicVocal, "Looking for lyrics…");
+        return quiet("Looking for lyrics…", full);
     }
     if l.lyrics.lines.is_empty() {
-        return message(Icon::MicVocal, "No lyrics found for this song.");
+        return quiet("No lyrics", full);
     }
     let prefs = &app.prefs;
     let motion = app.motion_on();
@@ -454,6 +463,7 @@ pub fn lyrics_body<'a>(app: &'a App, geom: LyricsGeom, surface: Surface) -> Elem
 fn big_cover<'a>(app: &'a App, size: f32, radius: f32, max_height: f32) -> Element<'a, Message> {
     use crate::gfx::cover3d::{self, Art};
     use crate::prefs::CoverStyle;
+    let radius = theme::round(radius);
     let picture = |u: &str| app.covers.get(&p::big_art(u)).cloned().or_else(|| app.covers.thumb(Some(u)));
     let placeholder = container(icon(Icon::Music, size / 4.0, theme::FAINT)).center(size).style(theme::rounded(radius, theme::well()));
     let height = match app.prefs.cover_style {

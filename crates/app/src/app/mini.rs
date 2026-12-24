@@ -555,7 +555,7 @@ impl App {
             .chain(window::set_max_size(id, None))
             .chain(window::resize(id, size))
             .chain(window::set_min_size(id, Some(MIN_SIZE)))
-            .chain(square_corners(id, false));
+            .chain(square_corners(id, self.prefs.corners == crate::prefs::Corners::Square));
         if let Some(g) = geometry {
             task = task.chain(window::move_to(id, Point::new(g.x, g.y)));
         }
@@ -818,14 +818,14 @@ fn title_scrolls(width: i32, skin_letters: bool) -> bool {
 }
 
 /// Windows 11 rounds a window's corners, which would cut a skin's off: square
-/// while it's the mini player, round again after.
+/// while it's the mini player or the Corners setting says so.
 #[cfg(windows)]
-fn square_corners(id: window::Id, square: bool) -> Task<Message> {
+pub(super) fn square_corners(id: window::Id, square: bool) -> Task<Message> {
     window::run(id, move |w| corners::set(w, square)).discard()
 }
 
 #[cfg(not(windows))]
-fn square_corners(_: window::Id, _: bool) -> Task<Message> {
+pub(super) fn square_corners(_: window::Id, _: bool) -> Task<Message> {
     Task::none()
 }
 

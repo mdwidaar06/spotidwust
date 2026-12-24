@@ -157,7 +157,7 @@ fn friend_row<'a>(app: &'a App, index: usize, f: &'a Friend, now: u64) -> Elemen
         let ring = Color { a: 1.0, ..theme::surface() };
         let dot = container(Space::new().width(12).height(12)).style(move |_| container::Style {
             background: Some(Background::Color(LIVE)),
-            border: Border { color: ring, width: 2.0, radius: 6.0.into() },
+            border: Border { color: ring, width: 2.0, radius: theme::round(6.0).into() },
             ..container::Style::default()
         });
         stack![pic, container(dot).align_right(AVATAR).align_bottom(AVATAR)].into()

@@ -88,7 +88,7 @@ fn keys(spec: &str, words: bool) -> Element<'_, Message> {
         } else {
             caps.push(container(text(platform_key(part)).size(theme::T_SMALL).font(Font { weight: iced::font::Weight::Semibold, ..Font::MONOSPACE })).padding([3.0, theme::S2]).style(|_| container::Style {
                 background: Some(Background::Color(theme::well())),
-                border: Border { color: theme::border(), width: 1.0, radius: 6.0.into() },
+                border: Border { color: theme::border(), width: 1.0, radius: theme::round(6.0).into() },
                 ..Default::default()
             }))
         };

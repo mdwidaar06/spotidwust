@@ -6,11 +6,25 @@ the middle one for new features.
 
 ## [0.7.10] - 2026-12-24
 
-A small update after 0.7.9. If you have 0.7.7 or later, it installs itself: click
+Spotify's own Home, seventeen full themes, and albums on every artist page. If you have 0.7.7 or later, it installs itself: click
 **Update ready**, then **Restart to update**. For Windows and Linux; the Mac version
 follows later.
 
 ### New
+- **Home as Spotify has it:** *Made for you* (Discover Weekly, Release Radar, your Daily
+  Mixes), *Your top mixes* and *New releases* from the artists you follow, above what you
+  played recently. They come over Spotidwid's own connection to Spotify. If you only ever
+  used Soloist, Home asks you to **Allow** it once.
+- **Playlists that aren't yours open:** Spotify's own mixes and other people's playlists,
+  which Spotify otherwise no longer shows to apps like this one.
+- **Seventeen themes, and each is a whole one.** Beside the look, a theme now sets how
+  blurred the visualisers are, how they react and light up, the pulsing, the corners, the
+  opacity, the cover's change, the lyrics and more. Ten are new: *Squares* (sharp corners
+  and little blur, as in Windows 10), *Neon*, *Midnight*, *Frost*, *Bubbles*, *Vinyl*,
+  *Festival*, *Terminal*, *Space* and *Still*. Your own mix is kept under *Yours*.
+- **Square corners** everywhere, also by themselves: *Settings → Look → Fine-tune*.
+- **Hold the middle mouse button to scroll,** and it stops when you let go. A short click
+  still scrolls on until you press a button.
 - **One list of visualisers in full screen:** pick any style beside *Visualiser*. The
   oscilloscope is in the same list now, not a choice of its own.
 
@@ -19,8 +33,12 @@ follows later.
   connection of its own to ask Spotify over then, and the way it used instead is slow and
   often refused. It now opens one just for asking. If you never allowed it, the artist page
   offers to: click **Allow** once. Popular songs, Spotify's lyrics and friends use it too.
-- **Without that connection** the page shows the albums that came instead of waiting for all.
+- **The same with the built-in player.** What Spotify leaves out of its answer is asked for
+  again, Spotify's own artist page is a second source, and a third way starts after four
+  seconds. The page shows what came first instead of waiting for all of it.
 - **Authorizing the built-in player while Soloist plays** no longer starts a second player.
+- **No more large "No lyrics found for this song".** Now it's two small faint words, and in full
+  screen nothing.
 - **Softer light in the curved visualisers:** where the wave was steep, the glow ended in an
   upright line, and at the top in a flat one. Both fade out smoothly now.
 

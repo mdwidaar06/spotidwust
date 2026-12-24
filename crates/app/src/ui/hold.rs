@@ -216,7 +216,7 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Hold<Messa
     fn draw(&self, tree: &Tree, renderer: &mut iced::Renderer, _: &iced::Theme, _: &renderer::Style, layout: Layout<'_>, _: mouse::Cursor, viewport: &Rectangle) {
         let state = tree.state.downcast_ref::<State>();
         let b = layout.bounds();
-        let radius = b.height / 2.0;
+        let radius = theme::round(b.height / 2.0);
         let danger_red = Color::from_rgb(0.92, 0.26, 0.29);
         let idle = matches!(state.phase, Phase::Idle);
         let background = if state.hovered && idle { if self.danger { theme::with_alpha(danger_red, 0.18) } else { theme::hover() } } else if self.danger { Color::TRANSPARENT } else { theme::well() };
@@ -241,7 +241,7 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Hold<Messa
 
         let hint = state.phase.hint();
         let chip = Rectangle { x: b.x + PAD_X + label_w + GAP, y: cy - (HINT * 1.3 + 4.0) / 2.0, width: width_of(hint, HINT) + CHIP_PAD * 2.0, height: HINT * 1.3 + 4.0 };
-        renderer.fill_quad(Quad { bounds: chip, border: Border { radius: Radius::new(chip.height / 2.0), ..Border::default() }, ..Quad::default() }, theme::with_alpha(colour, 0.12));
+        renderer.fill_quad(Quad { bounds: chip, border: Border { radius: Radius::new(theme::round(chip.height / 2.0)), ..Border::default() }, ..Quad::default() }, theme::with_alpha(colour, 0.12));
         renderer.fill_text(line(hint, HINT), Point::new(chip.x + CHIP_PAD, cy), theme::with_alpha(colour, if lit { 1.0 } else { 0.6 }), *viewport);
     }
 

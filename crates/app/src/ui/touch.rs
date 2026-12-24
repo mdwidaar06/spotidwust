@@ -58,6 +58,14 @@ const SWIPE_COMMIT: f32 = 64.0;
 const SWIPE_FLICK: f32 = 450.0;
 /// Touches this soon after the last one are the system's own mouse copies.
 const ECHO: Duration = Duration::from_millis(500);
+/// The wheel button, held this long or moved this far while down, scrolls
+/// until it's let go. A short click scrolls until the next one.
+const WHEEL_HELD: Duration = Duration::from_millis(250);
+const WHEEL_MOVED: f32 = 24.0;
+
+fn was_held(down: Duration, from: Point, to: Option<Point>) -> bool {
+    down >= WHEEL_HELD || to.is_none_or(|to| from.distance(to) >= WHEEL_MOVED)
+}
 
 /// What a finger landed on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -482,6 +490,8 @@ struct State {
     last_touch: Option<Instant>,
     modifiers: keyboard::Modifiers,
     marks: Vec<Mark>,
+    /// When and where the wheel button went down.
+    wheel: Option<(Instant, Point)>,
     /// The mouse standing in for a finger is down.
     mouse_down: bool,
     /// When the pointer left after a drop goes.
@@ -771,7 +781,26 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Layer<'_, Message
                 self.finger(finger, now, tree, layout, renderer, clipboard, shell, viewport);
                 return;
             }
-            Event::Mouse(_) => {
+            Event::Mouse(e) => {
+                let state = tree.state.downcast_mut::<State>();
+                match e {
+                    mouse::Event::ButtonPressed(mouse::Button::Middle) => state.wheel = cursor.position().map(|at| (now, at)),
+                    mouse::Event::ButtonReleased(mouse::Button::Middle) => {
+                        let held = state.wheel.take().is_some_and(|(since, from)| was_held(now.saturating_duration_since(since), from, cursor.position()));
+                        if held {
+                            // Any key ends a list's scrolling with the wheel button. This one means nothing to anyone else.
+                            let nothing = Event::Keyboard(keyboard::Event::KeyReleased {
+                                key: keyboard::Key::Unidentified,
+                                modified_key: keyboard::Key::Unidentified,
+                                physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+                                location: keyboard::Location::Standard,
+                                modifiers: state.modifiers,
+                            });
+                            self.content.as_widget_mut().update(&mut tree.children[0], &nothing, layout, cursor, renderer, clipboard, shell, viewport);
+                        }
+                    }
+                    _ => {}
+                }
                 let state = tree.state.downcast_mut::<State>();
                 // The system's mouse copy of a touch: already handled as one.
                 let echo = state.gestures.finger.is_some() || state.last_touch.is_some_and(|t| now.saturating_duration_since(t) < ECHO);
@@ -1038,6 +1067,15 @@ mod tests {
 
     fn ms(t0: Instant, n: u64) -> Instant {
         t0 + Duration::from_millis(n)
+    }
+
+    #[test]
+    fn the_wheel_button_scrolls_while_held_or_on_after_a_click() {
+        let (from, ms) = (at(100.0, 100.0), Duration::from_millis);
+        assert!(!was_held(ms(90), from, Some(at(103.0, 101.0))), "a short click goes on");
+        assert!(was_held(ms(400), from, Some(from)));
+        assert!(was_held(ms(120), from, Some(at(100.0, 150.0))), "a quick pull ends too");
+        assert!(was_held(ms(120), from, None));
     }
 
     #[test]

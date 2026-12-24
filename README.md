@@ -42,7 +42,9 @@ Stuck? The [step-by-step guide](SETUP-WINDOWS.md) shows every step, and what to 
 
 ## What it looks like
 
-**Pick a look, or make your own.** Glass, frosted, rounded or plain, seven themes, your own colours and fonts.
+**Pick a look, or make your own.** Glass, frosted, rounded or plain, seventeen themes, your own colours and fonts.
+
+<img src="docs/pictures/themes.webp" width="900" alt="Seven of the seventeen themes">
 
 <img src="docs/pictures/looks.webp" width="900" alt="The four looks: Liquid Glass, Acrylic, Material and Clean">
 

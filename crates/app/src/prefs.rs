@@ -266,6 +266,8 @@ impl InterfaceSize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Corners {
+    /// No rounding anywhere.
+    Square,
     Tighter,
     #[default]
     Standard,
@@ -273,9 +275,10 @@ pub enum Corners {
 }
 
 impl Corners {
-    pub const ALL: [Corners; 3] = [Corners::Tighter, Corners::Standard, Corners::Rounder];
+    pub const ALL: [Corners; 4] = [Corners::Square, Corners::Tighter, Corners::Standard, Corners::Rounder];
     pub fn label(self) -> &'static str {
         match self {
+            Corners::Square => "Square",
             Corners::Tighter => "Tighter",
             Corners::Standard => "Standard",
             Corners::Rounder => "Rounder",
@@ -284,6 +287,7 @@ impl Corners {
     /// What each look's own corners are multiplied by.
     pub fn scale(self) -> f32 {
         match self {
+            Corners::Square => 0.0,
             Corners::Tighter => 0.6,
             Corners::Standard => 1.0,
             Corners::Rounder => 1.35,
@@ -840,9 +844,10 @@ impl LyricsAlign {
     }
 }
 
-/// Everything a theme sets. What it leaves alone: colours, motion,
-/// performance and the finer settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+/// Everything a theme sets: the shapes, what moves with the music, and how
+/// each of them looks. What it leaves alone: your colours, sound, fonts of your
+/// own, sizes, motion and performance. `Prefs` says what each one is.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Styles {
     #[serde(deserialize_with = "known_or_default")]
@@ -863,6 +868,84 @@ pub struct Styles {
     pub cover_style: CoverStyle,
     #[serde(deserialize_with = "known_or_default")]
     pub lyrics_motion: LyricsMotion,
+    #[serde(deserialize_with = "known_or_default")]
+    pub corners: Corners,
+    pub blur: f32,
+    pub panel_opacity: f32,
+    pub panel_tint: f32,
+    pub flow_speed: f32,
+    pub color_strength: f32,
+    #[serde(deserialize_with = "known_or_default")]
+    pub visualiser_bass: BassAt,
+    pub pulse: bool,
+    pub pulse_strength: f32,
+    pub viz_soft: bool,
+    pub viz_custom: bool,
+    pub viz_blur: f32,
+    pub viz_seen: f32,
+    pub viz_light: f32,
+    #[serde(deserialize_with = "known_or_default")]
+    pub viz_reaction: Reaction,
+    pub viz_sensitivity: f32,
+    pub viz_beat: bool,
+    pub viz_light_high: bool,
+    pub viz_light_bass: bool,
+    pub viz_light_up: f32,
+    pub viz_colours: bool,
+    pub viz_wild: bool,
+    pub wild_sensitivity: f32,
+    pub wild_colours: f32,
+    #[serde(deserialize_with = "known_or_default")]
+    pub cover_change: CoverChange,
+    #[serde(deserialize_with = "known_or_default")]
+    pub lyrics_align: LyricsAlign,
+    pub lyrics_blur: bool,
+}
+
+/// What a new user starts with, and what a theme leaves unsaid.
+const USUAL: Styles = Styles {
+    look: Look::Glass,
+    typeface: Typeface::System,
+    background: Background::Flow,
+    visualiser: Visualiser::Behind,
+    visualiser_style: VisualiserStyle::Liquid,
+    seek_style: SeekStyle::Wave,
+    viz_style: VizStyle::Wave,
+    cover_style: CoverStyle::Flat,
+    lyrics_motion: LyricsMotion::Pulse,
+    corners: Corners::Standard,
+    blur: 0.5,
+    panel_opacity: 0.5,
+    panel_tint: 0.25,
+    flow_speed: 1.0,
+    color_strength: 0.85,
+    visualiser_bass: BassAt::Middle,
+    pulse: true,
+    pulse_strength: 1.0,
+    viz_soft: true,
+    viz_custom: false,
+    viz_blur: 0.3,
+    viz_seen: 1.0,
+    viz_light: 1.0,
+    viz_reaction: Reaction::Normal,
+    viz_sensitivity: 1.0,
+    viz_beat: true,
+    viz_light_high: false,
+    viz_light_bass: false,
+    viz_light_up: 1.0,
+    viz_colours: true,
+    viz_wild: false,
+    wild_sensitivity: 1.0,
+    wild_colours: 1.0,
+    cover_change: CoverChange::Fade,
+    lyrics_align: LyricsAlign::Left,
+    lyrics_blur: true,
+};
+
+impl Default for Styles {
+    fn default() -> Self {
+        USUAL
+    }
 }
 
 /// Styles that go together, picked with one click in Settings.
@@ -873,35 +956,20 @@ pub struct Preset {
     pub styles: Styles,
 }
 
-pub const PRESETS: [Preset; 7] = [
-    Preset {
-        name: "Liquid Glass",
-        note: "Lenses that bend light",
-        styles: Styles {
-            look: Look::Glass,
-            typeface: Typeface::System,
-            background: Background::Flow,
-            visualiser: Visualiser::Behind,
-            visualiser_style: VisualiserStyle::Liquid,
-            seek_style: SeekStyle::Wave,
-            viz_style: VizStyle::Wave,
-            cover_style: CoverStyle::Flat,
-            lyrics_motion: LyricsMotion::Pulse,
-        },
-    },
+pub const PRESETS: [Preset; 17] = [
+    Preset { name: "Liquid Glass", note: "Lenses that bend light", styles: USUAL },
     Preset {
         name: "Acrylic",
         note: "Windows' frost and grain",
         styles: Styles {
             look: Look::Acrylic,
-            typeface: Typeface::System,
-            background: Background::Flow,
-            visualiser: Visualiser::Behind,
             visualiser_style: VisualiserStyle::Flat,
             seek_style: SeekStyle::Line,
             viz_style: VizStyle::Flat,
-            cover_style: CoverStyle::Flat,
-            lyrics_motion: LyricsMotion::Pulse,
+            panel_opacity: 0.6,
+            flow_speed: 0.7,
+            pulse_strength: 0.7,
+            ..USUAL
         },
     },
     Preset {
@@ -911,12 +979,16 @@ pub const PRESETS: [Preset; 7] = [
             look: Look::Material,
             typeface: Typeface::Google,
             background: Background::Solid,
-            visualiser: Visualiser::Behind,
             visualiser_style: VisualiserStyle::Bars,
             seek_style: SeekStyle::Wavy,
             viz_style: VizStyle::Bars,
-            cover_style: CoverStyle::Flat,
             lyrics_motion: LyricsMotion::Bounce,
+            panel_opacity: 0.7,
+            viz_custom: true,
+            viz_blur: 0.15,
+            pulse_strength: 0.6,
+            cover_change: CoverChange::Carousel,
+            ..USUAL
         },
     },
     Preset {
@@ -924,29 +996,42 @@ pub const PRESETS: [Preset; 7] = [
         note: "Flat and quiet",
         styles: Styles {
             look: Look::Clean,
-            typeface: Typeface::System,
-            background: Background::Flow,
-            visualiser: Visualiser::Behind,
             visualiser_style: VisualiserStyle::Spectrum,
-            seek_style: SeekStyle::Wave,
             viz_style: VizStyle::Mirror,
-            cover_style: CoverStyle::Flat,
             lyrics_motion: LyricsMotion::Glide,
+            color_strength: 0.6,
+            flow_speed: 0.5,
+            pulse: false,
+            viz_custom: true,
+            viz_blur: 0.4,
+            viz_seen: 0.8,
+            viz_reaction: Reaction::Calm,
+            viz_beat: false,
+            lyrics_blur: false,
+            ..USUAL
         },
     },
     Preset {
         name: "Aurora",
         note: "Curtains of light",
         styles: Styles {
-            look: Look::Glass,
             typeface: Typeface::Rounded,
             background: Background::Aurora,
-            visualiser: Visualiser::Behind,
             visualiser_style: VisualiserStyle::Ribbon,
             seek_style: SeekStyle::Dots,
-            viz_style: VizStyle::Wave,
-            cover_style: CoverStyle::Flat,
             lyrics_motion: LyricsMotion::Fade,
+            corners: Corners::Rounder,
+            blur: 0.75,
+            panel_opacity: 0.4,
+            flow_speed: 0.7,
+            color_strength: 1.0,
+            viz_custom: true,
+            viz_blur: 0.5,
+            viz_seen: 1.3,
+            viz_reaction: Reaction::Calm,
+            viz_light_high: true,
+            lyrics_align: LyricsAlign::Centre,
+            ..USUAL
         },
     },
     Preset {
@@ -954,14 +1039,20 @@ pub const PRESETS: [Preset; 7] = [
         note: "A spotlight, a tilted cover",
         styles: Styles {
             look: Look::Acrylic,
-            typeface: Typeface::System,
             background: Background::Spotlight,
-            visualiser: Visualiser::Behind,
             visualiser_style: VisualiserStyle::Bars,
             seek_style: SeekStyle::Peaks,
             viz_style: VizStyle::Needles,
             cover_style: CoverStyle::Tilted,
             lyrics_motion: LyricsMotion::Stage,
+            panel_opacity: 0.65,
+            pulse_strength: 1.5,
+            viz_light: 1.3,
+            viz_light_bass: true,
+            viz_wild: true,
+            cover_change: CoverChange::Swipe,
+            lyrics_align: LyricsAlign::Centre,
+            ..USUAL
         },
     },
     Preset {
@@ -971,12 +1062,245 @@ pub const PRESETS: [Preset; 7] = [
             look: Look::Clean,
             typeface: Typeface::Pixel,
             background: Background::Spotlight,
-            visualiser: Visualiser::Behind,
             visualiser_style: VisualiserStyle::Blocks,
             seek_style: SeekStyle::Blocks,
             viz_style: VizStyle::Dots,
-            cover_style: CoverStyle::Flat,
             lyrics_motion: LyricsMotion::Bounce,
+            corners: Corners::Square,
+            viz_soft: false,
+            viz_reaction: Reaction::Lively,
+            viz_light_high: true,
+            viz_wild: true,
+            cover_change: CoverChange::Cube,
+            lyrics_blur: false,
+            ..USUAL
+        },
+    },
+    Preset {
+        name: "Squares",
+        note: "Sharp, as in Windows 10",
+        styles: Styles {
+            look: Look::Acrylic,
+            background: Background::Solid,
+            visualiser_style: VisualiserStyle::Flat,
+            seek_style: SeekStyle::Line,
+            viz_style: VizStyle::Flat,
+            lyrics_motion: LyricsMotion::Glide,
+            corners: Corners::Square,
+            blur: 0.15,
+            panel_opacity: 0.8,
+            panel_tint: 0.1,
+            color_strength: 0.5,
+            visualiser_bass: BassAt::Left,
+            pulse: false,
+            viz_custom: true,
+            viz_blur: 0.08,
+            viz_seen: 0.9,
+            viz_beat: false,
+            cover_change: CoverChange::Swipe,
+            lyrics_blur: false,
+            ..USUAL
+        },
+    },
+    Preset {
+        name: "Neon",
+        note: "Sharp lines that light up",
+        styles: Styles {
+            background: Background::Spotlight,
+            visualiser_style: VisualiserStyle::Ribbon,
+            seek_style: SeekStyle::Peaks,
+            viz_style: VizStyle::Steps,
+            corners: Corners::Tighter,
+            blur: 0.35,
+            panel_opacity: 0.6,
+            color_strength: 1.0,
+            pulse_strength: 1.3,
+            viz_soft: false,
+            viz_light: 1.5,
+            viz_reaction: Reaction::Lively,
+            viz_light_high: true,
+            viz_light_bass: true,
+            viz_light_up: 1.7,
+            viz_wild: true,
+            wild_colours: 1.6,
+            ..USUAL
+        },
+    },
+    Preset {
+        name: "Midnight",
+        note: "Nearly black, for the night",
+        styles: Styles {
+            look: Look::Clean,
+            background: Background::Solid,
+            visualiser_style: VisualiserStyle::Spectrum,
+            seek_style: SeekStyle::Line,
+            viz_style: VizStyle::Glow,
+            lyrics_motion: LyricsMotion::Fade,
+            panel_opacity: 0.9,
+            panel_tint: 0.0,
+            color_strength: 0.15,
+            pulse: false,
+            viz_custom: true,
+            viz_blur: 0.6,
+            viz_seen: 0.6,
+            viz_light: 0.5,
+            viz_reaction: Reaction::Calm,
+            viz_beat: false,
+            ..USUAL
+        },
+    },
+    Preset {
+        name: "Frost",
+        note: "Thick, milky glass",
+        styles: Styles {
+            visualiser_style: VisualiserStyle::Bars,
+            seek_style: SeekStyle::Dots,
+            viz_style: VizStyle::Glow,
+            lyrics_motion: LyricsMotion::Glide,
+            blur: 1.0,
+            panel_opacity: 0.3,
+            panel_tint: 0.4,
+            flow_speed: 0.6,
+            pulse_strength: 0.6,
+            viz_custom: true,
+            viz_blur: 0.9,
+            viz_seen: 1.4,
+            ..USUAL
+        },
+    },
+    Preset {
+        name: "Bubbles",
+        note: "Round, soft and bouncy",
+        styles: Styles {
+            typeface: Typeface::Rounded,
+            seek_style: SeekStyle::Dots,
+            viz_style: VizStyle::Radial,
+            lyrics_motion: LyricsMotion::Bounce,
+            corners: Corners::Rounder,
+            blur: 0.6,
+            panel_tint: 0.6,
+            flow_speed: 1.3,
+            pulse_strength: 1.3,
+            viz_custom: true,
+            viz_blur: 0.2,
+            viz_seen: 1.2,
+            viz_reaction: Reaction::Lively,
+            cover_change: CoverChange::Carousel,
+            lyrics_align: LyricsAlign::Centre,
+            ..USUAL
+        },
+    },
+    Preset {
+        name: "Vinyl",
+        note: "A record that turns",
+        styles: Styles {
+            look: Look::Acrylic,
+            background: Background::Spotlight,
+            visualiser_style: VisualiserStyle::Bars,
+            seek_style: SeekStyle::Peaks,
+            viz_style: VizStyle::Record,
+            cover_style: CoverStyle::Tilted,
+            lyrics_motion: LyricsMotion::Glide,
+            corners: Corners::Tighter,
+            panel_opacity: 0.7,
+            panel_tint: 0.5,
+            flow_speed: 0.5,
+            visualiser_bass: BassAt::Left,
+            pulse_strength: 0.6,
+            viz_reaction: Reaction::Calm,
+            viz_colours: false,
+            ..USUAL
+        },
+    },
+    Preset {
+        name: "Festival",
+        note: "Everything moves, brightly",
+        styles: Styles {
+            background: Background::Aurora,
+            viz_style: VizStyle::Fireworks,
+            lyrics_motion: LyricsMotion::Pulse,
+            panel_opacity: 0.55,
+            flow_speed: 1.8,
+            color_strength: 0.9,
+            pulse_strength: 2.0,
+            viz_soft: false,
+            viz_light: 1.3,
+            viz_reaction: Reaction::Lively,
+            viz_sensitivity: 1.4,
+            viz_light_high: true,
+            viz_light_bass: true,
+            viz_light_up: 1.3,
+            viz_wild: true,
+            wild_sensitivity: 1.6,
+            wild_colours: 1.8,
+            cover_change: CoverChange::Cube,
+            ..USUAL
+        },
+    },
+    Preset {
+        name: "Terminal",
+        note: "Plain, square, to the point",
+        styles: Styles {
+            look: Look::Clean,
+            typeface: Typeface::Pixel,
+            background: Background::Solid,
+            visualiser_style: VisualiserStyle::Blocks,
+            seek_style: SeekStyle::Line,
+            viz_style: VizStyle::Steps,
+            lyrics_motion: LyricsMotion::Fade,
+            corners: Corners::Square,
+            panel_opacity: 0.95,
+            panel_tint: 0.0,
+            color_strength: 0.2,
+            visualiser_bass: BassAt::Left,
+            pulse: false,
+            viz_soft: false,
+            viz_beat: false,
+            viz_colours: false,
+            lyrics_blur: false,
+            ..USUAL
+        },
+    },
+    Preset {
+        name: "Space",
+        note: "Drifting through the dark",
+        styles: Styles {
+            look: Look::Acrylic,
+            typeface: Typeface::Google,
+            visualiser_style: VisualiserStyle::Spectrum,
+            seek_style: SeekStyle::Wavy,
+            viz_style: VizStyle::Tunnel,
+            lyrics_motion: LyricsMotion::Stage,
+            blur: 0.7,
+            panel_opacity: 0.45,
+            flow_speed: 0.4,
+            color_strength: 0.7,
+            viz_custom: true,
+            viz_blur: 0.5,
+            viz_seen: 1.2,
+            viz_light_bass: true,
+            lyrics_align: LyricsAlign::Centre,
+            ..USUAL
+        },
+    },
+    Preset {
+        name: "Still",
+        note: "No visualiser, little motion",
+        styles: Styles {
+            look: Look::Clean,
+            typeface: Typeface::Rounded,
+            visualiser: Visualiser::Off,
+            seek_style: SeekStyle::Line,
+            viz_style: VizStyle::Particles,
+            lyrics_motion: LyricsMotion::Fade,
+            corners: Corners::Rounder,
+            panel_opacity: 0.6,
+            flow_speed: 0.2,
+            color_strength: 0.6,
+            pulse: false,
+            viz_reaction: Reaction::Calm,
+            viz_beat: false,
+            ..USUAL
         },
     },
 ];
@@ -1009,6 +1333,11 @@ impl Styles {
             viz_style: VizStyle::ALL[any(VizStyle::ALL.len())],
             cover_style: CoverStyle::ALL[any(CoverStyle::ALL.len())],
             lyrics_motion: LyricsMotion::ALL[any(LyricsMotion::ALL.len())],
+            corners: Corners::ALL[any(Corners::ALL.len())],
+            viz_soft: any(2) == 0,
+            viz_light_high: any(2) == 0,
+            cover_change: CoverChange::ALL[any(CoverChange::ALL.len())],
+            ..USUAL
         }
     }
 }
@@ -1312,6 +1641,22 @@ impl Prefs {
         if native.get("viz_reaction").is_none() && prefs.styles() == (Styles { viz_style: VizStyle::Glow, ..liquid }) {
             prefs.set_styles(liquid);
         }
+        // Up to 0.7.9 a mix had only the styles. What it doesn't say stays as it is.
+        let now = prefs.styles();
+        if let Some(mine) = prefs.mine.as_mut().filter(|_| native["mine"].get("corners").is_none()) {
+            *mine = Styles {
+                look: mine.look,
+                typeface: mine.typeface,
+                background: mine.background,
+                visualiser: mine.visualiser,
+                visualiser_style: mine.visualiser_style,
+                seek_style: mine.seek_style,
+                viz_style: mine.viz_style,
+                cover_style: mine.cover_style,
+                lyrics_motion: mine.lyrics_motion,
+                ..now
+            };
+        }
         prefs
     }
 
@@ -1327,6 +1672,33 @@ impl Prefs {
             viz_style: self.viz_style,
             cover_style: self.cover_style,
             lyrics_motion: self.lyrics_motion,
+            corners: self.corners,
+            blur: self.blur,
+            panel_opacity: self.panel_opacity,
+            panel_tint: self.panel_tint,
+            flow_speed: self.flow_speed,
+            color_strength: self.color_strength,
+            visualiser_bass: self.visualiser_bass,
+            pulse: self.pulse,
+            pulse_strength: self.pulse_strength,
+            viz_soft: self.viz_soft,
+            viz_custom: self.viz_custom,
+            viz_blur: self.viz_blur,
+            viz_seen: self.viz_seen,
+            viz_light: self.viz_light,
+            viz_reaction: self.viz_reaction,
+            viz_sensitivity: self.viz_sensitivity,
+            viz_beat: self.viz_beat,
+            viz_light_high: self.viz_light_high,
+            viz_light_bass: self.viz_light_bass,
+            viz_light_up: self.viz_light_up,
+            viz_colours: self.viz_colours,
+            viz_wild: self.viz_wild,
+            wild_sensitivity: self.wild_sensitivity,
+            wild_colours: self.wild_colours,
+            cover_change: self.cover_change,
+            lyrics_align: self.lyrics_align,
+            lyrics_blur: self.lyrics_blur,
         }
     }
 
@@ -1340,6 +1712,33 @@ impl Prefs {
         self.viz_style = s.viz_style;
         self.cover_style = s.cover_style;
         self.lyrics_motion = s.lyrics_motion;
+        self.corners = s.corners;
+        self.blur = s.blur;
+        self.panel_opacity = s.panel_opacity;
+        self.panel_tint = s.panel_tint;
+        self.flow_speed = s.flow_speed;
+        self.color_strength = s.color_strength;
+        self.visualiser_bass = s.visualiser_bass;
+        self.pulse = s.pulse;
+        self.pulse_strength = s.pulse_strength;
+        self.viz_soft = s.viz_soft;
+        self.viz_custom = s.viz_custom;
+        self.viz_blur = s.viz_blur;
+        self.viz_seen = s.viz_seen;
+        self.viz_light = s.viz_light;
+        self.viz_reaction = s.viz_reaction;
+        self.viz_sensitivity = s.viz_sensitivity;
+        self.viz_beat = s.viz_beat;
+        self.viz_light_high = s.viz_light_high;
+        self.viz_light_bass = s.viz_light_bass;
+        self.viz_light_up = s.viz_light_up;
+        self.viz_colours = s.viz_colours;
+        self.viz_wild = s.viz_wild;
+        self.wild_sensitivity = s.wild_sensitivity;
+        self.wild_colours = s.wild_colours;
+        self.cover_change = s.cover_change;
+        self.lyrics_align = s.lyrics_align;
+        self.lyrics_blur = s.lyrics_blur;
     }
 
     /// Keeps a mix someone made, before a theme or a surprise takes its place:
@@ -1723,12 +2122,12 @@ mod tests {
     fn themes_set_every_style_and_nothing_else() {
         // The first theme is what a new user starts with.
         assert_eq!(Prefs::default().styles(), PRESETS[0].styles);
-        let mine = Prefs { flow_speed: 0.4, custom_color: "#123456".into(), cover_change: CoverChange::Cube, ..Prefs::default() };
+        let mine = Prefs { lyrics_size: LyricsSize::Large, custom_color: "#123456".into(), frame_rate: FrameRate::Thirty, ..Prefs::default() };
         for (i, preset) in PRESETS.iter().enumerate() {
             let mut prefs = mine.clone();
             prefs.set_styles(preset.styles);
             assert_eq!(prefs.styles().preset(), Some(i), "{}: themes differ, and are recognised", preset.name);
-            assert_eq!((prefs.flow_speed, prefs.custom_color.as_str(), prefs.cover_change), (0.4, "#123456", CoverChange::Cube));
+            assert_eq!((prefs.lyrics_size, prefs.custom_color.as_str(), prefs.frame_rate), (LyricsSize::Large, "#123456", FrameRate::Thirty));
         }
         // One change, and it is a mix of your own.
         let own = Styles { seek_style: SeekStyle::Dots, ..PRESETS[0].styles };
@@ -1740,6 +2139,10 @@ mod tests {
         ui["native"]["mine"]["look"] = "holo".into();
         assert_eq!(Prefs::from_ui(&ui).mine, Some(Styles { look: Look::default(), ..own }));
         assert_eq!(Styles::default(), PRESETS[0].styles);
+        // One from before themes set the finer things keeps yours as they are.
+        ui["native"]["mine"] = serde_json::json!({ "look": "clean", "seek_style": "dots" });
+        ui["native"]["blur"] = 0.75.into();
+        assert_eq!(Prefs::from_ui(&ui).mine, Some(Styles { look: Look::Clean, seek_style: SeekStyle::Dots, blur: 0.75, ..USUAL }));
     }
 
     #[test]

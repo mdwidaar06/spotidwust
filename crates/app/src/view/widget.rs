@@ -228,7 +228,7 @@ fn tab(app: &App, tab: DrawerTab) -> Element<'_, Message> {
                 _ => None,
             },
             text_color: color,
-            border: Border { radius: 999.0.into(), ..Border::default() },
+            border: Border { radius: theme::round(999.0).into(), ..Border::default() },
             ..button::Style::default()
         })
         .on_press(m(Wgt::Tab(tab)));

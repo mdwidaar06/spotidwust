@@ -60,7 +60,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
             .padding(4)
             .style(|_, st| button::Style {
                 background: matches!(st, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(theme::hover())),
-                border: Border { radius: 12.0.into(), ..Border::default() },
+                border: Border { radius: theme::round(12.0).into(), ..Border::default() },
                 ..button::Style::default()
             })
             .on_press(press)
@@ -71,7 +71,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
         text(index + 1).size(theme::T_BODY).color(if playing { theme::accent() } else { theme::FAINT }).into()
     };
     let thumb: Element<'a, Message> = match app.covers.thumb(item.image.as_deref()) {
-        Some(h) => image(h).width(THUMB).height(THUMB).border_radius(4).into(),
+        Some(h) => image(h).width(THUMB).height(THUMB).border_radius(theme::round(4.0)).into(),
         None => container(Space::new()).width(THUMB).height(THUMB).style(theme::rounded(4.0, theme::well())).into(),
     };
     // Artist names (or the podcast) open their page.

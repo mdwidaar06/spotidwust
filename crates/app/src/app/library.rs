@@ -920,8 +920,7 @@ impl App {
             async move {
                 match kind {
                     EntryKind::Playlist => {
-                        let (info, items) = tokio::join!(core.web.playlist(&id), core.web.playlist_items(&id, 10_000));
-                        Ok((info.map_err(err)?, items.map_err(err)?))
+                        core.playlist(&id).await.map_err(err)
                     }
                     _ => {
                         let mut info = core.web.album(&id).await.map_err(err)?;
@@ -1153,7 +1152,7 @@ impl App {
     /// Songs of a playlist or album, for dropping or playing it whole.
     pub(super) async fn collection_uris(core: &spotidwid_core::Core, kind: EntryKind, id: &str) -> Result<Vec<Item>, String> {
         Ok(match kind {
-            EntryKind::Playlist => core.web.playlist_items(id, 10_000).await.map_err(err)?.iter().filter_map(|e| to_item(web::entry_track(e), None)).collect(),
+            EntryKind::Playlist => core.playlist(id).await.map_err(err)?.1.iter().filter_map(|e| to_item(web::entry_track(e), None)).collect(),
             _ => {
                 let album = core.web.album(id).await.map_err(err)?;
                 core.web.album_tracks(id).await.map_err(err)?.iter().filter_map(|t| to_item(t, Some(&album))).collect()

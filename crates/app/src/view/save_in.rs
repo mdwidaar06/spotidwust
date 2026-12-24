@@ -140,7 +140,7 @@ pub fn picker(app: &App) -> Option<Element<'_, Message>> {
     }
     for e in app.editable_playlists().filter(|e| wanted(&e.name)) {
         let art: Element<'_, Message> = match e.thumb().and_then(|u| app.covers.get(&u).cloned()) {
-            Some(h) => iced::widget::image(h).width(32).height(32).border_radius(4).into(),
+            Some(h) => iced::widget::image(h).width(32).height(32).border_radius(theme::round(4.0)).into(),
             None => container(icon(Icon::ListMusic, 14.0, theme::FAINT)).center(32).style(theme::rounded(4.0, theme::well())).into(),
         };
         let reading = p.reading.contains(&e.id);

@@ -423,7 +423,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
             let fill = Rectangle::new(Point::new(b.x + from * b.width, y), Size::new((to - from) * b.width, thickness));
             (track, fill, Point::new(b.x + v * b.width, b.center_y()))
         };
-        let round = Border { radius: (thickness / 2.0).into(), ..Border::default() };
+        let round = Border { radius: super::theme::round(thickness / 2.0).into(), ..Border::default() };
         renderer.fill_quad(Quad { bounds: track, border: round, ..Quad::default() }, Background::Color(TRACK));
         let paint = match self.ramp {
             // The colours of the whole bar, as far as the part played goes.
@@ -443,7 +443,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
             renderer.fill_quad(
                 Quad {
                     bounds: Rectangle::new(Point::new(thumb.x - r, thumb.y - r), Size::new(r * 2.0, r * 2.0)),
-                    border: Border { radius: r.into(), ..Border::default() },
+                    border: Border { radius: super::theme::round(r).into(), ..Border::default() },
                     shadow: super::theme::shadow(Color::from_rgba(0.0, 0.0, 0.0, 0.35), 1.0, 6.0),
                     ..Quad::default()
                 },

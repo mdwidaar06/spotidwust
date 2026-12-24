@@ -466,6 +466,24 @@ fn playlists() -> Vec<serde_json::Value> {
     (0..PLAYLISTS.len()).map(playlist_json).collect()
 }
 
+/// Made-up shelves for Home.
+pub fn shelves() -> spotidwid_core::home::Shelves {
+    let mix = |i: usize, name: String| {
+        let who: Vec<&str> = (0..3).map(|k| SONGS[(i * 3 + k) % SONGS.len()].1).collect();
+        serde_json::json!({
+            "id": format!("demopl{i:016}"), "uri": format!("spotify:playlist:{}", format!("demopl{i:016}")), "name": name, "description": format!("{} and more", who.join(", ")),
+            "images": [{ "url": format!("demo://cover/{}", (i + 1) % 6), "width": 300 }], "owner": { "id": "spotify", "display_name": "Spotify" },
+        })
+    };
+    let made = ["Discover Weekly", "Release Radar", "Daily Mix 1", "Daily Mix 2", "Daily Mix 3", "Daily Mix 4", "On Repeat", "Repeat Rewind"];
+    let mixes = ["Chill Mix", "Indie Mix", "Upbeat Mix", "90s Mix", "Moody Mix"];
+    spotidwid_core::home::Shelves {
+        made_for_you: made.iter().enumerate().map(|(i, name)| mix(i, name.to_string())).collect(),
+        top_mixes: mixes.iter().enumerate().map(|(i, name)| mix(i + 4, name.to_string())).collect(),
+        new_releases: distinct(|s| s.2).into_iter().rev().map(album_json).collect(),
+    }
+}
+
 fn album_json(i: usize) -> serde_json::Value {
     let (_, artist, album) = SONGS[i % SONGS.len()];
     serde_json::json!({

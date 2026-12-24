@@ -744,7 +744,11 @@ impl App {
             Page::Search => Task::batch([op::focus(Search::input_id()), self.entry_covers()]),
             Page::Playlist(_) | Page::Album(_) | Page::Liked => self.load_collection(page),
             Page::Artist(_) | Page::Show(_) | Page::Episodes | Page::Top => self.load_browse(page),
-            Page::Home if self.home.items.is_empty() && !self.home.loading => {
+            Page::Home => {
+                let shelves = self.load_shelves();
+                if !self.home.items.is_empty() || self.home.loading {
+                    return shelves;
+                }
                 self.home.loading = true;
                 let me = self.ask_me();
                 let recent = Task::perform(
@@ -763,7 +767,7 @@ impl App {
                     },
                     Message::Recent,
                 );
-                Task::batch([me, recent])
+                Task::batch([me, recent, shelves])
             }
             _ => Task::none(),
         }
@@ -1172,6 +1176,12 @@ impl App {
     pub fn in_styles<R>(&self, styles: &Styles, draw: impl FnOnce(Scene) -> R) -> R {
         let look = styles.look;
         crate::ui::theme::set_look(look);
+        let shapes = |s: &Styles| {
+            crate::ui::theme::set_panel_alpha(s.panel_opacity);
+            crate::ui::theme::set_panel_tint(s.panel_tint * 4.0);
+            crate::ui::theme::set_corners(s.corners.scale());
+        };
+        shapes(styles);
         crate::ui::theme::set_accent(self.accent_source_in(look));
         let ground = crate::ui::theme::ground();
         let scene = Scene {
@@ -1179,19 +1189,14 @@ impl App {
             background: styles.background,
             viz_style: styles.visualiser_style,
             base: [ground.r, ground.g, ground.b, 1.0],
-            hue: self.hue_in(look),
+            hue: hue(look, styles.color_strength),
             ..self.scene
         };
         let drawn = draw(scene);
         crate::ui::theme::set_look(self.prefs.look);
+        shapes(&self.prefs.styles());
         crate::ui::theme::set_accent(self.accent_source());
         drawn
-    }
-
-    /// How strongly the backdrop colours the window. The flat looks are
-    /// quieter: their panels let the colours through unblurred.
-    fn hue_in(&self, look: Look) -> f32 {
-        self.prefs.color_strength.clamp(0.0, 1.0) * if look.floats() { 1.0 } else { 0.8 }
     }
 
     /// Copies animated values into the scene the shaders read.
@@ -1207,7 +1212,7 @@ impl App {
         crate::ui::theme::set_accent(self.accent_source());
         let base = crate::ui::theme::ground();
         self.scene.base[..3].copy_from_slice(&[base.r, base.g, base.b]);
-        self.scene.hue = self.hue_in(look);
+        self.scene.hue = hue(look, self.prefs.color_strength);
         self.scene.blur_scale = (self.prefs.blur * 2.0).clamp(0.0, 2.0);
         crate::ui::theme::set_panel_alpha(self.prefs.panel_opacity);
         crate::ui::theme::set_panel_tint(self.prefs.panel_tint * 4.0);
@@ -1529,13 +1534,20 @@ impl App {
                 }
                 let status = self.ask_auth();
                 if kind == Kind::Playback {
-                    // Beside Soloist it's only for asking: what an artist's page couldn't get, too.
+                    let mut tasks = vec![status];
+                    // Beside Soloist it's only for asking: what Home and an artist's page couldn't get, too.
                     if self.engine.engine == engine::Engine::Soloist {
-                        let page = self.page;
-                        let again = if signed && matches!(page, Page::Artist(_)) { self.update(Message::Browse(browse::Browse::Retry(page))) } else { Task::none() };
-                        return Task::batch([status, again]);
+                        if signed {
+                            self.auth.playback = true;
+                            tasks.push(self.load_shelves());
+                            if matches!(self.page, Page::Artist(_)) {
+                                tasks.push(self.update(Message::Browse(browse::Browse::Retry(self.page))));
+                            }
+                        }
+                    } else {
+                        tasks.push(self.start_engine());
                     }
-                    return Task::batch([status, self.start_engine()]);
+                    return Task::batch(tasks);
                 }
                 return status;
             }
@@ -1568,14 +1580,18 @@ impl App {
             }
             Message::EngineStarted(result) => {
                 self.busy = self.signing_in.map(|_| IN_BROWSER);
+                // Home's shelves waited for its connection. Without it they get one of their own.
+                self.browse.shelves.may_ask = true;
+                let shelves = if self.page == Page::Home { self.load_shelves() } else { Task::none() };
                 match result {
                     Ok(state) => {
                         self.auth.engine_ready = true;
                         let old = self.follow_player(state);
-                        return self.after_player_change(&old);
+                        return Task::batch([shelves, self.after_player_change(&old)]);
                     }
                     Err(e) => self.toast(format!("Playback couldn't start: {e}")),
                 }
+                return shelves;
             }
             Message::OpenUrl(url) => {
                 let _ = open::that_detached(url);
@@ -2153,6 +2169,9 @@ pub fn window_settings(prefs: &Prefs) -> window::Settings {
     #[cfg(target_os = "windows")]
     {
         settings.platform_specific.corner_preference = window::settings::platform::CornerPreference::Round;
+        if prefs.corners == crate::prefs::Corners::Square {
+            settings.platform_specific.corner_preference = window::settings::platform::CornerPreference::DoNotRound;
+        }
     }
     settings
 }
@@ -2182,6 +2201,12 @@ fn hwnd_of(w: &dyn window::Window) -> Option<usize> {
         }
     }
     None
+}
+
+/// How strongly the backdrop colours the window. The flat looks are
+/// quieter: their panels let the colours through unblurred.
+fn hue(look: Look, strength: f32) -> f32 {
+    strength.clamp(0.0, 1.0) * if look.floats() { 1.0 } else { 0.8 }
 }
 
 #[cfg(test)]

@@ -131,7 +131,7 @@ pub fn bead_mode(radius: f32, active: bool) -> Mode {
         (true, Look::Clean) => ([1.0; 3], 0.12),
         (true, _) => (scene().album, 0.22),
     };
-    Mode::Bead { radius, tint, tint_amount }
+    Mode::Bead { radius: theme::round(radius), tint, tint_amount }
 }
 
 /// Clicking a playlist, an album, an artist or a podcast opens its page.
@@ -337,7 +337,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
         .size(theme::T_BODY)
         .style(|t, st| {
             let mut style = theme::input(t, st);
-            style.border.radius = 999.0.into();
+            style.border.radius = theme::round(999.0).into();
             style
         });
     let glass_icon = container(icon(Icon::Search, theme::ICON_ROW, theme::DIM)).padding(Padding { left: 12.0, ..Padding::ZERO }).center_y(Length::Fill);
@@ -402,7 +402,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
 fn title_button(_: &iced::Theme, status: button::Status) -> button::Style {
     button::Style {
         background: Some(iced::Background::Color(if matches!(status, button::Status::Hovered | button::Status::Pressed) { theme::active() } else { theme::well() })),
-        border: iced::Border { radius: 16.0.into(), ..iced::Border::default() },
+        border: iced::Border { radius: theme::round(16.0).into(), ..iced::Border::default() },
         ..button::Style::default()
     }
 }
@@ -576,7 +576,7 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
         let target = app.drag.as_ref().is_some_and(|d| d.target.as_ref() == Some(&Target::Playlist(p.id.clone())));
         let (size, radius) = if narrow { (48.0, 6.0) } else { (32.0, 4.0) };
         let thumb: Element<'_, Message> = match p.thumb().and_then(|u| app.covers.get(&u).cloned()) {
-            Some(h) => iced::widget::image(h).width(size).height(size).border_radius(radius).into(),
+            Some(h) => iced::widget::image(h).width(size).height(size).border_radius(theme::round(radius)).into(),
             None => container(icon(Icon::ListMusic, if narrow { 18.0 } else { 14.0 }, theme::FAINT)).center(size).style(theme::rounded(radius, theme::well())).into(),
         };
         let open = open(p);

@@ -101,20 +101,74 @@ pub async fn releases(session: &Session, artist: &str) -> Result<Vec<Value>> {
     let answer = session.spclient().get_artist_metadata(&SpotifyUri::Artist { id }).await?;
     let known = groups(&told::Artist::parse_from_bytes(&answer)?);
     let uris: Vec<String> = known.iter().map(|(uri, _)| uri.clone()).collect();
-    let asked = uris.chunks(AT_ONCE).map(|some| async move { session.spclient().get_extended_metadata(ask(some, ALBUMS)).await });
     let mut albums = HashMap::new();
-    for answer in futures_util::future::join_all(asked).await {
-        match answer {
-            Ok(answer) => albums.extend(read_albums(answer)),
-            Err(e) => log::warn!("some of the artist's releases: {e}"),
+    // What an answer leaves out is asked for once more, fewer at a time.
+    for at_once in [AT_ONCE, AT_ONCE / 4] {
+        let missing: Vec<String> = uris.iter().filter(|uri| !albums.contains_key(*uri)).cloned().collect();
+        let asked = missing.chunks(at_once).map(|some| async move { session.spclient().get_extended_metadata(ask(some, ALBUMS)).await });
+        for answer in futures_util::future::join_all(asked).await {
+            match answer {
+                Ok(answer) => albums.extend(read_albums(answer)),
+                Err(e) => log::warn!("some of the artist's releases: {e}"),
+            }
         }
     }
+    log::info!("{} of an artist's {} releases over the player's connection", albums.len(), known.len());
     let tagged = known.iter().filter_map(|(uri, group)| {
         let mut album = albums.remove(uri)?;
         album["album_group"] = (*group).into();
         Some(album)
     });
     Ok(tagged.collect())
+}
+
+/// Where Spotify's own artist page comes from, and what it asks.
+pub(crate) const PARTNER: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
+const OVERVIEW: &str = "4bc52527bb77a5f8bbb9afe491e9aa725698d29ab73bff58d49169ee29800167";
+
+/// The releases on Spotify's own artist page: the newest of each kind.
+pub async fn overview(session: &Session, http: &reqwest::Client, artist: &str) -> Result<Vec<Value>> {
+    let login = session.login5().auth_token().await?;
+    let client_token = session.spclient().client_token().await?;
+    let query = json!({
+        "operationName": "queryArtistOverview",
+        "variables": { "uri": format!("spotify:artist:{artist}"), "locale": "", "includePrerelease": true },
+        "extensions": { "persistedQuery": { "version": 1, "sha256Hash": OVERVIEW } },
+    });
+    let answer = http.post(PARTNER).bearer_auth(&login.access_token).header("client-token", client_token).json(&query).send().await?;
+    Ok(read_overview(&answer.error_for_status()?.json().await?))
+}
+
+fn read_overview(answer: &Value) -> Vec<Value> {
+    let page = &answer["data"]["artistUnion"]["discography"];
+    let parts = [("albums", "album"), ("singles", "single"), ("compilations", "compilation"), ("popularReleasesAlbums", "")];
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for (part, group) in parts {
+        for item in page[part]["items"].as_array().into_iter().flatten() {
+            // Of one that came out more than once, the first is the current one.
+            let album = item["releases"]["items"].get(0).unwrap_or(item);
+            let (Some(uri), Some(name)) = (album["uri"].as_str(), album["name"].as_str()) else { continue };
+            let Some(id) = uri.strip_prefix("spotify:album:") else { continue };
+            if !seen.insert(id.to_string()) {
+                continue;
+            }
+            let kind = album["type"].as_str().unwrap_or("album").to_lowercase();
+            let date = &album["date"];
+            let date = match (date["year"].as_u64(), date["month"].as_u64(), date["day"].as_u64()) {
+                (Some(year), Some(month), Some(day)) => format!("{year:04}-{month:02}-{day:02}"),
+                (Some(year), ..) => format!("{year:04}"),
+                _ => String::new(),
+            };
+            let images: Vec<Value> = album["coverArt"]["sources"].as_array().into_iter().flatten().filter(|i| i["url"].is_string()).cloned().collect();
+            let group = if group.is_empty() { kind.as_str() } else { group };
+            found.push(json!({
+                "id": id, "uri": uri, "name": name, "album_group": group, "album_type": kind, "release_date": date,
+                "images": images, "total_tracks": album["tracks"]["totalCount"].as_u64().unwrap_or(0),
+            }));
+        }
+    }
+    found
 }
 
 /// The albums of an artist with the part of the page each belongs in. Of one
@@ -221,6 +275,21 @@ mod tests {
         let item = &found[A];
         assert_eq!((item.name.as_str(), item.artists[0].name.as_str(), item.album.as_ref().unwrap().name.as_str(), item.duration_ms), ("Lift", "Paper", "Kites", 61_000));
         assert_eq!(item.image.as_deref(), Some(format!("https://i.scdn.co/image/{}", "02".repeat(20)).as_str()));
+    }
+
+    #[test]
+    fn spotifys_artist_page_has_releases_too() {
+        let album = |id: &str, kind: &str| json!({ "uri": format!("spotify:album:{id}"), "name": id, "type": kind, "date": { "year": 2024, "month": 3, "day": 9 }, "coverArt": { "sources": [{ "url": "u", "width": 300, "height": 300 }] }, "tracks": { "totalCount": 5 } });
+        let group = |id: &str, kind: &str| json!({ "releases": { "items": [album(id, kind)] } });
+        let answer = json!({ "data": { "artistUnion": { "discography": {
+            "albums": { "items": [group("a", "ALBUM"), { "releases": { "items": [] } }] }, "singles": { "items": [group("s", "EP")] },
+            "popularReleasesAlbums": { "items": [album("a", "ALBUM"), album("p", "SINGLE")] },
+        } } } });
+        let found = read_overview(&answer);
+        let seen: Vec<_> = found.iter().map(|a| (a["id"].as_str().unwrap(), a["album_group"].as_str().unwrap(), a["album_type"].as_str().unwrap())).collect();
+        assert_eq!(seen, [("a", "album", "album"), ("s", "single", "ep"), ("p", "single", "single")]);
+        assert_eq!((found[0]["release_date"].as_str(), found[0]["total_tracks"].as_u64()), (Some("2024-03-09"), Some(5)));
+        assert!(read_overview(&json!({ "errors": [] })).is_empty());
     }
 
     #[test]

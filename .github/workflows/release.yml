@@ -310,7 +310,7 @@ jobs:
             echo
             echo "### See it move"
             echo
-            for picture in "new|New visualiser styles: Fireworks, Tunnel, Particles and Record" "settings-logos|Picking a logo in Settings" "visualisers|Visualisers in the full-screen view" "lyrics|Lyrics moving along with the song" "looks|The four looks: Liquid Glass, Acrylic, Material and Clean"; do
+            for picture in "themes|Seven of the seventeen themes" "home|Home with your mixes" "new|New visualiser styles: Fireworks, Tunnel, Particles and Record" "settings-logos|Picking a logo in Settings" "visualisers|Visualisers in the full-screen view" "lyrics|Lyrics moving along with the song" "looks|The four looks: Liquid Glass, Acrylic, Material and Clean"; do
               echo "<img src=\"https://raw.githubusercontent.com/$REPO/$TAG/docs/pictures/${picture%%|*}.webp\" width=\"800\" alt=\"${picture#*|}\">"
               echo
             done

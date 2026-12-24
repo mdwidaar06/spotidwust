@@ -23,6 +23,7 @@ pub mod service;
 pub mod sink;
 pub mod soloist;
 mod details;
+pub mod home;
 pub mod speakers;
 pub mod update;
 pub mod web;
