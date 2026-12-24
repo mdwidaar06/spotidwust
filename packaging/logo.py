@@ -1,64 +1,47 @@
 #!/usr/bin/env python3
-"""Draws the logo and makes every icon file of the app from it.
+"""Makes every icon file of the app from the logo drawings.
 
     python3 packaging/logo.py
 
-Written to crates/app/assets:
-    logo.svg, logo-20.svg, -24, -32 and -40   what the app itself shows
+The drawings are crates/app/assets/logos/groove-light.svg, and
+groove-light-small.svg for sizes of 40 px and below, which has heavier strokes
+so they stay clear when small. Written to crates/app/assets:
     icon-256.png, icon-64.png                 window and tray
-    tray-mac.png                              the menu bar, one colour
+    tray-mac.png                              the menu bar, one colour: the mark alone
     icon.ico                                  16 20 24 32 40 48 64 256
     icon.icns                                 16 to 1024
 and to packaging/windows:
     installer-header.bmp (150x57), installer-sidebar.bmp (164x314)
 
-Small icons have drawings of their own, where one unit is one pixel, so their
-edges are sharp. Needs Python with Pillow, and Node with Playwright (Chromium).
+Needs Python with Pillow, and Node with Playwright (Chromium), which renders the SVGs.
 """
-import io, json, os, struct, subprocess, tempfile
+import io, json, os, re, struct, subprocess, tempfile
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "crates", "app", "assets")
 WINDOWS = os.path.join(ROOT, "packaging", "windows")
-INK, PAPER, ACCENT, EDGE = "#1b1a1f", "#ebe5d9", "#df8a6c", "#3b3842"
+LOGO = os.path.join(ASSETS, "logos", "groove-light.svg")
+LOGO_SMALL = os.path.join(ASSETS, "logos", "groove-light-small.svg")
+INK, PAPER = "#1b1a1f", "#ebe5d9"  # installer bitmaps
 
 # ------------------------------------------------------------------ the drawing
-MASTER = 1024
-SMALL = (16, 20, 24, 32, 40)
+SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256, 512, 1024)
+SMALL = 40  # up to this size the small drawing is used
+MARK_PX = 36
 
-def smile(n):
-    """Two pause bars for eyes and a smile under them, on a grid of `n`."""
-    if n == MASTER:
-        eyes, mouth = (350, 108, 250, 284, 54), (384, 640, 664, 128, 68)
-    else:
-        # The left bar: x, width, top, height, rounding. The right one mirrors it.
-        eyes = {16: (5, 2, 3, 6, 0.5), 20: (7, 2, 4, 7, 0.5), 24: (7, 3, 5, 9, 1.5), 32: (10, 4, 7, 12, 2), 40: (12, 5, 9, 15, 2.5)}[n]
-        # The curve: from x to x, at y, how deep, how thick.
-        mouth = {24: (8.5, 15.5, 17, 4, 2), 32: (11.5, 20.5, 22.5, 5.4, 2.6), 40: (14.4, 25.6, 28.1, 6.8, 3.2)}.get(n)
-    x, w, top, h, rx = eyes
-    bars = "".join(f'  <rect x="{at}" y="{top}" width="{w}" height="{h}" rx="{rx}" fill="{PAPER}"/>\n' for at in (x, n - x - w))
-    if mouth:
-        x0, x1, y, deep, thick = mouth
-        return bars + f'  <path d="M{x0} {y} Q{n / 2:g} {y + deep:g} {x1} {y}" fill="none" stroke="{ACCENT}" stroke-width="{thick}" stroke-linecap="round"/>\n'
-    # So small that it's set in whole pixels.
-    y, wide = top + h + 2, n - 2 * x - 2
-    return bars + f'  <path d="M{x} {y}h1v1h{wide}v-1h1v1h-1v1h-{wide}v-1h-1z" fill="{ACCENT}"/>\n'
+def mark_svg():
+    """The two S-shaped strokes of the small drawing alone, in black, on a
+    transparent picture: macOS colours a template image by its alpha only."""
+    with open(LOGO_SMALL) as f:
+        strokes = re.findall(r'<path\b[^>]*stroke="url\([^>]*/>', f.read())
+    assert len(strokes) == 2, strokes
+    strokes = [re.sub(r'stroke="url\([^"]*\)"', 'stroke="#000"', p) for p in strokes]
+    # The strokes reach x 210 to 814 and y 110 to 914 on the 1024 grid: a square around them.
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824">\n'
+            + "\n".join(strokes) + "\n</svg>\n")
 
-def svg(n, body):
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}">\n{body}</svg>\n'
-
-def logo(n):
-    """The smile on its tile. A hairline keeps the tile's shape on a dark taskbar."""
-    r, w = {16: 3.5, 20: 4.5, 24: 5.5, 32: 7, 40: 9, MASTER: 230}[n], 4 if n == MASTER else 1
-    tile = (f'  <rect width="{n}" height="{n}" rx="{r}" fill="{INK}"/>\n'
-            f'  <rect x="{w / 2:g}" y="{w / 2:g}" width="{n - w}" height="{n - w}" rx="{r - w / 2:g}" fill="none" stroke="{EDGE}" stroke-width="{w}"/>\n')
-    return svg(n, tile + smile(n))
-
-def mark():
-    """The smile alone in black, filling its picture: macOS colours it to match the menu bar."""
-    body = smile(MASTER).replace(PAPER, "#000").replace(ACCENT, "#000")
-    return svg(MASTER, body).replace(f"0 0 {MASTER} {MASTER}", "190 190 644 644")
+# ------------------------------------------------------------------ pictures
 
 # ------------------------------------------------------------------ pictures
 RENDER_JS = r"""
@@ -103,17 +86,14 @@ def svg_job(svg_path, px, out):
     return dict(html=html, out=out, w=px, h=px, transparent=True)
 
 def pictures(tmp):
-    """size -> picture. 48 and 64 are the drawings for 24 and 32 doubled, the
-    bigger ones come from the master."""
-    plan = {n: n for n in SMALL} | {48: 24, 64: 32} | {n: MASTER for n in (128, 256, 512, 1024)}
-    for grid in set(plan.values()):
-        with open(os.path.join(tmp, f"{grid}.svg"), "w") as f:
-            f.write(logo(grid))
-    with open(os.path.join(tmp, "mark.svg"), "w") as f:
-        f.write(mark())
-    chromium([svg_job(os.path.join(tmp, f"{grid}.svg"), n, os.path.join(tmp, f"{n}.png")) for n, grid in plan.items()]
-             + [svg_job(os.path.join(tmp, "mark.svg"), 36, os.path.join(tmp, "mark.png"))])
-    return {n: Image.open(os.path.join(tmp, f"{n}.png")).convert("RGBA").copy() for n in plan}
+    """size -> picture, each drawn from the SVG for its size."""
+    jobs = [svg_job(LOGO_SMALL if n <= SMALL else LOGO, n, os.path.join(tmp, f"{n}.png")) for n in SIZES]
+    mark = os.path.join(tmp, "mark.svg")
+    with open(mark, "w") as f:
+        f.write(mark_svg())
+    jobs.append(svg_job(mark, MARK_PX, os.path.join(tmp, "mark.png")))
+    chromium(jobs)
+    return {n: Image.open(os.path.join(tmp, f"{n}.png")).convert("RGBA").copy() for n in SIZES}
 
 # ------------------------------------------------------------------ ICO
 def png_bytes(im):
@@ -261,9 +241,6 @@ def save_bmp(png, path, size):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         images = pictures(tmp)
-        for grid, name in [(MASTER, "logo.svg")] + [(n, f"logo-{n}.svg") for n in SMALL if n > 16]:
-            with open(os.path.join(ASSETS, name), "w") as f:
-                f.write(logo(grid))
         for n in (256, 64):
             images[n].save(os.path.join(ASSETS, f"icon-{n}.png"), optimize=True)
         Image.open(os.path.join(tmp, "mark.png")).convert("RGBA").save(os.path.join(ASSETS, "tray-mac.png"), optimize=True)

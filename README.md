@@ -1,4 +1,4 @@
-<p align="center"><img src="crates/app/assets/logo.svg" width="96" alt=""></p>
+<p align="center"><img src="crates/app/assets/logos/groove-light.svg" width="96" alt=""></p>
 
 <h1 align="center">Spotidwid</h1>
 
