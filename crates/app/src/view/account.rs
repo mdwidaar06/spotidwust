@@ -2,6 +2,8 @@
 //! button and the account button (your profile picture), and the account
 //! menu that grows out of it.
 use super::anchor::anchor;
+use super::engine::works;
+use super::settings::{action, setting};
 use super::{icon, icon_button, tip_for, BOLD, GAP, SEMIBOLD};
 use crate::app::account::{initial, Acc};
 use crate::app::{App, Message, Pnl};
@@ -11,7 +13,8 @@ use crate::ui::line::one_line;
 use crate::ui::theme;
 use crate::ui::trail::trail;
 use iced::mouse;
-use iced::widget::{button, column, container, image, mouse_area, opaque, row, space, stack, text, Space};
+use spotidwid_core::auth::Kind;
+use iced::widget::{button, column, container, image, mouse_area, opaque, row, space, stack, text, text_input, Space};
 use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Point};
 
 /// The account menu's width.
@@ -23,7 +26,7 @@ const BUTTON_AVATAR: f32 = 26.0;
 pub fn top_bar(app: &App) -> Element<'_, Message> {
     let friends_open = app.prefs.panel == Some(Panel::Friends) && !app.panel.full;
     let friends = icon_button(Icon::Users, "Friend activity", Message::Panel(Pnl::Toggle(Panel::Friends)), friends_open);
-    row![friends, account_button(app)].spacing(theme::S1).align_y(Alignment::Center).into()
+    row![].push(super::updates::badge(app)).push(friends).push(account_button(app)).spacing(theme::S1).align_y(Alignment::Center).into()
 }
 
 /// Who is signed in, as the button and the menu show it.
@@ -125,6 +128,49 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
     let close = Message::Account(Acc::Close);
     let scrim = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(close.clone()).on_right_press(close).interaction(mouse::Interaction::Idle);
     Some(stack![scrim, placed].into())
+}
+
+/// The setup guide, with what to enter in Spotify's dashboard.
+const GUIDE: &str = "https://github.com/mdwidaar06/spotidwust/blob/native-iced/SETUP-WINDOWS.md";
+
+/// Settings → App → Account: who is signed in, and the Client ID it goes by.
+pub fn settings(app: &App) -> Vec<Element<'_, Message>> {
+    let a = &app.auth;
+    let inside = signed_in(app);
+    let name = display_name(app);
+    let pic: Element<'_, Message> = if inside { avatar(app, app.account.image.as_deref(), name, 52.0) } else { container(icon(Icon::CircleUserRound, 36.0, theme::DIM)).center(52).into() };
+    let mut who = column![one_line(name).size(theme::T_HEADING).font(BOLD)].spacing(2).width(Length::Fill).clip(true);
+    if inside {
+        let plan = if app.demo { "Spotify Premium".to_string() } else { app.account.plan.as_ref().map(|plan| format!("Spotify {plan}")).unwrap_or_else(|| "Spotify".into()) };
+        who = who.push(text(plan).size(theme::T_BODY).color(theme::DIM));
+        if let Some(id) = &app.me_id {
+            who = who.push(one_line(format!("Connected as {id}")).size(theme::T_SMALL).color(theme::FAINT));
+        }
+    } else {
+        who = who.push(text("Authorize your Client ID below to sign in.").size(theme::T_BODY).color(theme::DIM));
+    }
+    let mut head = row![pic, who].spacing(theme::S4).align_y(Alignment::Center).padding([theme::S3, theme::S3]);
+    if inside {
+        head = head.push(crate::ui::hold::hold("Sign out", Message::SignOut).danger(true));
+    }
+
+    let id = text_input("32 letters and numbers", &app.client_id_input).on_input(Message::ClientId).on_submit(Message::SaveClientId).size(theme::T_BODY).padding([6.0, 10.0]).width(290).style(theme::input);
+    let mut own = row![id].spacing(theme::S2).align_y(Alignment::Center);
+    if app.client_id_input.trim() != a.client_id {
+        own = own.push(action("Save", Message::SaveClientId));
+    }
+    let main = |label, press: Option<Message>| -> Element<'_, Message> { button(text(label).size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::pill(theme::accent())).on_press_maybe(press).into() };
+    let may = |kind, ready: bool| (ready && !app.demo && app.may_sign_in(kind)).then_some(Message::SignIn(kind));
+    let web = if inside { works("Authorized") } else { main("Authorize", may(Kind::Web, a.client_id_valid)) };
+    let player = if a.playback || app.demo { works("Authorized") } else { main("Authorize", may(Kind::Playback, true)) };
+    vec![
+        head.into(),
+        setting("Your Client ID", "Spotidwid connects with the one you registered with Spotify.", own.into()),
+        setting("Redirect address", format!("{}  The same for everyone.", a.redirect_uri), action("Copy", Message::Account(Acc::CopyRedirect))),
+        setting("Register Spotidwid", "It takes about two minutes in Spotify's developer dashboard.", action("Setup guide", Message::OpenUrl(GUIDE.into()))),
+        setting("Authorize your Client ID", "For your library, search and playlists. Spotify opens in your browser.", web),
+        setting("Authorize the built-in player", "Also finds artists' popular songs and Spotify's lyrics when you play with Soloist.", player),
+    ]
 }
 
 /// A menu row: icon, label, and a mark on the right (opens in the browser,

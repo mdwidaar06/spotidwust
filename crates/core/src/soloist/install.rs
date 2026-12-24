@@ -51,6 +51,10 @@ impl Build {
     pub fn path(&self, root: &Path) -> PathBuf {
         root.join(&self.digest).join(executable())
     }
+    /// When it stops working, in seconds since 1970.
+    pub fn until(&self) -> u64 {
+        self.built.saturating_add(90 * DAY)
+    }
     pub fn usable(&self, at: u64) -> bool {
         self.built <= at.saturating_add(DAY)
             && at < self.built.saturating_add(90 * DAY)

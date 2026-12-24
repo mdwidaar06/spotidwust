@@ -459,7 +459,7 @@ impl Core {
         let mut start = {
             let s = self.settings.lock();
             let speakers = s.speakers.as_ref().map(|s| s.id.clone()).filter(|_| soloist::chooses_speakers());
-            soloist::Start { run, device_name: s.soloist_device_name.clone(), volume: s.volume, speakers }
+            soloist::Start { run, device_name: s.soloist_device_name.clone(), volume: s.volume, speakers, wishes: soloist::Wishes { quality: s.soloist_quality, normalise: s.soloist_normalisation } }
         };
         // Ones that aren't plugged in now would leave it silent.
         if let Some(id) = start.speakers.take() {
@@ -498,6 +498,11 @@ impl Core {
     /// Has Soloist say again what it plays.
     pub async fn soloist_say_again(&self) -> Result<()> {
         self.soloist.say_again().await
+    }
+
+    /// Which Soloist runs, or ran last.
+    pub fn soloist_about(&self) -> Option<soloist::About> {
+        self.soloist.about()
     }
 
     /// Whether the visualisers get what Soloist plays.

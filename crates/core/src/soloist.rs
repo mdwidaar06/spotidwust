@@ -16,9 +16,11 @@ mod install;
 mod line;
 mod owned;
 mod quality;
+mod wishes;
 
 pub use line::Heard;
 pub use quality::Quality;
+pub use wishes::{Wishes, LEVELS};
 
 use crate::analysis::Analyzer;
 use crate::Transport;
@@ -150,6 +152,15 @@ pub struct Start {
     pub volume: f64,
     /// The speakers to play on, by the computer's own name for them. `None`: its default ones.
     pub speakers: Option<String>,
+    pub wishes: Wishes,
+}
+
+/// The Soloist that runs: its version, and when Spotify lets it end (seconds
+/// since 1970). A newer one is fetched long before.
+#[derive(Clone, Debug, PartialEq)]
+pub struct About {
+    pub version: String,
+    pub until: u64,
 }
 
 pub struct Soloist {
@@ -167,6 +178,7 @@ struct Config {
     analyzer: Arc<Analyzer>,
     /// The visualisers get what it plays.
     audible: Arc<AtomicBool>,
+    about: Arc<parking_lot::Mutex<Option<About>>>,
 }
 
 struct Running {
@@ -184,7 +196,7 @@ impl Drop for Running {
 impl Soloist {
     /// `dir` holds the program and its sign-in.
     pub fn new(dir: PathBuf, http: reqwest::Client, events: Events, analyzer: Arc<Analyzer>) -> Self {
-        let config = Config { dir, http, events, source: install::SOURCE.into(), key: || secrets::get(Secret::SoloistApiKey), analyzer, audible: Arc::default() };
+        let config = Config { dir, http, events, source: install::SOURCE.into(), key: || secrets::get(Secret::SoloistApiKey), analyzer, audible: Arc::default(), about: Arc::default() };
         Self { config, running: tokio::sync::Mutex::default() }
     }
 
@@ -231,6 +243,11 @@ impl Soloist {
         let sent = running.as_ref().is_some_and(|running| running.orders.send(orders).is_ok());
         ensure!(sent, "Soloist isn't running");
         Ok(())
+    }
+
+    /// The version that runs, or ran last.
+    pub fn about(&self) -> Option<About> {
+        self.config.about.lock().clone()
     }
 
     /// Whether the visualisers get what it plays.
@@ -295,6 +312,7 @@ struct Player<'a> {
     key: &'a str,
     volume: u32,
     speakers: Option<&'a str>,
+    wishes: Wishes,
     tell: &'a Tell,
 }
 
@@ -330,7 +348,7 @@ async fn run(config: &Config, start: &Start, tell: &Tell, mut stopped: watch::Re
         name => name,
     };
     let volume = (start.volume.clamp(0.0, 1.0) * 100.0).round() as u32;
-    let player = Player { config, builds: &builds, data: &data, name: &name, key: key.trim(), volume, speakers: start.speakers.as_deref(), tell };
+    let player = Player { config, builds: &builds, data: &data, name: &name, key: key.trim(), volume, speakers: start.speakers.as_deref(), wishes: start.wishes, tell };
     let mut build = tokio::select! {
         _ = stopped.changed() => return Ok(()),
         build = installed(&player) => build?,
@@ -459,8 +477,13 @@ async fn play(player: &Player<'_>, build: &install::Build, mut stopped: watch::R
     for file in ["ws.addr", "ws.port"] {
         let _ = tokio::fs::remove_file(data.join(file)).await;
     }
-    let (ours, account) = (builds.to_owned(), data.to_owned());
-    let _ = tokio::task::spawn_blocking(move || reclaim(&ours, &account)).await;
+    let (ours, account, wishes) = (builds.to_owned(), data.to_owned(), player.wishes);
+    let _ = tokio::task::spawn_blocking(move || {
+        reclaim(&ours, &account);
+        wishes::leave(&account, wishes);
+    })
+    .await;
+    *player.config.about.lock() = Some(About { version: build.version.clone(), until: build.until() });
 
     let program = build.path(builds);
     let mut command = tokio::process::Command::new(&program);

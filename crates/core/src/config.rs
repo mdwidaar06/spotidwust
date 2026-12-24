@@ -27,6 +27,9 @@ pub struct Settings {
     pub window_effect: String,
     /// Soloist has been set up here: it only has to be started.
     pub soloist_ready: bool,
+    /// How good Soloist may play (`soloist::LEVELS`), and whether it brings songs to a like loudness.
+    pub soloist_quality: u8,
+    pub soloist_normalisation: bool,
     /// The speakers to play on. `None`: the computer's default ones.
     pub speakers: Option<crate::speakers::Speakers>,
     /// The Spotify Connect name Soloist announces itself with. Empty: one of Spotidwid's.
@@ -54,6 +57,8 @@ impl Default for Settings {
             client_id: String::new(),
             bitrate: 320,
             normalisation: false,
+            soloist_quality: 0,
+            soloist_normalisation: true,
             gapless: true,
             layout: "glass".into(),
             appearance: "dark".into(),

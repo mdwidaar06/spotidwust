@@ -46,7 +46,7 @@ pub fn setting<'a>(label: &'a str, note: impl text::IntoFragment<'a>, control: E
 }
 
 /// The same with a wide control, on lines of its own under them.
-pub fn under<'a>(label: &'a str, note: &'a str, control: Element<'a, Message>) -> Element<'a, Message> {
+pub fn under<'a>(label: &'a str, note: impl text::IntoFragment<'a>, control: Element<'a, Message>) -> Element<'a, Message> {
     column![title(label, note), control].spacing(theme::S2 + 2.0).padding([theme::S2 + 2.0, theme::S3]).into()
 }
 
@@ -78,7 +78,7 @@ pub fn fold<'a>(app: &App, fold: Fold, label: &'a str, hint: &'a str, reset: Opt
     line.into()
 }
 
-pub fn switch<'a>(app: &App, on: bool, set: fn(bool) -> Set) -> Element<'a, Message> {
+pub fn switch<'a, M: Into<Message> + 'a>(app: &App, on: bool, set: fn(bool) -> M) -> Element<'a, Message> {
     crate::ui::switch::switch(on, app.motion_on()).on_toggle(move |on| set(on).into()).into()
 }
 

@@ -34,6 +34,7 @@ The key works for you, and for up to 5 people you add under **User Management** 
 put it in any folder and open it. It uses the same settings as the installed one.
 
 **Updating:** Spotidwid can look for new versions by itself, or when you click **Check for updates** in *Settings → App*.
+It downloads a new one while you listen; then click **Update ready** at the top and **Restart to update**.
 You can also just run the newest installer. Your settings stay.
 
 **Removing it:** *Settings → Apps → Installed apps* in Windows. It asks whether to delete your settings and the cache too.

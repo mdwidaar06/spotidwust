@@ -4,7 +4,7 @@ use crate::app::settings::Set;
 use crate::app::{App, Message};
 use crate::prefs::{Motion, Performance};
 use crate::ui::theme;
-use crate::view::{keyed, mini, updates};
+use crate::view::{account, keyed, mini, updates};
 use iced::widget::{column, text};
 
 pub fn tab(app: &App) -> iced::widget::Column<'_, Message> {
@@ -34,10 +34,8 @@ pub fn tab(app: &App) -> iced::widget::Column<'_, Message> {
         setting("Performance", "Low stops blur and moving colour. Rich is the smoothest.", one_of(&Performance::ALL, p.performance, Performance::label, Set::Performance)),
         setting("In use now", "By Spotidwid, of all this computer has.", text(app.usage.words()).size(theme::T_BODY).color(theme::DIM).into()),
     ];
-    let account = if app.auth.web { "Signed in. Your sign-in is kept in the system keyring." } else { "Not signed in." };
     let about = vec![
-        setting("Spotify", account, crate::ui::hold::hold("Sign out", Message::SignOut).danger(true).into()),
         setting("Keyboard shortcuts", "Press ? anywhere to see them all.", action("Show", Message::Shortcuts(true))),
     ];
-    column![section("Window", window), section("Motion and performance", smooth), section("Small players", small), section("About", about), updates::part(app)]
+    column![section("Account", account::settings(app)), section("Window", window), section("Motion and performance", smooth), section("Small players", small), section("About", about), updates::part(app)]
 }

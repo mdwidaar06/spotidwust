@@ -19,6 +19,7 @@ screenshot if you can, your Windows version and the display's scaling.
 
 - [ ] The installer runs over the old version, and your settings are all still there.
 - [ ] *Settings → App → Check for updates* says you have the newest version, or shows what's new and installs it.
+- [ ] With a new version ready, *Restart to update* closes Spotidwid, installs it and opens it again. Quitting installs it too.
 - [ ] Opening Spotidwid a second time brings the open window to the front.
 - [ ] Removing it asks whether to delete your settings too.
 

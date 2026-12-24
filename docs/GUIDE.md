@@ -81,7 +81,8 @@ one when the lyrics say when each is sung; otherwise the whole line does.
 ## Updates
 
 Spotidwid asks once whether it should look for new versions by itself. You can also do it in Settings, App, Updates. It
-shows what's new, downloads the new version, checks the file, and installs it when you say so.
+downloads and checks a new version while you listen. Then click Restart to update, or it's installed when you quit.
+A version from the Linux deb package is updated with the newer package instead.
 
 ## Shortcuts
 

@@ -85,6 +85,8 @@ pub enum Acc {
     Profile,
     FriendActivity,
     Settings,
+    /// The address to give Spotify, to paste there.
+    CopyRedirect,
 }
 
 impl From<Acc> for Message {
@@ -107,6 +109,10 @@ impl App {
                 }
             }
             Acc::Close => {}
+            Acc::CopyRedirect => {
+                self.toast("Copied. Paste it as the redirect URI in Spotify's dashboard.");
+                return iced::clipboard::write(self.auth.redirect_uri.clone());
+            }
             Acc::Account => return self.update(Message::OpenUrl(ACCOUNT_URL.into())),
             Acc::Profile => {
                 if let Some(url) = self.account.profile.clone() {

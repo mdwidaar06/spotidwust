@@ -144,6 +144,9 @@ pub enum Eng {
     Retry,
     /// Start it again by itself, if it's still that run that failed.
     Again(u64),
+    /// How good Soloist may play, and whether songs are brought to a like loudness.
+    Quality(u8),
+    Normalise(bool),
     /// Forget the sign-in and pair anew.
     PairAgain,
     /// What Soloist itself has come to, in which run.
@@ -545,6 +548,8 @@ impl App {
                 });
             }
             Eng::Named(found) => return self.songs_named(&found),
+            Eng::Quality(level) => return self.wish(|s| s.soloist_quality = level),
+            Eng::Normalise(on) => return self.wish(|s| s.soloist_normalisation = on),
             Eng::NotYet => self.toast(self.engine.line()),
             Eng::CloseRefused => self.key_refused = false,
             Eng::RemoveKey => {
@@ -757,6 +762,20 @@ impl App {
             }
         }
         Task::batch(tasks)
+    }
+
+    /// Changes how Soloist plays. It only takes that up as it starts, and goes
+    /// on where it was.
+    fn wish(&mut self, change: impl FnOnce(&mut Settings)) -> Task<Message> {
+        if let Err(e) = self.core.update_settings(change) {
+            self.toast(format!("Couldn't save the setting: {e}"));
+            return Task::none();
+        }
+        if self.demo || !matches!(self.engine.status, Status::Ready { .. } | Status::Pairing { .. }) {
+            return Task::none();
+        }
+        self.toast("Saved. Soloist starts again, and the music comes back in a moment.");
+        self.start_soloist()
     }
 
     /// Soloist said what it plays.

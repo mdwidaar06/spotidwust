@@ -286,9 +286,15 @@ async fn one_that_crashes_makes_way_for_the_one_before() {
     assert_eq!(bench.until("stopped", failed).await.1, Status::Failed(Failure::Stopped));
     // The interface starts it again by itself.
     bench.start(3).await;
+    // The new one gets as far as pairing before it crashes, so that alone says
+    // nothing: how long it takes to go back depends on the computer.
+    let back = async {
+        while install::saved(&builds, "current.json").await.is_none_or(|now| now.digest != current.digest) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(LONG, back).await.expect("it goes back to the old one");
     bench.until("pairing with the old one", pairing).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(install::saved(&builds, "current.json").await.unwrap().digest, current.digest);
     bench.done().await;
 }
 

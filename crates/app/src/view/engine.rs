@@ -2,9 +2,9 @@
 //! Spotify Soloist up, and the banner that says when the player needs
 //! something (the state and the switching are in `app::engine`).
 use super::choice::segmented;
-use super::settings::setting;
+use super::settings::{setting, switch, under};
 use super::{icon, BOLD, SEMIBOLD};
-use crate::app::engine::{self, Banner, Eng, Engine, KeyDraft, Stage, STEPS};
+use crate::app::engine::{self, quality_line, Banner, Eng, Engine, KeyDraft, Stage, STEPS};
 use crate::app::{App, Message};
 use crate::ui::icons::Icon;
 use crate::ui::line::one_line;
@@ -13,7 +13,7 @@ use crate::ui::theme;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, Space};
 use iced::{Alignment, Background, Border, Element, Length, Theme};
 use spotidwid_core::secrets::Source;
-use spotidwid_core::soloist::Failure;
+use spotidwid_core::soloist::{Failure, LEVELS};
 
 /// The device name field.
 const FIELD: f32 = 200.0;
@@ -26,24 +26,55 @@ const CARD: f32 = 480.0;
 pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
     let e = &app.engine;
     let choice = segmented(Engine::ALL.iter().map(|x| (x.label(), Eng::Use(*x).into())).collect(), Engine::ALL.iter().position(|x| *x == e.engine).unwrap_or(0));
-    let mut rows = vec![setting("Engine", e.engine.note(), choice)];
+    vec![setting("Engine", e.engine.note(), choice)]
+}
+
+/// The rows of the "Spotify Soloist" section, while that is what plays: what
+/// is connected and works, and how it is to play. None with the built-in player.
+pub fn soloist(app: &App) -> Option<Vec<Element<'_, Message>>> {
+    let e = &app.engine;
     if e.engine == Engine::BuiltIn {
-        return rows;
+        return None;
     }
+    let settings = app.core.settings();
+    let ready = matches!(e.stage(), Stage::Ready);
 
     // One button at most: the one that helps now.
     let help = match e.stage() {
         Stage::Key(_) => Some(("Add your key", Eng::SetUp)),
         Stage::Failed(_) => Some(("Try again", Eng::Retry)),
         Stage::Pairing(_) => Some(("Connect", Eng::SetUp)),
-        Stage::Ready => Some(("Pair again", Eng::PairAgain)),
-        Stage::Starting | Stage::Downloading(_) | Stage::Verifying(_) => None,
+        Stage::Ready | Stage::Starting | Stage::Downloading(_) | Stage::Verifying(_) => None,
     };
     let help = match help {
         Some((label, press)) => ghost(label, Some(press.into())),
+        None if ready => works("Connected"),
         None => Space::new().into(),
     };
-    rows.push(setting("Soloist", e.line(), help));
+    let mut rows = vec![setting("Status", if ready { format!("Ready on this computer. {}.", e.line()) } else { e.line() }, help)];
+    if let Some(about) = app.core.soloist_about() {
+        rows.push(setting("Version", format!("{}, good until {}. Updates by itself.", about.version, day(about.until)), Space::new().into()));
+    }
+
+    // What works right now, from what Soloist and Spotify have really answered.
+    let waits = |what| -> Element<'_, Message> { text(what).size(theme::T_BODY).color(theme::DIM).into() };
+    let answers = ready && (e.heard.is_some() || app.demo);
+    rows.push(setting("Controls", "Volume, seeking, skipping, shuffle, repeat and the queue.", if answers { works("Working") } else { waits("Waiting for Soloist") }));
+    let hears = if ready && (app.demo || app.core.hears_soloist()) {
+        works("Working")
+    } else {
+        waits(if cfg!(windows) { "Starts with the music" } else { "On Windows only" })
+    };
+    rows.push(setting("Visualisers and waveform", "They move with what Soloist plays.", hears));
+    let access = if app.auth.web || app.demo { works("Connected") } else { waits("Not signed in") };
+    rows.push(setting("Spotify access", "Artists, search, playlists, lyrics and saving songs.", access));
+
+    let now = e.quality.map(|q| format!("Now: {}. ", quality_line(true, Some(q), "", 0).trim_start_matches("Soloist · "))).unwrap_or_default();
+    let levels = LEVELS.iter().map(|(level, name)| (*name, Eng::Quality(*level).into())).collect();
+    let chosen = LEVELS.iter().position(|(level, _)| *level == settings.soloist_quality).unwrap_or(0);
+    rows.push(under("Audio quality", format!("{now}Soloist starts again to change it."), segmented(levels, chosen)));
+    let on = settings.soloist_normalisation;
+    rows.push(setting("Normalize volume", "Keeps songs at a similar loudness. Off: each one as it was made.", switch(app, on, Eng::Normalise)));
 
     let mut key = row![ghost("Change", Some(Eng::NewKey.into()))].spacing(theme::S2);
     if e.key == Some(Source::Keyring) {
@@ -60,7 +91,32 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
         .width(FIELD)
         .style(theme::input);
     rows.push(setting("Device name", "How Soloist shows up in the Spotify app.", name.into()));
-    rows
+    if ready {
+        rows.push(setting("Pair again", "Forgets its sign-in, to choose it anew in the Spotify app.", ghost("Pair again", Some(Eng::PairAgain.into()))));
+    }
+    rows.push(setting("Turn off Soloist", "Goes back to the built-in player. Your key stays saved.", ghost("Turn off", Some(Eng::Use(Engine::BuiltIn).into()))));
+    Some(rows)
+}
+
+/// Green whatever the accent is: a red "Connected" would look like trouble.
+const FINE: iced::Color = iced::Color::from_rgb(0.24, 0.74, 0.43);
+
+/// Something that has been seen to work, with a tick.
+pub(super) fn works<'a>(label: &'a str) -> Element<'a, Message> {
+    row![icon(Icon::CircleCheck, theme::ICON_ROW, FINE), text(label).size(theme::T_BODY).font(SEMIBOLD).color(FINE)].spacing(6.0).align_y(Alignment::Center).into()
+}
+
+/// "4 February 2027", of seconds since 1970.
+fn day(at: u64) -> String {
+    // Days to a date, by the usual 400-year cycle that starts in March.
+    let days = at as i64 / 86_400 + 719_468;
+    let (era, rest) = (days.div_euclid(146_097), days.rem_euclid(146_097));
+    let year = (rest - rest / 1460 + rest / 36_524 - rest / 146_096) / 365;
+    let of_year = rest - (365 * year + year / 4 - year / 100);
+    let month = (5 * of_year + 2) / 153;
+    let (date, month) = (of_year - (153 * month + 2) / 5 + 1, (month + 2) % 12);
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    format!("{date} {} {}", MONTHS[month as usize], year + era * 400 + i64::from(month < 2))
 }
 
 /// A secondary button as elsewhere in Settings; greyed out without a message.
@@ -289,4 +345,14 @@ pub fn banner(app: &App) -> Option<Element<'_, Message>> {
     }
     let card = container(line).padding([theme::S3, theme::S4]).width(Length::Fill).style(theme::card);
     Some(container(card).padding(iced::Padding { top: theme::S3, right: theme::S4, bottom: 0.0, left: theme::S4 }).into())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn days_have_their_names() {
+        assert_eq!(super::day(0), "1 January 1970");
+        assert_eq!(super::day(1_801_699_200), "4 February 2027");
+        assert_eq!(super::day(1_709_164_800), "29 February 2024");
+    }
 }

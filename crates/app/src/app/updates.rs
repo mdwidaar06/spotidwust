@@ -8,7 +8,8 @@ use iced::futures::SinkExt;
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::Task;
 use spotidwid_core::update::{self, Block, Download, Platform, Update, Version};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How long after the start the one-time question waits for the window to settle.
@@ -60,6 +61,8 @@ pub enum Card {
     Ask,
     /// There is a new version: its number.
     New(String),
+    /// How far the new version is that installs by itself.
+    Own,
 }
 
 /// What to do with a file once it is here.
@@ -83,8 +86,22 @@ impl Step {
     }
 }
 
+/// A downloaded version to install as the program ends, and whether to start it.
+static KEPT: Mutex<Option<(PathBuf, bool)>> = Mutex::new(None);
+
+/// Installs what is kept. For the very end of the program.
+pub fn install_kept() {
+    let Some((file, restart)) = KEPT.lock().ok().and_then(|mut kept| kept.take()) else { return };
+    log::info!("installing the new version, then {}", if restart { "starting it" } else { "that's it" });
+    if let Err(e) = update::apply(Platform::here(), &file, restart) {
+        log::error!("couldn't install the new version: {e}");
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Updates {
+    /// This copy can put a new version in its own place: a restart is all it takes.
+    pub by_itself: bool,
     pub check: Check,
     pub fetch: Fetch,
     pub card: Option<Card>,
@@ -107,6 +124,10 @@ pub enum Upd {
     /// The card's cross, or "Not now".
     CloseCard,
     WhatsNew,
+    /// The words in the title bar.
+    Badge,
+    /// "Restart to update".
+    Restart,
     /// The button in Settings.
     Check,
     /// The automatic look is due.
@@ -141,6 +162,36 @@ pub fn place_id() -> iced::widget::Id {
     iced::widget::Id::new("updates")
 }
 
+impl Updates {
+    pub(super) fn begin(&mut self, cache: &Path, demo: bool) {
+        self.by_itself = demo || update::replaces_itself(Platform::here());
+        if !demo {
+            let cache = cache.to_path_buf();
+            std::thread::spawn(move || update::tidy(&cache, running()));
+        }
+    }
+
+    /// Has a version that's ready installed as the program ends.
+    pub(super) fn keep(&self, restart: bool, demo: bool) {
+        if let (Fetch::Done(file), true, false) = (&self.fetch, self.by_itself, demo) {
+            *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some((file.clone(), restart));
+        }
+    }
+
+    /// The words in the title bar, and the version they're about.
+    pub fn badge(&self) -> Option<String> {
+        let Check::Found(found) = &self.check else { return None };
+        if !self.by_itself || found.update.file.is_none() {
+            return None;
+        }
+        Some(match self.fetch {
+            Fetch::Running { .. } => "Downloading update…".into(),
+            Fetch::Done(_) => "Update ready".into(),
+            Fetch::Not | Fetch::Failed(_) => format!("Update to {}", found.update.version),
+        })
+    }
+}
+
 impl App {
     pub(super) fn updates_update(&mut self, message: Upd) -> Task<Message> {
         match message {
@@ -172,7 +223,22 @@ impl App {
                     return Task::batch([look, self.plan_look()]);
                 }
             }
-            Upd::Checked(result) => self.checked(result),
+            Upd::Checked(result) => {
+                self.checked(result);
+                if self.updates.by_itself && self.prefs.updates.auto && !matches!(self.updates.fetch, Fetch::Done(_)) {
+                    return self.download();
+                }
+            }
+            Upd::Badge => self.updates.card = if self.updates.card == Some(Card::Own) { None } else { Some(Card::Own) },
+            Upd::Restart => {
+                if self.demo || !matches!(self.updates.fetch, Fetch::Done(_)) {
+                    return Task::none();
+                }
+                self.save_prefs();
+                let quit = self.quit();
+                self.updates.keep(true, false);
+                return quit;
+            }
             Upd::Download => return self.download(),
             Upd::Progress(done, total) => {
                 if matches!(self.updates.fetch, Fetch::Running { .. }) {
@@ -272,7 +338,7 @@ impl App {
             }
             Ok(None) => {
                 self.prefs.updates.found = None;
-                if matches!(self.updates.card, Some(Card::New(_))) {
+                if matches!(self.updates.card, Some(Card::New(_) | Card::Own)) {
                     self.updates.card = None;
                 }
                 self.updates.check = Check::Newest;
@@ -283,7 +349,8 @@ impl App {
                 let same = matches!(&self.updates.check, Check::Found(f) if f.update.version == update.version);
                 if self.prefs.updates.told.as_ref() != Some(&version) {
                     self.prefs.updates.told = Some(version.clone());
-                    if !pressed {
+                    // One that installs by itself says so in the title bar.
+                    if !pressed && !self.updates.by_itself {
                         self.updates.card = Some(Card::New(version.clone()));
                     }
                 }
@@ -340,7 +407,8 @@ impl App {
         if self.demo {
             return Task::stream(demo_download(file)).map(Message::Updates);
         }
-        Task::stream(real_download(file)).map(Message::Updates)
+        let folder = if self.updates.by_itself { Some(update::kept(&self.core.cache_dir, found.update.version)) } else { update::downloads_dir() };
+        Task::stream(real_download(file, folder)).map(Message::Updates)
     }
 
     fn next_step(&mut self) -> Task<Message> {
@@ -365,12 +433,12 @@ impl App {
 }
 
 /// The download, reporting each new percent.
-fn real_download(file: Download) -> impl iced::futures::Stream<Item = Upd> {
+fn real_download(file: Download, folder: Option<PathBuf>) -> impl iced::futures::Stream<Item = Upd> {
     iced::stream::channel(8, async move |mut out: iced::futures::channel::mpsc::Sender<Upd>| {
         let mut ticks = out.clone();
         let result = async {
             let client = update::client()?;
-            let folder = update::downloads_dir().ok_or("Couldn't find your Downloads folder.")?;
+            let folder = folder.ok_or("Couldn't find your Downloads folder.")?;
             let (mut last, mut said) = (u64::MAX, Instant::now());
             update::download(&client, &file, &folder, move |done, total| {
                 // Without a total, a few times a second.
@@ -423,6 +491,27 @@ mod tests {
         assert_eq!(at(1_000_000).wait(1_000_000 + 3600, 0), LOOK_EVERY - 3600);
         assert_eq!(at(0).wait(1_000_000, 500), 0, "switched on later: at once");
         assert_eq!(at(2_000_000).wait(1_000_000, 0), LOOK_AFTER, "a clock set back doesn't stop it");
+    }
+
+    #[test]
+    fn the_title_bar_says_how_far_an_update_is() {
+        let found = |file: Option<Download>| Check::Found(Box::new(Found::new(Update { version: Version(9, 0, 0), notes: vec![], page: String::new(), file })));
+        let file = Download { name: "Spotidwid-Setup-x64.exe", url: String::new(), sum_url: String::new(), size: 9 };
+        let mut updates = Updates { by_itself: true, ..Updates::default() };
+        assert_eq!(updates.badge(), None);
+        updates.check = found(Some(file.clone()));
+        assert_eq!(updates.badge().as_deref(), Some("Update to 9.0.0"));
+        updates.fetch = Fetch::Running { done: 1, total: 9 };
+        assert_eq!(updates.badge().as_deref(), Some("Downloading update…"));
+        updates.fetch = Fetch::Done("setup.exe".into());
+        assert_eq!(updates.badge().as_deref(), Some("Update ready"));
+        // One the user has to install is told of by the card, as before.
+        updates.by_itself = false;
+        assert_eq!(updates.badge(), None);
+        updates.keep(true, false);
+        assert!(KEPT.lock().unwrap().is_none(), "and never installed by itself");
+        updates = Updates { by_itself: true, check: found(None), ..Updates::default() };
+        assert_eq!(updates.badge(), None);
     }
 
     #[test]

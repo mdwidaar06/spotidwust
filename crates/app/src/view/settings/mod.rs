@@ -12,7 +12,7 @@ mod rows;
 mod visualisers;
 mod fonts;
 
-pub(super) use rows::{action, section, setting, switch};
+pub(super) use rows::{action, section, setting, switch, under};
 
 use super::{icon, BOLD, SEMIBOLD};
 use crate::app::settings::{Set, Tab};
@@ -65,7 +65,7 @@ fn page(app: &App, width: f32, names: bool) -> Element<'_, Message> {
             Tab::Player => player::tab(app, width),
             Tab::Visualisers => visualisers::tab(app, width),
             Tab::Lyrics => lyrics::tab(app, width),
-            Tab::Sound => column![section("Playback engine", super::engine::rows(app)), section("Equalizer", super::eq::rows(app))],
+            Tab::Sound => column![section("Playback engine", super::engine::rows(app))].push(super::engine::soloist(app).map(|rows| section("Spotify Soloist", rows))).push(section("Equalizer", super::eq::rows(app))),
             Tab::App => general::tab(app),
         }
     };

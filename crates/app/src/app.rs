@@ -584,6 +584,7 @@ impl App {
             s.snap(s.target);
         }
         app.sync_scene();
+        app.updates.begin(&app.core.cache_dir, app.demo);
         if app.demo {
             crate::demo::fill(&mut app);
             app.set_cover_colors(crate::demo::album_palette().to_vec());
@@ -605,6 +606,8 @@ impl App {
     fn quit(&self) -> Task<Message> {
         self.core.shutdown();
         crate::start::done();
+        // A new version that's here is installed on the way out.
+        self.updates.keep(false, self.demo);
         iced::exit()
     }
 

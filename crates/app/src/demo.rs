@@ -4,7 +4,8 @@
 //! work and measuring the interface's own memory and CPU use.
 use crate::app::controls::{Device, Found};
 use crate::app::engine::{Eng, KeyDraft};
-use crate::app::updates::{running, Card};
+use crate::app::settings::{Set, Tab};
+use crate::app::updates::{running, Card, Fetch};
 use crate::app::{App, Message, Mini, Page, Wgt};
 use crate::covers::Loaded;
 use iced::widget::image;
@@ -45,6 +46,10 @@ fn open_messages(wanted: &str) -> Vec<Message> {
             "soloist-go" => Some(Eng::SaveKey.into()),
             "refused" => Some(Message::Ext(crate::platform::Ext::Core(Box::new(spotidwid_core::Event::KeyRefused)))),
             "soloist-help" => Some(Eng::Help.into()),
+            // A tab of Settings: `settings` first.
+            "settings" => Some(Message::Go(Page::Settings)),
+            "sound" => Some(Set::Tab(Tab::Sound).into()),
+            "app" => Some(Set::Tab(Tab::App).into()),
             _ => None,
         })
         .collect()
@@ -123,6 +128,7 @@ pub fn fill(app: &mut App) {
     app.auth.playback = !std::env::var("SPOTIDWID_DEMO_OPEN").is_ok_and(|open| open.contains("soloist-welcome"));
     app.auth.engine_ready = true;
     app.auth.client_id_valid = true;
+    app.auth.redirect_uri = "http://127.0.0.1:8989/login".into();
     app.user_name = Some("Demo".into());
     app.me_id = Some("demo".into());
     // No picture: the account button shows its stand-in. The profile link
@@ -166,7 +172,8 @@ pub fn fill(app: &mut App) {
 }
 
 /// `SPOTIDWID_DEMO_UPDATE`: `ask` shows the question about updates, `new` a
-/// made-up newer version. Without it the demo shows neither card.
+/// made-up newer version, `fetching` and `ready` the same one on its way and
+/// here. Without it the demo shows neither card.
 pub fn updates(app: &mut App) {
     let wanted = std::env::var("SPOTIDWID_DEMO_UPDATE").unwrap_or_default();
     match wanted.as_str() {
@@ -174,10 +181,18 @@ pub fn updates(app: &mut App) {
             app.prefs.updates = Default::default();
             app.updates.card = Some(Card::Ask);
         }
-        "new" => {
+        "new" | "fetching" | "ready" => {
             app.prefs.updates = Default::default();
             app.prefs.updates.answer(true);
             app.checked(Ok(update()));
+            app.updates.fetch = match wanted.as_str() {
+                "fetching" => Fetch::Running { done: 9_300_000, total: 23_800_000 },
+                "ready" => Fetch::Done("Spotidwid".into()),
+                _ => Fetch::Not,
+            };
+            if wanted != "new" {
+                app.updates.card = Some(Card::Own);
+            }
         }
         _ => {}
     }
@@ -186,7 +201,7 @@ pub fn updates(app: &mut App) {
 /// What a check finds in demo mode: two made-up releases above this one with
 /// `SPOTIDWID_DEMO_UPDATE=new`, otherwise nothing.
 pub fn update() -> Option<Update> {
-    if std::env::var("SPOTIDWID_DEMO_UPDATE").ok()?.as_str() != "new" {
+    if !matches!(std::env::var("SPOTIDWID_DEMO_UPDATE").ok()?.as_str(), "new" | "fetching" | "ready") {
         return None;
     }
     let (now, platform) = (running(), Platform::here());

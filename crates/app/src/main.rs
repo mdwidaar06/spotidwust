@@ -73,5 +73,7 @@ fn main() -> iced::Result {
     .antialiasing(true)
     .run();
     gfx::programs::close();
+    // The last thing: the new version takes this one's place.
+    app::updates::install_kept();
     ended
 }

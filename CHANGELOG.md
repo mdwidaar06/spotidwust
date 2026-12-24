@@ -23,6 +23,15 @@ version follows later.
   other and follow quiet and loud parts, like the full-screen spectrum.
 - **Bass pulse:** a slider for how strongly the background moves with the bass,
   from not at all to wild. In *Settings → Visualisers*.
+- **Updates that install by themselves.** With *Look for updates automatically*
+  on, a new version is downloaded while you listen. Click **Update ready** at the
+  top, then **Restart to update**. Works with the installed and the portable
+  Windows version and the Linux AppImage. This starts with the update after 0.7.7.
+- **A page for Soloist** in *Settings → Sound* that confirms what is connected
+  and works, and lets you choose its sound quality and normalize the volume.
+- **Your account and Client ID** in *Settings → App*: who is signed in, your
+  Client ID, the redirect address to copy, the setup guide, and what is
+  authorized.
 - **Go wild when it's loud:** lets the full-screen spectrum loose in loud parts.
   It's off until you switch it on.
 

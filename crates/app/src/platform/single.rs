@@ -9,7 +9,19 @@ const HELLO: &[u8] = b"spotidwid:show\n";
 
 /// Returns false when another instance is running (and has been told to show).
 pub fn claim() -> bool {
-    match TcpListener::bind((Ipv4Addr::LOCALHOST, PORT)) {
+    let here = (Ipv4Addr::LOCALHOST, PORT);
+    let mut bound = TcpListener::bind(here);
+    if std::env::var_os(spotidwid_core::update::AFTER).is_some() {
+        // The version before this one is on its way out.
+        for _ in 0..100 {
+            if bound.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            bound = TcpListener::bind(here);
+        }
+    }
+    match bound {
         Ok(listener) => {
             std::thread::Builder::new()
                 .name("single-instance".into())

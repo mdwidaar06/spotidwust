@@ -36,7 +36,8 @@ fn stops(app: &App) -> Option<String> {
 
 /// Spotify Connect: lights up while another device plays.
 pub fn devices_button(app: &App) -> Element<'_, Message> {
-    let remote = app.ctl.devices.elsewhere();
+    // Soloist is this computer.
+    let remote = app.ctl.devices.elsewhere().filter(|_| !app.on_soloist());
     let tip = match remote {
         Some(d) => format!("Playing on {}", d.name),
         None => "Connect to a device".to_string(),
@@ -61,7 +62,7 @@ pub(super) fn tip_owned<'a>(content: impl Into<Element<'a, Message>>, tip: Strin
 
 /// Under the song's title while another device plays.
 pub fn playing_on(app: &App) -> Option<Element<'_, Message>> {
-    let d = app.ctl.devices.elsewhere()?;
+    let d = app.ctl.devices.elsewhere().filter(|_| !app.on_soloist())?;
     let accent = theme::accent();
     Some(
         row![

@@ -80,6 +80,102 @@ impl Platform {
     }
 }
 
+/// Whether the program running can put a new version in its own place. Other
+/// files (a .deb, a .dmg) are for the user to open.
+pub fn replaces_itself(platform: Platform) -> bool {
+    match platform {
+        // Its installer asks for no rights: it installs for this user only.
+        Platform::WindowsSetup => true,
+        // Another user's, or on something read-only.
+        Platform::WindowsPortable | Platform::AppImage => program(platform).and_then(|p| Some(may_write(p.parent()?))).unwrap_or(false),
+        Platform::Mac | Platform::Deb | Platform::Other => false,
+    }
+}
+
+/// The file that a new version takes the place of.
+fn program(platform: Platform) -> Option<PathBuf> {
+    match platform {
+        Platform::AppImage => std::env::var_os("APPIMAGE").map(PathBuf::from),
+        _ => std::env::current_exe().ok(),
+    }
+}
+
+fn may_write(folder: &Path) -> bool {
+    let probe = folder.join(format!(".spotidwid-{}", std::process::id()));
+    let may = std::fs::File::create(&probe).is_ok();
+    let _ = std::fs::remove_file(&probe);
+    may
+}
+
+/// Tells the program started after an update to wait until the old one is gone.
+pub const AFTER: &str = "SPOTIDWID_AFTER_UPDATE";
+
+/// Puts the downloaded `file` in the place of the program running, which must
+/// be about to end, and starts it if it's to go on (`restart`).
+pub fn apply(platform: Platform, file: &Path, restart: bool) -> std::io::Result<()> {
+    use std::process::Command;
+    if platform == Platform::WindowsSetup {
+        // Without its pages (/S) or new shortcuts (/NS). It starts Spotidwid itself (/R).
+        return Command::new(file).args(["/S", "/NS"]).args(restart.then_some("/R")).spawn().map(drop);
+    }
+    if !matches!(platform, Platform::WindowsPortable | Platform::AppImage) {
+        return Err(std::io::ErrorKind::Unsupported.into());
+    }
+    let program = program(platform).ok_or(std::io::ErrorKind::NotFound)?;
+    let swapped = swap(file, &program);
+    if restart {
+        // The old one, if the new one didn't get there.
+        Command::new(&program).env(AFTER, "1").env_remove("APPIMAGE").env_remove("APPDIR").env_remove("ARGV0").spawn()?;
+    }
+    swapped
+}
+
+/// Beside `program`, with `ending` after its name.
+fn beside(program: &Path, ending: &str) -> PathBuf {
+    let mut name = program.as_os_str().to_owned();
+    name.push(ending);
+    name.into()
+}
+
+/// Puts a copy of `file` where `program` is. A running program can't be
+/// written over, but moved aside. If anything fails, all is as before.
+fn swap(file: &Path, program: &Path) -> std::io::Result<()> {
+    let (new, old) = (beside(program, ".new"), beside(program, ".old"));
+    let copied = std::fs::copy(file, &new).and_then(|_| ready(new.clone())).and_then(|new| {
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(program, &old)?;
+        std::fs::rename(&new, program).inspect_err(|_| {
+            let _ = std::fs::rename(&old, program);
+        })
+    });
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    // Windows only lets it go once it has ended: `tidy` does it then.
+    let _ = std::fs::remove_file(&old);
+    copied
+}
+
+/// Where the download of `version` is kept until it's installed.
+pub fn kept(cache: &Path, version: Version) -> PathBuf {
+    cache.join("updates").join(version.to_string())
+}
+
+/// Takes away what earlier updates left behind.
+pub fn tidy(cache: &Path, running: Version) {
+    for folder in std::fs::read_dir(cache.join("updates")).into_iter().flatten().flatten() {
+        if folder.file_name().to_str().and_then(Version::parse).is_some_and(|v| v <= running) {
+            let _ = std::fs::remove_dir_all(folder.path());
+        }
+    }
+    let platform = Platform::here();
+    if matches!(platform, Platform::WindowsPortable | Platform::AppImage) {
+        if let Some(old) = program(platform).map(|p| beside(&p, ".old")).filter(|old| old.is_file()) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+}
+
 /// The installer leaves its uninstaller beside the program.
 fn installed_in(folder: &Path) -> bool {
     folder.join("uninstall.exe").is_file()
@@ -258,7 +354,7 @@ fn free_name(folder: &Path, name: &str) -> PathBuf {
 /// bytes so far and the total (0 if unknown). A file that is already there and
 /// matches isn't fetched again.
 pub async fn download(client: &reqwest::Client, what: &Download, folder: &Path, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf, String> {
-    let disk = |e: std::io::Error| format!("Couldn't save the file to Downloads: {e}");
+    let disk = |e: std::io::Error| format!("Couldn't save the download: {e}");
     let sum = small(client, &what.sum_url, MAX_SUM).await?;
     let sum = sum_in(&String::from_utf8_lossy(&sum)).ok_or("The checksum for this file couldn't be read.")?;
     std::fs::create_dir_all(folder).map_err(disk)?;
@@ -286,7 +382,7 @@ pub async fn download(client: &reqwest::Client, what: &Download, folder: &Path, 
 /// Streams the file to `part` and says what its checksum turned out to be.
 async fn fetch(client: &reqwest::Client, what: &Download, part: &Path, progress: &mut impl FnMut(u64, u64)) -> Result<String, String> {
     let too_big = || "The download is far bigger than it should be, so it was stopped.".to_string();
-    let disk = |e: std::io::Error| format!("Couldn't save the file to Downloads: {e}");
+    let disk = |e: std::io::Error| format!("Couldn't save the download: {e}");
     let limit = if what.size > 0 { what.size.min(MAX_BYTES) } else { MAX_BYTES };
     let mut response = get(client, &what.url).await?;
     let total = response.content_length().unwrap_or(what.size);
@@ -311,7 +407,7 @@ async fn fetch(client: &reqwest::Client, what: &Download, part: &Path, progress:
 /// An AppImage must be allowed to run.
 fn ready(path: PathBuf) -> std::io::Result<PathBuf> {
     #[cfg(unix)]
-    if path.extension().is_some_and(|e| e == "AppImage") {
+    if path.to_string_lossy().contains(".AppImage") {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
     }
@@ -426,6 +522,41 @@ fn unstress(words: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_version_takes_the_old_ones_place() {
+        let dir = std::env::temp_dir().join(format!("spotidwid-swap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (program, file) = (dir.join("Spotidwid.AppImage"), dir.join("fetched.AppImage"));
+        std::fs::write(&program, "old").unwrap();
+        assert!(swap(&file, &program).is_err(), "nothing was fetched");
+        assert_eq!(std::fs::read_to_string(&program).unwrap(), "old");
+        std::fs::write(&file, "new").unwrap();
+        swap(&file, &program).unwrap();
+        assert_eq!(std::fs::read_to_string(&program).unwrap(), "new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&program).unwrap().permissions().mode() & 0o111, 0o111, "it can be run");
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "nothing is left behind");
+
+        // Downloads of this version and older ones go, a newer one stays.
+        for v in [Version(0, 7, 6), Version(0, 7, 7), Version(0, 7, 8)] {
+            std::fs::create_dir_all(kept(&dir, v)).unwrap();
+        }
+        tidy(&dir, Version(0, 7, 7));
+        let left: Vec<_> = std::fs::read_dir(dir.join("updates")).unwrap().flatten().map(|f| f.file_name()).collect();
+        assert_eq!(left, ["0.7.8"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_some_can_replace_themselves() {
+        assert!(replaces_itself(Platform::WindowsSetup));
+        assert!(!replaces_itself(Platform::Deb) && !replaces_itself(Platform::Mac) && !replaces_itself(Platform::Other));
+        assert!(apply(Platform::Deb, Path::new("x"), false).is_err());
+    }
     use serde_json::json;
 
     /// Cut down from what the API answers, with the notes our releases have.
