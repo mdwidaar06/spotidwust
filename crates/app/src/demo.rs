@@ -50,7 +50,9 @@ fn open_messages(wanted: &str) -> Vec<Message> {
             "settings" => Some(Message::Go(Page::Settings)),
             "sound" => Some(Set::Tab(Tab::Sound).into()),
             "app" => Some(Set::Tab(Tab::App).into()),
-            _ => None,
+            "visualisers" => Some(Set::Tab(Tab::Visualisers).into()),
+            // A page, such as `artist:artist2`.
+            page => Page::parse(page).map(Message::Go),
         })
         .collect()
 }

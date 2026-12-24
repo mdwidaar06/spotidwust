@@ -223,6 +223,7 @@ pub enum Set {
     Sensitivity(f32),
     MusicLight(f32),
     PulseStrength(f32),
+    WildSensitivity(f32),
     Wild(bool),
     MovingColours(bool),
     FrameRate(FrameRate),
@@ -493,7 +494,7 @@ impl App {
                 self.prefs.gradient_colors = n;
                 self.apply_colors();
             }
-            Set::ColorStrength(_) | Set::Blur(_) | Set::PanelOpacity(_) | Set::FlowSpeed(_) | Set::Sensitivity(_) | Set::MusicLight(_) | Set::PulseStrength(_) => {
+            Set::ColorStrength(_) | Set::Blur(_) | Set::PanelOpacity(_) | Set::FlowSpeed(_) | Set::Sensitivity(_) | Set::MusicLight(_) | Set::PulseStrength(_) | Set::WildSensitivity(_) => {
                 match set {
                     Set::ColorStrength(v) => self.prefs.color_strength = v.clamp(0.0, 1.0),
                     Set::Blur(v) => self.prefs.blur = v.clamp(0.0, 1.0),
@@ -502,6 +503,7 @@ impl App {
                     Set::Sensitivity(v) => self.prefs.viz_sensitivity = ((v * 20.0).round() / 20.0).clamp(0.2, 2.0),
                     Set::MusicLight(v) => self.prefs.viz_light = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
                     Set::PulseStrength(v) => self.prefs.pulse_strength = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
+                    Set::WildSensitivity(v) => self.prefs.wild_sensitivity = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
                     Set::FlowSpeed(v) => self.prefs.flow_speed = v.clamp(0.0, 2.0),
                     _ => {}
                 }

@@ -267,7 +267,7 @@ fn artist_body<'a>(app: &'a App, page: Page, a: &'a ArtistPage, width: f32) -> E
     col.push(Space::new().height(PAGE.bottom + theme::S5)).into()
 }
 
-/// Popular songs: five, then all ten after "Show more".
+/// The ten most popular songs.
 fn popular<'a>(app: &'a App, page: Page, a: &'a ArtistPage, wide_rows: bool) -> Element<'a, Message> {
     let list = &a.top;
     if list.loading && list.items.is_empty() {
@@ -277,12 +277,7 @@ fn popular<'a>(app: &'a App, page: Page, a: &'a ArtistPage, wide_rows: bool) -> 
         let note = if list.error.is_some() { "Popular songs didn't load." } else { "Spotify has no popular songs for this artist yet." };
         return container(text(note).size(theme::T_BODY).color(theme::DIM)).padding([theme::S2, theme::S2]).into();
     }
-    let shown = a.popular_shown();
-    let mut col = column((0..shown).map(|i| tracklist::row(app, page, i, &list.items[i], wide_rows)));
-    if list.items.len() > POPULAR {
-        col = col.push(container(text_button(if shown > POPULAR { "Show less" } else { "Show more" }, m(Browse::MorePopular(page)))).padding([theme::S1, theme::S2]));
-    }
-    col.into()
+    column(list.items.iter().enumerate().map(|(i, song)| tracklist::row(app, page, i, song, wide_rows))).into()
 }
 
 fn latest_card<'a>(app: &'a App, r: &'a Release) -> Element<'a, Message> {
@@ -310,8 +305,12 @@ fn discography<'a>(app: &'a App, page: Page, a: &'a ArtistPage, width: f32) -> E
         let cards = (0..n).map(|_| card_skeleton()).collect();
         return shelf(section_title("Discography"), None, cards, false);
     }
-    if a.releases_error.is_some() {
-        return container(text("The discography didn't load.").size(theme::T_BODY).color(theme::DIM)).padding(sides(theme::S2, 0.0)).into();
+    // Never an empty space without a word.
+    if a.groups.is_empty() {
+        let note = a.releases_error.as_ref().map_or("Spotify has no albums or singles for this artist.".to_string(), |e| format!("The albums didn't load: {e}"));
+        let again = button(text("Try again").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::ghost).on_press(m(Browse::Retry(page)));
+        let body = column![section_title("Discography"), text(note).size(theme::T_BODY).color(theme::DIM), again].spacing(theme::S3);
+        return container(body).padding(sides(theme::S2, 0.0)).into();
     }
     column(a.groups.iter().map(|(group, list)| {
         let open = a.expanded.contains(group);

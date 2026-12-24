@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 pub const EPISODE_ROW: f32 = 128.0;
 /// Episode covers show at 96 px; decoded a little larger to stay sharp.
 const EPISODE_COVER_PX: u32 = 128;
-/// Popular songs shown before "Show more".
+/// Rows that stand in for the popular songs while they load.
 pub const POPULAR: usize = 5;
 /// Episodes of a podcast, and saved episodes, fetched at most.
 const MAX_EPISODES: usize = 500;
@@ -283,8 +283,6 @@ pub struct ArtistPage {
     pub error: Option<String>,
     /// Popular songs, up to ten.
     pub top: TrackList,
-    /// All ten popular songs are shown.
-    pub more: bool,
     pub releases: Vec<Release>,
     pub groups: Vec<(Group, Vec<usize>)>,
     pub latest: Option<usize>,
@@ -311,7 +309,6 @@ impl ArtistPage {
             loading: true,
             error: None,
             top: TrackList { loading: true, height, top, ..TrackList::default() },
-            more: false,
             releases: Vec::new(),
             groups: Vec::new(),
             latest: None,
@@ -320,17 +317,6 @@ impl ArtistPage {
             expanded: Vec::new(),
             following: None,
             shuffling: false,
-        }
-    }
-
-    /// Popular songs on show: five, or all of them after "Show more" or once
-    /// the keyboard selection moves past the fifth.
-    pub fn popular_shown(&self) -> usize {
-        let all = self.more || self.top.selected.is_some_and(|s| s >= POPULAR);
-        if all {
-            self.top.items.len()
-        } else {
-            self.top.items.len().min(POPULAR)
         }
     }
 }
@@ -604,7 +590,6 @@ pub enum Browse {
     ArtistInfo(Page, Result<Value, String>),
     ArtistTop(Page, Result<Vec<Item>, String>),
     ArtistReleases(Page, Result<Vec<Value>, String>),
-    MorePopular(Page),
     ShowAll(Page, Group),
     Pool(Page, Result<Vec<Item>, String>),
     // Artist and podcast pages
@@ -735,7 +720,7 @@ impl App {
         let (i1, i2) = (id.as_str().to_string(), id.as_str().to_string());
         Task::batch([
             Task::perform(async move { c1.web.artist(&i1).await.map_err(err) }, move |r| Message::Browse(Browse::ArtistInfo(page, r))),
-            Task::perform(async move { c2.web.artist_albums(&i2).await.map_err(err) }, move |r| Message::Browse(Browse::ArtistReleases(page, r))),
+            Task::perform(async move { c2.releases(&i2).await.map_err(err) }, move |r| Message::Browse(Browse::ArtistReleases(page, r))),
             following,
         ])
     }
@@ -1142,16 +1127,6 @@ impl App {
                     Err(e) => a.releases_error = Some(e),
                 }
                 return self.artist_covers(page);
-            }
-            Browse::MorePopular(page) => {
-                if let Some(a) = self.browse.artists.get_mut(&page) {
-                    let open = a.popular_shown() > POPULAR;
-                    a.more = !open;
-                    if open && a.top.selected.is_some_and(|s| s >= POPULAR) {
-                        a.top.selected = None;
-                    }
-                }
-                return self.visible_covers(page);
             }
             Browse::ShowAll(page, group) => {
                 if let Some(a) = self.browse.artists.get_mut(&page) {

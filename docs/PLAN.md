@@ -31,6 +31,15 @@ processor time while playing, paused and minimised.
 
 Under way: [NOTES-0.8.md](NOTES-0.8.md) says what is done, what is left, and how to go on.
 
+How it's worked on from here: light on usage. Small and simple jobs go to the lighter models, the strongest one is kept
+for the hard parts, with few helpers and short lists.
+
+## A big MilkDrop library
+
+The well-known "Cream of the Crop" pack (projectM-visualizer/presets-cream-of-the-crop) has 9,795 presets: 112 MB as
+files, 11 MB packed. Of these, 8,251 bring shader code of their own, which `core::milk` only notices and doesn't run. So
+first that code has to be turned into what the graphics card takes here, then the pack can come along as one packed file.
+
 ## After 0.8.0: Mix
 
 Playlists whose songs run into each other, as in Spotify's own Mix. The transitions saved in a playlist can't be read:

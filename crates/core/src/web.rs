@@ -429,9 +429,23 @@ impl WebApi {
         let r = self.search(&format!("artist:\"{name}\""), "track", 50, 0).await?;
         Ok(credited_top(r["tracks"]["items"].as_array().cloned().unwrap_or_default(), id))
     }
+    /// An artist's own releases, and a few they appear on. Since February 2026
+    /// Spotify no longer says which are which, so they're asked for apart.
     pub async fn artist_albums(&self, id: &str) -> ApiResult<Vec<Value>> {
-        let q = [("include_groups", "album,single,compilation,appears_on".to_string())];
-        self.tens(&format!("/artists/{id}/albums"), &q, 0, 300, |v| v).await.map(|mut all| all["items"].as_array_mut().map(std::mem::take).unwrap_or_default())
+        let path = format!("/artists/{id}/albums");
+        let ask = |groups: &str, max: u32| {
+            let (q, path) = ([("include_groups", groups.to_string())], &path);
+            async move { self.tens(path, &q, 0, max, |v| v).await.map(|mut all| all["items"].as_array_mut().map(std::mem::take).unwrap_or_default()) }
+        };
+        let mut all = ask("album,single,compilation", 200).await?;
+        match ask("appears_on", 20).await {
+            Ok(others) => all.extend(others.into_iter().map(|mut album| {
+                album["album_group"] = "appears_on".into();
+                album
+            })),
+            Err(e) => log::warn!("what the artist appears on: {e}"),
+        }
+        Ok(all)
     }
     pub async fn show(&self, id: &str) -> ApiResult<Value> {
         self.get(&format!("/shows/{id}"), &[]).await
@@ -941,6 +955,10 @@ mod against_a_server {
             if limit > 10 {
                 return (400, r#"{"error":{"status":400,"message":"Invalid limit"}}"#.into());
             }
+            // They appear on one more.
+            if r.target.contains("include_groups=appears_on") {
+                return (200, r#"{"items":[{"id":"other"}],"total":1}"#.into());
+            }
             let items: Vec<Value> = (offset..(offset + limit).min(23)).map(|i| json!({ "id": i.to_string(), "name": i.to_string(), "artists": [{ "id": "A" }] })).collect();
             let page = json!({ "items": items, "total": 23, "next": null });
             (200, if r.target.starts_with("/search") { json!({ "tracks": page }) } else { page }.to_string())
@@ -948,8 +966,10 @@ mod against_a_server {
         .await;
         let ids = |all: &[Value]| all.iter().map(|v| v["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         let every: Vec<String> = (0..23).map(|i| i.to_string()).collect();
-        assert_eq!(ids(&api.artist_albums("A").await.unwrap()), every);
-        assert_eq!(calls(&log).len(), 3);
+        let albums = api.artist_albums("A").await.unwrap();
+        assert_eq!(ids(&albums[..23]), every);
+        assert_eq!((albums.len(), albums[0]["album_group"].as_str(), albums[23]["album_group"].as_str()), (24, None, Some("appears_on")));
+        assert_eq!(calls(&log).len(), 4);
         assert_eq!(ids(&api.artist_top_tracks("A", Some("Paper")).await.unwrap()), every[..10]);
         assert_eq!(api.search("x", "track", 8, 0).await.unwrap()["tracks"]["items"].as_array().unwrap().len(), 8);
         assert_eq!(api.search("x", "track", 15, 0).await.unwrap()["tracks"]["items"].as_array().unwrap().len(), 15);

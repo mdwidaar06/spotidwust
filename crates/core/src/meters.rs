@@ -44,6 +44,8 @@ pub struct Meters {
     /// How sensitive they are, as chosen: 1 is as heard, more lifts what's
     /// quiet and the middle, less holds them down. Full stays full.
     pub gain: f32,
+    /// How little it takes for `rush` to rise: 1 as usual, up to 2, 0 only for the very loudest.
+    pub eager: f32,
     /// How loud each pitch is, 0..1.
     pub levels: [f32; BANDS],
     /// Where each was highest lately.
@@ -100,6 +102,7 @@ impl Default for Meters {
     fn default() -> Self {
         Self {
             gain: 1.0,
+            eager: 1.0,
             levels: [0.0; BANDS],
             peaks: [0.0; BANDS],
             columns: [0.0; COLUMNS],
@@ -219,7 +222,10 @@ impl Meters {
             // The first of a song is as loud as it is, not louder than before.
             self.loudness = loud;
         }
-        let rush = 0.65 * ease(0.72, 0.92, loud) + 0.6 * ease(0.04, 0.22, loud - self.loudness);
+        let eager = self.eager.clamp(0.0, 2.0) - 1.0;
+        let from = 0.72 - eager * if eager > 0.0 { 0.3 } else { 0.14 };
+        let step = 0.4f32.powf(eager);
+        let rush = 0.65 * ease(from, from + 0.2 - 0.07 * (-eager).max(0.0), loud) + 0.6 * ease(0.04 * step, 0.22 * step, loud - self.loudness);
         let time = if rush > self.rush { RUSH.0 } else { RUSH.1 };
         near(&mut self.rush, rush.min(1.0), dt, time);
         near(&mut self.loudness, loud, dt, USED_ALL);
@@ -239,7 +245,7 @@ impl Meters {
         self.active = self.levels.iter().chain(&self.peaks).chain(trails).chain(&self.columns).chain(&self.column_peaks).chain(self.column_trail.iter().flatten()).chain(&self.scope).chain(&self.calm).chain([&self.level, &self.bass, &self.beat, &self.swell, &self.tide, &self.thump, &self.rush]).any(moving);
         if !self.active {
             // The slow clock stays, so nothing jumps when the music comes back.
-            *self = Self { gain: self.gain, flow: self.flow, ..Self::default() };
+            *self = Self { gain: self.gain, eager: self.eager, flow: self.flow, ..Self::default() };
         }
     }
 }
@@ -324,6 +330,15 @@ mod tests {
         assert!((0.5..0.8).contains(&m.rush), "{}", m.rush);
         run(&mut m, &at(0.6), 0.6);
         assert!(m.rush < 0.15, "{}", m.rush);
+        // For how long the same music has been as loud, by how eager it is.
+        let after = |eager: f32, level: f32| {
+            let mut m = Meters { eager, ..Meters::default() };
+            run(&mut m, &at(level), 20.0);
+            m.rush
+        };
+        assert!(after(2.0, 0.6) > 0.5 && after(1.0, 0.6) < 0.05, "it takes less");
+        assert!(after(0.0, 0.88) < 0.1 && after(1.0, 0.88) > 0.4 && after(0.0, 1.0) > 0.5, "it takes more, and still comes");
+        assert!(after(2.0, 0.3) < 0.05, "quiet stays quiet");
     }
 
     /// Half a second of music, then `after` seconds of silence.

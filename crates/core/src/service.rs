@@ -468,6 +468,24 @@ impl Core {
         Ok(found.iter().filter_map(|track| crate::web::to_item(track, None)).collect())
     }
 
+    /// What an artist released and appears on. The built-in player's connection
+    /// tells it in a few answers. The Web API takes one for every ten, and soon
+    /// has enough of being asked.
+    pub async fn releases(&self, artist: &str) -> crate::web::ApiResult<Vec<serde_json::Value>> {
+        let ask = async {
+            let engine = self.player().await?;
+            engine.ensure_session().await?;
+            crate::details::releases(&engine.session(), artist).await
+        };
+        match tokio::time::timeout(PATIENCE, ask).await {
+            Ok(Ok(found)) if !found.is_empty() => return Ok(found),
+            Ok(Ok(_)) => log::info!("no releases over the player's connection"),
+            Ok(Err(e)) => log::info!("releases over the player's connection: {e:#}"),
+            Err(_) => log::info!("releases over the player's connection took too long"),
+        }
+        self.web.artist_albums(artist).await
+    }
+
     /// These songs with their names and covers, as many as can be found.
     pub async fn songs(&self, uris: &[String]) -> Vec<Item> {
         let ask = async {

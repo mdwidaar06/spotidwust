@@ -4,6 +4,26 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.8] - 2026-12-24
+
+Artist pages show everything an artist released. If you have 0.7.7, this update
+installs itself: click **Update ready**, then **Restart to update**. For Windows
+and Linux; the Mac version follows later.
+
+### Fixed
+- **Albums, singles and EPs on artist pages.** Spotidwid now gets them over the
+  built-in player's connection, in a few requests instead of dozens, so Spotify
+  no longer turns it away for asking too often. If they ever don't load, the page
+  says why and has a **Try again** button.
+- What an artist only appears on is no longer mixed in with their own albums.
+
+### New
+- **How easily it bursts:** with *Go wild when it's loud* on, a slider decides how
+  loud the music has to be. In *Settings → Visualisers*.
+
+### Changed
+- **All ten popular songs** show at once on artist pages.
+
 ## [0.7.7] - 2026-12-24
 
 Everything works with Spotify Soloist and other devices again, artist pages load,

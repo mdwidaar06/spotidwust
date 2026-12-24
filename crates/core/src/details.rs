@@ -1,6 +1,7 @@
 //! What Spotify tells its own players about artists and songs, over the
 //! built-in player's connection: an artist's popular songs, which the Web API
-//! no longer gives to apps like this one, and the names of many songs at once.
+//! no longer gives to apps like this one, everything they released, and the
+//! names of many songs at once.
 //! How it's asked is Spotifast's.
 use crate::queue::{Item, Named};
 use anyhow::{Context, Result};
@@ -10,8 +11,10 @@ use librespot_metadata::image::Images;
 use librespot_metadata::{Metadata, Track};
 use librespot_protocol::extended_metadata::{BatchedEntityRequest, BatchedExtensionResponse, EntityRequest, ExtensionQuery};
 use librespot_protocol::extension_kind::ExtensionKind;
+use librespot_protocol::metadata as told;
 use protobuf::{EnumOrUnknown, Message};
-use std::collections::HashMap;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 
 /// An artist's most played songs where the account is, most played first.
 pub async fn popular(session: &Session, artist: &str) -> Result<Vec<Item>> {
@@ -31,7 +34,7 @@ fn most_played(lists: &CountryTopTracks, country: &str) -> Option<Vec<String>> {
 /// These songs with their names, artists, albums and covers, asked for in one
 /// go. What isn't a song, or can't be read, is left out.
 pub async fn songs(session: &Session, uris: &[String]) -> Result<Vec<Item>> {
-    let request = ask(uris);
+    let request = ask(uris, SONGS);
     if request.entity_request.is_empty() {
         return Ok(Vec::new());
     }
@@ -39,13 +42,18 @@ pub async fn songs(session: &Session, uris: &[String]) -> Result<Vec<Item>> {
     Ok(uris.iter().filter_map(|uri| found.get(uri).cloned()).collect())
 }
 
-fn ask(uris: &[String]) -> BatchedEntityRequest {
+/// What to ask about, and how Spotify calls the answer.
+type About = (&'static str, ExtensionKind);
+const SONGS: About = ("spotify:track:", ExtensionKind::TRACK_V4);
+const ALBUMS: About = ("spotify:album:", ExtensionKind::ALBUM_V4);
+
+fn ask(uris: &[String], (prefix, kind): About) -> BatchedEntityRequest {
     let mut request = BatchedEntityRequest::new();
-    for uri in uris.iter().filter(|uri| uri.starts_with("spotify:track:")) {
+    for uri in uris.iter().filter(|uri| uri.starts_with(prefix)) {
         if request.entity_request.iter().any(|asked: &EntityRequest| &asked.entity_uri == uri) {
             continue;
         }
-        let query = vec![ExtensionQuery { extension_kind: EnumOrUnknown::new(ExtensionKind::TRACK_V4), ..Default::default() }];
+        let query = vec![ExtensionQuery { extension_kind: EnumOrUnknown::new(kind), ..Default::default() }];
         request.entity_request.push(EntityRequest { entity_uri: uri.clone(), query, ..Default::default() });
     }
     request
@@ -79,6 +87,90 @@ fn item(track: &Track, uri: String) -> Item {
     }
 }
 
+/// Releases on an artist's page at most, and how many of them may be those of
+/// others the artist appears on.
+const RELEASES: usize = 300;
+const APPEARANCES: usize = 60;
+/// Albums asked about at once. Each brings the list of its songs.
+const AT_ONCE: usize = 60;
+
+/// Everything an artist released, and what they appear on, as the Web API used
+/// to tell it, with an `album_group`.
+pub async fn releases(session: &Session, artist: &str) -> Result<Vec<Value>> {
+    let id = SpotifyId::from_base62(artist)?;
+    let answer = session.spclient().get_artist_metadata(&SpotifyUri::Artist { id }).await?;
+    let known = groups(&told::Artist::parse_from_bytes(&answer)?);
+    let uris: Vec<String> = known.iter().map(|(uri, _)| uri.clone()).collect();
+    let asked = uris.chunks(AT_ONCE).map(|some| async move { session.spclient().get_extended_metadata(ask(some, ALBUMS)).await });
+    let mut albums = HashMap::new();
+    for answer in futures_util::future::join_all(asked).await {
+        match answer {
+            Ok(answer) => albums.extend(read_albums(answer)),
+            Err(e) => log::warn!("some of the artist's releases: {e}"),
+        }
+    }
+    let tagged = known.iter().filter_map(|(uri, group)| {
+        let mut album = albums.remove(uri)?;
+        album["album_group"] = (*group).into();
+        Some(album)
+    });
+    Ok(tagged.collect())
+}
+
+/// The albums of an artist with the part of the page each belongs in. Of one
+/// that came out more than once, the first is the current one.
+fn groups(artist: &told::Artist) -> Vec<(String, &'static str)> {
+    let parts = [
+        (&artist.album_group, "album", RELEASES),
+        (&artist.single_group, "single", RELEASES),
+        (&artist.compilation_group, "compilation", RELEASES),
+        (&artist.appears_on_group, "appears_on", APPEARANCES),
+    ];
+    let mut seen = HashSet::new();
+    let all = parts.into_iter().flat_map(|(groups, name, most)| {
+        let uris = groups.iter().filter_map(|group| SpotifyId::from_raw(group.album.first()?.gid()).ok());
+        uris.take(most).map(move |id| (SpotifyUri::Album { id }.to_uri(), name))
+    });
+    all.filter(|(uri, _)| seen.insert(uri.clone())).take(RELEASES).collect()
+}
+
+/// The albums in an answer, by the URI they were asked for with.
+fn read_albums(answer: BatchedExtensionResponse) -> HashMap<String, Value> {
+    let wanted = answer.extended_metadata.into_iter().filter(|part| part.extension_kind.enum_value() == Ok(ExtensionKind::ALBUM_V4));
+    wanted
+        .flat_map(|part| part.extension_data)
+        .filter_map(|one| {
+            let album = told::Album::parse_from_bytes(&one.extension_data.as_ref()?.value).ok()?;
+            Some((one.entity_uri.clone(), album_json(&album, &one.entity_uri)?))
+        })
+        .collect()
+}
+
+fn album_json(album: &told::Album, uri: &str) -> Option<Value> {
+    let kind = match album.type_() {
+        told::album::Type::SINGLE => "single",
+        told::album::Type::COMPILATION => "compilation",
+        told::album::Type::EP => "ep",
+        _ => "album",
+    };
+    // Some only have a year.
+    let date = album.date.as_ref().map(|d| match (d.year(), d.month(), d.day()) {
+        (0, ..) => String::new(),
+        (year, 0, _) => format!("{year:04}"),
+        (year, month, 0) => format!("{year:04}-{month:02}"),
+        (year, month, day) => format!("{year:04}-{month:02}-{day:02}"),
+    });
+    let covers = Images::from(album.cover_group.get_or_default());
+    let image = cover(&covers).or_else(|| cover(&album.cover.as_slice().into()));
+    let songs: usize = album.disc.iter().map(|disc| disc.track.len()).sum();
+    (!album.name().is_empty()).then(|| {
+        json!({
+            "id": uri.rsplit(':').next(), "uri": uri, "name": album.name(), "album_type": kind, "release_date": date.unwrap_or_default(),
+            "images": image.map(|url| json!({ "url": url, "width": 300, "height": 300 })).into_iter().collect::<Vec<_>>(), "total_tracks": songs,
+        })
+    })
+}
+
 /// The cover of about 300 pixels, as the lists show it.
 fn cover(images: &Images) -> Option<String> {
     let image = images.iter().min_by_key(|image| (image.width - 300).abs())?;
@@ -91,7 +183,6 @@ mod tests {
     use librespot_metadata::artist::TopTracks;
     use librespot_protocol::extended_metadata::EntityExtensionDataArray;
     use librespot_protocol::entity_extension_data::EntityExtensionData;
-    use librespot_protocol::metadata as told;
 
     const A: &str = "spotify:track:4uLU6hMCjMI75M1A2tKUQC";
     const B: &str = "spotify:track:7ouMYWpwJ422jRcDASZB7P";
@@ -112,7 +203,7 @@ mod tests {
 
     #[test]
     fn songs_are_asked_for_once_and_read_with_their_cover() {
-        let asked = ask(&[A.into(), B.into(), A.into(), "spotify:episode:x".into()]);
+        let asked = ask(&[A.into(), B.into(), A.into(), "spotify:episode:x".into()], SONGS);
         assert_eq!(asked.entity_request.iter().map(|e| e.entity_uri.as_str()).collect::<Vec<_>>(), [A, B]);
 
         let gid = |n: u8| Some(vec![n; 16]);
@@ -130,5 +221,28 @@ mod tests {
         let item = &found[A];
         assert_eq!((item.name.as_str(), item.artists[0].name.as_str(), item.album.as_ref().unwrap().name.as_str(), item.duration_ms), ("Lift", "Paper", "Kites", 61_000));
         assert_eq!(item.image.as_deref(), Some(format!("https://i.scdn.co/image/{}", "02".repeat(20)).as_str()));
+    }
+
+    #[test]
+    fn an_artists_releases_know_their_part_of_the_page() {
+        let gid = |n: u8| Some(vec![n; 16]);
+        let uri = |n: u8| SpotifyUri::Album { id: SpotifyId::from_raw(&[n; 16]).unwrap() }.to_uri();
+        let group = |all: &[u8]| told::AlbumGroup { album: all.iter().map(|n| told::Album { gid: gid(*n), ..Default::default() }).collect(), ..Default::default() };
+        // The second album came out twice, and one single is also on the list of appearances.
+        let artist = told::Artist { album_group: vec![group(&[1]), group(&[2, 9]), group(&[])], single_group: vec![group(&[3])], appears_on_group: vec![group(&[3]), group(&[4])], ..Default::default() };
+        assert_eq!(groups(&artist), [(uri(1), "album"), (uri(2), "album"), (uri(3), "single"), (uri(4), "appears_on")]);
+
+        let song = || told::Track { gid: gid(7), ..Default::default() };
+        let picture = |byte: u8, width: i32| told::Image { file_id: Some(vec![byte; 20]), width: Some(width), height: Some(width), ..Default::default() };
+        let mut album = told::Album { gid: gid(1), name: Some("Kites".into()), type_: Some(EnumOrUnknown::new(told::album::Type::EP)), ..Default::default() };
+        album.date = protobuf::MessageField::some(told::Date { year: Some(2024), month: Some(3), day: Some(9), ..Default::default() });
+        album.cover_group = protobuf::MessageField::some(told::ImageGroup { image: vec![picture(1, 64), picture(2, 300)], ..Default::default() });
+        album.disc = vec![told::Disc { track: vec![song(), song()], ..Default::default() }, told::Disc { track: vec![song()], ..Default::default() }];
+        let read = album_json(&album, &uri(1)).unwrap();
+        assert_eq!((read["name"].as_str(), read["album_type"].as_str(), read["release_date"].as_str(), read["total_tracks"].as_u64()), (Some("Kites"), Some("ep"), Some("2024-03-09"), Some(3)));
+        assert_eq!(read["images"][0]["url"], format!("https://i.scdn.co/image/{}", "02".repeat(20)));
+        album.date = protobuf::MessageField::some(told::Date { year: Some(1998), ..Default::default() });
+        assert_eq!(album_json(&album, &uri(1)).unwrap()["release_date"], "1998");
+        assert_eq!(album_json(&told::Album::default(), &uri(1)), None, "one without a name is gone");
     }
 }

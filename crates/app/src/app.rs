@@ -1181,6 +1181,7 @@ impl App {
         self.scene.viz_soft = self.prefs.viz_soft;
         self.scene.viz_light = self.prefs.viz_light.clamp(0.0, 2.0);
         live::set_sensitivity(self.prefs.viz_sensitivity.clamp(0.2, 2.0).powf(1.6));
+        live::set_eager(self.prefs.wild_sensitivity);
         self.scene.pulse = if self.pulse_on() { self.prefs.pulse_strength.clamp(0.0, 2.0) } else { 0.0 };
         self.scene.bass_left = self.prefs.visualiser_bass == crate::prefs::BassAt::Left;
         // With motion off they are as calm as they get.
