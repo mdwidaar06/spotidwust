@@ -4,6 +4,43 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.9] - 2026-12-24
+
+A MilkDrop library of nearly 8,000 presets, new visualiser styles, lyrics in Now
+playing, and a logo of your choice. If you have 0.7.7 or later, this update installs
+itself: click **Update ready**, then **Restart to update**. For Windows and Linux; the
+Mac version follows later.
+
+**The download is about 9 MB bigger.** That is the MilkDrop library, which now comes
+with the app. It takes no memory and no processor time until you open MilkDrop.
+
+### New
+- **The MilkDrop library:** 7,951 presets by the people who made MilkDrop famous, sorted
+  by kind, with a search and favourites. Presets with their own shaders now run with them.
+- **MilkDrop behind the whole app:** *Settings → Visualisers → MilkDrop*. Off until you
+  switch it on, as it's more work for the computer. A slider says how clearly you see it.
+- **Colours from MilkDrop:** the app's buttons, highlights and background take the colours
+  of what MilkDrop shows, and change gently with it. Also off until you switch it on.
+- **Four more visualiser styles** for Now playing and full screen: Fireworks, Tunnel,
+  Particles and Record.
+- **Lyrics in Now playing:** choose *Lyrics*, *Visualiser* or *Both* under the cover.
+- **Pick your logo:** 25 of them in *Settings → Look*, for the title bar, the taskbar and
+  the tray. *Groove light* is the new usual one, and the old one is still there.
+- **The middle mouse button scrolls:** click the wheel in any list, then move the mouse up
+  or down. The further you move it, the faster it goes. Click again to stop.
+- **Blurred, Clear or Custom:** with *Custom* you set how blurred the visualiser behind the
+  app is, and how visible.
+
+### Changed
+- **The visualiser in the player bar lights up like the one in Now playing** when *Light up
+  when they're high* or *Light up with the bass* is on: solid, bright bars.
+- **A double click on the title bar** may be as slow as Windows allows.
+
+### Fixed
+- **Frames per second:** the visualisers now keep to the number you choose. Other movement
+  in the window made them draw more often, and MilkDrop behind the app took no notice.
+  Settings also says when your screen is the limit.
+
 ## [0.7.8] - 2026-12-24
 
 Artist pages show everything an artist released. If you have 0.7.7, this update

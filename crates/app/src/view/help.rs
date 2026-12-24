@@ -23,7 +23,7 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
     ),
     (
         "Navigation",
-        &[("Ctrl K or Ctrl L", "Search"), ("Alt ← / →", "Back or forward"), ("Ctrl ,", "Settings"), ("↑ / ↓", "Pick a song in the list"), ("Enter", "Play the song picked")],
+        &[("Ctrl K or Ctrl L", "Search"), ("Alt ← / →", "Back or forward"), ("Ctrl ,", "Settings"), ("↑ / ↓", "Pick a song in the list"), ("Enter", "Play the song picked"), ("Middle mouse button", "Scroll by moving the mouse")],
     ),
     (
         "Views",

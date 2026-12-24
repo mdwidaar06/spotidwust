@@ -30,13 +30,12 @@ Everything is in Settings, in tabs. The settings that most people never need are
 
 - **Look:** seven themes that set everything at once, a **Surprise me** button, and a place for your own mix. Four kinds
   of surface: *Liquid Glass* bends and blurs what is under it, *Acrylic* is frosted like Windows' own, *Material* is
-  round and takes its shades from the cover, and *Clean* is flat.
+  round and takes its shades from the cover, and *Clean* is flat. The app's logo is chosen here, too.
 - **Colours:** those of the cover, one colour of your own, or a palette of several. Make as many palettes as you like.
 - **Text:** the font (also your own font files), its weight, and the size of everything.
 - **Player:** the seek bar's style, which buttons the player bar has, and how the cover looks and changes.
-- **Visualisers:** where they are and how they look, how strongly they react, whether they light up with the beat, with the bass or where
-  they stand high, and how
-  many pictures a second they draw.
+- **Visualisers:** where they are and how they look, how strongly they react, whether they light up with
+  the beat, with the bass or where they stand high, and how many pictures a second they draw.
 - **Lyrics:** how they move, their size, and where they come from.
 - **App:** what the close button does, notifications, motion, performance, and how much of the processor and the memory
   Spotidwid uses right now.
@@ -47,10 +46,10 @@ Everything is in Settings, in tabs. The settings that most people never need are
 
 ## Visualisers
 
-There's one in the player bar and one under the big cover. The one in the player bar also glows behind the whole app,
-blurred: *Settings → Visualisers → Look behind the app* turns it into sharp shapes, and *In front* puts those over
-the bar. In the full-screen view (Ctrl Shift F) they get all the space:
-*Spectrum* in nine styles, *Oscilloscope*, and *MilkDrop*.
+There's one in the player bar and one under the big cover, where you can have the lyrics instead, or both. The one in the player bar also glows behind the whole app,
+blurred: *Settings → Visualisers → Look behind the app* turns it into sharp shapes, or lets you set
+how blurred and how visible it is (*Custom*), and *In front* puts it over the bar. In the full-screen view (Ctrl Shift F) they get all the space:
+*Spectrum* in thirteen styles, *Oscilloscope*, and *MilkDrop*.
 
 <img src="pictures/settings-visualisers.webp" width="800" alt="Settings: the visualisers' styles">
 
@@ -60,11 +59,11 @@ Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) collecti
 opens the library. Search it by name or by who made a preset, pick a theme on the left, and give the ones you like a
 heart. The arrows, the shuffle button and the timer stay within what you picked on the left.
 
-**Add your own…** opens a folder for `.milk` files of yours. Some bring programs for the graphics card along, which
-Spotidwid leaves out: these are marked, because they look simpler here.
+**Add your own…** opens a folder for `.milk` files of yours. Some want picture files that don't come with them: these
+are marked, because they look simpler here.
 
 It can also be **the background of the whole app**: *Settings → Visualisers → Behind the whole app*. *Strength* says how
-clearly you see it. It rests while the music is paused, and while the window is out of sight.
+clearly you see it. With *Colours from MilkDrop* the app's buttons, highlights and background follow its colours. It rests while the music is paused, and while the window is out of sight.
 
 <img src="pictures/milkdrop.webp" width="800" alt="The MilkDrop preset Neon Canyon in the full-screen view">
 
@@ -111,6 +110,7 @@ On a Mac, Ctrl is ⌘ and Alt is ⌥.
 | Ctrl Shift F | Full screen |
 | Ctrl B | Narrow or wide sidebar |
 | Ctrl Shift P, Ctrl M | Pop-out player, Winamp player |
+| Middle mouse button | Scroll by moving the mouse; click again to stop |
 | Ctrl , | Settings |
 | ? | All shortcuts |
 
