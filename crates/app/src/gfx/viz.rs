@@ -44,6 +44,10 @@ pub enum Kind {
     Scope = 11,
     /// Any of them, blurred: only `Show::drawn` says it.
     Soft = 12,
+    Fireworks = 13,
+    Tunnel = 14,
+    Particles = 15,
+    Record = 16,
 }
 
 impl From<VisualiserStyle> for Kind {
@@ -71,6 +75,10 @@ impl From<VizStyle> for Kind {
             VizStyle::Flat => Kind::Flat,
             VizStyle::Steps => Kind::Steps,
             VizStyle::Needles => Kind::Needles,
+            VizStyle::Fireworks => Kind::Fireworks,
+            VizStyle::Tunnel => Kind::Tunnel,
+            VizStyle::Particles => Kind::Particles,
+            VizStyle::Record => Kind::Record,
         }
     }
 }
@@ -78,7 +86,12 @@ impl From<VizStyle> for Kind {
 impl Kind {
     /// Its shapes grow from a line through the middle, not from the floor.
     fn centred(self) -> bool {
-        matches!(self, Kind::Needles | Kind::Scope | Kind::Radial)
+        matches!(self, Kind::Needles | Kind::Scope | Kind::Radial) || self.afloat()
+    }
+
+    /// It moves about its box by itself, on the slow clock.
+    fn afloat(self) -> bool {
+        matches!(self, Kind::Fireworks | Kind::Tunnel | Kind::Particles | Kind::Record)
     }
 
     /// One curve through the heights rather than a bar for each.
@@ -101,6 +114,10 @@ impl Kind {
             Kind::Radial => include_str!("viz/radial.wgsl"),
             Kind::Scope => include_str!("viz/scope.wgsl"),
             Kind::Soft => include_str!("viz/soft.wgsl"),
+            Kind::Fireworks => include_str!("viz/fireworks.wgsl"),
+            Kind::Tunnel => include_str!("viz/tunnel.wgsl"),
+            Kind::Particles => include_str!("viz/particles.wgsl"),
+            Kind::Record => include_str!("viz/record.wgsl"),
         }
     }
 }
@@ -128,10 +145,12 @@ pub struct Options {
     /// How much what stands high lights up, and all of it with the bass: 0 not at all, up to 2.
     pub high: f32,
     pub low: f32,
+    /// Things may move by themselves; with motion off they stand still.
+    pub motion: bool,
 }
 
 thread_local! {
-    static OPTIONS: Cell<Options> = const { Cell::new(Options { reaction: Reaction::Normal, beat: true, colours: true, wild: false, sharpen: 1.0, high: 0.0, low: 0.0 }) };
+    static OPTIONS: Cell<Options> = const { Cell::new(Options { reaction: Reaction::Normal, beat: true, colours: true, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: true }) };
 }
 
 /// The app sets them as its settings change.
@@ -278,6 +297,8 @@ struct Music<'a> {
     tilt: f32,
     flow: f32,
     rush: f32,
+    shots: u32,
+    since: [f32; 3],
 }
 
 /// The heights a picture is made from, as its place shows them: `n` of them,
@@ -401,9 +422,9 @@ impl Show {
                 0.55 * (x * 3.0).sin() + 0.3 * (x * 7.0 + 1.0).sin() + 0.12 * (x * 17.0).sin()
             });
             let (columns, column_peaks) = sample_columns();
-            let music = Music { columns: &columns, column_peaks: &column_peaks, column_trail: &[columns; 2], levels: &sample, peaks: &peaks, trail: &[sample; 2], scope: &scope, beat: 0.0, bass: 0.3, swell: 0.3, level: 0.4, tide: 0.4, calm: &sample, usual: &sample, tilt: 0.0, flow: 0.0, rush: 0.0 };
+            let music = Music { columns: &columns, column_peaks: &column_peaks, column_trail: &[columns; 2], levels: &sample, peaks: &peaks, trail: &[sample; 2], scope: &scope, beat: 0.0, bass: 0.3, swell: 0.3, level: 0.4, tide: 0.4, calm: &sample, usual: &sample, tilt: 0.0, flow: 0.0, rush: 0.0, shots: 0, since: [9.0; 3] };
             // A picture of a style shows the style, not the settings beside it.
-            self.laid_out(&music, Options { reaction: Reaction::Normal, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0 }, stage, px)
+            self.laid_out(&music, Options { reaction: Reaction::Normal, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: false }, stage, px)
         } else {
             live::meters(|m| self.laid_out(&Music::of(m), options(), stage, px))
         }
@@ -492,14 +513,26 @@ impl Show {
         (block.low, block.mid, block.high) = (rgb(low, lay.ink), rgb(mid, lay.glow), rgb(high, if self.bass_middle && lay.span != Span::Whole { 1.0 } else { 0.0 }));
         block.opts = [lay.fade, lay.taper, lay.reach, lay.lift];
         block.more = lay.more;
+        if kind.afloat() && !soft && !options.motion {
+            block.music[3] = 0.0;
+        }
+        if kind == Kind::Fireworks && !soft {
+            // The last three bursts, each as its number times 8 and its age.
+            // Standing still they are caught in mid-air.
+            let (shots, since) = if options.motion { (music.shots, music.since) } else { (11, [0.22, 0.5, 0.75]) };
+            for k in 0..3 {
+                let number = shots.wrapping_sub(k as u32) % 4096;
+                block.more[k] = (number * 8) as f32 + since[k].min(7.0);
+            }
+        }
         // Light where it stands high, and with the bass. Behind the app it's dimmer, and blurred it only swells.
         let hit = if soft { music.swell } else { music.bass * options.reaction.light() };
         let most = if soft { 0.6 - 0.2 * self.place.blur() } else if matches!(self.place, Place::Behind { .. }) { 0.6 } else { 1.0 };
         let hit = ((hit - 0.25) / 0.6).clamp(0.0, 1.0);
         let form = match kind {
             Kind::Scope => 3.0,
-            Kind::Radial => 2.0,
-            _ if kind.curve() || soft => 1.0,
+            Kind::Radial | Kind::Record => 2.0,
+            _ if kind.curve() || soft || kind.afloat() => 1.0,
             _ => 0.0,
         };
         block.shine = [options.high * most, options.low * most * hit * hit * (3.0 - 2.0 * hit), form, if matches!(self.place, Place::Front { .. }) { 0.65 } else { 0.0 }];
@@ -509,7 +542,7 @@ impl Show {
 
 impl<'a> Music<'a> {
     fn of(m: &'a Meters) -> Self {
-        Self { columns: &m.columns, column_peaks: &m.column_peaks, column_trail: &m.column_trail, levels: &m.levels, peaks: &m.peaks, trail: &m.trail, scope: &m.scope, beat: m.beat, bass: m.bass, swell: m.swell, level: m.level, tide: m.tide, calm: &m.calm, usual: &m.usual, tilt: m.tilt, flow: m.flow, rush: m.rush }
+        Self { columns: &m.columns, column_peaks: &m.column_peaks, column_trail: &m.column_trail, levels: &m.levels, peaks: &m.peaks, trail: &m.trail, scope: &m.scope, beat: m.beat, bass: m.bass, swell: m.swell, level: m.level, tide: m.tide, calm: &m.calm, usual: &m.usual, tilt: m.tilt, flow: m.flow, rush: m.rush, shots: m.shots, since: m.since }
     }
 }
 
@@ -654,7 +687,10 @@ impl Lay {
                     each *= 1.4;
                 }
             }
-            Kind::Radial => {
+            Kind::Particles => each *= 0.85,
+            Kind::Radial | Kind::Record => {
+                // The record is most of the ring, with shorter bars.
+                let disc = kind == Kind::Record;
                 // A whole ring where there's room for one, half a ring over the floor of a wide strip.
                 if w > h * 2.2 {
                     // A wide strip: the top of a large ring whose middle lies
@@ -662,14 +698,14 @@ impl Lay {
                     // as wide as the strip allows.
                     let under = h * 2.2;
                     let outer = h + under - 3.0;
-                    let inner = under + h * 0.14;
+                    let inner = under + h * if disc { 0.4 } else { 0.14 };
                     // As far round as a full bar still shows above the floor and inside the sides.
                     let angle = (under / outer).acos().min((w / 2.0 / outer).min(1.0).asin()) * 0.96;
                     (reach, lift) = ((outer - inner) * 0.9, 1.5);
                     more = [angle, inner, w / 2.0, h + under];
                 } else {
                     let outer = w.min(h) / 2.0 - 4.0;
-                    let inner = outer * 0.4;
+                    let inner = outer * if disc { 0.64 } else { 0.4 };
                     (reach, lift) = ((outer - inner) * 0.88, 1.5);
                     more = [PI, inner, w / 2.0, h / 2.0];
                 }
@@ -985,7 +1021,7 @@ impl Viz {
             Place::BarTile => 4,
             Place::Behind { .. } => 5,
         };
-        place * 16 + self.show.kind as u64
+        place * 32 + self.show.kind as u64
     }
 }
 
@@ -1022,7 +1058,7 @@ impl Show {
     /// The heights of `count` plain bars, 0..1, for where shaders don't
     /// draw; `wave` for the oscilloscope instead, -1..1.
     pub fn plainly(&self, count: usize, mut each: impl FnMut(usize, f32)) {
-        let options = if self.still { Options { reaction: Reaction::Normal, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0 } } else { options() };
+        let options = if self.still { Options { reaction: Reaction::Normal, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: false } } else { options() };
         let span = Span::of(self.place);
         let mut lay = |music: &Music| {
             let wild = if options.wild && matches!(self.place, Place::Full | Place::Strip) { music.rush } else { 0.0 };
@@ -1039,7 +1075,7 @@ impl Show {
         if self.still {
             let sample = live::sample_spectrum();
             let (columns, column_peaks) = sample_columns();
-            lay(&Music { columns: &columns, column_peaks: &column_peaks, column_trail: &[columns; 2], levels: &sample, peaks: &sample, trail: &[sample; 2], calm: &sample, usual: &sample, scope: &[0.0; SCOPE], beat: 0.0, bass: 0.0, swell: 0.0, level: 0.0, tide: 0.0, tilt: 0.0, flow: 0.0, rush: 0.0 });
+            lay(&Music { columns: &columns, column_peaks: &column_peaks, column_trail: &[columns; 2], levels: &sample, peaks: &sample, trail: &[sample; 2], calm: &sample, usual: &sample, scope: &[0.0; SCOPE], beat: 0.0, bass: 0.0, swell: 0.0, level: 0.0, tide: 0.0, tilt: 0.0, flow: 0.0, rush: 0.0, shots: 0, since: [9.0; 3] });
         } else {
             live::meters(|m| lay(&Music::of(m)));
         }
@@ -1059,13 +1095,13 @@ pub mod tests {
     }
 
     fn music<'a>(levels: &'a [f32; BANDS], trail: &'a [[f32; BANDS]; 2], scope: &'a [f32; SCOPE]) -> Music<'a> {
-        Music { columns: &[0.5; COLUMNS], column_peaks: &[0.7; COLUMNS], column_trail: &[[0.4; COLUMNS]; 2], levels, peaks: levels, trail, scope, beat: 0.8, bass: 0.5, swell: 0.5, level: 0.5, tide: 0.5, calm: levels, usual: levels, tilt: 0.0, flow: 3.0, rush: 1.0 }
+        Music { columns: &[0.5; COLUMNS], column_peaks: &[0.7; COLUMNS], column_trail: &[[0.4; COLUMNS]; 2], levels, peaks: levels, trail, scope, beat: 0.8, bass: 0.5, swell: 0.5, level: 0.5, tide: 0.5, calm: levels, usual: levels, tilt: 0.0, flow: 3.0, rush: 1.0, shots: 5, since: [0.2, 0.6, 1.0] }
     }
 
-    const NORMAL: Options = Options { reaction: Reaction::Normal, beat: true, colours: true, wild: false, sharpen: 1.0, high: 0.0, low: 0.0 };
+    const NORMAL: Options = Options { reaction: Reaction::Normal, beat: true, colours: true, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: true };
 
-    pub const KINDS: [Kind; 12] =
-        [Kind::Liquid, Kind::Bars, Kind::Line, Kind::Flat, Kind::Blocks, Kind::Ribbon, Kind::Mirror, Kind::Beams, Kind::Steps, Kind::Needles, Kind::Radial, Kind::Scope];
+    pub const KINDS: [Kind; 16] =
+        [Kind::Liquid, Kind::Bars, Kind::Line, Kind::Flat, Kind::Blocks, Kind::Ribbon, Kind::Mirror, Kind::Beams, Kind::Steps, Kind::Needles, Kind::Radial, Kind::Scope, Kind::Fireworks, Kind::Tunnel, Kind::Particles, Kind::Record];
 
     /// Checks a shader's text with the compiler wgpu uses, and that each of its
     /// programs is made in a moment. Returns how large its structures are.
@@ -1162,7 +1198,7 @@ pub mod tests {
                         let rows = (block.opts[2] + block.opts[3]) / block.more[0];
                         assert!((rows - rows.round()).abs() < 1e-3 && rows >= 2.0, "whole blocks: {rows}");
                     }
-                    if kind == Kind::Radial {
+                    if matches!(kind, Kind::Radial | Kind::Record) {
                         let [_, inner, cx, cy] = block.more;
                         let outer = inner + block.opts[2] + block.opts[3];
                         let [angle, ..] = block.more;
@@ -1313,7 +1349,7 @@ pub mod tests {
         // Off means off.
         let levels = [0.5; BANDS];
         let stage = Rectangle { x: 0.0, y: 0.0, width: 300.0, height: 60.0 };
-        let plain = Options { reaction: Reaction::Calm, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0 };
+        let plain = Options { reaction: Reaction::Calm, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: true };
         let block = show(Kind::Bars, Place::Strip).laid_out(&music(&levels, &[levels; 2], &[0.0; SCOPE]), plain, stage, 1.0);
         assert_eq!(block.music[0], 0.0);
         let lit = show(Kind::Bars, Place::Strip).laid_out(&music(&levels, &[levels; 2], &[0.0; SCOPE]), NORMAL, stage, 1.0);

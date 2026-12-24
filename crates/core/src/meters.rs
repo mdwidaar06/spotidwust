@@ -40,6 +40,11 @@ const TRAIL: [f32; 2] = [0.09, 0.24];
 /// that turns with it has come round.
 pub const FLOW_ROUND: f32 = 3600.0;
 
+/// A beat this many seconds ago has nothing left to show.
+const LONG_AGO: f32 = 7.0;
+/// Beats closer together than this set off only once.
+const SHOT_APART: f32 = 0.4;
+
 pub struct Meters {
     /// How sensitive they are, as chosen: 1 is as heard, more lifts what's
     /// quiet and the middle, less holds them down. Full stays full.
@@ -63,6 +68,10 @@ pub struct Meters {
     pub bass: f32,
     /// The light of the last beat, 0..1.
     pub beat: f32,
+    /// How many beats have set something off, and how long ago the last three
+    /// did, newest first: seconds in which music played.
+    pub shots: u32,
+    pub since: [f32; 3],
     /// The levels, the bass and how loud all of it is, for light that fills the
     /// window: they swell and ebb, and no beat makes them jump.
     pub calm: [f32; BANDS],
@@ -112,6 +121,8 @@ impl Default for Meters {
             level: 0.0,
             bass: 0.0,
             beat: 0.0,
+            shots: 0,
+            since: [LONG_AGO; 3],
             calm: [0.0; BANDS],
             swell: 0.0,
             tide: 0.0,
@@ -232,6 +243,13 @@ impl Meters {
         for i in 0..3 {
             near(&mut self.energy[i], heard.map_or(0.0, |h| h.energy_att[i]), dt, 0.03);
         }
+        // Their age stands still without music.
+        let going = dt * (self.level * 3.0).min(1.0);
+        self.since = self.since.map(|s| (s + going).min(LONG_AGO));
+        if heard.is_some_and(|h| h.beat > 0.35 && h.beat > self.beat + 0.05) && self.since[0] > SHOT_APART {
+            self.shots = self.shots.wrapping_add(1);
+            self.since = [0.0, self.since[0], self.since[1]];
+        }
         match heard {
             // It has its own rise and fall.
             Some(h) => self.beat = h.beat,
@@ -245,7 +263,7 @@ impl Meters {
         self.active = self.levels.iter().chain(&self.peaks).chain(trails).chain(&self.columns).chain(&self.column_peaks).chain(self.column_trail.iter().flatten()).chain(&self.scope).chain(&self.calm).chain([&self.level, &self.bass, &self.beat, &self.swell, &self.tide, &self.thump, &self.rush]).any(moving);
         if !self.active {
             // The slow clock stays, so nothing jumps when the music comes back.
-            *self = Self { gain: self.gain, eager: self.eager, flow: self.flow, ..Self::default() };
+            *self = Self { gain: self.gain, eager: self.eager, flow: self.flow, shots: self.shots, since: self.since, ..Self::default() };
         }
     }
 }
