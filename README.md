@@ -51,6 +51,8 @@ work too.
 
 <img src="docs/pictures/visualisers.webp" width="900" alt="Visualisers in the full-screen view">
 
+<img src="docs/pictures/new.webp" width="900" alt="More visualiser styles: Fireworks, Tunnel, Particles and Record">
+
 **Lyrics you can sing along to.** Click a line to jump to it.
 
 <img src="docs/pictures/lyrics.webp" width="900" alt="Lyrics moving along with the song in the full-screen view">
