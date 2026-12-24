@@ -34,6 +34,16 @@ Under way: [NOTES-0.8.md](NOTES-0.8.md) says what is done, what is left, and how
 How it's worked on from here: light on usage. Small and simple jobs go to the lighter models, the strongest one is kept
 for the hard parts, with few helpers and short lists.
 
+## 0.7.9
+
+- The big MilkDrop library (below), and MilkDrop as the app's background, off until switched on.
+- Now playing shows the lyrics, the visualiser, or both.
+- A logo to choose in *Settings → Look*, in the title bar, the taskbar and the tray: all those in `packaging/logos`, and
+  the smile of before. *Groove light* is the usual one, a little wider and with simpler drawings for the small sizes.
+- More visualiser styles: fireworks on the beat, a tunnel, particles, a record with bars round it. Each its own small
+  program, measured against the ones there are.
+- Maybe: lists kept on disk, so that Liked Songs and playlists are there at once.
+
 ## A big MilkDrop library
 
 The well-known "Cream of the Crop" pack (projectM-visualizer/presets-cream-of-the-crop) has 9,795 presets: 112 MB as
