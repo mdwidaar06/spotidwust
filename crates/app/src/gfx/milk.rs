@@ -21,7 +21,10 @@ use iced::widget::shader::{self, Primitive};
 use iced::Rectangle;
 use spotidwid_core::milk::draw::{Drawing, Vertex, COLUMNS, ROWS};
 use spotidwid_core::milk::show::{Frame, Picture};
+use spotidwid_core::color::{pick_colors, Rgb};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
 /// Fine steps, as on a fast screen each picture fades and adds very little.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -52,7 +55,18 @@ pub struct Shot {
     /// The shaders of the presets it's made with, and those that are needed next.
     pub made: Vec<Arc<Made>>,
     pub order: Option<Arc<Order>>,
+    /// Where to put the colours there are to see, if someone wants them.
+    pub seen: Option<Seen>,
 }
+
+/// The colours of a picture, on their way back from the graphics card.
+pub type Seen = Arc<Mutex<Option<Vec<Rgb>>>>;
+
+/// How often they are looked at.
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+/// The picture is made this small for it. A row is as long as one has to be to be copied.
+const SMALL: [u32; 2] = [64, 36];
+
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -79,6 +93,9 @@ impl Primitive for Shot {
         queue.write_buffer(&pipeline.uniforms, spot as u64, bytemuck::bytes_of(&place));
         pipeline.idle = 0;
         pipeline.advance(device, queue, picture, &self.made);
+        if let Some(seen) = &self.seen {
+            pipeline.look_at(device, queue, seen);
+        }
     }
 
     fn draw(&self, pipeline: &Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
@@ -139,7 +156,24 @@ pub struct Pipeline {
     pipelines: wgpu::PipelineLayout,
     screen: wgpu::TextureFormat,
     kit: Arc<Mutex<Weak<Kit>>>,
+    /// Only while someone wants the colours.
+    small: Option<Small>,
 }
+
+/// A small copy of the picture, which the processor can read. It never waits
+/// for it: it looks whether it has come when the next picture is drawn.
+struct Small {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    buffer: wgpu::Buffer,
+    /// For a picture that still gets its last changes, and for a finished one.
+    pipelines: [wgpu::RenderPipeline; 2],
+    /// When the last copy was asked for, whether it's still to come, and whether it's there.
+    asked: Option<Instant>,
+    waiting: bool,
+    there: Arc<AtomicBool>,
+}
+
 
 impl Pipeline {
     fn canvas(&self, device: &wgpu::Device, size: [u32; 2]) -> Canvas {
@@ -234,6 +268,62 @@ impl Pipeline {
             (canvas.last, canvas.shows) = (next, Some(picture.clone()));
         }
         self.canvas = Some(canvas);
+    }
+
+    fn small(&self, device: &wgpu::Device) -> Small {
+        const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("spotidwid milkdrop colours"),
+            size: wgpu::Extent3d { width: SMALL[0], height: SMALL[1], depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        Small {
+            view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+            texture,
+            buffer: device.create_buffer(&wgpu::BufferDescriptor { label: Some("spotidwid milkdrop colours"), size: u64::from(SMALL[0] * SMALL[1] * 4), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            pipelines: ["fs_look", "fs_plain"].map(|name| super::milk_shaders::pipeline(device, &self.pipelines, &self.module, ["vs_show", name], &[], FORMAT, None)),
+            asked: None,
+            waiting: false,
+            there: Arc::default(),
+        }
+    }
+
+    /// Takes the colours of the last copy if it has come, and asks for another when it's time.
+    fn look_at(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, seen: &Seen) {
+        let mut small = self.small.take().unwrap_or_else(|| self.small(device));
+        if small.waiting && small.there.swap(false, Ordering::Acquire) {
+            small.waiting = false;
+            let colours = pick_colors(&small.buffer.slice(..).get_mapped_range());
+            small.buffer.unmap();
+            if let Ok(mut seen) = seen.lock() {
+                *seen = Some(colours);
+            }
+        }
+        if let Some(canvas) = self.canvas.as_ref().filter(|_| !small.waiting && small.asked.is_none_or(|asked| asked.elapsed() >= LOOK_EVERY)) {
+            let (pipeline, picture) = match &canvas.extra {
+                Some(extra) => (&small.pipelines[1], &extra.group),
+                None => (&small.pipelines[0], &canvas.groups[canvas.last]),
+            };
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("spotidwid milkdrop colours") });
+            let mut pass = begin(&mut encoder, &small.view, wgpu::LoadOp::Clear(wgpu::Color::BLACK));
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, picture, &[]);
+            pass.draw(0..3, 0..1);
+            drop(pass);
+            let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SMALL[0] * 4), rows_per_image: None };
+            encoder.copy_texture_to_buffer(small.texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &small.buffer, layout }, small.texture.size());
+            queue.submit([encoder.finish()]);
+            let there = small.there.clone();
+            // If it fails there won't be any more, and the colours stay as they are.
+            small.buffer.slice(..).map_async(wgpu::MapMode::Read, move |done| there.store(done.is_ok(), Ordering::Release));
+            (small.asked, small.waiting) = (Some(Instant::now()), true);
+        }
+        self.small = Some(small);
     }
 
     /// One step of a frame with shaders, the first preset's and over it the
@@ -394,6 +484,7 @@ impl shader::Pipeline for Pipeline {
             pipelines,
             screen: format,
             kit: Arc::default(),
+            small: None,
         }
     }
 
@@ -401,6 +492,7 @@ impl shader::Pipeline for Pipeline {
         self.idle = self.idle.saturating_add(1);
         if self.idle > KEEP_FRAMES {
             self.canvas = None;
+            self.small = None;
         }
     }
 }

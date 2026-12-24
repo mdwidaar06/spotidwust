@@ -609,7 +609,7 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
     }
     // The Settings button under the list keeps clear of the player bar, so the list does too.
     rows.push(Space::new().height((total - w.end) as f32 * row_h).into());
-    let mut scroll = iced::widget::scrollable(column(rows)).id(crate::app::panel::sidebar_id()).on_scroll(|v| Message::Lib(Lib::SidebarScrolled(v))).style(theme::scroll).height(Length::Fill);
+    let mut scroll = iced::widget::scrollable(column(rows)).id(crate::app::panel::sidebar_id()).on_scroll(|v| Message::Lib(Lib::SidebarScrolled(v))).style(theme::scroll).auto_scroll(true).height(Length::Fill);
     if narrow {
         // A hairline in the 6 px beside the covers, so it never sits on one.
         use iced::widget::scrollable::{Direction, Scrollbar};

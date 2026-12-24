@@ -5,28 +5,30 @@
 //! the loop runs; Linux (libappindicator) wants a GTK main loop, so there it
 //! gets a thread of its own.
 use super::{send, Ext};
+use crate::logo::Logo;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 /// Drawn for the size Windows shows; one colour for the Mac's menu bar, which
 /// makes it light or dark itself.
-fn icon() -> Option<tray_icon::Icon> {
-    #[cfg(windows)]
-    {
-        let size = super::icon::tray_size();
-        if let Ok(icon) = tray_icon::Icon::from_resource(super::icon::RESOURCE, Some((size, size))) {
-            return Some(icon);
-        }
-    }
+fn icon(logo: Logo) -> Option<tray_icon::Icon> {
     #[cfg(target_os = "macos")]
-    let file = include_bytes!("../../assets/tray-mac.png").as_slice();
+    let (rgba, width, height) = {
+        let _ = logo;
+        super::icon::decoded(include_bytes!("../../assets/tray-mac.png"))?
+    };
     #[cfg(not(target_os = "macos"))]
-    let file = include_bytes!("../../assets/icon-64.png").as_slice();
-    let (rgba, width, height) = super::icon::decoded(file)?;
+    let (rgba, width, height) = {
+        #[cfg(windows)]
+        let size = super::icon::tray_size();
+        #[cfg(not(windows))]
+        let size = 64;
+        (logo.picture(size)?, size, size)
+    };
     tray_icon::Icon::from_rgba(rgba, width, height).ok()
 }
 
-fn build() -> Option<TrayIcon> {
+fn build(logo: Logo) -> Option<TrayIcon> {
     let menu = Menu::new();
     let items = [
         ("show", "Show Spotidwid"),
@@ -67,7 +69,7 @@ fn build() -> Option<TrayIcon> {
         }
     }));
     let mut builder = TrayIconBuilder::new().with_tooltip("Spotidwid").with_menu(Box::new(menu)).with_menu_on_left_click(false);
-    if let Some(icon) = icon() {
+    if let Some(icon) = icon(logo) {
         builder = builder.with_icon(icon).with_icon_as_template(cfg!(target_os = "macos"));
     }
     builder.build().map_err(|e| log::warn!("tray unavailable: {e}")).ok()
@@ -78,7 +80,31 @@ pub struct Tray {
     icon: Option<TrayIcon>,
 }
 
+#[cfg(target_os = "linux")]
+thread_local! {
+    /// The icon, on the thread it lives on.
+    static ICON: std::cell::RefCell<Option<TrayIcon>> = const { std::cell::RefCell::new(None) };
+}
+
 impl Tray {
+    /// Shows another logo.
+    pub fn set_logo(&self, logo: Logo) {
+        #[cfg(target_os = "linux")]
+        gtk::glib::idle_add_once(move || {
+            ICON.with_borrow(|tray| {
+                if let Some(tray) = tray {
+                    let _ = tray.set_icon(icon(logo));
+                }
+            })
+        });
+        #[cfg(windows)]
+        if let Some(tray) = &self.icon {
+            let _ = tray.set_icon(icon(logo));
+        }
+        #[cfg(target_os = "macos")]
+        let _ = logo;
+    }
+
     pub fn set_tooltip(&self, text: &str) {
         // Windows limits tray tooltips to 127 characters.
         let text: String = text.chars().take(120).collect();
@@ -92,17 +118,17 @@ impl Tray {
 
 /// Creates the tray. On Linux it runs on its own GTK thread and the returned
 /// handle can't change the tooltip.
-pub fn start() -> Tray {
+pub fn start(logo: Logo) -> Tray {
     #[cfg(target_os = "linux")]
     {
         std::thread::Builder::new()
             .name("tray".into())
-            .spawn(|| {
+            .spawn(move || {
                 if gtk::init().is_err() {
                     log::warn!("tray unavailable: GTK didn't start");
                     return;
                 }
-                let _icon = build();
+                ICON.set(build(logo));
                 gtk::main();
             })
             .ok();
@@ -110,6 +136,6 @@ pub fn start() -> Tray {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        Tray { icon: build() }
+        Tray { icon: build(logo) }
     }
 }

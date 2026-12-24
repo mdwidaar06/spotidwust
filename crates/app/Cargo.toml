@@ -20,6 +20,8 @@ reqwest.workspace = true
 # Without "regex": log filters are plain words, and the regex crate stays out.
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 bytemuck = { version = "1", features = ["derive"] }
+# The version iced draws its icons with.
+resvg = { version = "0.45", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
 # Winamp skins (.wsz) for the mini player.
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

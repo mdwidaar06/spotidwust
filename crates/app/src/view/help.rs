@@ -128,7 +128,7 @@ pub fn shortcuts(app: &App) -> Option<Element<'_, Message>> {
     .align_y(Alignment::Center);
     let foot = text("Media keys and headset buttons work even when Spotidwid is in the background.").size(theme::T_SMALL).color(theme::DIM);
     let body = column![head, grid, foot].spacing(theme::S4);
-    let sheet = container(scrollable(container(body).padding(theme::S5)).style(theme::scroll)).width(width).max_height(app.window_size.height * 0.86);
+    let sheet = container(scrollable(container(body).padding(theme::S5)).style(theme::scroll).auto_scroll(true)).width(width).max_height(app.window_size.height * 0.86);
     let sheet = super::floating("shortcuts", theme::radius(), sheet);
     // A cursor over the sheet keeps clicks on its empty parts from reaching the scrim.
     let sheet = mouse_area(sheet).interaction(iced::mouse::Interaction::Idle);

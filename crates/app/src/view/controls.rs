@@ -145,7 +145,7 @@ fn list_heights(window: f32, bottom: f32, devices: usize, speakers: usize) -> (f
 fn rows_in<'a>(content: impl Into<Element<'a, Message>>, height: f32, motion: bool) -> Element<'a, Message> {
     // Thin enough to run beside the dots and check marks at the end of the rows.
     let bar = scrollable::Scrollbar::new().width(4).scroller_width(4);
-    let list = scrollable(content).direction(scrollable::Direction::Vertical(bar)).width(Length::Fill).style(theme::scroll);
+    let list = scrollable(content).direction(scrollable::Direction::Vertical(bar)).width(Length::Fill).style(theme::scroll).auto_scroll(true);
     container(bounce(list, motion)).max_height(height).into()
 }
 

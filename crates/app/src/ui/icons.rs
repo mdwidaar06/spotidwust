@@ -1,5 +1,6 @@
 //! Lucide icons (ISC licence, lucide.dev), embedded as SVG. Each icon is
 //! parsed once and cached; `fill` variants give the solid transport look.
+use crate::logo::Logo;
 use iced::widget::svg;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -201,27 +202,16 @@ pub fn handle(icon: Icon, fill: bool, stroke: u8) -> svg::Handle {
         .clone()
 }
 
-pub static LOGO: LazyLock<svg::Handle> = LazyLock::new(|| svg::Handle::from_memory(include_bytes!("../../assets/logo.svg").as_slice()));
+/// A logo as a drawing for `px` pixels, and the size it's made for if it has one.
+pub fn logo(logo: Logo, px: f32) -> (svg::Handle, Option<f32>) {
+    let (file, made_for) = logo.drawing(px);
+    (svg::Handle::from_memory(file), made_for)
+}
 
-/// The logo for the title bar, and how big it is there. On a screen that shows
-/// `scale` pixels for each of ours it's one of the small drawings, pixel for
-/// pixel.
+/// The chosen logo for the title bar, and how big it is there. On a screen that
+/// shows `scale` pixels for each of ours a small drawing is shown pixel for pixel.
 pub fn title_logo(scale: f32) -> (svg::Handle, f32) {
-    const SIZE: f32 = 20.0;
-    static DRAWINGS: LazyLock<[(f32, svg::Handle); 4]> = LazyLock::new(|| {
-        let drawing = |bytes: &'static [u8]| svg::Handle::from_memory(bytes);
-        [
-            (20.0, drawing(include_bytes!("../../assets/logo-20.svg"))),
-            (24.0, drawing(include_bytes!("../../assets/logo-24.svg"))),
-            (32.0, drawing(include_bytes!("../../assets/logo-32.svg"))),
-            (40.0, drawing(include_bytes!("../../assets/logo-40.svg"))),
-        ]
-    });
-    let wanted = SIZE * scale;
-    if wanted > 44.0 {
-        return (LOGO.clone(), wanted.round() / scale);
-    }
-    let off = |(px, _): &&(f32, svg::Handle)| (px - wanted).abs();
-    let (px, drawing) = DRAWINGS.iter().min_by(|a, b| off(a).total_cmp(&off(b))).expect("there are four");
-    (drawing.clone(), px / scale)
+    let wanted = (20.0 * scale).round();
+    let (drawing, made_for) = logo(crate::logo::chosen(), wanted);
+    (drawing, made_for.unwrap_or(wanted) / scale)
 }

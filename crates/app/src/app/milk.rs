@@ -13,6 +13,7 @@ use crate::prefs::{Performance, Shelf};
 use crate::ui::theme;
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{Size, Task};
+use spotidwid_core::color::Rgb;
 use spotidwid_core::milk::{Pack, Preset};
 use std::cell::RefCell;
 use std::hash::{BuildHasher, RandomState};
@@ -234,6 +235,10 @@ pub enum Mlk {
     Behind(bool),
     /// How strong it is there.
     Strength(f32),
+    /// The app takes its colours from it.
+    Colours(bool),
+    /// The colours it has at the moment.
+    Seen(Vec<Rgb>),
     /// Opens the folder for presets of your own.
     Folder,
     Scrolled(f32),
@@ -257,13 +262,16 @@ pub struct Milk {
     pub hearts: Vec<usize>,
     /// How far the open list is scrolled.
     pub offset: f32,
+    /// The colours the app has from it, and those it had when last looked at.
+    pub colours: Vec<Rgb>,
+    seen: Vec<Rgb>,
 }
 
 impl Milk {
     /// Starts with `preset`, which is `now` in the library.
     fn new(preset: &Preset, library: Library, now: usize) -> Self {
         let projector = Rc::new(RefCell::new(Projector::new(preset)));
-        Self { projector, library, now, order: Vec::new(), at: None, list: Vec::new(), find: String::new(), hearts: Vec::new(), offset: 0.0 }
+        Self { projector, library, now, order: Vec::new(), at: None, list: Vec::new(), find: String::new(), hearts: Vec::new(), offset: 0.0, colours: Vec::new(), seen: Vec::new() }
     }
 
     /// Goes through the presets of the chosen shelf from here on.
@@ -285,6 +293,20 @@ impl Milk {
         if !words.is_empty() {
             self.list.retain(|i| self.library.matches(*i, &words));
         }
+    }
+
+    /// Whether the app should change to the colours `seen` now: only once
+    /// they've lasted, and not while its main colour is still among them.
+    fn takes(&mut self, seen: Vec<Rgb>) -> bool {
+        let Some(main) = seen.first().copied() else { return false };
+        let near = |a: &Rgb, b: &Rgb| a.0.abs_diff(b.0) as u32 + a.1.abs_diff(b.1) as u32 + a.2.abs_diff(b.2) as u32 <= 110;
+        let lasted = self.colours.is_empty() || self.seen.iter().any(|c| near(c, &main));
+        let kept = self.colours.first().is_some_and(|own| seen.iter().any(|c| near(own, c)));
+        self.seen = seen;
+        if lasted && !kept {
+            self.colours.clone_from(&self.seen);
+        }
+        lasted && !kept
     }
 
     /// The preset `by` further along; the first (or last) if this one isn't on the shelf.
@@ -317,7 +339,10 @@ impl App {
         if self.panel.milk.is_some() || !wanted {
             // The full-screen view first sinks out of sight.
             if !wanted && (self.panel.full || self.motion.full.settled()) {
-                self.panel.milk = None;
+                // The app gets its own colours back.
+                if self.panel.milk.take().is_some_and(|milk| !milk.colours.is_empty()) {
+                    self.apply_colors();
+                }
             }
             return Task::none();
         }
@@ -441,6 +466,20 @@ impl App {
             }
             // Saved as the slider is let go.
             Mlk::Strength(strength) => prefs.strength = ((strength * 20.0).round() / 20.0).clamp(0.0, 1.0),
+            Mlk::Colours(on) => {
+                prefs.colours = on;
+                if let Some(milk) = milk {
+                    milk.colours.clear();
+                    milk.seen.clear();
+                }
+                self.save_prefs();
+                self.apply_colors();
+            }
+            Mlk::Seen(colours) => {
+                if prefs.colours && milk.is_some_and(|milk| milk.takes(colours)) {
+                    self.apply_colors();
+                }
+            }
             Mlk::Folder => {
                 self.ctl.popover = None;
                 let folder = self.core.config_dir.join("milkdrop");
@@ -477,6 +516,11 @@ impl App {
                 self.toast(format!("Couldn't read the preset \"{name}\""));
             }
         }
+    }
+
+    /// The colours the app takes from MilkDrop, if it does.
+    pub fn milk_colours(&self) -> Option<&[Rgb]> {
+        self.panel.milk.as_ref().map(|milk| &milk.colours[..]).filter(|colours| !colours.is_empty())
     }
 
     /// The longer side of the pictures in the full-screen view, in pixels.
@@ -550,6 +594,19 @@ mod tests {
         assert_eq!((on(Shelf::Favourites), on(Shelf::Yours), on(Shelf::Theme("Dancer".into())), on(Shelf::All).len()), (vec![9, 12], vec![12], vec![8, 9], 13));
         let find = |words: &str| (0..13).filter(|i| library.matches(*i, &words.split(' ').map(String::from).collect::<Vec<_>>())).collect::<Vec<_>>();
         assert_eq!((find("geiss"), find("geiss dancer"), find("größe"), find("nothing")), (vec![8, 10], vec![8], vec![10], vec![]));
+    }
+
+    #[test]
+    fn the_app_takes_colours_that_last_and_keeps_them_while_they_are_there() {
+        let mut milk = Milk::new(&Preset::read(OURS[0].1.as_bytes()).unwrap(), library(), 0);
+        let [red, reddish, blue, green] = [Rgb(200, 40, 40), Rgb(190, 60, 30), Rgb(40, 60, 200), Rgb(30, 180, 60)];
+        assert!(milk.takes(vec![red, blue]) && milk.colours == [red, blue]);
+        // Still there, though it's no longer the strongest.
+        assert!(!milk.takes(vec![blue, reddish]) && !milk.takes(vec![blue, reddish]));
+        // Gone for a moment, then for good.
+        assert!(!milk.takes(vec![green]) && !milk.takes(vec![red]) && !milk.takes(vec![]));
+        assert!(!milk.takes(vec![green]) && milk.takes(vec![green, blue]));
+        assert_eq!(milk.colours, [green, blue]);
     }
 
     #[test]

@@ -35,7 +35,7 @@ pub fn list<'a>(app: &'a App, page: Page, list: &'a TrackList) -> Element<'a, Me
     let list = scrollable(crate::ui::stagger::stagger(rows, app.motion_on()).padding([0.0, theme::S2]))
         .id(page.scroll_id())
         .on_scroll(move |v| Message::Scrolled(page, v))
-        .style(theme::scroll)
+        .style(theme::scroll).auto_scroll(true)
         .height(Length::Fill);
     crate::ui::bounce::bounce(list, app.motion_on()).into()
 }

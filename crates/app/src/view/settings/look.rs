@@ -1,17 +1,18 @@
 //! The Look tab: themes, and the single styles of the window.
-use super::rows::{fold, heading, one_of, remark, section, setting, slider};
-use super::WAVE;
+use super::rows::{fold, heading, one_of, remark, section, setting, slider, under};
+use super::{ROW_SIDES, WAVE};
 use crate::app::settings::{Fold, Set};
 use crate::app::{App, Message};
+use crate::logo::Logo;
 use crate::gfx::glass::{self, Mode, Scene};
 use crate::prefs::{Background, Corners, Look, Prefs, Styles, PRESETS};
 use crate::ui::line::one_line;
 use crate::ui::icons::Icon;
 use crate::ui::{theme, typeface};
-use crate::view::choice::{even_rows, grid};
+use crate::view::choice::{even_rows, grid, tiles, Tile};
 use crate::view::{icon, SEMIBOLD};
 use iced::font::Weight;
-use iced::widget::{button, column, container, row, space, stack, text, Space};
+use iced::widget::{button, column, container, row, space, stack, svg, text, Space};
 use iced::{Alignment, Border, Color, Element, Length, Padding};
 
 /// The narrowest a theme's card gets, and the space between them.
@@ -41,7 +42,14 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     if app.settings.open(Fold::Look) {
         own.extend(fine(app));
     }
-    column![themes, section("Make it yours", own)]
+    let logos = Logo::ALL.into_iter().map(|logo| Tile {
+        picture: container(svg(crate::ui::icons::logo(logo, 80.0).0).width(40).height(40)).center_x(Length::Fill).into(),
+        label: logo.label(),
+        on: logo == p.logo,
+        message: Set::Logo(logo).into(),
+    });
+    let logo = under("Logo", "In the title bar, the taskbar and the tray. A shortcut on the desktop keeps the usual one.", tiles(width - ROW_SIDES, logos.collect()));
+    column![themes, section("Make it yours", own), section("The app's logo", vec![logo])]
 }
 
 /// The rows most people never need.

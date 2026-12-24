@@ -43,7 +43,7 @@ pub struct Scene {
     pub viz: f32,
     pub viz_style: VisualiserStyle,
     /// It is blurred, like light behind frosted glass (else sharp).
-    pub viz_soft: bool,
+    pub viz_soft: Option<f32>,
     /// How strongly the visualiser and the pulse colour the background, 0..2.
     pub viz_light: f32,
     /// The visualiser runs from the bass on the left (else mirrored, bass in the middle).
@@ -75,7 +75,7 @@ impl Default for Scene {
             background: Background::Flow,
             viz: 0.0,
             viz_style: VisualiserStyle::Liquid,
-            viz_soft: true,
+            viz_soft: Some(1.0),
             viz_light: 1.0,
             bass_left: false,
             still: false,
@@ -251,7 +251,7 @@ impl GlassPrimitive {
         let viz = if strength > 0.001 {
             // Along the bottom edge. The blurred one glows on far above its
             // highest point; the sharp one rises well over the player bar.
-            let (high, reach) = if s.viz_soft { (400.0, 170.0) } else { (360.0, 200.0) };
+            let (high, reach) = s.viz_soft.map_or((360.0, 200.0), |blur| (400.0, 200.0 - 30.0 * blur));
             let stage = Rectangle::new(iced::Point::new(0.0, size.height - high), Size::new(size.width, high));
             // A picture of a theme is in that theme's colours, not in the ones in use.
             let ramp = if picture { [theme::rgb(s.album); 3] } else { theme::ramp(theme::key(s.album)) };
@@ -580,7 +580,7 @@ impl Primitive for GlassPrimitive {
             Some(_) if self.scene.look == Look::Acrylic => Part::Acrylic,
             Some(_) => Part::Lens,
         };
-        let program = pipeline.program(part, uniforms.viz.shows().then(|| if self.scene.viz_soft { viz::Kind::Soft } else { self.scene.viz_style.into() }));
+        let program = pipeline.program(part, uniforms.viz.shows().then(|| if self.scene.viz_soft.is_some() { viz::Kind::Soft } else { self.scene.viz_style.into() }));
         queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniforms));
         pipeline.slots.insert(self.key, Slot { buffer, bind_group, copied, program, idle: 0 });
     }

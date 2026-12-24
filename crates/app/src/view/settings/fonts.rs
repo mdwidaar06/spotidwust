@@ -120,7 +120,7 @@ fn list<'a>(p: &'a Prefs, fonts: &'a Fonts) -> Element<'a, Message> {
             .id(font_list_id())
             .on_scroll(|v| Set::FontScrolled(v.absolute_offset().y).into())
             .height(shown.min(found.len() as f32 * FONT_ROW))
-            .style(theme::scroll)
+            .style(theme::scroll).auto_scroll(true)
             .into()
     };
     column![head, column(brought), installed].spacing(theme::S2).padding([theme::S1, theme::S3]).into()

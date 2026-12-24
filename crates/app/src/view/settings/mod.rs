@@ -102,7 +102,7 @@ fn page(app: &App, width: f32, names: bool) -> Element<'_, Message> {
     let nav = container(column(tabs).spacing(2).width(if names { NAV } else { NAV_ICONS })).padding(Padding { left: PAGE.left, top: theme::S1, ..Padding::ZERO });
 
     let body = container(body.spacing(theme::S5).max_width(COLUMN)).padding(Padding { top: theme::S1, left: theme::S4, bottom: PAGE.bottom + super::foot(), ..PAGE });
-    let list = scrollable(body).id(Page::Settings.scroll_id()).on_scroll(|v| Message::Scrolled(Page::Settings, v)).width(Length::Fill).height(Length::Fill).style(theme::scroll);
+    let list = scrollable(body).id(Page::Settings.scroll_id()).on_scroll(|v| Message::Scrolled(Page::Settings, v)).width(Length::Fill).height(Length::Fill).style(theme::scroll).auto_scroll(true);
     column![head, row![nav, crate::ui::bounce::bounce(list, app.motion_on())]].into()
 }
 

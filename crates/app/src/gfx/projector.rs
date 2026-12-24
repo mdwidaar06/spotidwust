@@ -4,11 +4,12 @@
 //! the widget that shows the picture makes the next one whenever the window is
 //! drawn. The app says which preset to play, and only hears from here when
 //! it's time for another.
-use super::milk::{Shot, Spot};
+use super::milk::{Seen, Shot, Spot};
 use super::milk_shaders::{Made, Order};
 use crate::live::{self, Steps};
 use iced::widget::shader::{self, Action};
 use iced::{mouse, window, Event, Rectangle};
+use spotidwid_core::color::Rgb;
 use spotidwid_core::milk::{Picture, Preset, Show, Sound};
 use std::cell::RefCell;
 use std::hash::{BuildHasher, RandomState};
@@ -43,13 +44,15 @@ pub struct Projector {
     /// The shaders of the preset that plays, and of the one before while it fades out.
     made: Option<Arc<Made>>,
     before: Option<Arc<Made>>,
+    /// The colours of a recent picture, once the graphics card has them.
+    seen: Seen,
 }
 
 impl Projector {
     pub fn new(preset: &Preset) -> Self {
         let show = Show::new(preset, RandomState::new().hash_one(0));
         let next = Order::new(preset).map(|order| (order, None));
-        Self { show, steps: Steps::default(), picture: None, entered: 0.0, played: 0.0, settle: SETTLE, next, made: None, before: None, due: None }
+        Self { show, steps: Steps::default(), picture: None, entered: 0.0, played: 0.0, settle: SETTLE, next, made: None, before: None, due: None, seen: Seen::default() }
     }
 
     /// Fades over to another preset, as soon as its shaders are ready if it has any.
@@ -140,6 +143,8 @@ pub struct Screen<Message> {
     pub swing: f32,
     /// After so many seconds of it another preset is due, and this says so.
     pub change: Option<(f32, Message)>,
+    /// Says now and then which colours there are to see.
+    pub colours: Option<fn(Vec<Rgb>) -> Message>,
     /// The longer side of the pictures, in pixels.
     pub longest: f32,
     /// How long each lasts at least, however often the window is drawn.
@@ -169,6 +174,9 @@ impl<Message: Clone> shader::Program<Message> for Screen<Message> {
         // On the window's own beat, or it would be drawn twice as often.
         let due = live::due_after(*now, self.each);
         projector.due = Some(due);
+        if let Some(said) = self.colours.and_then(|say| projector.seen.lock().ok()?.take().map(say)) {
+            return Some(Action::publish(said));
+        }
         match &self.change {
             Some((seconds, message)) if projector.is_over(*seconds) => Some(Action::publish(message.clone())),
             _ => Some(Action::request_redraw_at(due)),
@@ -183,6 +191,7 @@ impl<Message: Clone> shader::Program<Message> for Screen<Message> {
             strength: projector.entered * self.strength,
             spot: self.spot,
             made: projector.before.iter().chain(&projector.made).cloned().collect(),
+            seen: self.colours.is_some().then(|| projector.seen.clone()),
             order: projector.next.as_ref().map(|(order, _)| order.clone()),
         }
     }
@@ -233,7 +242,7 @@ mod tests {
     fn behind_the_app_only_every_other_picture_of_the_window_brings_a_new_one() {
         let made = |each: Duration| {
             let projector = Rc::new(RefCell::new(projector(DRAWS)));
-            let screen = Screen { projector: projector.clone(), playing: true, swing: 1.0, change: Some((99.0, ())), longest: 64.0, each, radius: 0.0, strength: 1.0, spot: Spot::Window };
+            let screen = Screen { projector: projector.clone(), playing: true, swing: 1.0, change: Some((99.0, ())), colours: None, longest: 64.0, each, radius: 0.0, strength: 1.0, spot: Spot::Window };
             let (start, mut pictures) = (Instant::now(), Vec::new());
             for i in 1..=60 {
                 let now = window::Event::RedrawRequested(start + Duration::from_millis(16) * i);

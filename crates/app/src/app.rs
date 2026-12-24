@@ -479,6 +479,7 @@ impl App {
     pub fn boot(core: Arc<Core>, bus: futures::channel::mpsc::UnboundedReceiver<Ext>, died: bool) -> (Self, Task<Message>) {
         let settings = core.settings();
         let prefs = Prefs::from_ui(&settings.ui);
+        crate::logo::choose(prefs.logo);
         crate::ui::typeface::apply(crate::ui::typeface::Wanted::of(&prefs, &crate::ui::typeface::folder(&core.config_dir)));
         let page = prefs.last_page.as_deref().and_then(Page::parse).filter(|_| settings.start_page == "last");
         let page = page.unwrap_or(match settings.start_page.as_str() {
@@ -972,6 +973,9 @@ impl App {
     /// as chosen.
     pub(crate) fn backdrop_colors(&self) -> [Rgb; 3] {
         use crate::prefs::ColorSource;
+        if let Some(seen) = self.milk_colours() {
+            return spotidwid_core::color::blend(seen, self.prefs.gradient_colors.blend());
+        }
         if let Some([a, b, c, _]) = self.prefs.colours() {
             return [a, b, c];
         }
@@ -1044,6 +1048,9 @@ impl App {
     fn accent_source_in(&self, look: Look) -> crate::ui::theme::Source {
         use crate::prefs::ColorSource;
         let f = |c: Rgb| [c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0];
+        if self.milk_colours().is_some() {
+            return crate::ui::theme::Source { accent: Some(self.scene.album), others: None };
+        }
         if let Some([_, second, third, buttons]) = self.prefs.colours() {
             return crate::ui::theme::Source { accent: Some(f(buttons)), others: Some([f(second), f(third)]) };
         }
@@ -1194,7 +1201,14 @@ impl App {
         // The spring fades both places in and out; the shader draws only the one behind.
         self.scene.viz = if self.prefs.visualiser.behind() { self.motion.viz.value.clamp(0.0, 1.0) } else { 0.0 };
         self.scene.viz_style = self.prefs.visualiser_style;
-        self.scene.viz_soft = self.prefs.viz_soft;
+        self.scene.viz_soft = match (self.prefs.viz_custom, self.prefs.viz_soft) {
+            // All the way to one side it's just the clear one.
+            (true, _) => Some(self.prefs.viz_blur.clamp(0.0, 1.0)).filter(|blur| *blur > 0.02),
+            (false, soft) => soft.then_some(1.0),
+        };
+        if self.prefs.viz_custom {
+            self.scene.viz *= self.prefs.viz_seen.clamp(0.0, 2.0);
+        }
         self.scene.viz_light = self.prefs.viz_light.clamp(0.0, 2.0);
         live::set_sensitivity(self.prefs.viz_sensitivity.clamp(0.2, 2.0).powf(1.6));
         live::set_eager(self.prefs.wild_sensitivity);
@@ -1285,7 +1299,7 @@ impl App {
                 }
                 // The tray and the media overlay need the event loop running
                 // (and the HWND on Windows), so they start here.
-                self.tray = Some(platform::tray::start());
+                self.tray = Some(platform::tray::start(self.prefs.logo));
                 if !media::init(hwnd.map(|h| h as *mut std::ffi::c_void)) {
                     self._keys = platform::hotkeys::register();
                 }

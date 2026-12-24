@@ -6,7 +6,7 @@ use crate::app::milk::{Mlk, EVERY};
 use crate::app::settings::Set;
 use crate::app::{App, Message, Pnl};
 use crate::live;
-use crate::prefs::{BassAt, FrameRate, Reaction, Visualiser, VisualiserStyle, VizStyle};
+use crate::prefs::{BassAt, FrameRate, NowShows, Reaction, Visualiser, VisualiserStyle, VizStyle};
 use crate::ui::theme;
 use crate::view::choice::{tiles, Tile};
 use crate::gfx::viz;
@@ -17,13 +17,25 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     let width = width - ROW_SIDES;
     let color = theme::key(app.scene.album);
 
+    let percent = |v: f32| format!("{:.0}%", v * 100.0);
+
     let mut bar = vec![setting("Visualiser", "Moves with the music: behind the app, in front of the player bar, or both.", one_of(&Visualiser::ALL, p.visualiser, Visualiser::label, Set::Visualiser))];
     if p.visualiser.on() {
         let left = p.visualiser_bass == BassAt::Left;
         let styles = VisualiserStyle::ALL.into_iter().map(|style| Tile { picture: viz::bar_picture(style, color, left).into(), label: style.label(), on: style == p.visualiser_style, message: Set::VisualiserStyle(style).into() });
         bar.push(under("Style", "", tiles(width, styles.collect())));
         if p.visualiser.behind() {
-            bar.push(setting("Look behind the app", "Blurred: soft light. Clear: sharp shapes that rise from behind the player bar.", one_of(&[true, false], p.viz_soft, |soft| if soft { "Blurred" } else { "Clear" }, Set::SoftVisualiser)));
+            let look = if p.viz_custom { None } else { Some(p.viz_soft) };
+            let name = |look: Option<bool>| match look {
+                Some(true) => "Blurred",
+                Some(false) => "Clear",
+                None => "Custom",
+            };
+            bar.push(setting("Look behind the app", "Blurred: soft light. Clear: sharp shapes that rise from behind the player bar. Custom: you set it.", one_of(&[Some(true), Some(false), None], look, name, Set::SoftVisualiser)));
+            if p.viz_custom {
+                bar.push(setting("Blur", "From sharp to soft light.", slider(p.viz_blur, percent(p.viz_blur), Set::VizBlur)));
+                bar.push(setting("Visibility", "Lower keeps text over it easy to read, higher makes it stand out.", slider(p.viz_seen / 2.0, percent(p.viz_seen), |v| Set::VizSeen(v * 2.0))));
+            }
         }
         bar.push(setting("Bass", "In the middle, or on the left with the treble on the right.", one_of(&BassAt::ALL, p.visualiser_bass, BassAt::label, Set::Bass)));
     }
@@ -34,11 +46,12 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         on: style == p.viz_style,
         message: Message::Panel(Pnl::VizStyle(style)),
     });
+    let shows = one_of(&NowShows::ALL, p.now_shows, NowShows::label, Set::NowShows);
     let mut playing = vec![
+        setting("Now playing shows", "Under the cover, in the panel on the right.", shows),
         under("Spectrum", "Under the big cover, and in the full-screen view.", tiles(width, spectra.collect())),
         setting("Go wild when it's loud", format!("Loud parts make the spectrum burst, in Now playing and full screen.{}", if app.motion_on() { "" } else { " Not while motion is off." }), switch(app, p.viz_wild, Set::Wild)),
     ];
-    let percent = |v: f32| format!("{:.0}%", v * 100.0);
     if p.viz_wild {
         let easily = slider(p.wild_sensitivity / 2.0, percent(p.wild_sensitivity), |v| Set::WildSensitivity(v * 2.0));
         playing.push(setting("How easily it bursts", "Low: only the very loudest parts. High: nearly every song.", easily));
@@ -63,6 +76,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     if p.milk.behind {
         milk.push(setting("Strength", "How clearly you see it behind the app.", slider(p.milk.strength, percent(p.milk.strength), |v| Set::Milk(Mlk::Strength(v)))));
     }
+    milk.push(setting("Colours from MilkDrop", "While you see it, the app's buttons, highlights and background take its colours.", switch(app, p.milk.colours, |on| Set::Milk(Mlk::Colours(on)))));
     milk.extend([
         setting("Change presets", "By themselves, while music plays.", one_of(&EVERY, p.milk.every, seconds, |every| Set::Milk(Mlk::Every(every)))),
         setting("Shuffle presets", "Otherwise one after the other, as in the library.", switch(app, p.milk.shuffle, |on| Set::Milk(Mlk::Shuffle(on)))),

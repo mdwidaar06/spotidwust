@@ -154,7 +154,7 @@ pub fn picker(app: &App) -> Option<Element<'_, Message>> {
         let height = PICKER_ROW * shown.min(PICKER_ROWS) as f32 + if shown > PICKER_ROWS { PICKER_ROW / 2.0 } else { 0.0 };
         // The ticks keep clear of the scrollbar.
         let clear = if shown > PICKER_ROWS { theme::S2 } else { 0.0 };
-        scrollable(column(rows).padding(Padding { right: clear, ..Padding::ZERO })).style(theme::scroll).height(height).into()
+        scrollable(column(rows).padding(Padding { right: clear, ..Padding::ZERO })).style(theme::scroll).auto_scroll(true).height(height).into()
     };
     let cancel = button(text("Cancel").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::chip(false)).on_press(m(Save::Close));
     // Done stands out once there is something to apply.

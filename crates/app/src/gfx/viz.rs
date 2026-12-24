@@ -157,8 +157,19 @@ pub enum Place {
     /// A small picture of one of the bar's styles in Settings.
     BarTile,
     /// Along the bottom of the window, behind the app: `reach` is how high
-    /// full level stands. `soft`: blurred, like light behind frosted glass.
-    Behind { reach: f32, strength: f32, soft: bool },
+    /// full level stands. `soft`: blurred, like light behind frosted glass, 1
+    /// all the way, nearly 0 barely; without it the shapes are sharp.
+    Behind { reach: f32, strength: f32, soft: Option<f32> },
+}
+
+impl Place {
+    /// How blurred it is there: 0 not at all, up to 1.
+    fn blur(self) -> f32 {
+        match self {
+            Place::Behind { soft: Some(blur), .. } => blur,
+            _ => 0.0,
+        }
+    }
 }
 
 /// What the shader is given: `Viz` in `viz/shared.wgsl`, where each field is explained.
@@ -335,13 +346,23 @@ fn longer(row: &[f32; BANDS]) -> [f32; COLUMNS] {
 impl Heights {
     fn of(music: &Music, options: Options, place: Place, wild: f32) -> Self {
         let reaction = options.reaction;
-        if let Place::Behind { soft: true, .. } = place {
+        if let Place::Behind { soft: Some(blur), .. } = place {
             // It fills the window: only the slow swell moves it, as every beat
             // would make it flash. A pitch stands out from the ones beside it.
             let swell: [f32; BANDS] = std::array::from_fn(|i| reaction.swells(music.calm[i], music.trail[1][i]));
             let (beside, apart) = (around(&swell), Apart { beside: 0.9, usual: 0.0, before: 0.0 });
             let now = longer(&std::array::from_fn(|i| apart.stand(swell[i], beside[i], 0.0, 0.0)));
-            return Self { n: BANDS, now, after: now, later: now, peaks: now };
+            if blur >= 1.0 {
+                return Self { n: BANDS, now, after: now, later: now, peaks: now };
+            }
+            // Less blurred it also follows the music more closely.
+            let [after, later] = *music.column_trail;
+            let now = std::array::from_fn(|i| {
+                let at = |i: usize| i as f32 / COLUMNS as f32;
+                let live = reaction.shown(music.columns[i], after[i], later[i]);
+                live + (between(&now[..BANDS], at(i), at(i + 1)) - live) * blur
+            });
+            return Self { n: COLUMNS, now, after: now, later: now, peaks: now };
         }
         if Span::of(place) == Span::Bar {
             let [after, later] = *music.column_trail;
@@ -365,7 +386,7 @@ impl Heights {
 impl Show {
     /// What draws it: blurred, all styles are drawn by one program.
     pub fn drawn(&self) -> Kind {
-        if matches!(self.place, Place::Behind { soft: true, .. }) { Kind::Soft } else { self.kind }
+        if matches!(self.place, Place::Behind { soft: Some(_), .. }) { Kind::Soft } else { self.kind }
     }
 
     /// The shader's block for this visualiser in the box `stage` (logical px
@@ -394,8 +415,9 @@ impl Show {
         let soft = self.drawn() == Kind::Soft;
         if soft {
             // All of it rises and sinks with how loud it is: it breathes.
-            lay.lift = lay.reach * (0.08 + 0.32 * music.tide.clamp(0.0, 1.0));
-            lay.more = [if self.kind == Kind::Ribbon { 2.0 } else if self.kind.curve() { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0];
+            let blur = self.place.blur();
+            lay.lift = lay.reach * (0.42 + (0.08 + 0.32 * music.tide.clamp(0.0, 1.0) - 0.42) * blur);
+            lay.more = [if self.kind == Kind::Ribbon { 2.0 } else if self.kind.curve() { 0.0 } else { 1.0 }, blur, 0.0, 0.0];
         } else if self.kind == Kind::Liquid && lay.span == Span::Bar {
             // Along the bar the liquid stands a little higher the louder it
             // is, so it's a body of liquid and not a line on the floor.
@@ -472,7 +494,7 @@ impl Show {
         block.more = lay.more;
         // Light where it stands high, and with the bass. Behind the app it's dimmer, and blurred it only swells.
         let hit = if soft { music.swell } else { music.bass * options.reaction.light() };
-        let most = if soft { 0.4 } else if matches!(self.place, Place::Behind { .. }) { 0.6 } else { 1.0 };
+        let most = if soft { 0.6 - 0.2 * self.place.blur() } else if matches!(self.place, Place::Behind { .. }) { 0.6 } else { 1.0 };
         let hit = ((hit - 0.25) / 0.6).clamp(0.0, 1.0);
         let form = match kind {
             Kind::Scope => 3.0,
@@ -480,7 +502,7 @@ impl Show {
             _ if kind.curve() || soft => 1.0,
             _ => 0.0,
         };
-        block.shine = [options.high * most, options.low * most * hit * hit * (3.0 - 2.0 * hit), form, 0.0];
+        block.shine = [options.high * most, options.low * most * hit * hit * (3.0 - 2.0 * hit), form, if matches!(self.place, Place::Front { .. }) { 0.65 } else { 0.0 }];
         block
     }
 }
@@ -602,7 +624,7 @@ impl Lay {
             Place::BarTile => (7.0, h * 0.86, h * 0.06, 1.0, 1.0, 0.7, 0.0, 0.0, Span::Bar),
             // The sharp one stands as high as the player bar when it's silent,
             // so whatever is heard rises out from behind it.
-            Place::Behind { reach, strength, soft } => (20.0, reach, reach * if soft { 0.08 } else { 0.42 }, strength, 0.8, 1.0, 0.0, 0.0, Span::Bar),
+            Place::Behind { reach, strength, soft } => (20.0, reach, reach * if soft.is_some() { 0.08 } else { 0.42 }, strength, 0.8, 1.0, 0.0, 0.0, Span::Bar),
         };
         let w = stage.width;
         let mut more = [0.0; 4];
@@ -671,7 +693,7 @@ impl Lay {
             ((w / if span == Span::Bar { 17.0 } else { 14.0 }).round() as usize).clamp(12, if span == Span::Bar { 64 } else { 50 })
         } else {
             let fit = (w / each).round() as usize;
-            if span == Span::Whole || matches!(place, Place::Behind { soft: true, .. }) {
+            if span == Span::Whole || place.blur() >= 1.0 {
                 fit.clamp(8, 64)
             } else if bass_middle {
                 // As many on both sides of the bass.
@@ -1116,7 +1138,7 @@ pub mod tests {
     fn every_style_is_laid_out_in_every_place() {
         let levels = bands(|i| 0.9 - i as f32 / 90.0);
         let (trail, scope) = ([levels; 2], [0.5; SCOPE]);
-        let places = [Place::Strip, Place::Full, Place::Tile, Place::Front { radius: 20.0, strength: 1.0 }, Place::BarTile, Place::Behind { reach: 60.0, strength: 1.0, soft: false }, Place::Behind { reach: 60.0, strength: 1.0, soft: true }];
+        let places = [Place::Strip, Place::Full, Place::Tile, Place::Front { radius: 20.0, strength: 1.0 }, Place::BarTile, Place::Behind { reach: 60.0, strength: 1.0, soft: None }, Place::Behind { reach: 60.0, strength: 1.0, soft: Some(1.0) }];
         for (kind, wild) in KINDS.into_iter().flat_map(|k| [(k, false), (k, true)]) {
             for place in places {
                 for (w, h) in [(300.0, 60.0), (1100.0, 700.0), (140.0, 40.0), (2.0, 2.0)] {
@@ -1133,7 +1155,7 @@ pub mod tests {
                     assert!(block.lit[1] >= stage.y && block.lit[3] <= stage.y + h + 0.01 && block.lit[0] >= stage.x && block.lit[2] <= stage.x + w + 0.01);
                     assert!(block.data.iter().flatten().all(|v| (-1.0..=1.0).contains(v)));
                     if block.shape[0] == Kind::Soft as u8 as f32 {
-                        assert!(matches!(place, Place::Behind { soft: true, .. }) && block.lit[1] <= block.lit[3]);
+                        assert!(matches!(place, Place::Behind { soft: Some(1.0), .. }) && block.lit[1] <= block.lit[3]);
                         continue;
                     }
                     if kind == Kind::Blocks {
@@ -1189,7 +1211,7 @@ pub mod tests {
         };
         let samples: Vec<f32> = (0..3 * SAMPLE_RATE).map(wave).collect();
         let stage = Rectangle { x: 0.0, y: 0.0, width: 1600.0, height: 66.0 };
-        let places = [Place::Behind { reach: 58.0, strength: 1.0, soft: false }, Place::Front { radius: 20.0, strength: 1.0 }];
+        let places = [Place::Behind { reach: 58.0, strength: 1.0, soft: None }, Place::Front { radius: 20.0, strength: 1.0 }];
         let (mut listener, mut m) = (Listener::default(), Meters::default());
         let kinds = [Kind::Liquid, Kind::Bars, Kind::Line, Kind::Flat, Kind::Blocks, Kind::Ribbon];
         let cases: Vec<Show> = [true, false].into_iter().flat_map(|bass_middle| places.into_iter().flat_map(move |place| kinds.map(|kind| Show { bass_middle, ..show(kind, place) }))).collect();
@@ -1213,7 +1235,7 @@ pub mod tests {
             assert!(low < 0.08 && high > 0.7 && next > 0.05, "{case:?}: {low} to {high}, {next} from one to the next");
         }
         // The light that fills the window keeps to the slow swell: a hit doesn't move it.
-        let window = Place::Behind { reach: 170.0, strength: 1.0, soft: true };
+        let window = Place::Behind { reach: 170.0, strength: 1.0, soft: Some(1.0) };
         let (mut none, mut all) = (Meters::default(), Meters::default());
         (none.calm, all.calm) = ([0.5; BANDS], [0.5; BANDS]);
         (all.levels, all.columns) = ([1.0; BANDS], [1.0; COLUMNS]);
@@ -1262,7 +1284,7 @@ pub mod tests {
             let (quiet, hit) = (shine(kind, Place::Full, 0.1, on), shine(kind, Place::Full, 1.0, on));
             assert!(quiet[1] == 0.0 && hit[1] > 0.9 && hit[0] == 1.0, "{kind:?}: {quiet:?} {hit:?}");
         }
-        let behind = shine(Kind::Bars, Place::Behind { reach: 300.0, strength: 1.0, soft: true }, 1.0, on);
+        let behind = shine(Kind::Bars, Place::Behind { reach: 300.0, strength: 1.0, soft: Some(1.0) }, 1.0, on);
         assert!(behind[0] < 0.5 && behind[1] < 0.5 && behind[1] > 0.0, "{behind:?}");
     }
 

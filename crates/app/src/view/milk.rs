@@ -40,6 +40,7 @@ fn screen(app: &App, spot: Spot) -> Option<Screen<Message>> {
         swing,
         // Another device's music can't be heard here. Out of sight it rests.
         playing: app.player.playing && app.music_heard() && app.visible,
+        colours: app.prefs.milk.colours.then_some(|seen| m(Mlk::Seen(seen))),
         change: app.milk_every().map(|seconds| (seconds, m(Mlk::Next))),
         longest: if page { app.milk_longest() } else { longest },
         each: if page { Duration::ZERO } else { Duration::from_secs_f32(1.0 / rate) },
@@ -112,7 +113,7 @@ pub fn card(app: &App) -> Element<'_, Message> {
     for preset in &milk.list[from..to] {
         list = list.push(entry(milk, *preset));
     }
-    let list = scrollable(list.push(gap(milk.list.len() - to))).id(list_id()).on_scroll(|view| m(Mlk::Scrolled(view.absolute_offset().y))).style(theme::scroll).height(Length::Fill);
+    let list = scrollable(list.push(gap(milk.list.len() - to))).id(list_id()).on_scroll(|view| m(Mlk::Scrolled(view.absolute_offset().y))).style(theme::scroll).auto_scroll(true).height(Length::Fill);
     let nothing = milk.list.is_empty().then(|| {
         let words = if milk.find.trim().is_empty() { "No favourites yet. The heart beside a preset adds it here." } else { "Nothing found here. Look under All, or try other words." };
         container(text(words).size(theme::T_BODY).color(theme::DIM)).padding(theme::S3)
@@ -125,7 +126,7 @@ pub fn card(app: &App) -> Element<'_, Message> {
         let name = text(shelf.label().to_string()).size(theme::T_BODY).font(if on { SEMIBOLD } else { Font::DEFAULT }).color(if on { theme::accent() } else { theme::TEXT });
         button(name).width(Length::Fill).padding([5.0, theme::S2]).style(theme::row_button(on)).on_press(m(Mlk::Shelf(shelf))).into()
     });
-    let shelves = scrollable(column(shelves).spacing(1).padding(Padding { right: theme::S2, ..Padding::ZERO })).direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(4).scroller_width(4))).style(theme::scroll);
+    let shelves = scrollable(column(shelves).spacing(1).padding(Padding { right: theme::S2, ..Padding::ZERO })).direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(4).scroller_width(4))).style(theme::scroll).auto_scroll(true);
 
     let add = row![icon(Icon::Plus, theme::ICON_ROW, theme::DIM), column![text("Add your own…").size(theme::T_BODY), text("Put .milk files in the folder that opens").size(theme::T_SMALL).color(theme::DIM)].spacing(1)];
     column![

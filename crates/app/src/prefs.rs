@@ -1,5 +1,6 @@
 //! Interface preferences of the native app, kept inside settings.json under
 //! `ui.native` (the core keeps `ui` as free-form JSON for the interface).
+use crate::logo::Logo;
 use serde::{Deserialize, Serialize};
 use spotidwid_core::color::Rgb;
 use std::collections::HashMap;
@@ -1000,6 +1001,33 @@ impl Styles {
     }
 }
 
+/// What Now Playing has under its cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum NowShows {
+    Lyrics,
+    #[default]
+    Visualiser,
+    Both,
+}
+
+impl NowShows {
+    pub const ALL: [NowShows; 3] = [NowShows::Lyrics, NowShows::Visualiser, NowShows::Both];
+    pub fn label(self) -> &'static str {
+        match self {
+            NowShows::Lyrics => "Lyrics",
+            NowShows::Visualiser => "Visualiser",
+            NowShows::Both => "Both",
+        }
+    }
+    pub fn lyrics(self) -> bool {
+        self != NowShows::Visualiser
+    }
+    pub fn visualiser(self) -> bool {
+        self != NowShows::Lyrics
+    }
+}
+
 /// The panel on the right of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1071,6 +1099,12 @@ pub struct Prefs {
     pub wild_colours: f32,
     /// The visualiser behind the app is blurred (else sharp).
     pub viz_soft: bool,
+    /// Neither, but as blurred (0..1) and as easy to see (1 as usual, up to 2) as set here.
+    pub viz_custom: bool,
+    pub viz_blur: f32,
+    pub viz_seen: f32,
+    #[serde(deserialize_with = "known_or_default")]
+    pub now_shows: NowShows,
     /// How strongly the visualisers take the music.
     #[serde(deserialize_with = "known_or_default")]
     pub viz_reaction: Reaction,
@@ -1118,6 +1152,9 @@ pub struct Prefs {
     pub panel_tint: f32,
     #[serde(deserialize_with = "known_or_default")]
     pub corners: Corners,
+    /// The logo in the title bar, the taskbar and the tray.
+    #[serde(deserialize_with = "known_or_default")]
+    pub logo: Logo,
     /// Buttons left out of the player bar. Their shortcuts still work.
     #[serde(deserialize_with = "known_or_default")]
     pub bar_hidden: Vec<BarButton>,
@@ -1194,6 +1231,10 @@ impl Default for Prefs {
             wild_sensitivity: 1.0,
             wild_colours: 1.0,
             viz_soft: true,
+            viz_custom: false,
+            viz_blur: 0.3,
+            viz_seen: 1.0,
+            now_shows: NowShows::default(),
             viz_reaction: Reaction::Normal,
             viz_beat: true,
             viz_light_high: false,
@@ -1215,6 +1256,7 @@ impl Default for Prefs {
             flow_speed: 1.0,
             panel_tint: 0.25,
             corners: Corners::Standard,
+            logo: Logo::default(),
             bar_hidden: Vec::new(),
             seek_style: SeekStyle::Wave,
             remaining_time: false,
@@ -1470,11 +1512,13 @@ pub struct MilkPrefs {
     pub behind: bool,
     /// How much of it there is behind the app, 0..1.
     pub strength: f32,
+    /// The app takes its colours from it while it's to be seen.
+    pub colours: bool,
 }
 
 impl Default for MilkPrefs {
     fn default() -> Self {
-        Self { preset: String::new(), every: 30, shuffle: false, shelf: Shelf::All, favourites: Vec::new(), behind: false, strength: 0.5 }
+        Self { preset: String::new(), every: 30, shuffle: false, shelf: Shelf::All, favourites: Vec::new(), behind: false, strength: 0.5, colours: false }
     }
 }
 
@@ -1485,7 +1529,7 @@ mod tests {
     #[test]
     fn round_trips_through_ui_json() {
         let mut ui = serde_json::json!({ "theme": "keep me" });
-        let milk = MilkPrefs { preset: "pack/One.milk".into(), every: 0, shuffle: true, shelf: Shelf::Theme("Dancer".into()), favourites: vec!["Halo".into()], behind: true, strength: 0.3 };
+        let milk = MilkPrefs { preset: "pack/One.milk".into(), every: 0, shuffle: true, shelf: Shelf::Theme("Dancer".into()), favourites: vec!["Halo".into()], behind: true, strength: 0.3, colours: true };
         let prefs = Prefs { performance: Performance::Rich, last_page: Some("liked".into()), panel: Some(Panel::NowPlaying), milk, ..Prefs::default() };
         prefs.store(&mut ui);
         assert_eq!(ui["theme"], "keep me");
@@ -1894,6 +1938,10 @@ mod tests {
         Prefs { viz_sensitivity: 1.5, viz_light: 0.5, pulse_strength: 1.75, viz_wild: true, wild_sensitivity: 1.6, wild_colours: 0.4, ..Prefs::default() }.store(&mut ui);
         let back = Prefs::from_ui(&ui);
         assert_eq!((back.viz_sensitivity, back.viz_light, back.pulse_strength, back.viz_wild, back.wild_sensitivity, back.wild_colours), (1.5, 0.5, 1.75, true, 1.6, 0.4));
+        assert!(!old.viz_custom);
+        Prefs { viz_custom: true, viz_blur: 0.6, viz_seen: 1.4, ..Prefs::default() }.store(&mut ui);
+        let back = Prefs::from_ui(&ui);
+        assert_eq!((back.viz_custom, back.viz_blur, back.viz_seen), (true, 0.6, 1.4));
         // Lighting up is off until it's chosen.
         assert_eq!((old.viz_light_high, old.viz_light_bass, old.viz_light_up), (false, false, 1.0));
         Prefs { viz_light_high: true, viz_light_bass: true, viz_light_up: 1.7, ..Prefs::default() }.store(&mut ui);

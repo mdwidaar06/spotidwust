@@ -91,7 +91,7 @@ pub fn onboarding(app: &App) -> Element<'_, Message> {
     ]
     .spacing(10);
     let mut card = column![
-        row![iced::widget::svg(crate::ui::icons::LOGO.clone()).width(44).height(44), column![text("Welcome to Spotidwid").size(26).font(BOLD), text("Three steps and the music starts.").size(14).color(theme::DIM)].spacing(2)].spacing(16).align_y(Alignment::Center),
+        row![iced::widget::svg(crate::ui::icons::logo(crate::logo::chosen(), 88.0).0).width(44).height(44), column![text("Welcome to Spotidwid").size(26).font(BOLD), text("Three steps and the music starts.").size(14).color(theme::DIM)].spacing(2)].spacing(16).align_y(Alignment::Center),
         step(1, a.client_id_valid, "Your Spotify app", client.into()),
         step(2, a.web, "Sign in", sign_in.into()),
         step(3, a.playback, "Playback", playback.into()),
@@ -101,7 +101,7 @@ pub fn onboarding(app: &App) -> Element<'_, Message> {
     if let Some(busy) = app.busy {
         card = card.push(text(busy).size(13).color(theme::accent()));
     }
-    scrollable(container(container(card).padding(32).style(theme::card)).center_x(Length::Fill).padding(40)).style(theme::scroll).into()
+    scrollable(container(container(card).padding(32).style(theme::card)).center_x(Length::Fill).padding(40)).style(theme::scroll).auto_scroll(true).into()
 }
 
 fn chrono_hour() -> u32 {

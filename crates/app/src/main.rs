@@ -6,6 +6,7 @@ mod covers;
 mod demo;
 mod gfx;
 mod live;
+mod logo;
 mod pixelfont;
 mod platform;
 mod prefs;

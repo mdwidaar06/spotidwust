@@ -15,7 +15,7 @@
 //! only while one is on screen.
 use super::library::{Lib, Payload, Target};
 use super::{err, App, Message};
-use crate::prefs::{LyricsMotion, Panel, Prefs, VizStyle};
+use crate::prefs::{CoverStyle, LyricsMotion, NowShows, Panel, Prefs, VizStyle};
 use crate::ui::edge::Pull;
 use crate::ui::lyric;
 use crate::ui::progress::{Progress, RESULT_FOR};
@@ -142,6 +142,32 @@ impl LyricsGeom {
         let room = if prefs.lyrics_motion == LyricsMotion::Pulse { 1.0 + lyric::SWELL } else { 1.0 };
         let text_width = ((width - LINE_PAD_X * 2.0) / room).floor().max(80.0);
         LyricsGeom { size: prefs.lyrics_size.of(size), text_width, viewport: viewport.max(80.0) }
+    }
+}
+
+/// The Now Playing panel with lyrics in it: it doesn't scroll, only they do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NowLay {
+    /// How large the cover is. None: a small one beside the title.
+    pub cover: Option<f32>,
+    /// How high the box of the lyrics is.
+    pub lyrics: f32,
+}
+
+impl NowLay {
+    pub const GAP: f32 = 12.0;
+    pub const TITLE: f32 = 52.0;
+    pub const SMALL: f32 = 64.0;
+    pub const CHOICE: f32 = 34.0;
+    pub const VISUALISER: f32 = 56.0;
+
+    /// In a panel with that much room, for a cover `tilt` times as high as it's wide.
+    fn new(width: f32, height: f32, tilt: f32, visualiser: bool) -> Self {
+        let rest = height - Self::CHOICE - Self::GAP * 3.0 - if visualiser { Self::VISUALISER + Self::GAP } else { 0.0 };
+        // The lyrics come first, then the cover gets what is left.
+        let cover = ((rest - (rest * 0.45).max(200.0) - Self::TITLE - Self::GAP) / tilt).min(width);
+        let (cover, top) = if cover < 130.0 { (None, Self::SMALL) } else { (Some(cover), cover * tilt + Self::GAP + Self::TITLE) };
+        Self { cover, lyrics: (rest - top).max(80.0) }
     }
 }
 
@@ -354,6 +380,8 @@ pub enum Pnl {
     // Visualisers
     Tab(Tab),
     VizStyle(VizStyle),
+    /// Under the cover of the Now Playing panel.
+    Shows(NowShows),
 }
 
 impl From<Pnl> for Message {
@@ -368,7 +396,7 @@ impl App {
         if self.panel.full {
             self.panel.tab == Tab::Lyrics
         } else {
-            self.prefs.panel == Some(Panel::Lyrics)
+            self.prefs.panel == Some(Panel::Lyrics) || self.now_lyrics()
         }
     }
 
@@ -471,10 +499,30 @@ impl App {
             let inner = (w - GAP * 2.0 - FULL_PAD * 2.0).max(320.0);
             let column = inner - full_art_width(inner) - FULL_GAP;
             LyricsGeom::new(&self.prefs, 30.0, column, body - FULL_PAD * 2.0 - FULL_TABS)
+        } else if self.now_lyrics() {
+            let column = self.panel_width() - PANEL_PAD * 2.0;
+            LyricsGeom::new(&self.prefs, 18.0, column, self.now_lay().lyrics)
         } else {
             let column = self.panel_width() - PANEL_PAD * 2.0;
             LyricsGeom::new(&self.prefs, 20.0, column, body - PANEL_PAD * 2.0 - PANEL_HEAD - LYRICS_FOOT)
         }
+    }
+
+    /// The Now Playing panel is open and has the lyrics.
+    fn now_lyrics(&self) -> bool {
+        self.prefs.panel == Some(Panel::NowPlaying) && self.prefs.now_shows.lyrics()
+    }
+
+    /// The Now Playing panel's visualiser is wanted, and there's music to show.
+    pub fn now_visualiser(&self) -> bool {
+        self.prefs.now_shows.visualiser() && self.panel_spectrum() && self.music_heard()
+    }
+
+    /// How the Now Playing panel is laid out when the lyrics are in it.
+    pub fn now_lay(&self) -> NowLay {
+        let body = (self.window_size.height - TITLE_BAR - PLAYER_HEIGHT - GAP * 2.0).max(160.0) - PANEL_PAD * 2.0 - PANEL_HEAD;
+        let tilt = if self.prefs.cover_style == CoverStyle::Tilted { 1.12 } else { 1.0 };
+        NowLay::new(self.panel_width() - PANEL_PAD * 4.0, body, tilt, self.now_visualiser())
     }
 
     pub fn panel_update(&mut self, message: Pnl) -> Task<Message> {
@@ -602,6 +650,11 @@ impl App {
                 self.prefs.viz_style = style;
                 self.save_prefs();
             }
+            Pnl::Shows(shows) => {
+                self.prefs.now_shows = shows;
+                self.save_prefs();
+                return self.panel_follow_song();
+            }
         }
         Task::none()
     }
@@ -613,7 +666,7 @@ impl App {
 
     /// It's on screen.
     pub(super) fn panel_spectrum_showing(&self) -> bool {
-        !self.panel.full && self.prefs.panel == Some(Panel::NowPlaying) && self.panel_spectrum()
+        !self.panel.full && self.prefs.panel == Some(Panel::NowPlaying) && self.prefs.now_shows.visualiser() && self.panel_spectrum()
     }
 
     /// The whole window is built again, after the mini player or the tray:

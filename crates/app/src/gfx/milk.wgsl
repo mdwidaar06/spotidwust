@@ -132,6 +132,12 @@ fn fs_look(in: Shown) -> @location(0) vec4<f32> {
     return vec4(finished(in.uv), 1.0);
 }
 
+// A finished picture as it is.
+@fragment
+fn fs_plain(in: Shown) -> @location(0) vec4<f32> {
+    return vec4(textureSampleLevel(picture, stopping, in.uv, 0.0).rgb, 1.0);
+}
+
 @fragment
 fn fs_put(in: Shown) -> @location(0) vec4<f32> {
     return framed(textureSampleLevel(picture, stopping, in.uv, 0.0).rgb, in);

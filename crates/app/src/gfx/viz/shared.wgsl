@@ -41,7 +41,8 @@ struct Viz {
     more: vec4<f32>,
     // How much what stands high lights up, how much all of it does with the
     // bass right now, and how the heights lie: bars 0, a curve 1, a ring 2,
-    // a wave 3.
+    // a wave 3. Last, how much more solid that makes it: the one along the
+    // player bar is see-through until then.
     shine: vec4<f32>,
     // Five layers of 64 heights, 0..1: now, a moment ago or the peaks, a
     // moment before that, one that is free, and now without the small waves.
@@ -221,6 +222,7 @@ fn viz_light(p: vec2<f32>) -> vec4<f32> {
         // Its body too is let through the player bar's glass a little then.
         vz_spark += (vec4<f32>(out.rgb, out.a) * 0.22) * min(lit_up, 1.5) * (1.0 - vz_spark.a);
         out = vec4<f32>(vz_bright(out.rgb, lit_up), out.a);
+        out *= min(1.0 + u.viz.shine.w * min(lit_up, 1.0), 1.0 / max(out.a, 0.4));
         vz_spark = vec4<f32>(vz_bright(vz_spark.rgb, lit_up), min(vz_spark.a * (1.0 + 0.2 * lit_up), 1.0));
     }
     let fade = u.viz.opts.x;

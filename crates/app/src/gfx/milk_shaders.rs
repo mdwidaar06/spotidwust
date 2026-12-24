@@ -207,7 +207,7 @@ impl Kit {
     }
 }
 
-fn pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, [vertex, fragment]: [&str; 2], buffers: &[wgpu::VertexBufferLayout], format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>) -> wgpu::RenderPipeline {
+pub fn pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, [vertex, fragment]: [&str; 2], buffers: &[wgpu::VertexBufferLayout], format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("milkdrop shaders"),
         layout: Some(layout),
@@ -428,7 +428,7 @@ mod studio {
                 let began = Instant::now();
                 let picture = show.step(1.0 / 30.0, self.size, Some(&Sound { energy: [beat, 1.0, 1.1], energy_att: [1.0 + beat * 0.1; 3], wave: &wave }));
                 spent += began.elapsed().as_secs_f64();
-                let shot = Shot { picture: picture.map(Arc::new), radius: 0.0, strength: 1.0, spot: crate::gfx::milk::Spot::Page, made: made.iter().cloned().collect(), order: None };
+                let shot = Shot { picture: picture.map(Arc::new), radius: 0.0, strength: 1.0, spot: crate::gfx::milk::Spot::Page, made: made.iter().cloned().collect(), order: None, seen: None };
                 let began = Instant::now();
                 texture = Some(self.draw(&shot));
                 ordered += began.elapsed().as_secs_f64();
@@ -454,7 +454,7 @@ mod studio {
         let corner = |studio: &mut Studio, show: &mut Show, size| {
             studio.size = size;
             let picture = show.step(1.0 / 30.0, size, None).map(Arc::new);
-            let texture = studio.draw(&Shot { picture, radius: 0.0, strength: 1.0, spot: crate::gfx::milk::Spot::Page, made: vec![made.clone()], order: None });
+            let texture = studio.draw(&Shot { picture, radius: 0.0, strength: 1.0, spot: crate::gfx::milk::Spot::Page, made: vec![made.clone()], order: None, seen: None });
             let [r, g, ..] = studio.read(&texture).get_pixel(3, 3).0;
             [r, g].map(|v| v / 64)
         };

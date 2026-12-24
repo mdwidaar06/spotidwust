@@ -6,7 +6,8 @@ use crate::prefs::{
     self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, BarButton, Corners, FrameRate, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, Reaction, SeekStyle, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle,
 };
 use iced::widget::operation::{self as op, AbsoluteOffset};
-use iced::Task;
+use iced::{window, Task};
+use crate::logo::Logo;
 use crate::ui::picker::Hsv;
 use crate::ui::typeface;
 use spotidwid_core::color::Rgb;
@@ -229,6 +230,7 @@ pub enum Set {
     /// Where all parts of the page are.
     Places(Vec<f32>),
     Corners(Corners),
+    Logo(Logo),
     PanelTint(f32),
     /// Show or leave out a button of the player bar.
     BarButton(BarButton, bool),
@@ -279,7 +281,11 @@ pub enum Set {
     LightHigh(bool),
     LightBass(bool),
     LightUp(f32),
-    SoftVisualiser(bool),
+    /// Behind the app: blurred, clear, or (none of both) as set.
+    SoftVisualiser(Option<bool>),
+    VizBlur(f32),
+    NowShows(crate::prefs::NowShows),
+    VizSeen(f32),
     Sensitivity(f32),
     MusicLight(f32),
     PulseStrength(f32),
@@ -387,6 +393,26 @@ impl App {
                 return Task::none();
             }
             Set::Corners(corners) => self.prefs.corners = corners,
+            Set::Logo(logo) => {
+                self.prefs.logo = logo;
+                crate::logo::choose(logo);
+                if let Some(tray) = &self.tray {
+                    tray.set_logo(logo);
+                }
+                // Windows gets drawings for its own sizes, the others one that it makes smaller.
+                #[cfg(windows)]
+                {
+                    crate::platform::icon::sharpen(self.hwnd);
+                    self.save_prefs();
+                    return self.widget.id.map_or(Task::none(), |id| window::run(id, |w| crate::platform::icon::sharpen(super::hwnd_of(w))).discard());
+                }
+                #[cfg(not(windows))]
+                {
+                    self.save_prefs();
+                    let windows = [self.window, self.widget.id].into_iter().flatten();
+                    return Task::batch(windows.filter_map(|id| Some(window::set_icon(id, crate::platform::icon::picture()?))));
+                }
+            }
             Set::PanelTint(tint) => self.prefs.panel_tint = tint.clamp(0.0, 1.0),
             Set::BarButton(button, show) => {
                 self.prefs.bar_hidden.retain(|b| *b != button);
@@ -512,9 +538,13 @@ impl App {
             Set::BeatLight(on) => self.prefs.viz_beat = on,
             Set::LightHigh(on) => self.prefs.viz_light_high = on,
             Set::LightBass(on) => self.prefs.viz_light_bass = on,
-            Set::SoftVisualiser(on) => self.prefs.viz_soft = on,
+            Set::SoftVisualiser(soft) => {
+                self.prefs.viz_custom = soft.is_none();
+                self.prefs.viz_soft = soft.unwrap_or(self.prefs.viz_soft);
+            }
             Set::MovingColours(on) => self.prefs.viz_colours = on,
             Set::FrameRate(rate) => self.prefs.frame_rate = rate,
+            Set::NowShows(shows) => return self.panel_update(super::panel::Pnl::Shows(shows)),
             Set::Milk(message) => return self.milk_update(message),
             Set::AlbumColors(on) => self.prefs.album_colors = on,
             Set::PageColors(on) => self.prefs.page_colors = on,
@@ -587,7 +617,7 @@ impl App {
                 self.prefs.gradient_colors = n;
                 self.apply_colors();
             }
-            Set::ColorStrength(_) | Set::Blur(_) | Set::PanelOpacity(_) | Set::FlowSpeed(_) | Set::Sensitivity(_) | Set::MusicLight(_) | Set::PulseStrength(_) | Set::WildSensitivity(_) | Set::WildColours(_) | Set::LightUp(_) => {
+            Set::ColorStrength(_) | Set::Blur(_) | Set::PanelOpacity(_) | Set::FlowSpeed(_) | Set::Sensitivity(_) | Set::MusicLight(_) | Set::PulseStrength(_) | Set::WildSensitivity(_) | Set::WildColours(_) | Set::LightUp(_) | Set::VizBlur(_) | Set::VizSeen(_) => {
                 match set {
                     Set::ColorStrength(v) => self.prefs.color_strength = v.clamp(0.0, 1.0),
                     Set::Blur(v) => self.prefs.blur = v.clamp(0.0, 1.0),
@@ -599,6 +629,8 @@ impl App {
                     Set::WildSensitivity(v) => self.prefs.wild_sensitivity = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
                     Set::WildColours(v) => self.prefs.wild_colours = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
                     Set::LightUp(v) => self.prefs.viz_light_up = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
+                    Set::VizBlur(v) => self.prefs.viz_blur = ((v * 20.0).round() / 20.0).clamp(0.0, 1.0),
+                    Set::VizSeen(v) => self.prefs.viz_seen = ((v * 20.0).round() / 20.0).clamp(0.1, 2.0),
                     Set::FlowSpeed(v) => self.prefs.flow_speed = v.clamp(0.0, 2.0),
                     _ => {}
                 }

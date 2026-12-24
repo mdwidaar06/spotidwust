@@ -5,11 +5,11 @@ use crate::app::engine::quality_line;
 use crate::app::mini::artists;
 use crate::app::library::{Lib, Payload, Target};
 use crate::app::menu::{Mnu, On};
-use crate::app::panel::{self as p, LyricsGeom, Pnl, Surface, Tab};
+use crate::app::panel::{self as p, LyricsGeom, NowLay, Pnl, Surface, Tab};
 use crate::app::{App, Message, Page, Sid, Wgt};
 use crate::gfx::viz;
 use crate::live::Playhead;
-use crate::prefs::{LyricsAlign, LyricsMotion, Panel, Performance};
+use crate::prefs::{LyricsAlign, LyricsMotion, NowShows, Panel, Performance};
 use crate::ui::edge::{edge, Side};
 use crate::ui::drawer::drawer;
 use crate::ui::rise::rise;
@@ -223,7 +223,7 @@ pub fn queue_body(app: &App, surface: Surface) -> Element<'_, Message> {
             Surface::Panel => m(Pnl::QueueScrolled(v)),
             Surface::Drawer => Message::Widget(Wgt::QueueScrolled(v)),
         })
-        .style(theme::scroll)
+        .style(theme::scroll).auto_scroll(true)
         .height(Length::Fill);
     crate::ui::bounce::bounce(list, app.motion_on()).into()
 }
@@ -405,7 +405,7 @@ pub fn lyrics_body<'a>(app: &'a App, geom: LyricsGeom, surface: Surface) -> Elem
     let prefs = &app.prefs;
     let motion = app.motion_on();
     let list = |lines: Element<'a, Message>| {
-        let list = scrollable(lines).id(surface.lyrics_id()).on_scroll(move |v| m(Pnl::LyricsScrolled(surface, v))).style(theme::scroll).height(Length::Fill);
+        let list = scrollable(lines).id(surface.lyrics_id()).on_scroll(move |v| m(Pnl::LyricsScrolled(surface, v))).style(theme::scroll).auto_scroll(true).height(Length::Fill);
         crate::ui::bounce::bounce(list, motion).into()
     };
     if !l.lyrics.synced() {
@@ -483,6 +483,34 @@ fn big_cover<'a>(app: &'a App, size: f32, radius: f32, max_height: f32) -> Eleme
     .into()
 }
 
+/// Lyrics, the visualiser or both, for the Now Playing panel.
+fn now_choice(app: &App) -> Element<'_, Message> {
+    let options = NowShows::ALL.iter().map(|s| (s.label(), m(Pnl::Shows(*s)))).collect();
+    let choice = super::choice::segmented(options, NowShows::ALL.iter().position(|s| *s == app.prefs.now_shows).unwrap_or(0));
+    container(choice).center_x(Length::Fill).center_y(NowLay::CHOICE).into()
+}
+
+/// The Now Playing panel with lyrics: all of it fits, and only they scroll.
+fn now_with_lyrics<'a>(app: &'a App, title: String, name: Element<'a, Message>, by: Element<'a, Message>, heart: Element<'a, Message>) -> Element<'a, Message> {
+    let lay = app.now_lay();
+    let words = column![name, by].spacing(theme::S1).width(Length::Fill);
+    let meta = row![words, heart].spacing(theme::S2).align_y(Alignment::Center);
+    let top: Element<'_, Message> = match lay.cover {
+        Some(size) => column![container(big_cover(app, size, 12.0, f32::INFINITY)).center_x(Length::Fill), container(meta).center_y(NowLay::TITLE)].spacing(NowLay::GAP).into(),
+        None => {
+            let small = app.player.item.as_ref().map(|item| thumb(app, item, 52.0));
+            container(row![].push(small).push(meta).spacing(theme::S3).align_y(Alignment::Center)).center_y(NowLay::SMALL).into()
+        }
+    };
+    let mut fixed = column![top, now_choice(app)].spacing(NowLay::GAP).padding([0.0, theme::S2]);
+    if app.now_visualiser() {
+        fixed = fixed.push(container(viz::spectrum(viz::Place::Strip, app.prefs.viz_style, theme::accent())).height(NowLay::VISUALISER).width(Length::Fill));
+    }
+    let lyrics = container(lyrics_body(app, app.lyrics_geom_in(false), Surface::Panel)).width(Length::Fill).height(Length::Fill);
+    let body = column![fixed, lyrics].spacing(NowLay::GAP).padding(Padding { top: NowLay::GAP, ..Padding::ZERO });
+    column![header(title, None), body].into()
+}
+
 fn now_playing(app: &App) -> Element<'_, Message> {
     let q = &app.queue;
     let Some(item) = &app.player.item else {
@@ -491,17 +519,21 @@ fn now_playing(app: &App) -> Element<'_, Message> {
     let title = q.context_name.clone().or_else(|| item.album.as_ref().map(|a| a.name.clone())).unwrap_or_else(|| "Now playing".into());
     let inner = app.panel_width() - p::PANEL_PAD * 2.0 - theme::S2 * 2.0;
     let album = item.album.as_ref().and_then(|a| Sid::new(&a.id));
-    let name = text(item.name.as_str()).size(22).font(BOLD).wrapping(text::Wrapping::WordOrGlyph);
+    let with_lyrics = app.prefs.now_shows.lyrics();
+    let name: Element<'_, Message> = if with_lyrics { one_line(item.name.as_str()).size(20.0).font(BOLD).into() } else { text(item.name.as_str()).size(22).font(BOLD).wrapping(text::Wrapping::WordOrGlyph).into() };
     let name: Element<'_, Message> = match album {
         Some(id) => tip_for(mouse_area(name).on_press(Message::Go(Page::Album(id))).interaction(iced::mouse::Interaction::Pointer), "Go to album"),
-        None => name.into(),
+        None => name,
     };
     // The add button: saves to Liked Songs, then picks playlists.
     let heart = super::save_in::current_button(app, theme::ICON_PLAYER + 2.0, theme::accent());
+    if with_lyrics {
+        return now_with_lyrics(app, title, name, one_line(artists(item)).size(theme::T_LABEL).color(theme::DIM).into(), heart);
+    }
     let meta = row![column![name, text(artists(item)).size(theme::T_LABEL).color(theme::DIM)].spacing(theme::S1).width(Length::Fill), heart].spacing(theme::S2).align_y(Alignment::Start);
 
     // Room above the cover for its soft shadow, which the list would otherwise cut off flat.
-    let mut body = column![big_cover(app, inner, 12.0, f32::INFINITY), meta].spacing(theme::S4).padding(Padding { top: theme::S4, ..Padding::from([0.0, theme::S2]) });
+    let mut body = column![big_cover(app, inner, 12.0, f32::INFINITY), meta, now_choice(app)].spacing(theme::S4).padding(Padding { top: theme::S4, ..Padding::from([0.0, theme::S2]) });
     let quality = match app.ctl.devices.elsewhere() {
         // Soloist counts as another device, but it plays here.
         Some(_) if app.on_soloist() => Some((quality_line(true, app.engine.quality, "", 0), theme::DIM)),
@@ -511,7 +543,7 @@ fn now_playing(app: &App) -> Element<'_, Message> {
     };
     let quality = quality.map(|(line, color)| text(line).size(theme::T_CAPTION).color(color));
     // Another device's audio never reaches the spectrum.
-    if app.panel_spectrum() && app.music_heard() {
+    if app.now_visualiser() {
         let spectrum = container(viz::spectrum(viz::Place::Strip, app.prefs.viz_style, theme::accent())).height(60).width(Length::Fill);
         let mut block = column![spectrum].spacing(theme::S1 + 2.0);
         if let Some(q) = quality {
@@ -539,7 +571,7 @@ fn now_playing(app: &App) -> Element<'_, Message> {
             ..Default::default()
         }));
     }
-    let list = scrollable(body.push(Space::new().height(super::foot()))).style(theme::scroll).height(Length::Fill);
+    let list = scrollable(body.push(Space::new().height(super::foot()))).style(theme::scroll).auto_scroll(true).height(Length::Fill);
     column![header(title, None), crate::ui::bounce::bounce(list, app.motion_on())].into()
 }
 

@@ -168,7 +168,7 @@ fn entry_list<'a>(app: &'a App, entries: Vec<&'a Entry>, rows: crate::app::libra
     let list = scrollable(column(col).padding([0.0, theme::S4]))
         .id(page.scroll_id())
         .on_scroll(move |v| m(on_scroll(v)))
-        .style(theme::scroll)
+        .style(theme::scroll).auto_scroll(true)
         .height(Length::Fill);
     crate::ui::bounce::bounce(list, app.motion_on()).into()
 }
@@ -262,7 +262,7 @@ pub fn search(app: &App) -> Element<'_, Message> {
     let head = container(head).padding(PAGE);
 
     if app.query_is_empty() {
-        let home = scrollable(container(search_home(app)).padding(Padding { top: 0.0, bottom: super::foot(), ..PAGE })).style(theme::scroll).height(Length::Fill);
+        let home = scrollable(container(search_home(app)).padding(Padding { top: 0.0, bottom: super::foot(), ..PAGE })).style(theme::scroll).auto_scroll(true).height(Length::Fill);
         return column![head, crate::ui::bounce::bounce(home, app.motion_on())].into();
     }
     if let Some(e) = &s.error {
@@ -275,7 +275,7 @@ pub fn search(app: &App) -> Element<'_, Message> {
     let body: Element<'_, Message> = match s.tab {
         SearchTab::All if nothing => empty(Icon::Search, "No results", format!("Nothing for “{}”. Check the spelling, or try fewer words.", s.shown_query)),
         SearchTab::All => crate::ui::bounce::bounce(
-            scrollable(container(search_all(app)).padding(Padding { top: 0.0, bottom: super::foot(), ..PAGE })).id(Page::Search.scroll_id()).style(theme::scroll).height(Length::Fill),
+            scrollable(container(search_all(app)).padding(Padding { top: 0.0, bottom: super::foot(), ..PAGE })).id(Page::Search.scroll_id()).style(theme::scroll).auto_scroll(true).height(Length::Fill),
             app.motion_on(),
         )
         .into(),
