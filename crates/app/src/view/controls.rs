@@ -5,18 +5,32 @@ use super::{icon, BAR_ROOM, GAP, SEMIBOLD};
 use crate::app::controls::{Ctl, Device, Output, Popover, PopoverKind, Sleep, SleepChoice, SLEEP_MINUTES};
 use crate::app::engine::Engine;
 use crate::app::{App, Message};
+use crate::ui::bounce::bounce;
 use crate::ui::icons::Icon;
 use crate::ui::line::one_line;
 use crate::ui::theme;
 use crate::ui::trail::trail;
 use iced::mouse;
-use iced::widget::{button, column, container, mouse_area, opaque, row, space, stack, text, tooltip, Space};
+use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, tooltip, Space};
 use iced::{Alignment, Element, Font, Length, Padding};
+use spotidwid_core::soloist;
+use spotidwid_core::speakers::Speakers;
 use std::time::Instant;
 
-const DEVICES_WIDTH: f32 = 320.0;
+const DEVICES_WIDTH: f32 = 360.0;
 const SLEEP_WIDTH: f32 = 220.0;
 const PRESETS_WIDTH: f32 = 340.0;
+
+// The devices card: its heading, a device, the tile its icon stands on, and
+// one of this computer's speakers.
+const HEAD: f32 = 36.0;
+const TILE: f32 = 36.0;
+const ROW_PAD: f32 = 6.0;
+const DEVICE_ROW: f32 = TILE + ROW_PAD * 2.0;
+const SPEAKER_ROW: f32 = 34.0;
+const NOTE: f32 = 18.0;
+const LISTENING: &str = "Listening on this device";
+const SYSTEM_DEFAULT: &str = "System default";
 
 /// The moon: sets the sleep timer, and lights up while it runs.
 pub fn sleep_button(app: &App) -> Element<'_, Message> {
@@ -92,10 +106,15 @@ pub fn popover(app: &App) -> Option<Element<'_, Message>> {
     let placed = container(card)
         .align_right(Length::Fill)
         .align_bottom(Length::Fill)
-        .padding(Padding { top: 0.0, right: (p.right - width / 2.0).max(GAP), bottom: (p.bottom + theme::S2).max(BAR_ROOM), left: 0.0 });
+        .padding(Padding { top: 0.0, right: (p.right - width / 2.0).max(GAP), bottom: space_below(&p), left: 0.0 });
     let close = Message::Ctl(Ctl::Close);
     let scrim = mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(close.clone()).on_right_press(close).interaction(mouse::Interaction::Idle);
     Some(stack![scrim, placed].into())
+}
+
+/// The room under a popover: it stands above its button and clear of the player bar.
+fn space_below(p: &Popover) -> f32 {
+    (p.bottom + theme::S2).max(BAR_ROOM)
 }
 
 fn heading<'a>(title: &'a str) -> Element<'a, Message> {
@@ -103,7 +122,31 @@ fn heading<'a>(title: &'a str) -> Element<'a, Message> {
 }
 
 pub(super) fn divider<'a>() -> Element<'a, Message> {
-    container(super::rule()).padding([0.0, theme::S2]).into()
+    // A wash of light: a panel's hairline is lost on Clean's lighter cards.
+    let line = container(Space::new().height(1)).width(Length::Fill).style(theme::rounded(0.0, theme::active()));
+    container(line).padding([0.0, theme::S2]).into()
+}
+
+/// How tall the devices and the speakers may get in the devices card: the
+/// whole card stays inside the window. What doesn't fit scrolls. `bottom` is
+/// the room kept free under the card, `speakers` how many are listed (0: closed).
+fn list_heights(window: f32, bottom: f32, devices: usize, speakers: usize) -> (f32, f32) {
+    // The heading, the divider, the "Audio output" row and the spaces around them.
+    const REST: f32 = theme::S2 * 2.0 + HEAD + DEVICE_ROW + theme::S1 * 2.0 + 1.0;
+    let room = (window - bottom - super::TITLE_BAR - REST).max(0.0);
+    // Half a row at the end shows that there's more.
+    let few = |rows: usize| (rows as f32).min(2.5) * (DEVICE_ROW + 2.0);
+    let most = if speakers > 6 { 6.5 } else { speakers as f32 } * (SPEAKER_ROW + 2.0);
+    let speakers = most.min((room - few(devices)).max(0.0));
+    (room - speakers, speakers)
+}
+
+/// Rows that scroll once they're taller than `height`.
+fn rows_in<'a>(content: impl Into<Element<'a, Message>>, height: f32, motion: bool) -> Element<'a, Message> {
+    // Thin enough to run beside the dots and check marks at the end of the rows.
+    let bar = scrollable::Scrollbar::new().width(4).scroller_width(4);
+    let list = scrollable(content).direction(scrollable::Direction::Vertical(bar)).width(Length::Fill).style(theme::scroll);
+    container(bounce(list, motion)).max_height(height).into()
 }
 
 fn devices_card(app: &App) -> Element<'_, Message> {
@@ -119,23 +162,36 @@ fn devices_card(app: &App) -> Element<'_, Message> {
             .on_press_maybe((!d.loading).then_some(Message::Ctl(Ctl::RefreshDevices))),
         "Refresh".to_string(),
     );
-    let head = row![heading("Connect to a device"), space::horizontal(), refresh].align_y(Alignment::Center).padding(Padding { top: 0.0, right: 0.0, bottom: 0.0, left: theme::S2 });
+    // Its icon stands right over the marks at the end of the rows.
+    let head = row![heading("Connect to a device"), space::horizontal(), refresh].height(HEAD).align_y(Alignment::Center).padding(Padding { top: 0.0, right: 2.0, bottom: 0.0, left: theme::S2 });
 
-    let here_status = remote.is_none().then_some(if app.player.playing { "Playing" } else { "Active" });
-    let here_sub = if d.switching == Some(Output::Here) { "Connecting…".to_string() } else { "This computer".to_string() };
+    let this = |name: &str| format!("{name} (this computer)");
+    let here_sub = |to: &Output, active: bool| {
+        if d.switching.as_ref() == Some(to) {
+            "Connecting…"
+        } else if active {
+            LISTENING
+        } else {
+            "Play here"
+        }
+    };
     // With Soloist, that's this computer.
     let soloist = (app.engine.engine == Engine::Soloist).then_some(app.engine.bound.as_ref());
     let here = match soloist {
-        None => device_row(Icon::Laptop, "Spotidwid".to_string(), here_sub, here_status, pick(Output::Here)),
-        Some(None) => device_row(Icon::Laptop, "Spotidwid · Soloist".to_string(), app.engine.line(), None, None),
+        None => {
+            let active = remote.is_none();
+            device_row(Icon::Laptop, this("Spotidwid"), here_sub(&Output::Here, active).to_string(), active, pick(Output::Here))
+        }
+        Some(None) => device_row(Icon::Laptop, this("Spotidwid"), app.engine.line(), false, None),
         Some(Some(bound)) => {
             let to = Output::Device(bound.id.clone());
-            let sub = if d.switching.as_ref() == Some(&to) { "Connecting…" } else { "This computer" };
-            let status = app.on_soloist().then_some(if d.remote_playing { "Playing" } else { "Active" });
-            device_row(Icon::Laptop, "Spotidwid · Soloist".to_string(), sub.to_string(), status, pick(to))
+            let active = app.on_soloist();
+            // The name Spotidwid gives it ends in a code that only gets in the way here.
+            let name = if app.engine.device_saved.is_empty() { "Spotidwid" } else { &bound.name };
+            device_row(Icon::Laptop, this(name), here_sub(&to, active).to_string(), active, pick(to))
         }
     };
-    let mut rows = column![here, divider()].spacing(2);
+    let mut rows = column![here].spacing(2);
     let others = || d.list.iter().filter(|x| soloist.flatten().is_none_or(|bound| bound.id != x.id));
     let mut note: Option<Element<'_, Message>> = None;
     if let Some(e) = &d.error {
@@ -155,13 +211,81 @@ fn devices_card(app: &App) -> Element<'_, Message> {
     } else {
         for dev in others() {
             let active = remote.is_some_and(|r| r.id == dev.id);
-            let status = active.then_some(if d.remote_playing { "Playing" } else { "Active" });
             let target = Output::Device(dev.id.clone());
-            let sub = if d.switching.as_ref() == Some(&target) { "Connecting…".to_string() } else { device_sub(dev) };
-            rows = rows.push(device_row(device_icon(&dev.kind), dev.name.clone(), sub, status, pick(target)));
+            let sub = if d.switching.as_ref() == Some(&target) {
+                "Connecting…".to_string()
+            } else if active {
+                LISTENING.to_string()
+            } else {
+                device_sub(dev)
+            };
+            rows = rows.push(device_row(device_icon(&dev.kind), dev.name.clone(), sub, active, pick(target)));
         }
     }
-    column![head, trail(rows, app.motion_on())].push(note).spacing(2).into()
+
+    let open = d.show_speakers && speakers_can_be_chosen(app);
+    // A second line under the name of speakers that aren't connected.
+    let more = if speakers_can_be_chosen(app) && output_line(app.core.settings().speakers, &d.speakers).1 { NOTE } else { 0.0 };
+    let bottom = app.ctl.popover.map_or(BAR_ROOM, |p| space_below(&p)) + more;
+    let listed = if open { d.speakers.len() + 1 } else { 0 };
+    let (devices_height, speakers_height) = list_heights(app.window_size.height, bottom, 1 + others().count(), listed);
+    let motion = app.motion_on();
+    column![
+        head,
+        rows_in(column![trail(rows, motion)].push(note).spacing(2), devices_height, motion),
+        container(divider()).padding([theme::S1, 0.0]),
+        trail(column![audio_output(app, open)], motion),
+    ]
+    .push(open.then(|| rows_in(trail(speakers_list(app), motion), speakers_height, motion)))
+    .into()
+}
+
+/// Soloist takes the speakers to play on only on Windows.
+fn speakers_can_be_chosen(app: &App) -> bool {
+    app.engine.engine == Engine::BuiltIn || soloist::chooses_speakers()
+}
+
+/// The row that says which speakers or headphones this computer plays on, and
+/// opens the list of them under it.
+fn audio_output(app: &App, open: bool) -> Element<'_, Message> {
+    let mut label = column![text("Audio output").size(theme::T_BODY)].spacing(1).width(Length::Fill).clip(true);
+    let can = speakers_can_be_chosen(app);
+    let (name, missing) = if can { output_line(app.core.settings().speakers, &app.ctl.devices.speakers) } else { ("Soloist uses the system default".to_string(), false) };
+    label = label.push(one_line(name).size(theme::T_SMALL).color(theme::DIM));
+    if missing {
+        label = label.push(one_line("Not connected: using the system default").size(theme::T_SMALL).color(theme::DIM));
+    }
+    let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::ICON_ROW, theme::DIM);
+    let line = row![tile(Icon::Speaker, false), label].push(can.then(|| at_end(chevron))).spacing(theme::S3).align_y(Alignment::Center);
+    let row = button(line).width(Length::Fill).padding([ROW_PAD, theme::S2]).style(theme::bare);
+    row.on_press_maybe(can.then_some(Message::Ctl(Ctl::ShowSpeakers))).into()
+}
+
+/// The name of what this computer plays on, and whether that isn't connected.
+/// An empty list only says that it hasn't been read yet.
+fn output_line(chosen: Option<Speakers>, list: &[Speakers]) -> (String, bool) {
+    match chosen {
+        None => (SYSTEM_DEFAULT.to_string(), false),
+        Some(chosen) => {
+            let missing = !list.is_empty() && list.iter().all(|s| s.id != chosen.id);
+            (chosen.name, missing)
+        }
+    }
+}
+
+fn speakers_list(app: &App) -> iced::widget::Column<'_, Message> {
+    let chosen = app.core.settings().speakers.map(|s| s.id);
+    let option = |name: String, to: Option<Speakers>| -> Element<'_, Message> {
+        let on = chosen == to.as_ref().map(|s| s.id.clone());
+        let color = if on { theme::accent() } else { theme::TEXT };
+        let name = one_line(name).size(theme::T_BODY).color(color).font(if on { SEMIBOLD } else { Font::DEFAULT });
+        let line = row![container(name).width(Length::Fill).clip(true)].push(on.then(|| at_end(icon(Icon::Check, 14.0, color)))).spacing(theme::S2).height(Length::Fill).align_y(Alignment::Center);
+        // The names line up with the ones above.
+        let padding = Padding { top: 0.0, right: theme::S2, bottom: 0.0, left: theme::S2 + TILE + theme::S3 };
+        button(line).width(Length::Fill).height(SPEAKER_ROW).padding(padding).style(theme::bare).on_press(Message::Ctl(Ctl::UseSpeakers(to))).into()
+    };
+    let first = option(SYSTEM_DEFAULT.to_string(), None);
+    column(std::iter::once(first).chain(app.ctl.devices.speakers.iter().map(|s| option(s.name.clone(), Some(s.clone()))))).spacing(2)
 }
 
 /// "Speaker · 35%", or just the type when Spotify doesn't know the volume.
@@ -172,21 +296,29 @@ fn device_sub(d: &Device) -> String {
     }
 }
 
-fn device_row<'a>(i: Icon, name: String, sub: String, status: Option<&'static str>, on_press: Option<Message>) -> Element<'a, Message> {
-    let active = status.is_some();
+/// An icon on a soft rounded tile, tinted for the one in use.
+fn tile<'a>(i: Icon, active: bool) -> Element<'a, Message> {
+    let (color, ground) = if active { (theme::accent(), theme::with_alpha(theme::accent(), 0.16)) } else { (theme::DIM, theme::hover()) };
+    container(icon(i, theme::ICON_PLAYER, color)).center(TILE).style(theme::rounded(theme::radius_row(), ground)).into()
+}
+
+/// What stands at the end of a row, all of them on one line.
+fn at_end<'a>(mark: Element<'a, Message>) -> Element<'a, Message> {
+    container(mark).center_x(16).into()
+}
+
+fn device_row<'a>(i: Icon, name: String, sub: String, active: bool, on_press: Option<Message>) -> Element<'a, Message> {
     let accent = theme::accent();
     let label = column![
         one_line(name).size(theme::T_BODY).font(if active { SEMIBOLD } else { Font::DEFAULT }).color(if active { accent } else { theme::TEXT }),
-        one_line(sub).size(theme::T_SMALL).color(theme::DIM),
+        one_line(sub).size(theme::T_SMALL).color(if active { accent } else { theme::DIM }),
     ]
     .spacing(1)
     .width(Length::Fill)
     .clip(true);
-    let mut line = row![icon(i, 20.0, if active { accent } else { theme::DIM }), label].spacing(theme::S3).align_y(Alignment::Center);
-    if let Some(s) = status {
-        line = line.push(text(s).size(theme::T_CAPTION).font(SEMIBOLD).color(accent));
-    }
-    button(line).width(Length::Fill).padding([theme::S2, theme::S2]).style(theme::bare).on_press_maybe(on_press).into()
+    let dot = active.then(|| at_end(container(Space::new().width(8).height(8)).style(theme::rounded(4.0, accent)).into()));
+    let line = row![tile(i, active), label].push(dot).spacing(theme::S3).align_y(Alignment::Center);
+    button(line).width(Length::Fill).height(DEVICE_ROW).padding([ROW_PAD, theme::S2]).style(theme::bare).on_press_maybe(on_press).into()
 }
 
 fn sleep_card(app: &App) -> Element<'_, Message> {
@@ -209,8 +341,9 @@ fn sleep_card(app: &App) -> Element<'_, Message> {
     for m in SLEEP_MINUTES {
         rows = rows.push(option(format!("{m} minutes"), SleepChoice::Minutes(m), true));
     }
-    // The end of a song is only seen here, on the built-in player.
-    let here = app.player.item.is_some() && app.ctl.devices.elsewhere().is_none();
+    // The end of a song is only heard of in time from this computer's own
+    // players. Soloist counts as a device in use, though it's here.
+    let here = app.player.item.is_some() && (app.ctl.devices.elsewhere().is_none() || app.on_soloist());
     rows = rows.push(option("End of song".to_string(), SleepChoice::EndOfSong, here));
     col.push(trail(rows, app.motion_on())).into()
 }
@@ -276,5 +409,32 @@ mod tests {
         let d = Device { id: "a".into(), name: "Kitchen".into(), kind: "Speaker".into(), volume: Some(35), active: false };
         assert_eq!(device_sub(&d), "Speaker · 35%");
         assert_eq!(device_sub(&Device { volume: None, ..d }), "Speaker");
+    }
+
+    #[test]
+    fn the_speakers_in_use_are_named_even_when_unplugged() {
+        let speakers = |name: &str| Speakers { id: name.into(), name: name.into() };
+        let list = [speakers("Desk"), speakers("TV")];
+        assert_eq!(output_line(None, &list), ("System default".into(), false));
+        assert_eq!(output_line(Some(speakers("TV")), &list), ("TV".into(), false));
+        assert_eq!(output_line(Some(speakers("Headphones")), &list), ("Headphones".into(), true));
+        assert_eq!(output_line(Some(speakers("Headphones")), &[]), ("Headphones".into(), false), "not listed yet");
+    }
+
+    #[test]
+    fn the_devices_card_stays_inside_the_window() {
+        let rest = theme::S2 * 2.0 + HEAD + DEVICE_ROW + theme::S1 * 2.0 + 1.0;
+        for window in [crate::app::MIN_SIZE.height, 800.0, 1400.0] {
+            for devices in [1, 5, 30] {
+                for speakers in [0, 1, 4, 30] {
+                    let (d, s) = list_heights(window, BAR_ROOM, devices, speakers);
+                    assert!(d + s + rest + BAR_ROOM + super::super::TITLE_BAR <= window + 0.01);
+                    assert!(d >= (DEVICE_ROW + 2.0) * (devices as f32).min(2.5) - 0.01, "devices stay in sight");
+                    assert!(s <= 6.5 * (SPEAKER_ROW + 2.0));
+                    assert!(speakers == 0 || s >= SPEAKER_ROW + 2.0, "and so do the speakers");
+                }
+            }
+        }
+        assert_eq!(list_heights(800.0, BAR_ROOM, 5, 4).1, 4.0 * (SPEAKER_ROW + 2.0), "all of a few");
     }
 }
