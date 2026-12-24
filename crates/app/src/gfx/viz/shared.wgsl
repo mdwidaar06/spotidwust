@@ -88,6 +88,13 @@ fn vz_hot(c: vec3<f32>, k: f32) -> vec3<f32> {
     return mix(c, vec3<f32>(1.0), clamp(k, 0.0, 1.0));
 }
 
+// A number 0..1 that looks random, the same each time for the same `n`.
+fn vz_hash(n: f32) -> f32 {
+    var p = fract(n * 0.1031);
+    p *= p + 33.33;
+    return fract(p * (p + p));
+}
+
 fn vz_box(p: vec2<f32>, half_size: vec2<f32>, r: f32) -> f32 {
     let q = abs(p) - half_size + vec2<f32>(r);
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
@@ -229,7 +236,8 @@ fn viz_light(p: vec2<f32>) -> vec4<f32> {
     // A glow that reaches the top of the stage thins out there rather than ending in a line.
     let edge = min(12.0, at.height * 0.15);
     var sides = smoothstep(0.0, edge, at.height - at.up);
-    if u.viz.shape.x > 8.5 && u.viz.shape.x < 9.5 || u.viz.shape.x > 10.5 && u.viz.shape.x < 11.5 {
+    let kind = u.viz.shape.x;
+    if kind > 8.5 && kind < 9.5 || kind > 10.5 && kind < 11.5 || kind > 12.5 && kind < 15.5 {
         // What grows both ways from the middle comes as near the floor.
         sides *= smoothstep(0.0, edge, at.up);
     }

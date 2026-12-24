@@ -662,11 +662,19 @@ pub enum VizStyle {
     Steps,
     /// Thin lines that grow both ways from the middle, a bead at each end.
     Needles,
+    /// Bursts of sparks, set off by the beats.
+    Fireworks,
+    /// Rings that run towards you out of the middle.
+    Tunnel,
+    /// A calm field of glowing dots.
+    Particles,
+    /// A record that turns, bars round its edge.
+    Record,
 }
 
 impl VizStyle {
-    pub const ALL: [VizStyle; 9] =
-        [VizStyle::Bars, VizStyle::Flat, VizStyle::Mirror, VizStyle::Glow, VizStyle::Dots, VizStyle::Steps, VizStyle::Needles, VizStyle::Wave, VizStyle::Radial];
+    pub const ALL: [VizStyle; 13] =
+        [VizStyle::Bars, VizStyle::Flat, VizStyle::Mirror, VizStyle::Glow, VizStyle::Dots, VizStyle::Steps, VizStyle::Needles, VizStyle::Wave, VizStyle::Radial, VizStyle::Fireworks, VizStyle::Tunnel, VizStyle::Particles, VizStyle::Record];
     pub fn label(self) -> &'static str {
         match self {
             VizStyle::Bars => "Round bars",
@@ -678,6 +686,10 @@ impl VizStyle {
             VizStyle::Dots => "Blocks",
             VizStyle::Wave => "Wave",
             VizStyle::Radial => "Radial",
+            VizStyle::Fireworks => "Fireworks",
+            VizStyle::Tunnel => "Tunnel",
+            VizStyle::Particles => "Particles",
+            VizStyle::Record => "Record",
         }
     }
 }

@@ -1238,6 +1238,7 @@ impl App {
             sharpen: self.prefs.wild_colours,
             high: if moving && self.prefs.viz_light_high { self.prefs.viz_light_up } else { 0.0 },
             low: if moving && self.prefs.viz_light_bass { self.prefs.viz_light_up } else { 0.0 },
+            motion: moving,
         });
         self.scene.blur = self.prefs.performance.blur();
         self.scene.base[3] = if self.see_through { 0.72 } else { 1.0 };
