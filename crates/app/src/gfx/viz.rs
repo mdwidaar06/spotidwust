@@ -125,10 +125,13 @@ pub struct Options {
     pub wild: bool,
     /// How much purer their colours get then: 0 not at all, 1 as usual, up to 2.
     pub sharpen: f32,
+    /// How much what stands high lights up, and all of it with the bass: 0 not at all, up to 2.
+    pub high: f32,
+    pub low: f32,
 }
 
 thread_local! {
-    static OPTIONS: Cell<Options> = const { Cell::new(Options { reaction: Reaction::Normal, beat: true, colours: true, wild: false, sharpen: 1.0 }) };
+    static OPTIONS: Cell<Options> = const { Cell::new(Options { reaction: Reaction::Normal, beat: true, colours: true, wild: false, sharpen: 1.0, high: 0.0, low: 0.0 }) };
 }
 
 /// The app sets them as its settings change.
@@ -171,6 +174,7 @@ pub struct Block {
     high: [f32; 4],
     opts: [f32; 4],
     more: [f32; 4],
+    shine: [f32; 4],
     data: [[f32; 4]; 80],
 }
 
@@ -257,6 +261,7 @@ struct Music<'a> {
     scope: &'a [f32; SCOPE],
     beat: f32,
     bass: f32,
+    swell: f32,
     level: f32,
     tide: f32,
     tilt: f32,
@@ -375,9 +380,9 @@ impl Show {
                 0.55 * (x * 3.0).sin() + 0.3 * (x * 7.0 + 1.0).sin() + 0.12 * (x * 17.0).sin()
             });
             let (columns, column_peaks) = sample_columns();
-            let music = Music { columns: &columns, column_peaks: &column_peaks, column_trail: &[columns; 2], levels: &sample, peaks: &peaks, trail: &[sample; 2], scope: &scope, beat: 0.0, bass: 0.3, level: 0.4, tide: 0.4, calm: &sample, usual: &sample, tilt: 0.0, flow: 0.0, rush: 0.0 };
+            let music = Music { columns: &columns, column_peaks: &column_peaks, column_trail: &[columns; 2], levels: &sample, peaks: &peaks, trail: &[sample; 2], scope: &scope, beat: 0.0, bass: 0.3, swell: 0.3, level: 0.4, tide: 0.4, calm: &sample, usual: &sample, tilt: 0.0, flow: 0.0, rush: 0.0 };
             // A picture of a style shows the style, not the settings beside it.
-            self.laid_out(&music, Options { reaction: Reaction::Normal, beat: false, colours: false, wild: false, sharpen: 1.0 }, stage, px)
+            self.laid_out(&music, Options { reaction: Reaction::Normal, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0 }, stage, px)
         } else {
             live::meters(|m| self.laid_out(&Music::of(m), options(), stage, px))
         }
@@ -465,13 +470,24 @@ impl Show {
         (block.low, block.mid, block.high) = (rgb(low, lay.ink), rgb(mid, lay.glow), rgb(high, if self.bass_middle && lay.span != Span::Whole { 1.0 } else { 0.0 }));
         block.opts = [lay.fade, lay.taper, lay.reach, lay.lift];
         block.more = lay.more;
+        // Light where it stands high, and with the bass. Behind the app it's dimmer, and blurred it only swells.
+        let hit = if soft { music.swell } else { music.bass * options.reaction.light() };
+        let most = if soft { 0.4 } else if matches!(self.place, Place::Behind { .. }) { 0.6 } else { 1.0 };
+        let hit = ((hit - 0.25) / 0.6).clamp(0.0, 1.0);
+        let form = match kind {
+            Kind::Scope => 3.0,
+            Kind::Radial => 2.0,
+            _ if kind.curve() || soft => 1.0,
+            _ => 0.0,
+        };
+        block.shine = [options.high * most, options.low * most * hit * hit * (3.0 - 2.0 * hit), form, 0.0];
         block
     }
 }
 
 impl<'a> Music<'a> {
     fn of(m: &'a Meters) -> Self {
-        Self { columns: &m.columns, column_peaks: &m.column_peaks, column_trail: &m.column_trail, levels: &m.levels, peaks: &m.peaks, trail: &m.trail, scope: &m.scope, beat: m.beat, bass: m.bass, level: m.level, tide: m.tide, calm: &m.calm, usual: &m.usual, tilt: m.tilt, flow: m.flow, rush: m.rush }
+        Self { columns: &m.columns, column_peaks: &m.column_peaks, column_trail: &m.column_trail, levels: &m.levels, peaks: &m.peaks, trail: &m.trail, scope: &m.scope, beat: m.beat, bass: m.bass, swell: m.swell, level: m.level, tide: m.tide, calm: &m.calm, usual: &m.usual, tilt: m.tilt, flow: m.flow, rush: m.rush }
     }
 }
 
@@ -984,7 +1000,7 @@ impl Show {
     /// The heights of `count` plain bars, 0..1, for where shaders don't
     /// draw; `wave` for the oscilloscope instead, -1..1.
     pub fn plainly(&self, count: usize, mut each: impl FnMut(usize, f32)) {
-        let options = if self.still { Options { reaction: Reaction::Normal, beat: false, colours: false, wild: false, sharpen: 1.0 } } else { options() };
+        let options = if self.still { Options { reaction: Reaction::Normal, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0 } } else { options() };
         let span = Span::of(self.place);
         let mut lay = |music: &Music| {
             let wild = if options.wild && matches!(self.place, Place::Full | Place::Strip) { music.rush } else { 0.0 };
@@ -1001,7 +1017,7 @@ impl Show {
         if self.still {
             let sample = live::sample_spectrum();
             let (columns, column_peaks) = sample_columns();
-            lay(&Music { columns: &columns, column_peaks: &column_peaks, column_trail: &[columns; 2], levels: &sample, peaks: &sample, trail: &[sample; 2], calm: &sample, usual: &sample, scope: &[0.0; SCOPE], beat: 0.0, bass: 0.0, level: 0.0, tide: 0.0, tilt: 0.0, flow: 0.0, rush: 0.0 });
+            lay(&Music { columns: &columns, column_peaks: &column_peaks, column_trail: &[columns; 2], levels: &sample, peaks: &sample, trail: &[sample; 2], calm: &sample, usual: &sample, scope: &[0.0; SCOPE], beat: 0.0, bass: 0.0, swell: 0.0, level: 0.0, tide: 0.0, tilt: 0.0, flow: 0.0, rush: 0.0 });
         } else {
             live::meters(|m| lay(&Music::of(m)));
         }
@@ -1021,10 +1037,10 @@ pub mod tests {
     }
 
     fn music<'a>(levels: &'a [f32; BANDS], trail: &'a [[f32; BANDS]; 2], scope: &'a [f32; SCOPE]) -> Music<'a> {
-        Music { columns: &[0.5; COLUMNS], column_peaks: &[0.7; COLUMNS], column_trail: &[[0.4; COLUMNS]; 2], levels, peaks: levels, trail, scope, beat: 0.8, bass: 0.5, level: 0.5, tide: 0.5, calm: levels, usual: levels, tilt: 0.0, flow: 3.0, rush: 1.0 }
+        Music { columns: &[0.5; COLUMNS], column_peaks: &[0.7; COLUMNS], column_trail: &[[0.4; COLUMNS]; 2], levels, peaks: levels, trail, scope, beat: 0.8, bass: 0.5, swell: 0.5, level: 0.5, tide: 0.5, calm: levels, usual: levels, tilt: 0.0, flow: 3.0, rush: 1.0 }
     }
 
-    const NORMAL: Options = Options { reaction: Reaction::Normal, beat: true, colours: true, wild: false, sharpen: 1.0 };
+    const NORMAL: Options = Options { reaction: Reaction::Normal, beat: true, colours: true, wild: false, sharpen: 1.0, high: 0.0, low: 0.0 };
 
     pub const KINDS: [Kind; 12] =
         [Kind::Liquid, Kind::Bars, Kind::Line, Kind::Flat, Kind::Blocks, Kind::Ribbon, Kind::Mirror, Kind::Beams, Kind::Steps, Kind::Needles, Kind::Radial, Kind::Scope];
@@ -1235,6 +1251,22 @@ pub mod tests {
     }
 
     #[test]
+    fn it_lights_up_only_when_asked_and_gently_behind_the_app() {
+        let stage = Rectangle { x: 0.0, y: 0.0, width: 1100.0, height: 400.0 };
+        let levels = dense();
+        let shine = |kind, place, bass: f32, options| show(kind, place).laid_out(&Music { bass, swell: bass, ..music(&levels, &[levels; 2], &[0.2; SCOPE]) }, options, stage, 1.0).shine;
+        let on = Options { high: 1.0, low: 1.0, ..NORMAL };
+        for kind in KINDS {
+            let off = shine(kind, Place::Full, 1.0, NORMAL);
+            assert_eq!(off[..2], [0.0, 0.0], "{kind:?}");
+            let (quiet, hit) = (shine(kind, Place::Full, 0.1, on), shine(kind, Place::Full, 1.0, on));
+            assert!(quiet[1] == 0.0 && hit[1] > 0.9 && hit[0] == 1.0, "{kind:?}: {quiet:?} {hit:?}");
+        }
+        let behind = shine(Kind::Bars, Place::Behind { reach: 300.0, strength: 1.0, soft: true }, 1.0, on);
+        assert!(behind[0] < 0.5 && behind[1] < 0.5 && behind[1] > 0.0, "{behind:?}");
+    }
+
+    #[test]
     fn quiet_music_lights_only_the_floor() {
         let quiet = [0.05; BANDS];
         let stage = Rectangle { x: 0.0, y: 0.0, width: 1100.0, height: 700.0 };
@@ -1259,7 +1291,7 @@ pub mod tests {
         // Off means off.
         let levels = [0.5; BANDS];
         let stage = Rectangle { x: 0.0, y: 0.0, width: 300.0, height: 60.0 };
-        let plain = Options { reaction: Reaction::Calm, beat: false, colours: false, wild: false, sharpen: 1.0 };
+        let plain = Options { reaction: Reaction::Calm, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0 };
         let block = show(Kind::Bars, Place::Strip).laid_out(&music(&levels, &[levels; 2], &[0.0; SCOPE]), plain, stage, 1.0);
         assert_eq!(block.music[0], 0.0);
         let lit = show(Kind::Bars, Place::Strip).laid_out(&music(&levels, &[levels; 2], &[0.0; SCOPE]), NORMAL, stage, 1.0);

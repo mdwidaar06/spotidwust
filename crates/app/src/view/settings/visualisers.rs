@@ -71,9 +71,16 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         setting("Light on the background", "How strongly the music colours the window behind the app.", slider(p.viz_light / 2.0, percent(p.viz_light), |v| Set::MusicLight(v * 2.0))),
         setting("Reaction", format!("{reaction}{still}"), one_of(&Reaction::ALL, p.viz_reaction, Reaction::label, Set::Reaction)),
         setting("Light up with the beat", "Tips brighten and the glow widens, gently.", switch(app, p.viz_beat, Set::BeatLight)),
+        setting("Light up when they're high", format!("The tall ones shine brighter.{still}"), switch(app, p.viz_light_high, Set::LightHigh)),
+        setting("Light up with the bass", format!("They flare with every deep note, most where the bass is.{still}"), switch(app, p.viz_light_bass, Set::LightBass)),
+    ];
+    if p.viz_light_high || p.viz_light_bass {
+        music.push(setting("How bright", "How strongly they light up. Blurred behind the app it stays softer.", slider(p.viz_light_up / 2.0, percent(p.viz_light_up), |v| Set::LightUp(v * 2.0))));
+    }
+    music.extend([
         setting("Colours that move", "They drift a little with the bass, the treble and the time.", switch(app, p.viz_colours, Set::MovingColours)),
         setting("Pulse with the bass", pulse, switch(app, p.pulse, Set::Pulse)),
-    ];
+    ]);
     if p.pulse {
         music.push(setting("Bass pulse", "How hard it hits, from not at all to really wild.", slider(p.pulse_strength / 2.0, percent(p.pulse_strength), |v| Set::PulseStrength(v * 2.0))));
     }

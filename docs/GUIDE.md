@@ -34,7 +34,8 @@ Everything is in Settings, in tabs. The settings that most people never need are
 - **Colours:** those of the cover, one colour of your own, or a palette of several. Make as many palettes as you like.
 - **Text:** the font (also your own font files), its weight, and the size of everything.
 - **Player:** the seek bar's style, which buttons the player bar has, and how the cover looks and changes.
-- **Visualisers:** where they are and how they look, how strongly they react, whether they light up with the beat, and how
+- **Visualisers:** where they are and how they look, how strongly they react, whether they light up with the beat, with the bass or where
+  they stand high, and how
   many pictures a second they draw.
 - **Lyrics:** how they move, their size, and where they come from.
 - **App:** what the close button does, notifications, motion, performance, and how much of the processor and the memory

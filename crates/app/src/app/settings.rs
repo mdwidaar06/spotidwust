@@ -276,6 +276,9 @@ pub enum Set {
     Pulse(bool),
     Reaction(Reaction),
     BeatLight(bool),
+    LightHigh(bool),
+    LightBass(bool),
+    LightUp(f32),
     SoftVisualiser(bool),
     Sensitivity(f32),
     MusicLight(f32),
@@ -507,6 +510,8 @@ impl App {
             Set::Wild(on) => self.prefs.viz_wild = on,
             Set::Reaction(reaction) => self.prefs.viz_reaction = reaction,
             Set::BeatLight(on) => self.prefs.viz_beat = on,
+            Set::LightHigh(on) => self.prefs.viz_light_high = on,
+            Set::LightBass(on) => self.prefs.viz_light_bass = on,
             Set::SoftVisualiser(on) => self.prefs.viz_soft = on,
             Set::MovingColours(on) => self.prefs.viz_colours = on,
             Set::FrameRate(rate) => self.prefs.frame_rate = rate,
@@ -582,7 +587,7 @@ impl App {
                 self.prefs.gradient_colors = n;
                 self.apply_colors();
             }
-            Set::ColorStrength(_) | Set::Blur(_) | Set::PanelOpacity(_) | Set::FlowSpeed(_) | Set::Sensitivity(_) | Set::MusicLight(_) | Set::PulseStrength(_) | Set::WildSensitivity(_) | Set::WildColours(_) => {
+            Set::ColorStrength(_) | Set::Blur(_) | Set::PanelOpacity(_) | Set::FlowSpeed(_) | Set::Sensitivity(_) | Set::MusicLight(_) | Set::PulseStrength(_) | Set::WildSensitivity(_) | Set::WildColours(_) | Set::LightUp(_) => {
                 match set {
                     Set::ColorStrength(v) => self.prefs.color_strength = v.clamp(0.0, 1.0),
                     Set::Blur(v) => self.prefs.blur = v.clamp(0.0, 1.0),
@@ -593,6 +598,7 @@ impl App {
                     Set::PulseStrength(v) => self.prefs.pulse_strength = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
                     Set::WildSensitivity(v) => self.prefs.wild_sensitivity = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
                     Set::WildColours(v) => self.prefs.wild_colours = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
+                    Set::LightUp(v) => self.prefs.viz_light_up = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
                     Set::FlowSpeed(v) => self.prefs.flow_speed = v.clamp(0.0, 2.0),
                     _ => {}
                 }

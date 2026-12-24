@@ -26,6 +26,9 @@ and Linux; the Mac version follows later.
 ### New
 - **Go wild in Now playing too:** the spectrum under the big cover bursts in loud parts
   like the full-screen one, and *Sharper colours* sets how strong its colours get.
+- **Bars that light up:** where they stand high, with the bass, or both, and a slider for
+  how bright. For every style and place. Off until you switch it on, in
+  *Settings → Visualisers → With the music*.
 - **How easily it bursts:** with *Go wild when it's loud* on, a slider decides how
   loud the music has to be. In *Settings → Visualisers*.
 

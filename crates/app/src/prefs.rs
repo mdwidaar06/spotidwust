@@ -1076,6 +1076,12 @@ pub struct Prefs {
     pub viz_reaction: Reaction,
     /// Their tips and glow light up with the beat.
     pub viz_beat: bool,
+    /// What stands high lights up.
+    pub viz_light_high: bool,
+    /// All of it lights up with the bass.
+    pub viz_light_bass: bool,
+    /// How brightly: 1 as usual, up to 2.
+    pub viz_light_up: f32,
     /// Their colours drift along with the music.
     pub viz_colours: bool,
     /// How high the visualisers stand for the same sound: 1 as heard, up to 2.
@@ -1190,6 +1196,9 @@ impl Default for Prefs {
             viz_soft: true,
             viz_reaction: Reaction::Normal,
             viz_beat: true,
+            viz_light_high: false,
+            viz_light_bass: false,
+            viz_light_up: 1.0,
             viz_colours: true,
             viz_sensitivity: 1.0,
             viz_light: 1.0,
@@ -1852,6 +1861,11 @@ mod tests {
         Prefs { viz_sensitivity: 1.5, viz_light: 0.5, pulse_strength: 1.75, viz_wild: true, wild_sensitivity: 1.6, wild_colours: 0.4, ..Prefs::default() }.store(&mut ui);
         let back = Prefs::from_ui(&ui);
         assert_eq!((back.viz_sensitivity, back.viz_light, back.pulse_strength, back.viz_wild, back.wild_sensitivity, back.wild_colours), (1.5, 0.5, 1.75, true, 1.6, 0.4));
+        // Lighting up is off until it's chosen.
+        assert_eq!((old.viz_light_high, old.viz_light_bass, old.viz_light_up), (false, false, 1.0));
+        Prefs { viz_light_high: true, viz_light_bass: true, viz_light_up: 1.7, ..Prefs::default() }.store(&mut ui);
+        let back = Prefs::from_ui(&ui);
+        assert_eq!((back.viz_light_high, back.viz_light_bass, back.viz_light_up), (true, true, 1.7));
         // One that a newer version saved.
         let newer = Prefs::from_ui(&serde_json::json!({ "native": { "viz_reaction": "wild", "viz_beat": false } }));
         assert_eq!((newer.viz_reaction, newer.viz_beat), (Reaction::Normal, false));

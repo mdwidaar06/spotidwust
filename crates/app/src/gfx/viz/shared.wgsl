@@ -39,6 +39,10 @@ struct Viz {
     // Blocks: a block's height in px. Radial: the angle on each side of the
     // top, the ring's radius, and its centre in the stage.
     more: vec4<f32>,
+    // How much what stands high lights up, how much all of it does with the
+    // bass right now, and how the heights lie: bars 0, a curve 1, a ring 2,
+    // a wave 3.
+    shine: vec4<f32>,
     // Five layers of 64 heights, 0..1: now, a moment ago or the peaks, a
     // moment before that, one that is free, and now without the small waves.
     // More than 64 bars have two layers of 128 instead of the first four.
@@ -160,6 +164,33 @@ fn vz_height(at: VzAt, layer: i32, shift: f32) -> vec2<f32> {
     return vec2<f32>((at.lift + c.x * at.reach) * taper, c.y * at.reach * per * taper);
 }
 
+// How much the pixel lights up: what it belongs to stands high, or the bass
+// hits, which is brightest where the bass is.
+fn vz_shine(at: VzAt) -> f32 {
+    var pitch = vz_pitch(at.x / at.width);
+    var high = 0.0;
+    let form = u.viz.shine.z;
+    if form > 2.5 {
+        high = abs(vz_curve(0, at.x / at.width * (at.count - 1.0)).x) * 1.3;
+    } else if form > 1.5 {
+        let rel = vec2<f32>(at.x - u.viz.more.z, at.height - at.up - u.viz.more.w);
+        pitch = min(abs(atan2(rel.x, -rel.y)) / u.viz.more.x, 1.0);
+        high = vz(0, i32(pitch * (at.count - 0.01)));
+    } else if form > 0.5 {
+        high = vz_curve(0, at.x / at.width * (at.count - 1.0)).x;
+    } else {
+        high = vz(0, i32(clamp(at.x / at.width * at.count, 0.0, at.count - 1.0)));
+    }
+    return u.viz.shine.x * smoothstep(0.5, 0.9, high) + u.viz.shine.y * mix(1.0, 0.45, pitch);
+}
+
+// `c` lit up by `k` (0..4): stronger, and nearer to white the more there is of it.
+fn vz_bright(c: vec3<f32>, k: f32) -> vec3<f32> {
+    let most = max(c.r, max(c.g, c.b));
+    // No channel is cut off, or the colour would wash out.
+    return mix(c, vec3<f32>(most), 0.38 * (1.0 - exp(-0.7 * k))) * min(1.0 + 0.55 * k, max(1.0 / max(most, 1e-3), 1.0));
+}
+
 // The visualiser's light at `p` (logical px in the window), weighed by how
 // solid it is there: lay it over what is under it as `under * (1 - a) + rgb`.
 fn viz_light(p: vec2<f32>) -> vec4<f32> {
@@ -184,7 +215,14 @@ fn viz_light(p: vec2<f32>) -> vec4<f32> {
     if at.x < 0.0 || at.x > at.width || at.up < 0.0 {
         return vec4<f32>(0.0);
     }
-    let out = vz_style(at);
+    var out = vz_style(at);
+    if u.viz.shine.x + u.viz.shine.y > 0.004 {
+        let lit_up = vz_shine(at);
+        // Its body too is let through the player bar's glass a little then.
+        vz_spark += (vec4<f32>(out.rgb, out.a) * 0.22) * min(lit_up, 1.5) * (1.0 - vz_spark.a);
+        out = vec4<f32>(vz_bright(out.rgb, lit_up), out.a);
+        vz_spark = vec4<f32>(vz_bright(vz_spark.rgb, lit_up), min(vz_spark.a * (1.0 + 0.2 * lit_up), 1.0));
+    }
     let fade = u.viz.opts.x;
     // A glow that reaches the top of the stage thins out there rather than ending in a line.
     let edge = min(12.0, at.height * 0.15);
