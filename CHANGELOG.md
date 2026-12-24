@@ -27,6 +27,8 @@ version follows later.
   on, a new version is downloaded while you listen. Click **Update ready** at the
   top, then **Restart to update**. Works with the installed and the portable
   Windows version and the Linux AppImage. This starts with the update after 0.7.7.
+- **It remembers your last song.** Open Spotidwid and the song you played last is
+  there, paused where you left it, with its queue. Works with Soloist too.
 - **A page for Soloist** in *Settings → Sound* that confirms what is connected
   and works, and lets you choose its sound quality and normalize the volume.
 - **Your account and Client ID** in *Settings → App*: who is signed in, your

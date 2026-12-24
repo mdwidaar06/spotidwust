@@ -20,6 +20,7 @@ use serde_json::Value;
 use spotidwid_core::auth::Kind;
 use spotidwid_core::color::Rgb;
 use spotidwid_core::engine::PlayerState;
+use spotidwid_core::kept::Kept;
 use spotidwid_core::queue::{Item, Snapshot};
 use spotidwid_core::service::AuthStatus;
 use spotidwid_core::{Core, Event as CoreEvent, Transport};
@@ -31,6 +32,7 @@ pub mod controls;
 pub mod browse;
 pub mod engine;
 pub mod friends;
+pub mod last;
 pub mod library;
 pub mod menu;
 pub mod milk;
@@ -257,6 +259,8 @@ pub struct App {
     /// begun or been moved is heard once the output gets to it.
     pub anchor: Instant,
     pub queue: Snapshot,
+    /// With Soloist: what played before the app was closed, until something plays.
+    last: Option<Kept>,
     pub waveform: Vec<f32>,
     pub waveform_track: String,
     /// The waveform was measured from the whole file, not filled in by playback.
@@ -499,6 +503,7 @@ impl App {
             player: PlayerState { volume: settings.volume, ..PlayerState::default() },
             anchor: Instant::now(),
             queue: Snapshot::default(),
+            last: None,
             waveform: Vec::new(),
             waveform_track: String::new(),
             waveform_full: false,
@@ -604,6 +609,9 @@ impl App {
     }
 
     fn quit(&self) -> Task<Message> {
+        if let Some(soloists) = self.song_to_keep() {
+            self.core.keep_song(soloists);
+        }
         self.core.shutdown();
         crate::start::done();
         // A new version that's here is installed on the way out.
@@ -877,11 +885,12 @@ impl App {
                     tray.set_tooltip(&format!("{} · {}", item.name, artist));
                 }
                 // Not while the window or the pop-out player shows the song anyway.
-                if self.core.settings().notifications && !(self.visible && self.focused) && !self.widget.shown() {
+                if self.player.playing && self.core.settings().notifications && !(self.visible && self.focused) && !self.widget.shown() {
                     platform::notify::song(&item.name, &artist);
                 }
             }
             tasks.push(self.panel_follow_song());
+            tasks.push(self.keep_song());
         } else {
             // Paused, no clock tells the lyrics that the song was moved.
             self.follow_lyrics();
@@ -1435,6 +1444,9 @@ impl App {
                 if engine {
                     tasks.push(self.start_engine());
                 }
+                if (engine || soloist && self.auth.web) && self.player.item.is_none() {
+                    tasks.push(self.show_last_song());
+                }
                 if soloist && self.auth.web {
                     tasks.push(self.engine_autostart());
                 }
@@ -1495,6 +1507,9 @@ impl App {
             }
             Message::Save(msg) => return self.save_update(msg),
             Message::Transport(action) => {
+                if let Some(task) = self.go_on_with_last(action) {
+                    return task;
+                }
                 if self.soloist_away(action) {
                     return self.engine_update(Eng::NotYet);
                 }
@@ -1516,12 +1531,13 @@ impl App {
                     Transport::Repeat(r) => self.player.repeat = r,
                     _ => {}
                 }
+                let keep = if self.player.playing { Task::none() } else { self.keep_song() };
                 if self.demo {
                     if let Some(task) = self.demo_skip(action) {
                         return task;
                     }
                 }
-                return self.transport(action);
+                return Task::batch([keep, self.transport(action)]);
             }
             Message::Done(Ok(())) => {}
             Message::Done(Err(e)) => {
@@ -1537,6 +1553,9 @@ impl App {
                     self.player.position_ms = ms;
                     self.anchor = Instant::now();
                     self.follow_lyrics();
+                    if let Some(task) = self.go_on_with_last(Transport::Seek(ms)) {
+                        return task;
+                    }
                     return self.transport(Transport::Seek(ms));
                 }
             }
@@ -1656,6 +1675,7 @@ impl App {
                 self.me_id = None;
                 self.user_name = None;
                 self.account = account::Account::default();
+                self.last = None;
                 self.friends_forget();
                 // The music stops with it.
                 self.ctl.devices = controls::DeviceMenu::default();

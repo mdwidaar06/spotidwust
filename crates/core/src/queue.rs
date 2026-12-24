@@ -80,7 +80,8 @@ pub struct Snapshot {
     pub repeat: Repeat,
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Queue {
     /// The list you started from, in play order (shuffled when shuffle is on).
     context: Vec<Item>,
@@ -98,7 +99,57 @@ pub struct Queue {
     context_uri: Option<String>,
 }
 
+/// How much of the list and of the history is kept for the next start.
+const KEPT: usize = 500;
+const KEPT_BEFORE: usize = 50;
+
 impl Queue {
+    /// This one, but of a long list only the part around the song that plays.
+    pub fn kept(&self) -> Queue {
+        let start = self.position.unwrap_or(0).saturating_sub(KEPT_BEFORE).min(self.context.len());
+        let end = (start + KEPT).min(self.context.len());
+        let context = self.context[start..end].to_vec();
+        let uids: std::collections::HashSet<u64> = context.iter().map(|i| i.uid).collect();
+        Queue {
+            original: self.original.iter().filter(|i| uids.contains(&i.uid)).cloned().collect(),
+            context,
+            position: self.position.map(|p| p - start),
+            user: self.user.iter().take(KEPT).cloned().collect(),
+            current: self.current.clone(),
+            history: self.history[self.history.len().saturating_sub(KEPT_BEFORE)..].to_vec(),
+            shuffle: self.shuffle,
+            repeat: self.repeat,
+            context_name: self.context_name.clone(),
+            context_uri: self.context_uri.clone(),
+        }
+    }
+
+    /// One made of what is shown of another player's.
+    pub fn shown(current: Item, next: &Snapshot) -> Queue {
+        let named = |items: &[Item]| items.iter().filter(|i| !i.name.is_empty()).cloned().collect::<Vec<_>>();
+        let context: Vec<Item> = std::iter::once(current.clone()).chain(named(&next.upcoming)).map(Item::fresh).collect();
+        let whole = Queue {
+            current: context.first().cloned(),
+            original: context.clone(),
+            context,
+            position: Some(0),
+            user: named(&next.queue).into_iter().map(Item::fresh).collect(),
+            history: Vec::new(),
+            shuffle: next.shuffle,
+            repeat: next.repeat,
+            context_name: next.context_name.clone(),
+            context_uri: next.context_uri.clone(),
+        };
+        whole.kept()
+    }
+
+    /// New entries get other uids than the ones in here, which come from an earlier run.
+    pub fn claim_uids(&self) {
+        let lists = [&self.context, &self.original, &self.user, &self.history];
+        let last = lists.into_iter().flatten().chain(&self.current).map(|i| i.uid).max().unwrap_or(0);
+        NEXT_UID.fetch_max(last.saturating_add(1), Ordering::Relaxed);
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             current: self.current.clone(),
@@ -431,5 +482,25 @@ mod tests {
         }
         assert_eq!(q.history.len(), HISTORY);
         assert_eq!(q.previous().unwrap().name, (HISTORY + 28).to_string());
+    }
+
+    #[test]
+    fn a_long_queue_is_kept_around_the_song_and_comes_back() {
+        let items: Vec<Item> = (0..2000).map(|n| Item { uri: format!("spotify:track:{n}"), name: n.to_string(), ..Item::default() }).collect();
+        let mut q = Queue::default();
+        q.play_context(items, 1000, Some("Long".into()), None);
+        q.add(vec![Item { name: "added".into(), ..Item::default() }]);
+        let kept: Queue = serde_json::from_slice(&serde_json::to_vec(&q.kept()).unwrap()).unwrap();
+        assert_eq!(kept.context.len(), KEPT);
+        let (was, is) = (q.snapshot(), kept.snapshot());
+        assert_eq!((was.current, &was.queue, &was.upcoming[..100]), (is.current, &is.queue, &is.upcoming[..100]));
+        kept.claim_uids();
+        assert!(Item::default().fresh().uid > kept.context.iter().map(|i| i.uid).max().unwrap());
+        // Shuffled, it still knows the list's own order.
+        q.set_shuffle(true);
+        let mut kept = q.kept();
+        kept.set_shuffle(false);
+        assert_eq!(kept.current().unwrap().name, "1000");
+        assert!(kept.context.windows(2).all(|w| w[0].uid < w[1].uid));
     }
 }

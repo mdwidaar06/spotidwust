@@ -7,6 +7,7 @@ use crate::engine::{self, Engine, PlayerState};
 use crate::eq::{EqSettings, Equalizer};
 use crate::events::Events;
 use crate::lyrics::{self, Lyrics};
+use crate::kept::Kept;
 use crate::queue::{Item, List, Repeat, Snapshot};
 use crate::secrets::{self, Secret};
 use crate::sink::Wanted;
@@ -52,6 +53,8 @@ pub struct Core {
     pub config_dir: PathBuf,
     pub cache_dir: PathBuf,
     settings: Mutex<Settings>,
+    /// What played last, until a player has taken it over.
+    kept: Mutex<Option<Kept>>,
     pub http: reqwest::Client,
     web_grant: Arc<Grant>,
     playback_grant: Arc<Grant>,
@@ -103,6 +106,7 @@ impl Core {
             soloist: Soloist::new(soloist_dir, http.clone(), events.clone(), analyzer.clone()),
             analyzer,
             web: WebApi::new(http.clone(), web_grant.clone()),
+            kept: Mutex::new(Kept::load(&config_dir)),
             config_dir,
             cache_dir,
             settings: Mutex::new(settings),
@@ -173,6 +177,8 @@ impl Core {
         // Soloist's sign-in and its key belong to the account as well.
         self.soloist.forget().await;
         let _ = secrets::clear(Secret::SoloistApiKey);
+        *self.kept.lock() = None;
+        Kept::forget(&self.config_dir);
         self.web_grant.forget()?;
         self.playback_grant.forget()
     }
@@ -185,9 +191,11 @@ impl Core {
             return Ok(engine.state());
         }
         if let Some(broken) = slot.take() {
+            *self.kept.lock() = Some(broken.kept()).filter(|k| k.queue.current().is_some());
             broken.shutdown();
         }
         let s = self.settings();
+        let kept = self.kept.lock().clone();
         log::info!("starting the built-in player");
         let engine = Engine::start(
             self.events.clone(),
@@ -196,6 +204,7 @@ impl Core {
             self.eq.clone(),
             self.cache_dir.clone(),
             self.wanted.clone(),
+            kept,
             engine::Options { kbps: s.bitrate, normalisation: s.normalisation, gapless: s.gapless, volume: s.volume },
         )
         .await
@@ -236,10 +245,51 @@ impl Core {
         Ok(engine)
     }
 
+    /// What played when the app was closed, paused where it was, and its queue.
+    pub fn last_song(&self) -> Option<(PlayerState, Snapshot)> {
+        let kept = self.kept.lock().clone()?;
+        let queue = kept.queue.snapshot();
+        let state = PlayerState {
+            position_ms: kept.position_ms,
+            item: queue.current.clone(),
+            volume: self.settings.lock().volume,
+            shuffle: queue.shuffle,
+            repeat: queue.repeat,
+            ..PlayerState::default()
+        };
+        Some((state, queue))
+    }
+
+    pub fn kept(&self) -> Option<Kept> {
+        self.kept.lock().clone()
+    }
+
+    /// Keeps the song that plays for the next start: Soloist's, or else the
+    /// built-in player's. Writes a small file.
+    pub fn keep_song(&self, soloists: Option<Kept>) {
+        let kept = match soloists {
+            Some(kept) => kept,
+            // It's just starting or gone: what was kept stays.
+            None => match self.engine.try_lock().ok().and_then(|slot| slot.as_ref().map(|engine| engine.kept())) {
+                Some(kept) => kept,
+                None => return,
+            },
+        };
+        if kept.queue.current().is_none() {
+            return;
+        }
+        // Locked while writing, so that two don't write at once.
+        let mut last = self.kept.lock();
+        if let Err(e) = kept.save(&self.config_dir) {
+            log::warn!("couldn't keep the song for the next start: {e}");
+        }
+        *last = Some(kept);
+    }
+
     pub async fn player_state(&self) -> PlayerState {
         match self.engine.lock().await.as_ref() {
             Some(engine) => engine.state(),
-            None => PlayerState::default(),
+            None => self.last_song().map(|(state, _)| state).unwrap_or_default(),
         }
     }
 
@@ -251,7 +301,7 @@ impl Core {
     pub async fn queue(&self) -> Snapshot {
         match self.engine.lock().await.as_ref() {
             Some(engine) => engine.snapshot(),
-            None => Snapshot::default(),
+            None => self.last_song().map(|(_, queue)| queue).unwrap_or_default(),
         }
     }
 
@@ -568,6 +618,26 @@ mod tests {
         assert!(core.transport(Transport::Play).await.unwrap_err().to_string().contains("Soloist"));
         assert!(core.engine.lock().await.is_none());
         assert_eq!(Settings::load(&dir.join("config")).volume, 0.4);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_last_song_is_there_the_next_time() {
+        let dir = std::env::temp_dir().join(format!("spotidwid-test-{}", rand::random::<u32>()));
+        let open = || Core::new(dir.join("config"), dir.join("cache"), crate::events::ignore()).unwrap();
+        let core = open();
+        assert!(core.last_song().is_none());
+        core.keep_song(None);
+        assert!(core.last_song().is_none(), "no player, no song");
+        let song = Item { uri: "spotify:track:a".into(), name: "A".into(), ..Item::default() };
+        core.keep_song(Some(Kept::shown(song, &Snapshot::default(), 42_000)));
+        let core = open();
+        let state = core.player_state().await;
+        assert_eq!((state.item.unwrap().name.as_str(), state.position_ms, state.playing), ("A", 42_000, false));
+        assert_eq!(core.queue().await.current.unwrap().name, "A");
+        // Damaged, it's as if there was none.
+        std::fs::write(dir.join("config/last-song.json"), "{").unwrap();
+        assert!(open().last_song().is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

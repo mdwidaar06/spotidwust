@@ -812,9 +812,9 @@ impl App {
             }
         }
         self.engine.next = Some(next.clone());
-        let covers = if self.soloist_plays() {
+        let covers = if self.soloist_plays() && self.last.is_none() {
             self.queue = Snapshot { current: self.player.item.clone(), ..next };
-            self.queue_covers()
+            Task::batch([self.queue_covers(), self.keep_song()])
         } else {
             Task::none()
         };
@@ -953,6 +953,7 @@ impl App {
     fn stop_soloist(&mut self) -> Task<Message> {
         // The player bar comes back to this computer's own player.
         let back = self.unbind();
+        self.last = None;
         self.give_up();
         let e = &mut self.engine;
         e.run += 1;
@@ -1262,5 +1263,28 @@ mod tests {
         let _ = app.use_engine(Engine::BuiltIn);
         let _ = app.update(Ctl::Switched(Output::Device("d".into()), Ok(())).into());
         assert_eq!(remote(&app), None);
+    }
+
+    #[tokio::test]
+    async fn the_song_from_last_time_waits_for_play() {
+        use super::super::Transport;
+        use spotidwid_core::kept::Kept;
+        let mut app = app("last");
+        app.demo = false;
+        app.last = Some(Kept::shown(song().unwrap(), &Snapshot::default(), 700));
+        app.player.item = song();
+        // Before Soloist is there, it's held for it.
+        assert!(app.go_on_with_last(Transport::Toggle).is_some());
+        let _ = app.go_on_with_last(Transport::Seek(500));
+        app.demo = true;
+        look(&mut app, found(vec![device()], false));
+        app.demo = false;
+        let shown = app.or_last_song(crate::app::PlayerState::default());
+        assert_eq!((shown.item.unwrap().name.as_str(), shown.position_ms), ("x", 500), "Soloist has nothing");
+        assert!(app.go_on_with_last(Transport::Toggle).is_some() && app.player.playing);
+        assert!(app.go_on_with_last(Transport::Toggle).is_none(), "now it's to pause");
+        assert!(app.song_to_keep().is_none(), "it's kept already");
+        let _ = app.or_last_song(crate::app::PlayerState { item: song(), ..Default::default() });
+        assert!(app.last.is_none() && app.song_to_keep().is_some(), "it plays: a new one to keep");
     }
 }

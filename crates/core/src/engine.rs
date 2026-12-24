@@ -3,6 +3,7 @@
 use crate::analysis::Analyzer;
 use crate::auth::Grant;
 use crate::eq::Equalizer;
+use crate::kept::Kept;
 use crate::queue::{Item, List, Queue, Repeat, Snapshot};
 use crate::sink::{Speaking, TapSink, Wanted};
 use anyhow::{anyhow, bail, Context, Result};
@@ -230,11 +231,18 @@ impl Engine {
         eq: Arc<Equalizer>,
         cache_dir: PathBuf,
         speakers: Arc<Wanted>,
+        kept: Option<Kept>,
         options: Options,
     ) -> Result<Arc<Self>> {
         let backend = audio_backend::find(None).ok_or_else(|| anyhow!("no audio output available"))?;
         let session = connect(&grant, &cache_dir).await?;
-        Self::with(session, move || Box::new(Speaking::new(move |name| backend(name, AudioFormat::default()), speakers)), events, grant, analyzer, eq, cache_dir, options).await
+        Self::with(session, move || Box::new(Speaking::new(move |name| backend(name, AudioFormat::default()), speakers)), events, grant, analyzer, eq, cache_dir, options)
+            .await
+            .inspect(|engine| {
+                if let Some(kept) = kept {
+                    engine.restore(kept);
+                }
+            })
     }
 
     /// A player for this session that plays to what `output` opens.
@@ -574,6 +582,18 @@ impl Engine {
         }
     }
 
+    /// What to go on with the next time.
+    pub fn kept(&self) -> Kept {
+        Kept { queue: self.queue.lock().kept(), position_ms: self.position().1 }
+    }
+
+    /// Shows what was kept, paused. Play loads it.
+    fn restore(&self, kept: Kept) {
+        *self.queue.lock() = kept.queue;
+        self.set_clock(false, false, kept.position_ms);
+        self.stopped.store(true, Ordering::Relaxed);
+    }
+
     pub fn emit_state(&self) {
         (self.events)(Event::PlayerState(self.state()));
     }
@@ -654,7 +674,8 @@ impl Engine {
     pub fn play(self: &Arc<Self>) {
         let Some(item) = self.queue.lock().current().cloned() else { return };
         if self.stopped.load(Ordering::Relaxed) {
-            self.load(&item, true, 0);
+            // The start, or where the song was when the app closed.
+            self.load(&item, true, self.position().1);
             self.emit_state();
         } else {
             self.player.play();
@@ -850,6 +871,20 @@ mod tests {
         engine.play();
         engine.handle(PlayerEvent::Stopped { play_request_id: 1, track_id: SpotifyUri::from_uri(&format!("spotify:track:{ONE}")).unwrap() });
         assert_eq!(engine.flags(), (true, true));
+        engine.shutdown();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_kept_song_waits_where_it_was() {
+        let (engine, _) = stuck(|| Box::new(Silence)).await.unwrap();
+        let mut queue = Queue::default();
+        queue.play_context(vec![song(ONE), song(TWO)], 0, None, None);
+        engine.restore(Kept { queue, position_ms: 700 });
+        assert_eq!((engine.flags(), engine.position()), ((false, false), (false, 700)));
+        assert_eq!(engine.kept().position_ms, 700);
+        engine.play();
+        assert_eq!((engine.flags(), engine.position()), ((true, true), (true, 700)));
+        assert_eq!(engine.snapshot().upcoming.len(), 1);
         engine.shutdown();
     }
 

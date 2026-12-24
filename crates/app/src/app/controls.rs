@@ -13,6 +13,7 @@
 //! 3 s (15 s while the window is hidden) and shown in the player bar; the
 //! built-in player's own state waits aside until playback comes back here.
 use super::engine::{Eng, Engine};
+use super::last::OTHERWISE;
 use super::{err, App, Message};
 use crate::platform::Ext;
 use iced::{Rectangle, Size, Task};
@@ -472,7 +473,7 @@ impl App {
             Ctl::Polled(Ok(playback)) => return self.apply_remote(&playback),
             // A missed poll changes nothing; the next one tries again.
             Ctl::Polled(Err(e)) => log::debug!("polling the device in use: {e}"),
-            Ctl::Next(Ok(next)) if self.ctl.devices.remote.is_some() && !self.soloist_plays() => {
+            Ctl::Next(Ok(next)) if self.ctl.devices.remote.is_some() && !self.soloist_plays() && self.last.is_none() => {
                 self.queue = remote_queue(&next, &self.player);
                 return self.queue_covers();
             }
@@ -714,7 +715,9 @@ impl App {
             (false, true) => {
                 // Keep what the built-in player has, to put back later.
                 d.local = Some(self.player.clone());
-                self.queue = Snapshot::default();
+                if self.last.is_none() {
+                    self.queue = Snapshot::default();
+                }
                 self.show_soloist().unwrap_or_else(|| self.poll_remote())
             }
             (true, false) => {
@@ -765,10 +768,12 @@ impl App {
             let since = self.engine.heard_at.map_or(0, |at| at.elapsed().as_millis() as u32);
             state.position_ms = state.position_ms.saturating_add(since);
         }
-        if let Some(next) = &self.engine.next {
-            self.queue = next.clone();
+        if state.item.is_some() || self.last.is_none() {
+            if let Some(next) = &self.engine.next {
+                self.queue = next.clone();
+            }
+            self.queue.current = state.item.clone();
         }
-        self.queue.current = state.item.clone();
         Some(self.show_remote(state))
     }
 
@@ -821,7 +826,15 @@ impl App {
         if self.soloist_plays() {
             return Task::none();
         }
-        let Some(state) = remote_state(playback, &self.player) else { return Task::none() };
+        let Some(state) = remote_state(playback, &self.player) else {
+            // Nothing plays: the song from last time waits, whatever was tried with it.
+            if self.last.is_some() {
+                self.player.position_ms = self.position_ms();
+                (self.player.playing, self.player.buffering) = (false, false);
+                self.anchor = Instant::now();
+            }
+            return Task::none();
+        };
         let device = &playback["device"];
         let d = &mut self.ctl.devices;
         let Some(remote) = d.remote.as_mut() else { return Task::none() };
@@ -837,6 +850,7 @@ impl App {
 
     /// Shows what the device in use plays.
     fn show_remote(&mut self, state: PlayerState) -> Task<Message> {
+        let state = self.or_last_song(state);
         self.ctl.devices.remote_playing = state.playing;
         // Another device only says what it plays every few seconds: its song
         // ended if it was about to when something else (or it again) started.
@@ -951,14 +965,19 @@ impl App {
     }
 
     /// Plays that on a device.
-    pub(super) fn play_there(&self, id: String, body: Value) -> Task<Message> {
+    pub(super) fn play_there(&self, id: String, mut body: Value) -> Task<Message> {
         if self.demo {
             return Task::none();
         }
         let core = self.core.clone();
+        // What to play if that can't be (see `last::body`).
+        let other = body.as_object_mut().and_then(|b| b.remove(OTHERWISE));
         Task::perform(
             async move {
-                core.web.remote_play(&id, Some(body)).await.map_err(err)?;
+                match (core.web.remote_play(&id, Some(body)).await, other) {
+                    (Err(_), Some(other)) => core.web.remote_play(&id, Some(other)).await.map_err(err)?,
+                    (played, _) => played.map_err(err)?,
+                };
                 tokio::time::sleep(AFTER_SKIP).await;
                 Ok(())
             },
