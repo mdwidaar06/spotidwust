@@ -1523,11 +1523,18 @@ impl App {
             Message::SignedIn(kind, result) => {
                 self.busy = None;
                 self.signing_in = None;
+                let signed = result.is_ok();
                 if let Err(e) = result {
                     self.toast(e);
                 }
                 let status = self.ask_auth();
                 if kind == Kind::Playback {
+                    // Beside Soloist it's only for asking: what an artist's page couldn't get, too.
+                    if self.engine.engine == engine::Engine::Soloist {
+                        let page = self.page;
+                        let again = if signed && matches!(page, Page::Artist(_)) { self.update(Message::Browse(browse::Browse::Retry(page))) } else { Task::none() };
+                        return Task::batch([status, again]);
+                    }
                     return Task::batch([status, self.start_engine()]);
                 }
                 return status;

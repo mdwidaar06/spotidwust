@@ -16,7 +16,9 @@ fn vz_style(at: VzAt) -> vec4<f32> {
     let lined = vec4<f32>(vz_hot(c, 0.45 + 0.3 * at.beat), 1.0) * line * 0.8;
     out = vz_over(out, lined);
     vz_spark = lined + vec4<f32>(c, 1.0) * inside * (1.0 - lined.a) * (0.12 + 0.3 * round * round);
-    let halo = exp(-max(d, 0.0) / (at.reach * (0.1 + 0.08 * at.beat) + 2.0)) * (1.0 - inside);
+    // Half of it by the calm layer, so that it runs on past a steep edge.
+    let calm = abs(at.up - middle) - (vz_height(at, CALM, 0.0).x - at.lift * vz_taper(at)) * 0.5;
+    let halo = exp(-(0.5 * max(d, 0.0) + 0.5 * max(calm, 0.0)) / (at.reach * (0.1 + 0.08 * at.beat) + 2.0)) * (1.0 - inside);
     out += vec4<f32>(c * halo * at.glow * (0.2 + 0.12 * at.beat), 0.0);
     return out;
 }

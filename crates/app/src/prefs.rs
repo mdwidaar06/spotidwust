@@ -1115,6 +1115,8 @@ pub struct Prefs {
     pub viz_custom: bool,
     pub viz_blur: f32,
     pub viz_seen: f32,
+    /// The full-screen view shows the oscilloscope instead of `viz_style`.
+    pub full_scope: bool,
     #[serde(deserialize_with = "known_or_default")]
     pub now_shows: NowShows,
     /// How strongly the visualisers take the music.
@@ -1246,6 +1248,7 @@ impl Default for Prefs {
             viz_custom: false,
             viz_blur: 0.3,
             viz_seen: 1.0,
+            full_scope: false,
             now_shows: NowShows::default(),
             viz_reaction: Reaction::Normal,
             viz_beat: true,

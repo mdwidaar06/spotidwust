@@ -169,7 +169,7 @@ pub fn settings(app: &App) -> Vec<Element<'_, Message>> {
         setting("Redirect address", format!("{}  The same for everyone.", a.redirect_uri), action("Copy", Message::Account(Acc::CopyRedirect))),
         setting("Register Spotidwid", "It takes about two minutes in Spotify's developer dashboard.", action("Setup guide", Message::OpenUrl(GUIDE.into()))),
         setting("Authorize your Client ID", "For your library, search and playlists. Spotify opens in your browser.", web),
-        setting("Authorize the built-in player", "Also finds artists' popular songs and Spotify's lyrics when you play with Soloist.", player),
+        setting("Authorize the built-in player", "Also gets artists' albums and popular songs, and Spotify's lyrics, when you play with Soloist.", player),
     ]
 }
 

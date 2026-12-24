@@ -148,7 +148,7 @@ const LOOK: Duration = Duration::from_secs(1);
 /// A song that isn't there says so at once. After this long it was the network.
 const SLOW: Duration = Duration::from_secs(5);
 
-async fn connect(grant: &Grant, cache_dir: &Path) -> Result<Session> {
+pub(crate) async fn connect(grant: &Grant, cache_dir: &Path) -> Result<Session> {
     let token = grant.token().await.context("playback isn't signed in")?;
     let cache = Cache::new(None::<PathBuf>, None, Some(cache_dir.join("audio")), Some(2 * 1024 * 1024 * 1024)).ok();
     let config = SessionConfig { device_id: device_id(cache_dir), ..SessionConfig::default() };

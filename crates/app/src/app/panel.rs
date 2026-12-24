@@ -53,7 +53,7 @@ const PAGE_LEAST: f32 = 530.0;
 /// Padding around the full-screen view and the gap between its two columns.
 pub const FULL_PAD: f32 = 48.0;
 pub const FULL_GAP: f32 = 56.0;
-/// The Lyrics / Spectrum / Oscilloscope chips above the full view's right column, with their gap.
+/// The Lyrics / Visualiser / MilkDrop chips above the full view's right column, with their gap.
 pub const FULL_TABS: f32 = 44.0;
 
 /// Queue rows and headings have fixed heights, so only what is on screen is built.
@@ -178,18 +178,42 @@ impl NowLay {
 pub enum Tab {
     #[default]
     Lyrics,
-    Spectrum,
-    Scope,
+    Visualiser,
     MilkDrop,
 }
 
+/// What the full-screen view's list of visualisers offers: every style of the
+/// spectrum, and the oscilloscope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullViz {
+    Style(VizStyle),
+    Scope,
+}
+
+impl FullViz {
+    pub fn all() -> Vec<FullViz> {
+        VizStyle::ALL.into_iter().map(FullViz::Style).chain([FullViz::Scope]).collect()
+    }
+    pub fn of(prefs: &Prefs) -> FullViz {
+        if prefs.full_scope { FullViz::Scope } else { FullViz::Style(prefs.viz_style) }
+    }
+}
+
+impl std::fmt::Display for FullViz {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            FullViz::Style(style) => style.label(),
+            FullViz::Scope => "Oscilloscope",
+        })
+    }
+}
+
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Lyrics, Tab::Spectrum, Tab::Scope, Tab::MilkDrop];
+    pub const ALL: [Tab; 3] = [Tab::Lyrics, Tab::Visualiser, Tab::MilkDrop];
     pub fn label(self) -> &'static str {
         match self {
             Tab::Lyrics => "Lyrics",
-            Tab::Spectrum => "Spectrum",
-            Tab::Scope => "Oscilloscope",
+            Tab::Visualiser => "Visualiser",
             Tab::MilkDrop => "MilkDrop",
         }
     }
@@ -379,6 +403,8 @@ pub enum Pnl {
     SeekLine(u32),
     // Visualisers
     Tab(Tab),
+    /// Picked from the full-screen view's list.
+    FullViz(FullViz),
     VizStyle(VizStyle),
     /// Under the cover of the Now Playing panel.
     Shows(NowShows),
@@ -645,6 +671,13 @@ impl App {
                 self.panel.tab = tab;
                 // Back on the lyrics: fetch them if the song changed meanwhile, and centre the line.
                 return self.panel_follow_song();
+            }
+            Pnl::FullViz(what) => {
+                self.prefs.full_scope = what == FullViz::Scope;
+                if let FullViz::Style(style) = what {
+                    self.prefs.viz_style = style;
+                }
+                self.save_prefs();
             }
             Pnl::VizStyle(style) => {
                 self.prefs.viz_style = style;

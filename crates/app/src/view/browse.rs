@@ -14,6 +14,7 @@ use crate::ui::theme;
 use iced::widget::text::LineHeight;
 use iced::widget::{button, column, container, image, mouse_area, responsive, row, scrollable, sensor, text, Space};
 use iced::{gradient, Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Radians, Shadow};
+use spotidwid_core::auth::Kind;
 use spotidwid_core::queue::Item;
 use spotidwid_core::web::open_url_of;
 use spotidwid_core::Transport;
@@ -309,7 +310,15 @@ fn discography<'a>(app: &'a App, page: Page, a: &'a ArtistPage, width: f32) -> E
     if a.groups.is_empty() {
         let note = a.releases_error.as_ref().map_or("Spotify has no albums or singles for this artist.".to_string(), |e| format!("The albums didn't load: {e}"));
         let again = button(text("Try again").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::ghost).on_press(m(Browse::Retry(page)));
-        let body = column![section_title("Discography"), text(note).size(theme::T_BODY).color(theme::DIM), again].spacing(theme::S3);
+        let mut buttons = row![again].spacing(theme::S3).align_y(Alignment::Center);
+        let mut body = column![section_title("Discography"), text(note).size(theme::T_BODY).color(theme::DIM)].spacing(theme::S3);
+        // With Soloist, the connection that answers best has to be allowed once.
+        if a.releases_error.is_some() && !app.auth.playback && !app.demo {
+            body = body.push(text("Spotidwid's own connection to Spotify gets them more reliably. It has to be allowed once, in your browser.").size(theme::T_BODY).color(theme::DIM));
+            let allow = button(text("Allow").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::ghost);
+            buttons = buttons.push(allow.on_press_maybe(app.may_sign_in(Kind::Playback).then_some(Message::SignIn(Kind::Playback))));
+        }
+        let body = body.push(buttons);
         return container(body).padding(sides(theme::S2, 0.0)).into();
     }
     column(a.groups.iter().map(|(group, list)| {

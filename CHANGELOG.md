@@ -4,6 +4,26 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.10] - 2026-12-24
+
+A small update after 0.7.9. If you have 0.7.7 or later, it installs itself: click
+**Update ready**, then **Restart to update**. For Windows and Linux; the Mac version
+follows later.
+
+### New
+- **One list of visualisers in full screen:** pick any style beside *Visualiser*. The
+  oscilloscope is in the same list now, not a choice of its own.
+
+### Fixed
+- **Albums, singles and EPs on artist pages when you play with Soloist.** Spotidwid had no
+  connection of its own to ask Spotify over then, and the way it used instead is slow and
+  often refused. It now opens one just for asking. If you never allowed it, the artist page
+  offers to: click **Allow** once. Popular songs, Spotify's lyrics and friends use it too.
+- **Without that connection** the page shows the albums that came instead of waiting for all.
+- **Authorizing the built-in player while Soloist plays** no longer starts a second player.
+- **Softer light in the curved visualisers:** where the wave was steep, the glow ended in an
+  upright line, and at the top in a flat one. Both fade out smoothly now.
+
 ## [0.7.9] - 2026-12-24
 
 A MilkDrop library of nearly 8,000 presets, new visualiser styles, lyrics in Now

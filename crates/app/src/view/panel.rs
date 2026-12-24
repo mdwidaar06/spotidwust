@@ -5,7 +5,7 @@ use crate::app::engine::quality_line;
 use crate::app::mini::artists;
 use crate::app::library::{Lib, Payload, Target};
 use crate::app::menu::{Mnu, On};
-use crate::app::panel::{self as p, LyricsGeom, NowLay, Pnl, Surface, Tab};
+use crate::app::panel::{self as p, FullViz, LyricsGeom, NowLay, Pnl, Surface, Tab};
 use crate::app::{App, Message, Page, Sid, Wgt};
 use crate::gfx::viz;
 use crate::live::Playhead;
@@ -18,7 +18,7 @@ use crate::ui::icons::Icon;
 use crate::ui::lyric;
 use crate::ui::line::one_line;
 use crate::ui::theme;
-use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, text, Space};
+use iced::widget::{button, column, container, image, mouse_area, pick_list, row, scrollable, stack, text, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use spotidwid_core::lyrics::Line;
 use spotidwid_core::queue::{Item, List};
@@ -597,6 +597,16 @@ pub fn full(app: &App) -> Element<'_, Message> {
     .width(p::full_art_width(inner));
     let left = container(left).center_y(Length::Fill);
     let tabs = super::choice::segmented(Tab::ALL.iter().map(|t| (t.label(), m(Pnl::Tab(*t)))).collect(), Tab::ALL.iter().position(|t| *t == app.panel.tab).unwrap_or(0));
+    // Which visualiser, in a list beside them.
+    let which = (app.panel.tab == Tab::Visualiser).then(|| {
+        pick_list(FullViz::all(), Some(FullViz::of(&app.prefs)), |v| m(Pnl::FullViz(v)))
+            .text_size(theme::T_BODY)
+            .padding([6.0, theme::S3])
+            .width(150)
+            .menu_height(450.0)
+            .style(theme::pick)
+            .menu_style(theme::pick_menu)
+    });
     // Over the right column, but not in it: in a small window that is too narrow for some typefaces.
     let place = Padding { left: p::FULL_PAD + p::full_art_width(inner) + p::FULL_GAP, top: p::FULL_PAD, ..Padding::ZERO };
     let close = icon_button(Icon::ChevronDown, "Close (Esc)", m(Pnl::Full(false)), false);
@@ -605,14 +615,14 @@ pub fn full(app: &App) -> Element<'_, Message> {
     }
     let content = match app.panel.tab {
         Tab::Lyrics => lyrics_body(app, geom, Surface::Panel),
-        // These two have the space to themselves, out to the window's edge and down to the bar.
-        Tab::Spectrum => viz::spectrum(viz::Place::Full, app.prefs.viz_style, theme::accent()).past(FULL_PAST).into(),
-        Tab::Scope => viz::scope(viz::Place::Full, theme::accent()).past(FULL_PAST).into(),
+        // It has the space to itself, out to the window's edge and down to the bar.
+        Tab::Visualiser if app.prefs.full_scope => viz::scope(viz::Place::Full, theme::accent()).past(FULL_PAST).into(),
+        Tab::Visualiser => viz::spectrum(viz::Place::Full, app.prefs.viz_style, theme::accent()).past(FULL_PAST).into(),
         Tab::MilkDrop => message(Icon::Sparkles, "MilkDrop needs a graphics card, and Spotidwid is drawing without one here"),
     };
     let right = container(content).padding(Padding { top: p::FULL_TABS, ..Padding::ZERO }).width(Length::Fill).height(Length::Fill);
     let body = container(row![left, right].spacing(p::FULL_GAP)).padding(p::FULL_PAD).width(Length::Fill).height(Length::Fill);
-    let shade = container(stack![body, container(tabs).padding(place), container(close).padding(theme::S3)]).width(Length::Fill).height(Length::Fill).style(|_| container::Style {
+    let shade = container(stack![body, container(row![tabs].push(which).spacing(theme::S3).align_y(Alignment::Center)).padding(place), container(close).padding(theme::S3)]).width(Length::Fill).height(Length::Fill).style(|_| container::Style {
         // A light shade keeps white lyrics readable on bright gradients.
         background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.16))),
         border: Border { radius: theme::radius().into(), ..Border::default() },

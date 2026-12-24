@@ -15,13 +15,14 @@ use crate::soloist::{self, Soloist};
 use crate::speakers::{self, Speakers};
 use crate::web::WebApi;
 use anyhow::{anyhow, bail, Result, ensure};
+use librespot_core::Session;
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 /// How long the player's connection has to answer before the Web API is asked.
-const PATIENCE: Duration = Duration::from_secs(8);
+const PATIENCE: Duration = Duration::from_secs(12);
 
 /// The folder settings and caches have been in since the first version.
 pub const APP_ID: &str = "com.dwidar.spotidwid";
@@ -60,6 +61,8 @@ pub struct Core {
     playback_grant: Arc<Grant>,
     pub web: WebApi,
     engine: tokio::sync::Mutex<Option<Arc<Engine>>>,
+    /// The connection to ask over while the built-in player isn't there.
+    asking: Arc<tokio::sync::Mutex<Option<Session>>>,
     pub analyzer: Arc<Analyzer>,
     soloist: Soloist,
     /// The speakers the built-in player plays on.
@@ -114,6 +117,7 @@ impl Core {
             web_grant,
             playback_grant,
             engine: tokio::sync::Mutex::new(None),
+            asking: Arc::default(),
             eq,
             events,
         }))
@@ -174,6 +178,7 @@ impl Core {
         if let Some(engine) = self.engine.lock().await.take() {
             engine.shutdown();
         }
+        self.hang_up().await;
         // Soloist's sign-in and its key belong to the account as well.
         self.soloist.forget().await;
         let _ = secrets::clear(Secret::SoloistApiKey);
@@ -194,6 +199,7 @@ impl Core {
             *self.kept.lock() = Some(broken.kept()).filter(|k| k.queue.current().is_some());
             broken.shutdown();
         }
+        self.hang_up().await;
         let s = self.settings();
         let kept = self.kept.lock().clone();
         log::info!("starting the built-in player");
@@ -236,6 +242,35 @@ impl Core {
         // The interface learns from this that there's a player now.
         engine.emit_state();
         Ok(engine)
+    }
+
+    /// A connection to Spotify to ask over: the built-in player's, or while
+    /// there's no such player, as with Spotify Soloist, one that only asks.
+    /// Connecting goes on when whoever asked has stopped waiting.
+    async fn connection(&self) -> Result<Session> {
+        if let Ok(engine) = self.player().await {
+            engine.ensure_session().await?;
+            return Ok(engine.session());
+        }
+        let (asking, grant, cache_dir) = (self.asking.clone(), self.playback_grant.clone(), self.cache_dir.clone());
+        let connecting = tokio::spawn(async move {
+            let mut slot = asking.lock().await;
+            if let Some(session) = slot.as_ref().filter(|s| !s.is_invalid()) {
+                return Ok(session.clone());
+            }
+            ensure!(grant.has_refresh_token(), "Spotidwid's own connection to Spotify isn't authorized");
+            let session = engine::connect(&grant, &cache_dir).await?;
+            *slot = Some(session.clone());
+            Ok(session)
+        });
+        connecting.await?
+    }
+
+    /// Closes the connection that only asks.
+    async fn hang_up(&self) {
+        if let Some(session) = self.asking.lock().await.take() {
+            session.shutdown();
+        }
     }
 
     /// The built-in player with its connection to Spotify, for loading songs.
@@ -434,9 +469,9 @@ impl Core {
     }
 
     async fn spotify_lyrics(&self, track_id: &str) -> Option<String> {
-        let engine = self.engine.lock().await.clone()?;
         let id = librespot_core::SpotifyId::from_base62(track_id).ok()?;
-        let bytes = engine.session().spclient().get_lyrics(&id).await.ok()?;
+        let session = tokio::time::timeout(PATIENCE, self.connection()).await.ok()?.ok()?;
+        let bytes = session.spclient().get_lyrics(&id).await.ok()?;
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
@@ -444,9 +479,7 @@ impl Core {
     /// own (unofficial) friend feed, read with the playback session, so it
     /// needs playback set up here.
     pub async fn friend_activity(&self) -> Result<Vec<crate::friends::Friend>> {
-        let engine = self.player().await?;
-        engine.ensure_session().await?;
-        crate::friends::fetch(&engine.session()).await
+        crate::friends::fetch(&self.connection().await?).await
     }
 
     /// An artist's popular songs. The built-in player's connection knows them,
@@ -454,9 +487,8 @@ impl Core {
     /// search finds songs that name the artist.
     pub async fn popular_songs(&self, artist: &str, name: &str) -> crate::web::ApiResult<Vec<Item>> {
         let ask = async {
-            let engine = self.player().await?;
-            engine.ensure_session().await?;
-            crate::details::popular(&engine.session(), artist).await
+            let session = self.connection().await?;
+            crate::details::popular(&session, artist).await
         };
         match tokio::time::timeout(PATIENCE, ask).await {
             Ok(Ok(songs)) if !songs.is_empty() => return Ok(songs),
@@ -473,9 +505,8 @@ impl Core {
     /// has enough of being asked.
     pub async fn releases(&self, artist: &str) -> crate::web::ApiResult<Vec<serde_json::Value>> {
         let ask = async {
-            let engine = self.player().await?;
-            engine.ensure_session().await?;
-            crate::details::releases(&engine.session(), artist).await
+            let session = self.connection().await?;
+            crate::details::releases(&session, artist).await
         };
         match tokio::time::timeout(PATIENCE, ask).await {
             Ok(Ok(found)) if !found.is_empty() => return Ok(found),
@@ -489,9 +520,8 @@ impl Core {
     /// These songs with their names and covers, as many as can be found.
     pub async fn songs(&self, uris: &[String]) -> Vec<Item> {
         let ask = async {
-            let engine = self.player().await?;
-            engine.ensure_session().await?;
-            crate::details::songs(&engine.session(), uris).await
+            let session = self.connection().await?;
+            crate::details::songs(&session, uris).await
         };
         match tokio::time::timeout(PATIENCE, ask).await {
             Ok(Ok(songs)) => return songs,
@@ -592,6 +622,9 @@ impl Core {
     pub fn shutdown(&self) {
         self.analyzer.flush();
         self.soloist.close();
+        if let Some(session) = self.asking.try_lock().ok().and_then(|mut slot| slot.take()) {
+            session.shutdown();
+        }
         if let Ok(slot) = self.engine.try_lock() {
             if let Some(engine) = slot.as_ref() {
                 engine.shutdown();
@@ -603,6 +636,20 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn without_a_sign_in_nothing_is_connected_to_ask() {
+        let dir = std::env::temp_dir().join(format!("spotidwid-ask-{}", rand::random::<u32>()));
+        let core = Core::new(dir.join("config"), dir.join("cache"), crate::events::ignore()).unwrap();
+        core.update_settings(|s| s.engine = "soloist".into()).unwrap();
+        if core.playback_grant.has_refresh_token() {
+            return; // someone's own computer
+        }
+        // Says so at once, so that the Web API is asked instead.
+        assert!(core.connection().await.err().unwrap().to_string().contains("authorized"));
+        assert!(core.asking.lock().await.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn settings_round_trip_in_a_temp_dir() {

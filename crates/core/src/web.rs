@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::time::Instant;
 
 const BASE: &str = "https://api.spotify.com/v1";
 
@@ -56,6 +57,8 @@ pub type ApiResult<T> = Result<T, ApiError>;
 
 /// How many pages of a long list are asked for at the same time.
 const AT_ONCE: usize = 6;
+/// How long the rest of an artist's releases may take, after the first of each kind.
+const REST: Duration = Duration::from_secs(6);
 /// The most Spotify gives of an artist's albums or of what's found at once.
 const TEN: u32 = 10;
 
@@ -243,6 +246,11 @@ impl WebApi {
     /// A few pages are asked for at a time. If a later one fails, there's at
     /// least what came before it.
     async fn tens(&self, path: &str, query: Query<'_>, from: u32, max: u32, list: impl Fn(&mut Value) -> &mut Value) -> ApiResult<Value> {
+        self.tens_until(path, query, from, max, None, list).await
+    }
+
+    /// Like `tens`, but after `until` it makes do with what has come.
+    async fn tens_until(&self, path: &str, query: Query<'_>, from: u32, max: u32, until: Option<Instant>, list: impl Fn(&mut Value) -> &mut Value) -> ApiResult<Value> {
         let ask = |at: u32| {
             let mut q = query.to_vec();
             q.extend([("limit", TEN.min(from + max - at).to_string()), ("offset", at.to_string())]);
@@ -252,7 +260,18 @@ impl WebApi {
         let total = list(&mut first)["total"].as_u64().unwrap_or(0).min((from + max).into()) as u32;
         let starts: Vec<u32> = (from + TEN..total).step_by(TEN as usize).collect();
         'all: for some in starts.chunks(4) {
-            for page in futures_util::future::join_all(some.iter().map(|at| ask(*at))).await {
+            let asked = futures_util::future::join_all(some.iter().map(|at| ask(*at)));
+            let pages = match until {
+                Some(until) => match tokio::time::timeout_at(until, asked).await {
+                    Ok(pages) => pages,
+                    Err(_) => {
+                        log::info!("the rest of {path} took too long");
+                        break 'all;
+                    }
+                },
+                None => asked.await,
+            };
+            for page in pages {
                 let mut page = match page {
                     Ok(page) => page,
                     Err(e) => {
@@ -453,22 +472,36 @@ impl WebApi {
         Ok(credited_top(r["tracks"]["items"].as_array().cloned().unwrap_or_default(), id))
     }
     /// An artist's own releases, and a few they appear on. Since February 2026
-    /// Spotify no longer says which are which, so they're asked for apart.
+    /// Spotify no longer says which are which, so each kind is asked for apart.
+    /// The first of every kind come at once; the rest has to be quick, as
+    /// Spotify makes who asks a lot wait.
     pub async fn artist_albums(&self, id: &str) -> ApiResult<Vec<Value>> {
         let path = format!("/artists/{id}/albums");
-        let ask = |groups: &str, max: u32| {
-            let (q, path) = ([("include_groups", groups.to_string())], &path);
-            async move { self.tens(path, &q, 0, max, |v| v).await.map(|mut all| all["items"].as_array_mut().map(std::mem::take).unwrap_or_default()) }
+        let until = Instant::now() + REST;
+        let ask = |group: &'static str, max: u32| {
+            let (q, path) = ([("include_groups", group.to_string())], &path);
+            async move {
+                let mut found = self.tens_until(path, &q, 0, max, Some(until), |v| v).await?;
+                let mut albums = found["items"].as_array_mut().map(std::mem::take).unwrap_or_default();
+                albums.iter_mut().for_each(|album| album["album_group"] = group.into());
+                ApiResult::Ok(albums)
+            }
         };
-        let mut all = ask("album,single,compilation", 200).await?;
-        match ask("appears_on", 20).await {
-            Ok(others) => all.extend(others.into_iter().map(|mut album| {
-                album["album_group"] = "appears_on".into();
-                album
-            })),
-            Err(e) => log::warn!("what the artist appears on: {e}"),
+        let (albums, singles, compilations, others) = tokio::join!(ask("album", 100), ask("single", 100), ask("compilation", 30), ask("appears_on", 20));
+        let (mut all, mut failed) = (Vec::new(), None);
+        for kind in [albums, singles, compilations, others] {
+            match kind {
+                Ok(some) => all.extend(some),
+                Err(e) => {
+                    log::warn!("some of the artist's releases: {e}");
+                    failed = failed.or(Some(e));
+                }
+            }
         }
-        Ok(all)
+        match failed {
+            Some(e) if all.is_empty() => Err(e),
+            _ => Ok(all),
+        }
     }
     pub async fn show(&self, id: &str) -> ApiResult<Value> {
         self.get(&format!("/shows/{id}"), &[]).await
@@ -978,9 +1011,15 @@ mod against_a_server {
             if limit > 10 {
                 return (400, r#"{"error":{"status":400,"message":"Invalid limit"}}"#.into());
             }
-            // They appear on one more.
+            // They appear on one more, and Spotify fails at the singles.
             if r.target.contains("include_groups=appears_on") {
                 return (200, r#"{"items":[{"id":"other"}],"total":1}"#.into());
+            }
+            if r.target.contains("include_groups=single") {
+                return (500, String::new());
+            }
+            if r.target.contains("include_groups=compilation") {
+                return (200, r#"{"items":[],"total":0}"#.into());
             }
             let items: Vec<Value> = (offset..(offset + limit).min(23)).map(|i| json!({ "id": i.to_string(), "name": i.to_string(), "artists": [{ "id": "A" }] })).collect();
             let page = json!({ "items": items, "total": 23, "next": null });
@@ -991,8 +1030,11 @@ mod against_a_server {
         let every: Vec<String> = (0..23).map(|i| i.to_string()).collect();
         let albums = api.artist_albums("A").await.unwrap();
         assert_eq!(ids(&albums[..23]), every);
-        assert_eq!((albums.len(), albums[0]["album_group"].as_str(), albums[23]["album_group"].as_str()), (24, None, Some("appears_on")));
-        assert_eq!(calls(&log).len(), 4);
+        assert_eq!((albums.len(), albums[0]["album_group"].as_str(), albums[23]["album_group"].as_str()), (24, Some("album"), Some("appears_on")), "what fails doesn't cost the rest");
+        assert_eq!(calls(&log).len(), 6);
+        // No time left: the first ten will do.
+        let hurried = api.tens_until("/artists/A/albums", &[], 0, 100, Some(Instant::now()), |v| v).await.unwrap();
+        assert_eq!(hurried["items"].as_array().unwrap().len(), 10);
         assert_eq!(ids(&api.artist_top_tracks("A", Some("Paper")).await.unwrap()), every[..10]);
         assert_eq!(api.search("x", "track", 8, 0).await.unwrap()["tracks"]["items"].as_array().unwrap().len(), 8);
         assert_eq!(api.search("x", "track", 15, 0).await.unwrap()["tracks"]["items"].as_array().unwrap().len(), 15);

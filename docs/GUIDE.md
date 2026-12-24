@@ -49,7 +49,7 @@ Everything is in Settings, in tabs. The settings that most people never need are
 There's one in the player bar and one under the big cover, where you can have the lyrics instead, or both. The one in the player bar also glows behind the whole app,
 blurred: *Settings → Visualisers → Look behind the app* turns it into sharp shapes, or lets you set
 how blurred and how visible it is (*Custom*), and *In front* puts it over the bar. In the full-screen view (Ctrl Shift F) they get all the space:
-*Spectrum* in thirteen styles, *Oscilloscope*, and *MilkDrop*.
+*Visualiser*, with fourteen to pick from in the list beside it, and *MilkDrop*.
 
 <img src="pictures/settings-visualisers.webp" width="800" alt="Settings: the visualisers' styles">
 

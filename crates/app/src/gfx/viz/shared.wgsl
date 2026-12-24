@@ -185,7 +185,13 @@ fn vz_shine(at: VzAt) -> f32 {
         pitch = min(abs(atan2(rel.x, -rel.y)) / u.viz.more.x, 1.0);
         high = vz(0, i32(pitch * (at.count - 0.01)));
     } else if form > 0.5 {
-        high = vz_curve(0, at.x / at.width * (at.count - 1.0)).x;
+        // A curve lights up by the calm layer: by its own height the light
+        // would end in an upright line wherever it is steep.
+        let curve = u.viz.shape.x < 12.5;
+        high = vz_curve(select(0, CALM, curve), at.x / at.width * (at.count - 1.0)).x;
+        if curve {
+            return u.viz.shine.x * smoothstep(0.3, 0.95, high) + u.viz.shine.y * mix(1.0, 0.45, pitch);
+        }
     } else {
         high = vz(0, i32(clamp(at.x / at.width * at.count, 0.0, at.count - 1.0)));
     }
@@ -235,8 +241,13 @@ fn viz_light(p: vec2<f32>) -> vec4<f32> {
     let fade = u.viz.opts.x;
     // A glow that reaches the top of the stage thins out there rather than ending in a line.
     let edge = min(12.0, at.height * 0.15);
-    var sides = smoothstep(0.0, edge, at.height - at.up);
     let kind = u.viz.shape.x;
+    var over = edge;
+    if kind < 0.5 || kind > 1.5 && kind < 2.5 || kind > 4.5 && kind < 5.5 {
+        // A curve's, all the way up from where it can reach.
+        over = max(edge, stage.y + stage.w - lit.y - at.lift - at.reach);
+    }
+    var sides = smoothstep(0.0, over, p.y - lit.y);
     if kind > 8.5 && kind < 9.5 || kind > 10.5 && kind < 11.5 || kind > 12.5 && kind < 15.5 {
         // What grows both ways from the middle comes as near the floor.
         sides *= smoothstep(0.0, edge, at.up);
