@@ -280,12 +280,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let player = in_bar_place(app, iced::widget::opaque(player::bar(app)));
 
     let mut layers = stack![layout, full_sheet(app, sides), player].width(Length::Fill).height(Length::Fill);
-    // The visualiser in front of the bar, over it exactly; it never takes the pointer.
-    let strength = app.motion.viz.value;
-    if app.prefs.visualiser.front() && strength > 0.01 && app.music_heard() {
-        let surface = crate::gfx::viz::over_bar(app.prefs.visualiser_style, theme::key(app.scene.album), strength, theme::radius_bar(), app.scene.bass_left);
-        layers = layers.push(in_bar_place(app, surface.into()));
-    }
     // The update card keeps out of the way of anything opened over the window.
     let mut covered_over = app.drag.is_some();
     let open_over = [menu::menu(app), save_in::picker(app), library::editor(app), controls::popover(app), account::menu(app), help::shortcuts(app)];

@@ -248,6 +248,8 @@ pub struct App {
     /// The distinct colours of the playing song's cover, strongest first
     /// (none yet: the house colours).
     pub cover_colors: Vec<Rgb>,
+    /// The cover they were last asked of, and how often in vain.
+    colors_of: Option<(String, u8)>,
     /// The Settings page: its tab, and what is typed there.
     pub settings: settings::State,
     /// When the clear button was last pressed: that click shouldn't fold the field.
@@ -386,6 +388,8 @@ pub enum Message {
     Save(saving::Save),
     Cover(String, Option<covers::Loaded>),
     AlbumColor(String, Option<covers::Loaded>),
+    /// A cover whose colours couldn't be fetched is tried again.
+    ColorsAgain(String),
     /// The edge of the panel on the right (true) or of Your Library was dragged.
     PullEdge(bool, crate::ui::edge::Pull),
     /// Read the account again, after a try that failed.
@@ -501,6 +505,7 @@ impl App {
             panel_last: prefs.panel,
             search_cleared: None,
             cover_colors: Vec::new(),
+            colors_of: None,
             settings: settings::State::default(),
             auth: AuthStatus::default(),
             busy: None,
@@ -881,12 +886,6 @@ impl App {
                 self.waveform = self.core.waveform(&track);
                 self.waveform_full = self.core.waveform_full(&track);
                 self.waveform_track = track;
-                if let Some(url) = &item.image {
-                    let small = covers::thumb_url(url);
-                    let http = self.core.http.clone();
-                    let key = small.clone();
-                    tasks.push(Task::perform(covers::fetch(http, small, covers::THUMB_PX), move |l| Message::AlbumColor(key, l)));
-                }
                 tasks.push(self.ask_liked_now());
                 let artist = mini::artists(&item);
                 if let Some(tray) = &self.tray {
@@ -903,6 +902,8 @@ impl App {
             // Paused, no clock tells the lyrics that the song was moved.
             self.follow_lyrics();
         }
+        // The song may be known before its cover is.
+        tasks.push(self.ask_cover_colors());
         let shown = self.player.playing && self.prefs.visualiser.on() && self.prefs.performance.visuals();
         let motion = self.motion_on();
         for (spring, on) in [(&mut self.motion.viz, shown), (&mut self.motion.play_shape, self.player.playing)] {
@@ -944,6 +945,21 @@ impl App {
     }
 
     /// The playing song's cover colours arrived (distinct, strongest first).
+    /// Gets the colours of the cover of the song playing, once for each cover.
+    fn ask_cover_colors(&mut self) -> Task<Message> {
+        let Some(url) = self.player.item.as_ref().and_then(|item| item.image.as_deref()).map(covers::thumb_url) else { return Task::none() };
+        if self.colors_of.as_ref().is_some_and(|(of, _)| *of == url) {
+            return Task::none();
+        }
+        self.colors_of = Some((url.clone(), 0));
+        self.fetch_cover_colors(url)
+    }
+
+    fn fetch_cover_colors(&self, url: String) -> Task<Message> {
+        let (http, key) = (self.core.http.clone(), url.clone());
+        Task::perform(covers::fetch(http, url, covers::THUMB_PX), move |l| Message::AlbumColor(key, l))
+    }
+
     pub(crate) fn set_cover_colors(&mut self, found: Vec<Rgb>) {
         self.cover_colors = found;
         self.apply_colors();
@@ -1191,6 +1207,7 @@ impl App {
             beat: moving && self.prefs.viz_beat,
             colours: moving && self.prefs.viz_colours,
             wild: moving && self.prefs.viz_wild,
+            sharpen: self.prefs.wild_colours,
         });
         self.scene.blur = self.prefs.performance.blur();
         self.scene.base[3] = if self.see_through { 0.72 } else { 1.0 };
@@ -1429,6 +1446,9 @@ impl App {
             Message::Scrolled(page, viewport) => {
                 let y = viewport.absolute_offset().y;
                 self.prefs.scroll.insert(page.key(), y);
+                if page == Page::Settings {
+                    return self.settings_scrolled(y, viewport.bounds().height, viewport.content_bounds().height);
+                }
                 if let Some(list) = self.list_mut(page) {
                     list.offset = y;
                     list.height = viewport.bounds().height;
@@ -1538,7 +1558,17 @@ impl App {
             }
             Message::Cover(url, loaded) => self.covers.put(url, loaded),
             Message::AlbumColor(url, loaded) => {
-                if let Some(l) = &loaded {
+                // One that comes late, for a song that's over, changes nothing.
+                let wanted = self.colors_of.as_ref().is_none_or(|(of, _)| *of == url);
+                if let (None, Some((_, failed)), true) = (&loaded, &mut self.colors_of, wanted) {
+                    // The network may only have hiccuped.
+                    if *failed < 3 {
+                        *failed += 1;
+                        let wait = Duration::from_secs(2 << *failed);
+                        return Task::perform(tokio::time::sleep(wait), move |()| Message::ColorsAgain(url.clone()));
+                    }
+                }
+                if let Some(l) = loaded.as_ref().filter(|_| wanted) {
                     // The picked accent leads (it's the readable one); the rest add depth.
                     let first = l.color.unwrap_or(Rgb::ROSE);
                     let mut found = l.colors.clone();
@@ -1549,6 +1579,11 @@ impl App {
                     self.set_cover_colors(found);
                 }
                 self.covers.put(url, loaded);
+            }
+            Message::ColorsAgain(url) => {
+                if self.colors_of.as_ref().is_some_and(|(of, _)| *of == url) {
+                    return self.fetch_cover_colors(url);
+                }
             }
             Message::PullEdge(panel, pull) => return self.pull_edge(panel, pull),
             Message::Save(msg) => return self.save_update(msg),
@@ -2019,7 +2054,7 @@ impl App {
         }
         // Friend activity refreshes only while its panel is on screen.
         subs.extend(self.friends_subscription());
-        if self.page == Page::Settings && self.settings.tab == settings::Tab::App && !mini {
+        if self.page == Page::Settings && self.settings.sees(settings::Tab::App) && !mini {
             // A first look at once, to compare the next one with.
             subs.push(Subscription::run(|| {
                 futures::stream::unfold(Duration::ZERO, |wait| async move {

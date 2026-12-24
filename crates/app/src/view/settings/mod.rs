@@ -1,5 +1,5 @@
-//! Settings: a list of tabs down the side, and a field to find a setting by
-//! name. Themes come first, one click each; the single styles
+//! Settings: one long page to scroll through, a list of its parts down the
+//! side, and a field to find a setting by name. Themes come first, one click each; the single styles
 //! behind them show what they look like, and the finer settings are folded
 //! away until asked for. One file per tab; `rows` has what they are made of.
 mod colours;
@@ -15,7 +15,7 @@ mod fonts;
 pub(super) use rows::{action, section, setting, switch, under};
 
 use super::{icon, BOLD, SEMIBOLD};
-use crate::app::settings::{Set, Tab};
+use crate::app::settings::{part_id, Set, Tab};
 use crate::app::{App, Message, Page};
 use crate::ui::theme;
 use iced::widget::{button, column, container, responsive, row, scrollable, space, text, text_input};
@@ -51,23 +51,33 @@ thread_local! {
 /// Narrower than this, a setting's control goes under its name.
 const STACK_UNDER: f32 = 520.0;
 
+/// What is in one part of the page.
+fn part(app: &App, tab: Tab, width: f32) -> iced::widget::Column<'_, Message> {
+    match tab {
+        Tab::Look => look::tab(app, width),
+        Tab::Colours => colours::tab(app, width),
+        Tab::Text => fonts::tab(app),
+        Tab::Player => player::tab(app, width),
+        Tab::Visualisers => visualisers::tab(app, width),
+        Tab::Lyrics => lyrics::tab(app, width),
+        Tab::Sound => column![section("Playback engine", super::engine::rows(app))].push(super::engine::soloist(app).map(|rows| section("Spotify Soloist", rows))).push(section("Equalizer", super::eq::rows(app))),
+        Tab::App => general::tab(app),
+    }
+}
+
 fn page(app: &App, width: f32, names: bool) -> Element<'_, Message> {
     STACKED.with(|s| s.set(width < STACK_UNDER));
     let tab = app.settings.tab;
     let finding = !app.settings.find.trim().is_empty();
+    // One long page, a part for each name in the list.
     let body = if finding {
         find::results(&app.settings.find)
     } else {
-        match tab {
-            Tab::Look => look::tab(app, width),
-            Tab::Colours => colours::tab(app, width),
-            Tab::Text => fonts::tab(app),
-            Tab::Player => player::tab(app, width),
-            Tab::Visualisers => visualisers::tab(app, width),
-            Tab::Lyrics => lyrics::tab(app, width),
-            Tab::Sound => column![section("Playback engine", super::engine::rows(app))].push(super::engine::soloist(app).map(|rows| section("Spotify Soloist", rows))).push(section("Equalizer", super::eq::rows(app))),
-            Tab::App => general::tab(app),
-        }
+        column(Tab::ALL.map(|t| {
+            let name = row![icon(t.icon(), theme::ICON_ROW, theme::DIM), text(t.label()).size(theme::T_HEADING).font(BOLD)].spacing(theme::S2 + 2.0).align_y(Alignment::Center);
+            let part = column![container(name).padding([0.0, theme::S1]), part(app, t, width).spacing(theme::S5)].spacing(theme::S4);
+            container(part).id(part_id(t)).padding(Padding { bottom: theme::S5, ..Padding::ZERO }).into()
+        }))
     };
     let field = text_input("Find a setting", &app.settings.find)
         .on_input(|s| Set::Find(s).into())

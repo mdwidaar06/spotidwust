@@ -1,7 +1,7 @@
 //! The Lyrics tab, with lyrics of its own that show what the settings do.
 use super::rows::{one_of, remark, section, setting, switch};
 use crate::app::panel::{LyricsGeom, Surface};
-use crate::app::settings::{LyricsFrom, Set};
+use crate::app::settings::{LyricsFrom, Set, Tab};
 use crate::app::{App, Message};
 use crate::live::Playhead;
 use crate::prefs::{LyricsAlign, LyricsMotion, LyricsSize, Performance};
@@ -50,6 +50,10 @@ static SAMPLE: LazyLock<Lyrics> = LazyLock::new(|| {
 
 /// A few lines that move as the settings say, over and over.
 fn sample(app: &App, width: f32) -> Element<'_, Message> {
+    // Scrolled away it's an empty place: nothing moves that isn't seen.
+    if !app.settings.sees(Tab::Lyrics) {
+        return iced::widget::Space::new().width(Length::Fill).height(SAMPLE_HEIGHT).into();
+    }
     let p = &app.prefs;
     let sung = SAMPLE.active(app.settings.sample.ms).unwrap_or(0);
     let next = (sung + 1) % (SAMPLE.lines.len() - 1);

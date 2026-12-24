@@ -373,7 +373,7 @@ impl App {
 
     /// Once the App tab is on screen, its news has been seen.
     pub(super) fn sync_updates(&mut self) -> Task<Message> {
-        if self.page != Page::Settings || self.settings.tab != Tab::App || self.mini.open || self.panel.full {
+        if self.page != Page::Settings || !self.settings.sees(Tab::App) || self.mini.open || self.panel.full {
             return Task::none();
         }
         match &self.updates.check {

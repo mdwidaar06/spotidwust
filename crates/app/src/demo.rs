@@ -46,13 +46,10 @@ fn open_messages(wanted: &str) -> Vec<Message> {
             "soloist-go" => Some(Eng::SaveKey.into()),
             "refused" => Some(Message::Ext(crate::platform::Ext::Core(Box::new(spotidwid_core::Event::KeyRefused)))),
             "soloist-help" => Some(Eng::Help.into()),
-            // A tab of Settings: `settings` first.
+            // Its parts by name: `settings` first.
             "settings" => Some(Message::Go(Page::Settings)),
-            "sound" => Some(Set::Tab(Tab::Sound).into()),
-            "app" => Some(Set::Tab(Tab::App).into()),
-            "visualisers" => Some(Set::Tab(Tab::Visualisers).into()),
-            // A page, such as `artist:artist2`.
-            page => Page::parse(page).map(Message::Go),
+            // A part of Settings by its name, or a page such as `artist:artist2`.
+            what => (Tab::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(what)).map(|t| Set::Tab(t).into())).or_else(|| Page::parse(what).map(Message::Go)),
         })
         .collect()
 }

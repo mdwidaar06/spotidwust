@@ -8,7 +8,7 @@ use crate::prefs::{BarButton, Look, Panel};
 use crate::ui::icons::Icon;
 use crate::ui::slider::slider;
 use crate::ui::theme;
-use iced::widget::{button, column, container, image, mouse_area, rich_text, row, span, stack, text};
+use iced::widget::{button, column, container, image, mouse_area, rich_text, row, span, stack, text, Space};
 use iced::{Alignment, Color, Element, Length};
 use spotidwid_core::queue::Repeat;
 use spotidwid_core::Transport;
@@ -199,8 +199,18 @@ pub fn bar(app: &App) -> Element<'_, Message> {
         .width(Length::Fill)
         .align_y(Alignment::Center);
 
+    // The visualiser in front: on the glass, but under the buttons and the
+    // words, which stay as clear as without it. It never takes the pointer.
+    let strength = app.motion.viz.value;
+    let content: Element<'_, Message> = if app.prefs.visualiser.front() && strength > 0.01 && app.music_heard() {
+        let surface = crate::gfx::viz::over_bar(app.prefs.visualiser_style, theme::key(app.scene.album), strength, theme::radius_bar(), app.scene.bass_left);
+        stack![Space::new().width(Length::Fill).height(PLAYER_HEIGHT), surface, content].into()
+    } else {
+        content.into()
+    };
+
     // No list scrolls in the bar: touches go straight to its buttons and sliders.
-    crate::ui::touch::direct(glass::glass(1, bar_mode(app, theme::radius_bar()), app.scene, content).visualiser())
+    crate::ui::touch::direct(glass::glass(1, bar_mode(app, theme::radius_bar()), app.scene, content).see_through())
 }
 
 /// What the player bar and the pop-out player's card are made of.

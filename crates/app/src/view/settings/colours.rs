@@ -38,6 +38,14 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         _ => section("", vec![setting("Colours of the cover", "The window takes the colours of the song playing.", action("Keep these", Set::PaletteNew.into()))]),
     };
 
+    // First what most people look for: what takes the album's colour.
+    let follows = in_use.is_none() && source != ColorSource::Custom;
+    let mut album = vec![setting("Follow the album's colours", "The window and the player bar take the colours of the song playing.", switch(app, follows, Set::FollowAlbum))];
+    if follows && p.look != Look::Material {
+        album.push(setting("Buttons too", "Highlights and switches also take the album's colour.", switch(app, p.album_colors, Set::AlbumColors)));
+    }
+    album.push(setting("Pages take their cover's colour", "Albums, playlists and Liked Songs, each on its own page only.", switch(app, p.page_colors, Set::PageColors)));
+
     let mut fine = vec![setting("Colour strength", "How strongly the background colours the window.", slider(p.color_strength, format!("{:.0}%", p.color_strength * 100.0), Set::ColorStrength))];
     if in_use.is_none() {
         fine.push(setting(
@@ -46,15 +54,11 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
             one_of(&GradientColors::ALL, p.gradient_colors, GradientColors::label, Set::GradientColors),
         ));
     }
-    if in_use.is_none() && source != ColorSource::Custom && p.look != Look::Material {
-        fine.push(setting("Album colours on buttons", "Highlights and switches take the cover's colour too.", switch(app, p.album_colors, Set::AlbumColors)));
-    }
-    fine.push(setting("Pages take their cover's colour", "Albums, playlists and Liked Songs, each on its own page only.", switch(app, p.page_colors, Set::PageColors)));
     let mut rows = vec![fold(app, Fold::Colours, "Fine-tune", "How strong the colours are, and where they go.", None)];
     if app.settings.open(Fold::Colours) {
         rows.extend(fine);
     }
-    column![column![tiles(width, all), chosen].spacing(theme::S3), section("", rows)]
+    column![section("Album colours", album), column![tiles(width, all), chosen].spacing(theme::S3), section("", rows)]
 }
 
 const SWATCH_RADIUS: f32 = 6.0;

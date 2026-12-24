@@ -111,7 +111,7 @@ impl Drawing {
             let ([ax, ay], [bx, by]) = (points[from].0, points[to].0);
             let (x, y) = ((bx - ax) * wide, (by - ay) * tall);
             let length = x.hypot(y);
-            (length > 0.001).then(|| [x / length, y / length])
+            (length > 0.001).then_some([x / length, y / length])
         };
         let first = self.vertices.len() as u32;
         for (i, (at, color)) in points.iter().enumerate() {

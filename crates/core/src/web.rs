@@ -54,6 +54,8 @@ impl ApiError {
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
+/// How many pages of a long list are asked for at the same time.
+const AT_ONCE: usize = 6;
 /// The most Spotify gives of an artist's albums or of what's found at once.
 const TEN: u32 = 10;
 
@@ -189,8 +191,10 @@ impl WebApi {
         self.call(Method::GET, path, query, None).await
     }
 
-    /// Follows `next` links up to `max` items. `key` picks a nested page
-    /// (`artists` for followed artists).
+    /// All of a list, up to `max` items. When the first answer says how many
+    /// there are, the rest is asked for a few pages at a time: one after the
+    /// other, a thousand songs would be twenty waits. Otherwise it follows the
+    /// `next` links. `key` picks a nested page (`artists` for followed artists).
     pub async fn pages(&self, path: &str, query: Query<'_>, max: usize, key: Option<&str>) -> ApiResult<Vec<Value>> {
         let mut q: Vec<(&str, String)> = vec![("limit", "50".into())];
         q.extend(query.iter().filter(|(k, _)| *k != "limit").cloned());
@@ -205,6 +209,25 @@ impl WebApi {
                 out.extend(items.drain(..).filter(|v| !v.is_null()));
             }
             let next = body["next"].as_str().map(str::to_string);
+            let number = |name: &str| body[name].as_u64().unwrap_or(0) as usize;
+            let (step, total) = (number("limit"), number("total").min(max));
+            if key.is_none() && next.is_some() && step > 0 && total > step {
+                q[0].1 = step.to_string();
+                let ask = |at: usize| {
+                    let mut q = q.clone();
+                    q.push(("offset", at.to_string()));
+                    async move { self.get(path, &q).await }
+                };
+                let starts: Vec<usize> = (step..total).step_by(step).collect();
+                for some in starts.chunks(AT_ONCE) {
+                    for page in futures_util::future::join_all(some.iter().map(|at| ask(*at))).await {
+                        if let Some(items) = page?["items"].as_array_mut() {
+                            out.extend(items.drain(..).filter(|v| !v.is_null()));
+                        }
+                    }
+                }
+                break;
+            }
             match next {
                 Some(next) if out.len() < max => page = self.get(&next, &[]).await?,
                 _ => break,
@@ -989,5 +1012,23 @@ mod against_a_server {
         let (api, log) = serve(|_| (200, r#"{"total":321,"items":[]}"#.into())).await;
         assert_eq!(api.liked_total().await.unwrap(), 321);
         assert_eq!(calls(&log), ["GET /me/tracks?limit=1"]);
+    }
+
+    #[tokio::test]
+    async fn a_long_list_is_asked_for_a_few_pages_at_a_time() {
+        // 1,020 songs, each named by its place.
+        let (api, log) = serve(|r| {
+            let at = |name: &str| r.target.split(['?', '&']).find_map(|p| p.strip_prefix(name)).and_then(|v| v.parse::<usize>().ok());
+            let (from, limit) = (at("offset=").unwrap_or(0), at("limit=").unwrap());
+            let items: Vec<usize> = (from..(from + limit).min(1020)).collect();
+            let next = (from + limit < 1020).then_some("https://unused");
+            (200, json!({ "total": 1020, "limit": limit, "next": next, "items": items }).to_string())
+        })
+        .await;
+        let all = api.liked_tracks(10_000).await.unwrap();
+        assert!(all.iter().map(|v| v.as_u64().unwrap()).eq(0..1020), "all of them, in order");
+        assert_eq!(calls(&log).len(), 21);
+        assert_eq!(api.liked_tracks(120).await.unwrap().len(), 120);
+        assert_eq!(calls(&log).len(), 24, "no more than asked for");
     }
 }

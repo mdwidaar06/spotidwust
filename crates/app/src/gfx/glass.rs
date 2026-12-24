@@ -194,8 +194,6 @@ pub struct GlassPrimitive {
     rect: Rectangle,
     /// The area handed to the renderer, as laid out (the surface and its shadow).
     area: Rectangle,
-    /// The visualiser runs inside this surface.
-    visualiser: bool,
     /// There is nothing of ours under it: it is a piece of the backdrop.
     painted: bool,
 }
@@ -243,31 +241,21 @@ impl GlassPrimitive {
             Mode::Picture { radius } => (radius, 2.0, [0.0; 3], 0.0, 0.0),
             _ => (0.0, 0.0, [0.0; 3], 0.0, 0.0),
         };
-        // Where surfaces show what is under them, the visualiser is drawn in
-        // the player bar itself. Blurred it also glows behind the whole app,
-        // hardly weaker there; its sharp shapes would cut across the lists.
+        // It is a part of what lies behind the app. Surfaces show it through
+        // their glass, the player bar too, and soften it as they do all else.
         let strength = match self.mode {
-            _ if self.visualiser => s.viz,
-            Mode::Picture { .. } => s.viz,
-            Mode::Backdrop if !s.look.floats() => s.viz,
-            Mode::Backdrop if s.viz_soft => s.viz * 0.95,
+            Mode::Picture { .. } | Mode::Backdrop => s.viz,
             _ => 0.0,
         } * s.viz_light;
         let px = viewport.scale_factor() * if picture { rect.width / PICTURED } else { 1.0 };
         let viz = if strength > 0.001 {
-            // In the bar it stays inside the bar; in the window, and in a
-            // picture of one, it runs along the bottom edge.
-            let (stage, reach) = if self.visualiser {
-                // With room above the highest for its peak.
-                (rect, rect.height - 9.0)
-            } else {
-                // The blurred one glows on far above its highest point.
-                let high = if s.viz_soft { 400.0 } else { 240.0 };
-                (Rectangle::new(iced::Point::new(0.0, size.height - high), Size::new(size.width, high)), if s.viz_soft { 170.0 } else { 150.0 })
-            };
+            // Along the bottom edge. The blurred one glows on far above its
+            // highest point; the sharp one rises well over the player bar.
+            let (high, reach) = if s.viz_soft { (400.0, 170.0) } else { (360.0, 200.0) };
+            let stage = Rectangle::new(iced::Point::new(0.0, size.height - high), Size::new(size.width, high));
             // A picture of a theme is in that theme's colours, not in the ones in use.
             let ramp = if picture { [theme::rgb(s.album); 3] } else { theme::ramp(theme::key(s.album)) };
-            viz::Show { kind: s.viz_style.into(), place: viz::Place::Behind { reach, strength, soft: s.viz_soft, bar: self.visualiser }, ramp, bass_middle: !s.bass_left, still: s.still }.block(stage, px)
+            viz::Show { kind: s.viz_style.into(), place: viz::Place::Behind { reach, strength, soft: s.viz_soft }, ramp, bass_middle: !s.bass_left, still: s.still }.block(stage, px)
         } else {
             viz::Block::none()
         };
@@ -647,7 +635,7 @@ pub struct Glass<'a, Message> {
     content: Element<'a, Message>,
     show: Show,
     shadow: f32,
-    visualiser: bool,
+    see_through: bool,
     painted: bool,
 }
 
@@ -674,12 +662,12 @@ impl Default for HoverState {
 }
 
 pub fn backdrop<'a, Message>(scene: Scene, content: impl Into<Element<'a, Message>>) -> Glass<'a, Message> {
-    Glass { key: 0, mode: Mode::Backdrop, scene, content: content.into(), show: Show::Always, shadow: 0.0, visualiser: false, painted: false }
+    Glass { key: 0, mode: Mode::Backdrop, scene, content: content.into(), show: Show::Always, shadow: 0.0, see_through: false, painted: false }
 }
 
 /// `key` must be unique among the glass elements on screen at once.
 pub fn glass<'a, Message>(key: u64, mode: Mode, scene: Scene, content: impl Into<Element<'a, Message>>) -> Glass<'a, Message> {
-    Glass { key, mode, scene, content: content.into(), show: Show::Always, shadow: SHADOW, visualiser: false, painted: false }
+    Glass { key, mode, scene, content: content.into(), show: Show::Always, shadow: SHADOW, see_through: false, painted: false }
 }
 
 impl<Message> Glass<'_, Message> {
@@ -692,9 +680,9 @@ impl<Message> Glass<'_, Message> {
         self.shadow = px;
         self
     }
-    /// The visualiser runs inside this surface (the player bar).
-    pub fn visualiser(mut self) -> Self {
-        self.visualiser = true;
+    /// Lets the visualiser behind the app through where a look has no glass (the player bar).
+    pub fn see_through(mut self) -> Self {
+        self.see_through = true;
         self
     }
     /// Nothing of ours lies under it (the pop-out player's see-through
@@ -773,7 +761,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
             Mode::Bead { radius, tint, tint_amount } => Some(theme::bead(radius, theme::rgb(tint), tint_amount, opacity)),
             Mode::Glass { radius, tint, tint_amount, .. } if !self.scene.look.floats() || software => {
                 // The player bar shows the visualiser behind it.
-                Some(theme::raised(radius, theme::rgb(tint), tint_amount, self.visualiser && !software, self.shadow))
+                Some(theme::raised(radius, theme::rgb(tint), tint_amount, self.see_through && !software, self.shadow))
             }
             Mode::Backdrop | Mode::Picture { .. } if software => {
                 let [r, g, b, a] = self.scene.base;
@@ -791,7 +779,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
         let values = if self.scene.still { live::sample() } else { live::values() };
         renderer.draw_primitive(
             area,
-            GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, values, mode: self.mode, rect: bounds, area, visualiser: self.visualiser, painted: self.painted },
+            GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, values, mode: self.mode, rect: bounds, area, painted: self.painted },
         );
         renderer.with_layer(*viewport, content);
     }

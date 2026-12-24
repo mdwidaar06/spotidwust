@@ -1211,6 +1211,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_colours_come_with_the_cover_even_when_it_is_late() {
+        use crate::covers::{thumb_url, Loaded};
+        use spotidwid_core::color::Rgb;
+        let mut app = app("colours");
+        let red = || Some(Loaded { handle: iced::widget::image::Handle::from_rgba(1, 1, vec![200, 20, 20, 255]), color: Some(Rgb(200, 20, 20)), colors: vec![Rgb(200, 20, 20)] });
+        let show = |app: &mut App, image: Option<&str>| {
+            let mut item = song().unwrap();
+            item.image = image.map(str::to_string);
+            let old = app.player.clone();
+            app.player.item = Some(item);
+            let _ = app.after_player_change(&old);
+        };
+        // The song first, its cover a moment later.
+        show(&mut app, None);
+        assert!(app.cover_colors.is_empty());
+        let (one, two) = ("https://i.scdn.co/image/one", "https://i.scdn.co/image/two");
+        show(&mut app, Some(one));
+        let _ = app.update(Message::AlbumColor(thumb_url(one), red()));
+        assert_eq!(app.cover_colors, [Rgb(200, 20, 20)]);
+        // One that comes late, for a song that's over, changes nothing.
+        show(&mut app, Some(two));
+        app.cover_colors.clear();
+        let _ = app.update(Message::AlbumColor(thumb_url(one), red()));
+        assert!(app.cover_colors.is_empty());
+        // A cover that is here stays when it can't be fetched again.
+        for _ in 0..5 {
+            let _ = app.update(Message::AlbumColor(thumb_url(one), None));
+            let _ = app.update(Message::AlbumColor(thumb_url(two), None));
+        }
+        assert!(app.covers.get(&thumb_url(one)).is_some());
+    }
+
+    #[tokio::test]
     async fn music_on_another_device_stays_there() {
         let mut app = app("elsewhere");
         look(&mut app, found(vec![phone(true), device()], true));

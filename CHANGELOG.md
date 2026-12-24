@@ -15,13 +15,33 @@ and Linux; the Mac version follows later.
   built-in player's connection, in a few requests instead of dozens, so Spotify
   no longer turns it away for asking too often. If they ever don't load, the page
   says why and has a **Try again** button.
+- **The album's colours are back.** When the cover came a moment after the song, as
+  it can with Soloist, the window kept its old colours.
+- **Clean buttons in the player bar.** A visualiser *in front* now moves behind the
+  buttons, the seek bar and the text instead of over them.
+- **As many bars with the bass on the left** as in the middle. There were far fewer
+  on wide windows.
 - What an artist only appears on is no longer mixed in with their own albums.
 
 ### New
+- **Go wild in Now playing too:** the spectrum under the big cover bursts in loud parts
+  like the full-screen one, and *Sharper colours* sets how strong its colours get.
 - **How easily it bursts:** with *Go wild when it's loud* on, a slider decides how
   loud the music has to be. In *Settings → Visualisers*.
 
 ### Changed
+- **Album colours have their own place** at the top of *Settings → Colours*: follow
+  the album's colours, on the buttons too, and on album and playlist pages.
+- **Blurred or Clear:** the visualiser behind the app is soft light, or sharp shapes
+  that rise from behind the player bar, softened only where a panel's glass is over
+  them (*Settings → Visualisers → Look behind the app*). Clear drew nothing in the
+  window before in Glass and Acrylic.
+- **Behind is only behind.** It isn't drawn a second time inside the player bar, so
+  with *Both* the one in front stands out.
+- **Liked Songs and long playlists open sooner.** Their songs are fetched several pages
+  at a time instead of one after another.
+- **Settings are one long page:** scroll from the first setting to the last. The names
+  on the left jump to their part and show where you are.
 - **All ten popular songs** show at once on artist pages.
 
 ## [0.7.7] - 2026-12-24

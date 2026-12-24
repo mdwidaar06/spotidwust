@@ -84,6 +84,10 @@ impl Covers {
         if let Some(color) = loaded.as_ref().and_then(|l| l.color) {
             self.colors.insert(url.clone(), color);
         }
+        // One that is here stays when fetching it again fails.
+        if loaded.is_none() && matches!(self.map.get(&url), Some(Entry::Ready(_))) {
+            return;
+        }
         self.map.insert(url, loaded.map(|l| Entry::Ready(l.handle)).unwrap_or_else(|| Entry::Failed(Instant::now())));
     }
 }

@@ -1067,6 +1067,8 @@ pub struct Prefs {
     pub viz_wild: bool,
     /// How little it takes: 1 as usual, up to 2, 0 only the very loudest.
     pub wild_sensitivity: f32,
+    /// How much purer the colours get then, 0..2.
+    pub wild_colours: f32,
     /// The visualiser behind the app is blurred (else sharp).
     pub viz_soft: bool,
     /// How strongly the visualisers take the music.
@@ -1184,6 +1186,7 @@ impl Default for Prefs {
             pulse_strength: 1.0,
             viz_wild: false,
             wild_sensitivity: 1.0,
+            wild_colours: 1.0,
             viz_soft: true,
             viz_reaction: Reaction::Normal,
             viz_beat: true,
@@ -1845,10 +1848,10 @@ mod tests {
         assert_eq!(ui["native"]["viz_reaction"], "calm");
         let back = Prefs::from_ui(&ui);
         assert_eq!((back.viz_reaction, back.viz_beat, back.viz_colours), (Reaction::Calm, false, false));
-        assert_eq!((old.viz_sensitivity, old.viz_light, old.pulse_strength, old.viz_wild, old.wild_sensitivity), (1.0, 1.0, 1.0, false, 1.0));
-        Prefs { viz_sensitivity: 1.5, viz_light: 0.5, pulse_strength: 1.75, viz_wild: true, wild_sensitivity: 1.6, ..Prefs::default() }.store(&mut ui);
+        assert_eq!((old.viz_sensitivity, old.viz_light, old.pulse_strength, old.viz_wild, old.wild_sensitivity, old.wild_colours), (1.0, 1.0, 1.0, false, 1.0, 1.0));
+        Prefs { viz_sensitivity: 1.5, viz_light: 0.5, pulse_strength: 1.75, viz_wild: true, wild_sensitivity: 1.6, wild_colours: 0.4, ..Prefs::default() }.store(&mut ui);
         let back = Prefs::from_ui(&ui);
-        assert_eq!((back.viz_sensitivity, back.viz_light, back.pulse_strength, back.viz_wild, back.wild_sensitivity), (1.5, 0.5, 1.75, true, 1.6));
+        assert_eq!((back.viz_sensitivity, back.viz_light, back.pulse_strength, back.viz_wild, back.wild_sensitivity, back.wild_colours), (1.5, 0.5, 1.75, true, 1.6, 0.4));
         // One that a newer version saved.
         let newer = Prefs::from_ui(&serde_json::json!({ "native": { "viz_reaction": "wild", "viz_beat": false } }));
         assert_eq!((newer.viz_reaction, newer.viz_beat), (Reaction::Normal, false));

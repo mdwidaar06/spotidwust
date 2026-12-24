@@ -23,7 +23,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         let styles = VisualiserStyle::ALL.into_iter().map(|style| Tile { picture: viz::bar_picture(style, color, left).into(), label: style.label(), on: style == p.visualiser_style, message: Set::VisualiserStyle(style).into() });
         bar.push(under("Style", "", tiles(width, styles.collect())));
         if p.visualiser.behind() {
-            bar.push(setting("Blurred behind the app", "Soft light that rises with the music. Off: sharp shapes.", switch(app, p.viz_soft, Set::SoftVisualiser)));
+            bar.push(setting("Look behind the app", "Blurred: soft light. Clear: sharp shapes that rise from behind the player bar.", one_of(&[true, false], p.viz_soft, |soft| if soft { "Blurred" } else { "Clear" }, Set::SoftVisualiser)));
         }
         bar.push(setting("Bass", "In the middle, or on the left with the treble on the right.", one_of(&BassAt::ALL, p.visualiser_bass, BassAt::label, Set::Bass)));
     }
@@ -36,12 +36,14 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     });
     let mut playing = vec![
         under("Spectrum", "Under the big cover, and in the full-screen view.", tiles(width, spectra.collect())),
-        setting("Go wild when it's loud", format!("In the full-screen view, loud parts make the spectrum burst.{}", if app.motion_on() { "" } else { " Not while motion is off." }), switch(app, p.viz_wild, Set::Wild)),
+        setting("Go wild when it's loud", format!("Loud parts make the spectrum burst, in Now playing and full screen.{}", if app.motion_on() { "" } else { " Not while motion is off." }), switch(app, p.viz_wild, Set::Wild)),
     ];
     let percent = |v: f32| format!("{:.0}%", v * 100.0);
     if p.viz_wild {
         let easily = slider(p.wild_sensitivity / 2.0, percent(p.wild_sensitivity), |v| Set::WildSensitivity(v * 2.0));
         playing.push(setting("How easily it bursts", "Low: only the very loudest parts. High: nearly every song.", easily));
+        let colours = slider(p.wild_colours / 2.0, percent(p.wild_colours), |v| Set::WildColours(v * 2.0));
+        playing.push(setting("Sharper colours", "How strong the colours get in a burst.", colours));
     }
 
     let seconds = |every| match every {

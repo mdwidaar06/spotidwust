@@ -89,6 +89,40 @@ impl Operation<Option<f32>> for Place {
     }
 }
 
+/// How far down the content of the scrollable `list` each of these containers starts.
+pub fn places(list: Id, targets: Vec<Id>) -> Task<Vec<f32>> {
+    operate(Places { list, top: None, found: vec![None; targets.len()], targets })
+}
+
+struct Places {
+    list: Id,
+    targets: Vec<Id>,
+    top: Option<f32>,
+    found: Vec<Option<f32>>,
+}
+
+impl Operation<Vec<f32>> for Places {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Vec<f32>>)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if let (Some(top), Some(i)) = (self.top, id.and_then(|id| self.targets.iter().position(|t| t == id))) {
+            self.found[i] = Some(bounds.y - top);
+        }
+    }
+
+    fn scrollable(&mut self, id: Option<&Id>, _bounds: Rectangle, content: Rectangle, _translation: Vector, _state: &mut dyn Scrollable) {
+        if id == Some(&self.list) {
+            self.top = Some(content.y);
+        }
+    }
+
+    fn finish(&self) -> Outcome<Vec<f32>> {
+        Outcome::Some(self.found.iter().copied().flatten().collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

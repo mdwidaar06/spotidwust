@@ -47,7 +47,7 @@ Everything is in Settings, in tabs. The settings that most people never need are
 ## Visualisers
 
 There's one in the player bar and one under the big cover. The one in the player bar also glows behind the whole app,
-blurred: *Settings → Visualisers → Blurred behind the app* turns it into sharp shapes, and *In front* puts those over
+blurred: *Settings → Visualisers → Look behind the app* turns it into sharp shapes, and *In front* puts those over
 the bar. In the full-screen view (Ctrl Shift F) they get all the space:
 *Spectrum* in nine styles, *Oscilloscope*, and *MilkDrop*.
 

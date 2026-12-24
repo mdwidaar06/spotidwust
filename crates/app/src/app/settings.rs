@@ -138,10 +138,58 @@ impl Fonts {
     }
 }
 
+/// Where each part of the page is, from the top, and what of it is in view.
+#[derive(Debug, Default)]
+pub struct Parts {
+    /// Where each begins, in the order of `Tab::ALL`. Empty until it's laid out.
+    tops: Vec<f32>,
+    /// How tall all of it is.
+    height: f32,
+    /// How far it is scrolled, and how much shows at once.
+    offset: f32,
+    shown: f32,
+    /// The part asked for last, and where it was scrolled to for it. A short
+    /// one near the end can't be brought to the top.
+    asked: Option<(Tab, f32)>,
+}
+
+impl Parts {
+    /// Whether some of this part is on screen.
+    fn sees(&self, tab: Tab) -> Option<bool> {
+        let i = Tab::ALL.iter().position(|t| *t == tab)?;
+        let top = *self.tops.get(i)?;
+        let end = self.tops.get(i + 1).copied().unwrap_or(self.height);
+        Some(top < self.offset + self.shown && end > self.offset)
+    }
+
+    /// The part that is being read.
+    fn read(&self) -> Option<Tab> {
+        let last = (self.height - self.shown).max(0.0);
+        if let Some((tab, _)) = self.asked.filter(|(_, y)| (y.min(last) - self.offset).abs() < 2.0) {
+            return Some(tab);
+        }
+        if self.tops.is_empty() {
+            return None;
+        }
+        if self.offset >= last - 1.0 {
+            return Tab::ALL.last().copied();
+        }
+        let line = self.offset + self.shown * 0.3;
+        Tab::ALL.into_iter().zip(&self.tops).take_while(|(_, top)| **top <= line).last().map(|(tab, _)| tab)
+    }
+}
+
+/// A part of the page, for scrolling to it.
+pub fn part_id(tab: Tab) -> iced::widget::Id {
+    iced::widget::Id::new(tab.label())
+}
+
 /// The page's own state.
 #[derive(Debug, Default)]
 pub struct State {
+    /// The part of the page that is being read, or was asked for.
     pub tab: Tab,
+    pub parts: Parts,
     /// The folds that are open.
     pub folds: Vec<Fold>,
     /// What is typed in the field that finds a setting.
@@ -157,6 +205,11 @@ pub struct State {
 }
 
 impl State {
+    /// Whether some of this part is on screen.
+    pub fn sees(&self, tab: Tab) -> bool {
+        self.parts.sees(tab).unwrap_or(tab == self.tab)
+    }
+
     /// Whether a tab's finer rows are unfolded.
     pub fn open(&self, fold: Fold) -> bool {
         self.folds.contains(&fold)
@@ -171,6 +224,10 @@ pub enum Set {
     /// What is typed to find a setting; then the one chosen: its tab, and its fold opened.
     Find(String),
     Found(Tab, Option<Fold>),
+    /// Where that part of the page is: it's scrolled there.
+    GoTo(Option<f32>),
+    /// Where all parts of the page are.
+    Places(Vec<f32>),
     Corners(Corners),
     PanelTint(f32),
     /// Show or leave out a button of the player bar.
@@ -224,6 +281,7 @@ pub enum Set {
     MusicLight(f32),
     PulseStrength(f32),
     WildSensitivity(f32),
+    WildColours(f32),
     Wild(bool),
     MovingColours(bool),
     FrameRate(FrameRate),
@@ -233,6 +291,8 @@ pub enum Set {
     PageColors(bool),
     /// Colours from the album or your own.
     ColorSource(ColorSource),
+    /// Whether they follow the song playing.
+    FollowAlbum(bool),
     /// A swatch was picked: #rrggbb.
     Color(String),
     /// Typing in the colour field (applied as soon as it's a whole colour).
@@ -273,6 +333,19 @@ impl From<Set> for Message {
 }
 
 impl App {
+    /// The page was scrolled, or is as tall as this now.
+    pub(super) fn settings_scrolled(&mut self, offset: f32, shown: f32, height: f32) -> Task<Message> {
+        let parts = &mut self.settings.parts;
+        let moved = parts.height != height || parts.tops.is_empty();
+        (parts.offset, parts.shown, parts.height) = (offset, shown, height);
+        if moved {
+            let all = Tab::ALL.map(part_id).to_vec();
+            return crate::ui::probe::places(Page::Settings.scroll_id(), all).map(|tops| Set::Places(tops).into());
+        }
+        self.settings.tab = parts.read().unwrap_or(self.settings.tab);
+        Task::none()
+    }
+
     pub(super) fn settings_update(&mut self, set: Set) -> Task<Message> {
         // What decides where the lines of lyrics are.
         let laid_out = |p: &Prefs| (p.typeface, p.lyrics_motion, p.lyrics_size, p.lyrics_align, p.font.clone(), p.text_weight, p.lyrics_typeface);
@@ -298,7 +371,17 @@ impl App {
                 if let Some(fold) = fold.filter(|f| !self.settings.folds.contains(f)) {
                     self.settings.folds.push(fold);
                 }
-                return op::scroll_to(Page::Settings.scroll_id(), AbsoluteOffset { x: 0.0, y: 0.0 });
+                return crate::ui::probe::place(Page::Settings.scroll_id(), part_id(tab)).map(|y| Set::GoTo(y).into());
+            }
+            Set::GoTo(None) => return Task::none(),
+            Set::GoTo(Some(y)) => {
+                self.settings.parts.asked = Some((self.settings.tab, y));
+                return op::scroll_to(Page::Settings.scroll_id(), AbsoluteOffset { x: 0.0, y });
+            }
+            Set::Places(tops) => {
+                self.settings.parts.tops = if tops.len() == Tab::ALL.len() { tops } else { Vec::new() };
+                self.settings.tab = self.settings.parts.read().unwrap_or(self.settings.tab);
+                return Task::none();
             }
             Set::Corners(corners) => self.prefs.corners = corners,
             Set::PanelTint(tint) => self.prefs.panel_tint = tint.clamp(0.0, 1.0),
@@ -430,6 +513,11 @@ impl App {
             Set::Milk(message) => return self.milk_update(message),
             Set::AlbumColors(on) => self.prefs.album_colors = on,
             Set::PageColors(on) => self.prefs.page_colors = on,
+            // Off, it goes back to the palette or the colour used before.
+            Set::FollowAlbum(on) => {
+                let own = if self.prefs.palette.is_empty() { ColorSource::Custom } else { ColorSource::Palette };
+                return self.settings_update(Set::ColorSource(if on { ColorSource::Album } else { own }));
+            }
             Set::ColorSource(source) => {
                 self.prefs.color_source = source;
                 self.settings.editing = None;
@@ -494,7 +582,7 @@ impl App {
                 self.prefs.gradient_colors = n;
                 self.apply_colors();
             }
-            Set::ColorStrength(_) | Set::Blur(_) | Set::PanelOpacity(_) | Set::FlowSpeed(_) | Set::Sensitivity(_) | Set::MusicLight(_) | Set::PulseStrength(_) | Set::WildSensitivity(_) => {
+            Set::ColorStrength(_) | Set::Blur(_) | Set::PanelOpacity(_) | Set::FlowSpeed(_) | Set::Sensitivity(_) | Set::MusicLight(_) | Set::PulseStrength(_) | Set::WildSensitivity(_) | Set::WildColours(_) => {
                 match set {
                     Set::ColorStrength(v) => self.prefs.color_strength = v.clamp(0.0, 1.0),
                     Set::Blur(v) => self.prefs.blur = v.clamp(0.0, 1.0),
@@ -504,6 +592,7 @@ impl App {
                     Set::MusicLight(v) => self.prefs.viz_light = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
                     Set::PulseStrength(v) => self.prefs.pulse_strength = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
                     Set::WildSensitivity(v) => self.prefs.wild_sensitivity = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
+                    Set::WildColours(v) => self.prefs.wild_colours = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
                     Set::FlowSpeed(v) => self.prefs.flow_speed = v.clamp(0.0, 2.0),
                     _ => {}
                 }
@@ -611,5 +700,21 @@ mod tests {
         assert!(LyricsFrom::ALL.into_iter().all(|from| LyricsFrom::saved(&from.label().to_lowercase()) == from));
         assert_eq!(LyricsFrom::saved("genius"), LyricsFrom::Auto);
         assert_eq!(LyricsFrom::saved(&spotidwid_core::config::Settings::default().lyrics_source), LyricsFrom::Auto);
+    }
+
+    #[test]
+    fn the_part_being_read_follows_the_page() {
+        let mut parts = Parts { tops: (0..8).map(|i| i as f32 * 1000.0).collect(), height: 7300.0, shown: 600.0, ..Default::default() };
+        assert_eq!((parts.read(), parts.sees(Tab::Look), parts.sees(Tab::Colours)), (Some(Tab::Look), Some(true), Some(false)));
+        parts.offset = 900.0;
+        assert_eq!((parts.read(), parts.sees(Tab::Look), parts.sees(Tab::Colours)), (Some(Tab::Colours), Some(true), Some(true)));
+        // At the very end it's the last, unless one was asked for that can't come higher up.
+        parts.offset = 6700.0;
+        assert_eq!(parts.read(), Some(Tab::App));
+        parts.asked = Some((Tab::Sound, 6900.0));
+        assert_eq!(parts.read(), Some(Tab::Sound));
+        parts.offset = 5100.0;
+        assert_eq!(parts.read(), Some(Tab::Lyrics));
+        assert_eq!(Parts::default().sees(Tab::Look), None, "not laid out yet");
     }
 }
