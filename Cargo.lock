@@ -5395,7 +5395,7 @@ dependencies = [
 
 [[package]]
 name = "spotidwid"
-version = "0.7.8"
+version = "0.7.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5429,7 +5429,7 @@ dependencies = [
 
 [[package]]
 name = "spotidwid-core"
-version = "0.7.8"
+version = "0.7.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
