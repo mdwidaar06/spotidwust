@@ -393,7 +393,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     .height(TITLE_BAR);
     // All of it that isn't a button or the field moves the window, down to the
     // last pixel between them.
-    let bar = mouse_area(bar).on_press(Message::Drag).on_double_click(Message::ToggleMaximize);
+    let bar = mouse_area(bar).on_press(Message::Drag);
     // Nothing scrolls up here: a finger presses at once, and drags the window by its empty space.
     crate::ui::touch::direct(bar)
 }

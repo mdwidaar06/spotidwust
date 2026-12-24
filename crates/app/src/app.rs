@@ -312,6 +312,8 @@ pub struct App {
     /// second the screen it is on shows.
     hwnd: Option<usize>,
     screen_rate: Option<f32>,
+    /// When the title bar was last pressed, and where the window was then.
+    bar_pressed: Option<(Instant, Option<(f32, f32)>)>,
     pub visible: bool,
     /// Closed to the tray: the main window is hidden, so nothing animates for
     /// it, and it draws nothing. (X11 still draws a hidden window whenever
@@ -582,6 +584,7 @@ impl App {
             started: Instant::now(),
             hwnd: None,
             screen_rate: None,
+            bar_pressed: None,
             tray: None,
             _keys: None,
             demo: crate::demo::enabled(),
@@ -1387,6 +1390,14 @@ impl App {
                 }
             }
             Message::Drag => {
+                // Twice in the time Windows gives a double click (iced's own is
+                // too short for many), and the window wasn't dragged in between.
+                let at = self.geometry.map(|g| (g.x, g.y));
+                let twice = !self.mini.open && self.bar_pressed.take().is_some_and(|(when, before)| when.elapsed() <= Duration::from_millis(500) && before == at);
+                if twice {
+                    return self.update(Message::ToggleMaximize);
+                }
+                self.bar_pressed = Some((Instant::now(), at));
                 if let Some(id) = self.window {
                     return window::drag(id);
                 }
