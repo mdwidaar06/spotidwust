@@ -40,6 +40,7 @@ pub mod mini;
 pub mod panel;
 pub mod saving;
 pub mod settings;
+pub mod skins;
 pub mod updates;
 pub mod widget;
 
@@ -55,6 +56,7 @@ pub use panel::Pnl;
 use panel::PanelState;
 pub use settings::Set;
 pub use mini::Mini;
+pub use skins::Skn;
 pub use updates::Upd;
 use mini::MiniState;
 pub use widget::Wgt;
@@ -292,6 +294,8 @@ pub struct App {
     pub panel: PanelState,
     /// The Winamp-style mini player (Ctrl M).
     pub mini: MiniState,
+    /// The library of Winamp skins.
+    pub skins: skins::Skins,
     /// The devices menu, the sleep timer and the equalizer.
     pub ctl: controls::Controls,
     /// Visible height of a page's list before it first scrolls.
@@ -459,6 +463,8 @@ pub enum Message {
     Panel(Pnl),
     /// The Winamp-style mini player.
     Mini(Mini),
+    /// The library of Winamp skins.
+    Skins(Skn),
     /// Settings → Playback engine.
     Engine(Eng),
     /// The account button and its menu.
@@ -537,6 +543,7 @@ impl App {
             menu: None,
             panel: PanelState::default(),
             mini: MiniState::default(),
+            skins: skins::Skins::default(),
             ctl: controls::Controls::new(settings.equalizer.clone()),
             list_height: 600.0,
             window_size,
@@ -1257,7 +1264,7 @@ impl App {
             self.widget.dragging = false;
         }
         self.sync_surfaces();
-        let task = Task::batch([task, self.sync_milk()]);
+        let task = Task::batch([task, self.sync_milk(), self.sync_skins()]);
         self.sync_page_colour();
         // Whatever changed the window, the panel or the setting, the sidebar follows.
         match self.sync_sidebar() {
@@ -1353,6 +1360,8 @@ impl App {
                     }
                 }
                 window::Event::CloseRequested => return self.update(Message::Close),
+                // Winamp skins dropped from the computer.
+                window::Event::FileDropped(path) => return self.skins_dropped(path),
                 window::Event::Rescaled(os) => {
                     platform::icon::sharpen(self.hwnd);
                     return self.mini_update(Mini::Rescaled(os));
@@ -1819,6 +1828,7 @@ impl App {
             Message::AddItems(page, items, position) => return self.add_items(page, items, position),
             Message::Panel(p) => return self.panel_update(p),
             Message::Mini(m) => return self.mini_update(m),
+            Message::Skins(s) => return self.skins_update(s),
             Message::Engine(e) => return self.engine_update(e),
             Message::Account(a) => return self.account_update(a),
             Message::Friends(f) => return self.friends_update(f),

@@ -30,6 +30,9 @@ with the app. It takes no memory and no processor time until you open MilkDrop.
   or down. The further you move it, the faster it goes. Click again to stop.
 - **Blurred, Clear or Custom:** with *Custom* you set how blurred the visualiser behind the
   app is, and how visible.
+- **A library of Winamp skins:** add as many `.wsz` files as you like at once, or drop
+  them on the window, and pick one from its picture in *Settings → App*. *Next skin* in the
+  player's right-click menu goes through them.
 
 ### Changed
 - **The visualiser in the player bar lights up like the one in Now playing** when *Light up

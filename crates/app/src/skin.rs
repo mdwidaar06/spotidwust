@@ -114,6 +114,32 @@ pub fn load(path: &Path) -> Result<Skin, String> {
     parse_wsz(&bytes, name.as_deref())
 }
 
+/// Only a skin file's main window, for its picture in the library: nothing
+/// else is unpacked, and the limits are the same.
+pub fn main_picture(path: &Path) -> Option<Sprite> {
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > MAX_FILE {
+        return None;
+    }
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
+    [("main.bmp", image::ImageFormat::Bmp), ("main.png", image::ImageFormat::Png)].into_iter().find_map(|(want, format)| {
+        // The shallowest wins, and on a tie the later one, as in `parse_wsz`.
+        let names = zip.file_names_raw().take(MAX_ENTRIES).enumerate().filter_map(|(i, raw)| {
+            let path = String::from_utf8_lossy(raw).to_lowercase();
+            let mac = path.split(['/', '\\']).any(|part| part == "__macosx");
+            (!mac && path.rsplit(['/', '\\']).next() == Some(want)).then(|| (path.matches(['/', '\\']).count(), usize::MAX - i))
+        });
+        let index = usize::MAX - names.min()?.1;
+        let entry = zip.by_index(index).ok()?;
+        if entry.size() > MAX_ENTRY {
+            return None;
+        }
+        let mut data = Vec::with_capacity(entry.size() as usize);
+        entry.take(MAX_ENTRY).read_to_end(&mut data).ok()?;
+        decode(&data, format)
+    })
+}
+
 /// Parses a Winamp 2 classic skin. Fails when the archive has no main.bmp.
 pub fn parse_wsz(bytes: &[u8], name: Option<&str>) -> Result<Skin, String> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("Not a valid skin file (could not unzip): {e}"))?;
@@ -634,6 +660,18 @@ impl Pixmap {
 
 /// A made-up text.bmp for tests, every cell but the space with a shape of its
 /// own: `color` says what a dot looks like, given if it's part of one.
+/// A small skin file that loads, its main window all one colour.
+#[cfg(test)]
+pub fn test_skin(rgb: [u8; 3]) -> Vec<u8> {
+    use std::io::Write;
+    let mut bmp = Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(275, 116, image::Rgb(rgb)).write_to(&mut bmp, image::ImageFormat::Bmp).expect("encode bmp");
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("Skin/MAIN.BMP", zip::write::SimpleFileOptions::default()).expect("start file");
+    zip.write_all(bmp.get_ref()).expect("write file");
+    zip.finish().expect("finish zip").into_inner()
+}
+
 #[cfg(test)]
 pub fn test_sheet(w: u32, h: u32, color: impl Fn(u32, u32, bool) -> [u8; 4]) -> Sprite {
     let px = (0..w * h).flat_map(|i| color(i % w, i / w, test_shape(i % w, i / w))).collect();

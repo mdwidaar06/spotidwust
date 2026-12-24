@@ -35,6 +35,7 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
             ("Ctrl M", "Winamp player"),
             ("Ctrl D", "Winamp player size"),
             ("Z X C V B", "Winamp player: back, play, pause, stop, next"),
+            ("K", "Winamp player: next skin"),
             ("Ctrl Shift P", "Pop-out player"),
             ("?", "This list"),
             ("Esc", "Close"),

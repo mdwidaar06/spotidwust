@@ -61,7 +61,7 @@ fn part(app: &App, tab: Tab, width: f32) -> iced::widget::Column<'_, Message> {
         Tab::Visualisers => visualisers::tab(app, width),
         Tab::Lyrics => lyrics::tab(app, width),
         Tab::Sound => column![section("Playback engine", super::engine::rows(app))].push(super::engine::soloist(app).map(|rows| section("Spotify Soloist", rows))).push(section("Equalizer", super::eq::rows(app))),
-        Tab::App => general::tab(app),
+        Tab::App => general::tab(app, width),
     }
 }
 

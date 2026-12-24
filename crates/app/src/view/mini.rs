@@ -21,7 +21,7 @@ use crate::skin::{Pixmap, Rect, Skin};
 use crate::ui::theme;
 use iced::advanced::mouse::{click, Click};
 use iced::widget::canvas::{self, gradient, Cache, Frame, Geometry, Path, Stroke};
-use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, Space};
+use iced::widget::{button, column, container, image, mouse_area, scrollable, stack, Space};
 use iced::{mouse, Background, Border, Color, Element, Font, Length, Padding, Point, Rectangle, Renderer, Shadow, Size, Theme};
 use spotidwid_core::listen::{BANDS, SCOPE};
 use spotidwid_core::queue::Repeat;
@@ -1509,21 +1509,6 @@ fn playlist(app: &App, s: f32) -> Element<'_, Message> {
 }
 
 // --- Settings ----------------------------------------------------------------------------------
-
-/// Settings: the skin's file name, or the built-in look.
-pub fn skin_note(app: &App) -> &str {
-    app.mini_skin_name().unwrap_or("Built-in Spotidwid Classic")
-}
-
-/// Settings: choose a skin, or go back to the built-in look.
-pub fn skin_controls(app: &App) -> Element<'_, Message> {
-    let choose = button(iced::widget::text("Choose…").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Mini(Mini::LoadSkin));
-    let mut controls = row![choose].spacing(theme::S2);
-    if app.prefs.mini_skin.is_some() {
-        controls = controls.push(button(iced::widget::text("Reset").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Mini(Mini::BuiltIn)));
-    }
-    controls.into()
-}
 
 /// Settings: open the mini player.
 pub fn open_button<'a>() -> Element<'a, Message> {

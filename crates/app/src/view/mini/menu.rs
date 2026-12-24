@@ -36,7 +36,8 @@ pub(super) fn view(app: &App, s: f32) -> Option<Element<'_, Message>> {
         item(scale == 1, "Normal size", "", Mini::Scale(1)),
         item(scale == 2, "Double size", "Ctrl+D", Mini::Scale(2)),
         item(scale == 3, "Triple size", "", Mini::Scale(3)),
-        Item { apart: true, ..item(false, "Load skin…", "", Mini::LoadSkin) },
+        Item { apart: true, ..item(false, "Add skins…", "", Mini::LoadSkin) },
+        item(false, "Next skin", "K", Mini::NextSkin),
         item(app.mini.skin.is_none(), "Built-in look", "", Mini::BuiltIn),
         Item { apart: true, ..item(false, "Back to Spotidwid", "Ctrl+M", Mini::Toggle) },
     ];
@@ -163,12 +164,12 @@ mod tests {
     #[test]
     fn the_rows_fill_the_menu() {
         let item = |apart| Item { checked: false, label: "", keys: "", does: Mini::Toggle, apart };
-        let menu = Menu { items: vec![item(false), item(false), item(false), item(true), item(false), item(true)], s: 2.0, face: Face::BuiltIn };
+        let menu = Menu { items: vec![item(false), item(false), item(false), item(true), item(false), item(false), item(true)], s: 2.0, face: Face::BuiltIn };
         let last = menu.rows().last().map(|(top, _)| top + MENU_ROW + EDGE);
         assert_eq!(last, Some(MENU_H));
         assert_eq!(menu.row_at(Point::new(5.0, EDGE)), Some(0));
         assert_eq!(menu.row_at(Point::new(5.0, EDGE + 3.0 * MENU_ROW + 1.0)), None, "on the line between two groups");
-        assert_eq!(menu.row_at(Point::new(5.0, MENU_H - EDGE - 1.0)), Some(5));
+        assert_eq!(menu.row_at(Point::new(5.0, MENU_H - EDGE - 1.0)), Some(6));
         assert_eq!(menu.row_at(Point::new(5.0, MENU_H - 1.0)), None);
     }
 }

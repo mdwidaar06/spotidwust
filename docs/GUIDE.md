@@ -83,7 +83,7 @@ one when the lyrics say when each is sung; otherwise the whole line does.
 </p>
 
 - **Pop-out player** (Ctrl Shift P): stays on top of your other windows. The queue and the lyrics pull down from it.
-- **Winamp player** (Ctrl M): the classic, with `.wsz` skins. Its text uses the skin's own letters.
+- **Winamp player** (Ctrl M): the classic, with `.wsz` skins. Its text uses the skin's own letters. Add several skins at once in Settings, App, or drop them on the window, and press K in the player for the next one.
 
 ## Updates
 

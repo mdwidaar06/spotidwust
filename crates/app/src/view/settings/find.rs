@@ -91,6 +91,7 @@ pub const INDEX: &[Entry] = &[
     at(Tab::App, "In use now", "cpu processor ram memory resources"),
     at(Tab::App, "Pop-out player", "widget mini small window"),
     at(Tab::App, "Winamp player", "classic skin mini wsz"),
+    at(Tab::App, "Winamp skins", "skins themes winamp wsz import add remove library mini player"),
     at(Tab::App, "Sign out", "account spotify log out"),
     at(Tab::App, "Keyboard shortcuts", "keys hotkeys"),
     at(Tab::App, "Updates", "version new check download"),

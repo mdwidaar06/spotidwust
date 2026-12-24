@@ -59,9 +59,14 @@ const PICTURE: f32 = 40.0;
 /// Tiles side by side in even rows that fill `width`.
 pub fn tiles<'a>(width: f32, tiles: Vec<Tile<'a>>) -> Element<'a, Message> {
     let per_row = even_rows(tiles.len(), width, TILE, theme::S2);
-    let tiles = tiles.into_iter().map(|t| {
+    let tiles = tiles.into_iter().map(|t| tile(t, PICTURE).into());
+    grid(tiles, per_row, theme::S2)
+}
+
+/// One of them, with a picture `picture_height` tall.
+pub fn tile<'a>(t: Tile<'a>, picture_height: f32) -> button::Button<'a, Message> {
         let label = one_line(t.label).size(theme::T_SMALL).font(if t.on { SEMIBOLD } else { Font::DEFAULT }).color(if t.on { theme::TEXT } else { theme::DIM });
-        let picture = container(still(t.picture)).width(Length::Fill).height(PICTURE).center_y(PICTURE).clip(true);
+        let picture = container(still(t.picture)).width(Length::Fill).height(picture_height).center_y(picture_height).clip(true);
         // A long name is cut off at the tile's edge rather than drawn over the next one.
         let label = container(label).max_width(f32::INFINITY).clip(true);
         button(column![picture, label].spacing(theme::S2).align_x(Alignment::Center).width(Length::Fill).clip(true))
@@ -69,9 +74,6 @@ pub fn tiles<'a>(width: f32, tiles: Vec<Tile<'a>>) -> Element<'a, Message> {
             .width(Length::Fill)
             .style(theme::option(t.on))
             .on_press(t.message)
-            .into()
-    });
-    grid(tiles, per_row, theme::S2)
 }
 
 /// `items` in rows of `per_row`, all of them equally wide.

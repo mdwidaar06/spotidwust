@@ -45,9 +45,9 @@ pub const SKIN_ROWS_TOP: f32 = 23.0;
 pub const SKIN_ROWS: usize = 4;
 /// The right-click menu, in skin pixels.
 pub const MENU_W: f32 = 152.0;
-pub const MENU_ROW: f32 = 16.0;
+pub const MENU_ROW: f32 = 14.0;
 pub const MENU_SEP: f32 = 5.0;
-pub const MENU_H: f32 = MENU_ROW * 6.0 + MENU_SEP * 2.0 + 4.0;
+pub const MENU_H: f32 = MENU_ROW * 7.0 + MENU_SEP * 2.0 + 4.0;
 // The main window is 116 px tall: only window shade needs more room.
 const _: () = assert!(MENU_H <= H);
 /// The marquee's width, and how far it moves at a time: a letter of a skin's.
@@ -124,7 +124,11 @@ pub enum Mini {
     Menu(Option<Point>),
     Scale(u8),
     LoadSkin,
-    SkinPicked(Option<PathBuf>),
+    SkinPicked(Vec<PathBuf>),
+    /// Puts on a skin of the library's.
+    Pick(String),
+    /// Built-in, then the library's one after another.
+    NextSkin,
     SkinLoaded(String, Result<Arc<Skin>, String>),
     /// Back to the built-in look.
     BuiltIn,
@@ -404,20 +408,34 @@ impl App {
                 self.mini.menu = None;
                 let pick = Task::perform(
                     async {
-                        let file = rfd::AsyncFileDialog::new().set_title("Choose a Winamp skin").add_filter("Winamp skin", &["wsz", "zip"]).pick_file().await?;
-                        Some(file.path().to_path_buf())
+                        let files = rfd::AsyncFileDialog::new().set_title("Choose Winamp skins").add_filter("Winamp skins", &["wsz", "zip"]).pick_files().await;
+                        files.unwrap_or_default().iter().map(|file| file.path().to_path_buf()).collect()
                     },
-                    |p| Message::Mini(Mini::SkinPicked(p)),
+                    |files| Message::Mini(Mini::SkinPicked(files)),
                 );
                 // The dialog mustn't open under the mini player.
                 self.mini_level(window::Level::Normal).chain(pick)
             }
-            Mini::SkinPicked(path) => {
-                let load = match path {
-                    Some(path) => self.mini_load(path.to_string_lossy().into_owned()),
-                    None => Task::none(),
-                };
-                Task::batch([self.mini_level(self.mini_top_level()), load])
+            Mini::SkinPicked(files) => {
+                let import = self.skins_import(files);
+                Task::batch([self.mini_level(self.mini_top_level()), import])
+            }
+            Mini::Pick(path) => {
+                self.mini.menu = None;
+                self.mini_load(path)
+            }
+            Mini::NextSkin => {
+                self.mini.menu = None;
+                // From the one being read, so that pressing on goes on.
+                let now = self.mini.loading.as_deref().or(self.prefs.mini_skin.as_deref());
+                match super::skins::after(&self.skins.list, now).map(str::to_string) {
+                    Some(path) => self.mini_load(path),
+                    None if now.is_some() => self.mini_update(Mini::BuiltIn),
+                    None => {
+                        self.toast("No skins added yet. Right-click and choose Add skins.");
+                        Task::none()
+                    }
+                }
             }
             Mini::SkinLoaded(path, result) => {
                 if self.mini.loading.as_deref() != Some(path.as_str()) {
@@ -598,6 +616,17 @@ impl App {
         window::maximize(id, false).chain(window::resize(id, want))
     }
 
+    /// The chosen skin's file was copied into the library.
+    pub(super) fn mini_skin_moved(&mut self, from: &str, to: String) -> Task<Message> {
+        if self.mini.loading.as_deref() == Some(from) {
+            return self.mini_load(to);
+        }
+        if self.mini.skin_path.as_deref() == Some(from) {
+            self.mini.skin_path = Some(to);
+        }
+        Task::none()
+    }
+
     fn mini_load(&mut self, path: String) -> Task<Message> {
         self.mini.loading = Some(path.clone());
         Task::perform(
@@ -711,6 +740,7 @@ impl App {
                 "c" => click(self, Control::Pause),
                 "v" => click(self, Control::Stop),
                 "b" => click(self, Control::Next),
+                "k" => Some(self.mini_update(Mini::NextSkin)),
                 _ => None,
             },
             Key::Named(Named::ArrowLeft | Named::ArrowRight) if plain && !mods.shift() => {
@@ -778,11 +808,6 @@ impl App {
             return None;
         }
         Some(time::every(Duration::from_millis(200)).map(|_| Message::Mini(Mini::Tick)))
-    }
-
-    /// The skin's name for Settings: the file's name, or None for the built-in look.
-    pub fn mini_skin_name(&self) -> Option<&str> {
-        self.prefs.mini_skin.as_deref().map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p))
     }
 }
 
