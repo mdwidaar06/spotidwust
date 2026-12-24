@@ -13,6 +13,7 @@
 use crate::auth::Grant;
 use crate::queue::{Item, Named};
 use parking_lot::Mutex;
+use reqwest::header::CONTENT_LENGTH;
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -138,6 +139,8 @@ impl WebApi {
             request = match body {
                 Some(Body::Json(v)) => request.json(v),
                 Some(Body::Jpeg(b64)) => request.header("Content-Type", "image/jpeg").body(b64.clone()),
+                // Spotify refuses a change that doesn't say that it's empty (411).
+                None if method != Method::GET => request.header(CONTENT_LENGTH, "0"),
                 None => request,
             };
             let response = request.send().await.map_err(ApiError::net)?;
@@ -720,6 +723,8 @@ mod against_a_server {
         method: String,
         /// Path and query, percent-decoded, without the `/v1` prefix.
         target: String,
+        /// How long it says its body is.
+        length: Option<usize>,
         body: Value,
     }
 
@@ -749,9 +754,8 @@ mod against_a_server {
                 let head = String::from_utf8_lossy(&data[..head_end]).to_string();
                 let length = head
                     .lines()
-                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
-                    .unwrap_or(0);
-                while data.len() < head_end + length {
+                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)));
+                while data.len() < head_end + length.unwrap_or(0) {
                     let n = socket.read(&mut buf).await.unwrap_or(0);
                     if n == 0 {
                         break;
@@ -762,7 +766,7 @@ mod against_a_server {
                 let method = first.next().unwrap_or("").to_string();
                 let target = decode(first.next().unwrap_or("").trim_start_matches("/v1"));
                 let body = serde_json::from_slice(&data[head_end..]).unwrap_or(Value::Null);
-                let request = Request { method, target, body };
+                let request = Request { method, target, length, body };
                 let (status, text) = answer(&request);
                 seen.lock().push(request);
                 let reply = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
@@ -796,6 +800,22 @@ mod against_a_server {
         api.library_set(Kind::Track, &ids(&["a", "b"]), true).await.unwrap();
         api.library_set(Kind::Track, &ids(&["a"]), false).await.unwrap();
         assert_eq!(calls(&log), ["PUT /me/library?uris=spotify:track:a,spotify:track:b", "DELETE /me/library?uris=spotify:track:a"]);
+    }
+
+    /// Spotify answers "Length Required (411)" to a change that doesn't say
+    /// how long it is, even when there's nothing in it.
+    #[tokio::test]
+    async fn every_change_says_how_long_it_is() {
+        let (api, log) = serve(|_| (200, String::new())).await;
+        api.remote(Method::PUT, "volume", &[("volume_percent", "40".into())]).await.unwrap();
+        api.remote(Method::POST, "next", &[]).await.unwrap();
+        api.remote_play("d", None).await.unwrap();
+        api.remote_play("d", Some(json!({}))).await.unwrap();
+        api.library_set(Kind::Track, &ids(&["a"]), true).await.unwrap();
+        api.library_set(Kind::Track, &ids(&["a"]), false).await.unwrap();
+        api.playback().await.unwrap();
+        let lengths: Vec<_> = log.lock().iter().map(|r| r.length).collect();
+        assert_eq!(lengths, [Some(0), Some(0), Some(0), Some(2), Some(0), Some(0), None]);
     }
 
     #[tokio::test]
