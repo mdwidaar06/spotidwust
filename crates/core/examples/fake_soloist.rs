@@ -41,6 +41,14 @@ async fn main() {
     let mut line = tokio_tungstenite::accept_async(stream).await.unwrap();
     // The Spotify app "pairs" it with this file, which stays, like the real one's sign-in.
     let session = data.join("session");
+    // It reads how good it may play once, as it starts.
+    let prefs = std::fs::read_to_string(data.join("settings/prefs")).unwrap_or_default();
+    let tier = match prefs.lines().find_map(|line| line.strip_prefix("audio.play_bitrate_enumeration=")) {
+        Some("3") => "high",
+        Some("4") => "very_high",
+        Some("5") => "lossless",
+        _ => "normal",
+    };
     let mut signed_in = None;
     let mut orders: Vec<Value> = Vec::new();
     // Asked how things are, it says what it was told, like the real one.
@@ -72,7 +80,7 @@ async fn main() {
         let answers = match what {
             "get_auth_state" => vec![json!({ "type": "auth_state", "logged_in": now })],
             "get_state" => vec![json!({ "type": "playback_state", "status": status, "is_active": true, "volume": volume, "item": song, "position": { "position_ms": 7000 },
-                "options": { "shuffle": false, "repeat": "off" }, "audio_quality": { "tier": "lossless", "source_bit_depth": 24 } })],
+                "options": { "shuffle": false, "repeat": "off" }, "audio_quality": { "tier": tier } })],
             "get_queue" => vec![json!({ "type": "queue_changed", "upcoming": [{ "uid": "2", "source": "queue", "item": { "uri": "spotify:track:two" } }] })],
             "pause" => vec![json!({ "type": "command_result", "command": what }), json!({ "type": "playback_changed", "status": "paused" })],
             "set_volume" => vec![json!({ "type": "volume_changed", "volume": asked["volume"] })],

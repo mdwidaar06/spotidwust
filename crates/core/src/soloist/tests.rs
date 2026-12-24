@@ -235,6 +235,21 @@ async fn it_says_what_it_plays_and_does_what_it_is_told() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn it_plays_as_well_as_it_was_told() {
+    let mut bench = Bench::new(archive(install::now(), "ok")).await;
+    std::fs::create_dir_all(bench.account()).unwrap();
+    std::fs::write(bench.account().join("session"), "").unwrap();
+    // Chosen while it runs: it starts again with the new wish.
+    for (run, (level, plays)) in [(0, Quality::Normal), (4, Quality::VeryHigh), (5, Quality::Lossless(None)), (3, Quality::High)].into_iter().enumerate() {
+        bench.soloist.start(Start { run: run as u64, volume: 0.5, wishes: Wishes { quality: level, normalise: true }, ..Start::default() }).await;
+        let said = bench.news("a quality", |e| if let Event::SoloistQuality(Some(quality)) = e { Some(quality) } else { None }).await;
+        assert_eq!(said, plays);
+    }
+    assert_eq!(bench.starts(), "4");
+    bench.done().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_start_stops_one_left_running() {
     let mut bench = Bench::new(archive(install::now(), "ok")).await;
     bench.start(1).await;
