@@ -6,7 +6,7 @@ name: Mac
 on:
   push:
     branches: [native-iced]
-    paths: ['.github/workflows/mac.yml', '.github/scripts/mac-try.sh', 'packaging/*mac*']
+    paths: ['.github/workflows/mac.yml', '.github/scripts/mac-try.sh', 'packaging/*mac*', 'crates/app/src/platform/**']
   workflow_dispatch:
 
 permissions:
