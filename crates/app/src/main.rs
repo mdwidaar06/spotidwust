@@ -11,6 +11,7 @@ mod pixelfont;
 mod platform;
 mod prefs;
 mod skin;
+mod slow;
 mod start;
 mod ui;
 mod view;

@@ -882,9 +882,7 @@ impl App {
             // Every playlist and album ever opened leaves its place here.
             self.prefs.scroll.retain(|page, _| !page.contains(':'));
         }
-        if let Err(e) = self.core.update_settings(|s| self.prefs.store(&mut s.ui)) {
-            log::warn!("couldn't save settings: {e}");
-        }
+        self.core.update_settings_soon(|s| self.prefs.store(&mut s.ui));
     }
 
     fn after_player_change(&mut self, old: &PlayerState) -> Task<Message> {
@@ -1259,6 +1257,7 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let _step = crate::slow::Step::of(&message);
         let task = self.handle(message);
         let task = Task::batch([task, self.friends_first_load(), self.sync_updates()]);
         // The taskbar's Play / Pause button follows playback, however it changed

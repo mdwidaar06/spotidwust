@@ -406,6 +406,7 @@ impl shader::Pipeline for Pipeline {
         let uniforms = layout("spotidwid glass uniforms", &[entry(0, uniform)]);
         let one = layout("spotidwid glass blur", &[entry(0, texture), entry(1, sampler)]);
         let two = layout("spotidwid glass surface", &[entry(0, texture), entry(1, sampler), entry(2, texture)]);
+        super::cover3d::get_ready(device, format);
         let maker = Maker { device: device.clone(), uniforms, one, two, format };
         let mut programs = Programs::default();
         // An old OpenGL driver may not draw into the blur's format. Then

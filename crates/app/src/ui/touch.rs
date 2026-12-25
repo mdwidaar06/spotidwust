@@ -716,6 +716,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Layer<'_, Message
     ) {
         // Every window draws through here.
         super::theme::set_software(renderer);
+        let _step = crate::slow::Step::new("drawing the window");
         let cursor = self.cursor(tree, cursor);
         self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
         let state = tree.state.downcast_ref::<State>();

@@ -19,6 +19,7 @@ use librespot_core::Session;
 use parking_lot::Mutex;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -86,10 +87,37 @@ pub enum Transport {
     Repeat(Repeat),
 }
 
+/// How long settings wait for more changes before they are saved.
+const SAVE_AFTER: Duration = Duration::from_millis(400);
+
+/// Settings on their way to the disk.
+#[derive(Default)]
+struct Saving {
+    /// Some are still to be saved.
+    due: AtomicBool,
+    /// Held while the file is written. Taken before the settings themselves.
+    file: Mutex<()>,
+}
+
+impl Saving {
+    fn save(&self, settings: &Mutex<Settings>, dir: &Path) {
+        let _file = self.file.lock();
+        if !self.due.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        // Copied first, so that nobody waits for the disk.
+        let now = settings.lock().clone();
+        if let Err(e) = now.save(dir) {
+            log::warn!("couldn't save settings: {e}");
+        }
+    }
+}
+
 pub struct Core {
     pub config_dir: PathBuf,
     pub cache_dir: PathBuf,
-    settings: Mutex<Settings>,
+    settings: Arc<Mutex<Settings>>,
+    saving: Arc<Saving>,
     /// What played last, until a player has taken it over.
     kept: Mutex<Option<Kept>>,
     pub http: reqwest::Client,
@@ -99,6 +127,8 @@ pub struct Core {
     engine: tokio::sync::Mutex<Option<Arc<Engine>>>,
     /// The connection to ask over while the built-in player isn't there.
     asking: Arc<tokio::sync::Mutex<Option<Session>>>,
+    /// Held while Soloist's queue is changed.
+    editing: tokio::sync::Mutex<()>,
     pub analyzer: Arc<Analyzer>,
     soloist: Soloist,
     /// The speakers the built-in player plays on.
@@ -148,12 +178,14 @@ impl Core {
             kept: Mutex::new(Kept::load(&config_dir)),
             config_dir,
             cache_dir,
-            settings: Mutex::new(settings),
+            settings: Arc::new(Mutex::new(settings)),
+            saving: Arc::default(),
             http,
             web_grant,
             playback_grant,
             engine: tokio::sync::Mutex::new(None),
             asking: Arc::default(),
+            editing: Default::default(),
             eq,
             events,
         }))
@@ -177,12 +209,36 @@ impl Core {
 
     /// Changes settings and saves them; if that fails, nothing has changed.
     pub fn update_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<()> {
+        let _file = self.saving.file.lock();
         let mut settings = self.settings.lock();
         let mut changed = settings.clone();
         change(&mut changed);
         changed.save(&self.config_dir)?;
         *settings = changed;
         Ok(())
+    }
+
+    /// Changes settings at once and saves them a moment later, on a thread of
+    /// its own: a disk or a virus scanner may take its time. Several changes
+    /// in a row are saved together.
+    pub fn update_settings_soon(&self, change: impl FnOnce(&mut Settings)) {
+        change(&mut self.settings.lock());
+        if self.saving.due.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (settings, saving, dir) = (self.settings.clone(), self.saving.clone(), self.config_dir.clone());
+        let later = move || {
+            std::thread::sleep(SAVE_AFTER);
+            saving.save(&settings, &dir);
+        };
+        if std::thread::Builder::new().name("settings".into()).spawn(later).is_err() {
+            self.save_now();
+        }
+    }
+
+    /// Saves what `update_settings_soon` has left to save.
+    pub fn save_now(&self) {
+        self.saving.save(&self.settings, &self.config_dir);
     }
 
     pub async fn auth_status(&self) -> AuthStatus {
@@ -427,7 +483,7 @@ impl Core {
     pub async fn transport(&self, action: Transport) -> Result<()> {
         if let Transport::Volume(v) = action {
             // Kept for the next start even if there's no player yet.
-            self.update_settings(|s| s.volume = v.clamp(0.0, 1.0))?;
+            self.update_settings_soon(|s| s.volume = v.clamp(0.0, 1.0));
         }
         let engine = match (self.player().await, action) {
             (Err(_), Transport::Volume(_)) => return Ok(()),
@@ -663,9 +719,27 @@ impl Core {
     /// Asks Soloist itself for `action`. `playing`: whether it plays now.
     pub async fn soloist_transport(&self, action: Transport, playing: bool) -> Result<()> {
         if let Transport::Volume(v) = action {
-            self.update_settings(|s| s.volume = v.clamp(0.0, 1.0))?; // for its next start
+            self.update_settings_soon(|s| s.volume = v.clamp(0.0, 1.0)); // for its next start
         }
         self.soloist.transport(action, playing).await
+    }
+
+    /// Changes what Soloist, the account's device `player`, has next. `uri`:
+    /// the song it is about. Either way Soloist is asked again, so that what
+    /// it really has is shown.
+    pub async fn soloist_queue_edit(&self, player: &str, edit: crate::reorder::Edit, uri: Option<&str>) -> Result<()> {
+        // One after the other: each starts from what the one before made.
+        let _turn = self.editing.lock().await;
+        let ask = async {
+            let session = self.connection().await?;
+            crate::reorder::edit(&session, player, edit, uri).await
+        };
+        let done = tokio::time::timeout(PATIENCE * 2, ask).await.unwrap_or_else(|_| Err(anyhow!("it took too long")));
+        if done.is_ok() {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        let _ = self.soloist.ask_queue().await;
+        done
     }
 
     pub async fn soloist_queue_add(&self, uris: &[String]) -> Result<()> {
@@ -704,6 +778,7 @@ impl Core {
 
     /// Saves the waveform being recorded and stops Soloist. Call on exit.
     pub fn shutdown(&self) {
+        self.save_now();
         self.analyzer.flush();
         self.soloist.close();
         if let Some(session) = self.asking.try_lock().ok().and_then(|mut slot| slot.take()) {
@@ -763,6 +838,28 @@ mod tests {
     }
 
     #[test]
+    fn many_changes_are_saved_together_a_moment_later() {
+        let dir = std::env::temp_dir().join(format!("spotidwid-test-{}", rand::random::<u32>()));
+        let core = Core::new(dir.join("config"), dir.join("cache"), crate::events::ignore()).unwrap();
+        let saved = || Settings::load(&dir.join("config")).volume;
+        let before = saved();
+        for i in 1..=20 {
+            core.update_settings_soon(|s| s.volume = f64::from(i) / 40.0);
+        }
+        assert_eq!((core.settings().volume, saved()), (0.5, before), "known at once, not on the disk yet");
+        let start = std::time::Instant::now();
+        while saved() != 0.5 {
+            assert!(start.elapsed() < Duration::from_secs(20), "never saved");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Closing the app doesn't wait for its turn.
+        core.update_settings_soon(|s| s.volume = 0.3);
+        core.shutdown();
+        assert_eq!(saved(), 0.3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn settings_that_cannot_be_saved_stay_as_they_were() {
         let dir = std::env::temp_dir().join(format!("spotidwid-test-{}", rand::random::<u32>()));
         let core = Core::new(dir.join("config"), dir.join("cache"), crate::events::ignore()).unwrap();
@@ -782,6 +879,8 @@ mod tests {
         core.update_settings(|s| s.engine = "soloist".into()).unwrap();
         assert!(core.transport(Transport::Play).await.unwrap_err().to_string().contains("Soloist"));
         assert!(core.engine.lock().await.is_none());
+        assert_eq!(core.settings().volume, 0.4);
+        core.save_now();
         assert_eq!(Settings::load(&dir.join("config")).volume, 0.4);
         let _ = std::fs::remove_dir_all(dir);
     }

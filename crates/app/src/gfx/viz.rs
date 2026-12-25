@@ -240,11 +240,10 @@ impl Block {
     /// small waves.
     fn calm(&mut self, n: usize) {
         let points = n.min(64);
-        let mut row: [f32; 64] = std::array::from_fn(|i| {
-            // As many as there are, or the mean of a few.
-            let (from, to) = (i * n / points, (i + 1) * n / points);
-            if i < points { (from..to).map(|k| self.get(0, k)).sum::<f32>() / (to - from) as f32 } else { 0.0 }
-        });
+        let all: [f32; SCOPE] = std::array::from_fn(|i| if i < n { self.get(0, i) } else { 0.0 });
+        // As many as there are, or each the mean of those it stands for.
+        let at = |i: usize| i as f32 / points as f32;
+        let mut row: [f32; 64] = std::array::from_fn(|i| if i < points { between(&all[..n], at(i), at(i + 1)) } else { 0.0 });
         soften(&mut row[..points]);
         soften(&mut row[..points]);
         for (i, v) in row[..points].iter().enumerate() {
@@ -1277,6 +1276,22 @@ pub mod tests {
         (all.levels, all.columns) = ([1.0; BANDS], [1.0; COLUMNS]);
         let calm = |m: &Meters| row(&show(Kind::Bars, window).laid_out(&Music::of(m), NORMAL, stage, 1.0));
         assert_eq!(calm(&none), calm(&all));
+    }
+
+    #[test]
+    fn the_soft_light_lies_under_its_bars_in_a_wide_window() {
+        // More bars than the soft light has points.
+        let stage = Rectangle { x: 0.0, y: 0.0, width: 2000.0, height: 400.0 };
+        let levels = dense();
+        let block = show(Kind::Bars, Place::Behind { reach: 170.0, strength: 1.0, soft: Some(0.5) }).laid_out(&music(&levels, &[levels; 2], &[0.2; SCOPE]), NORMAL, stage, 1.0);
+        let n = block.shape[1] as usize;
+        assert!(n > 64, "{n}");
+        for i in 0..32 {
+            let (left, right) = (block.get(4, i), block.get(4, 63 - i));
+            assert!((left - right).abs() < 0.03, "the same on both sides of the bass: {i}: {left} {right}");
+        }
+        let mean = |layer, points: usize| (0..points).map(|i| block.get(layer, i)).sum::<f32>() / points as f32;
+        assert!((mean(0, n) - mean(4, 64)).abs() < 0.03, "all of them are in it");
     }
 
     #[test]

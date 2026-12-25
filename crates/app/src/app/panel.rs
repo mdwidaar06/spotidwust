@@ -25,7 +25,8 @@ use iced::widget::scrollable::Viewport;
 use iced::Task;
 use serde_json::Value;
 use spotidwid_core::lyrics::Lyrics;
-use spotidwid_core::queue::{Item, List, Queue};
+use spotidwid_core::queue::{Item, List, Queue, Snapshot};
+use spotidwid_core::reorder::Edit;
 use spotidwid_core::Transport;
 use std::time::{Duration, Instant};
 
@@ -416,6 +417,12 @@ impl From<Pnl> for Message {
     }
 }
 
+/// Takes a song out of the queue shown.
+fn taken(q: &mut Snapshot, list: List, index: usize) -> Option<Item> {
+    let list = if list == List::Queue { &mut q.queue } else { &mut q.upcoming };
+    (index < list.len()).then(|| list.remove(index))
+}
+
 impl App {
     /// The lyrics are on screen: the lyrics panel, or the full-screen view's Lyrics tab.
     pub fn lyrics_visible(&self) -> bool {
@@ -428,7 +435,39 @@ impl App {
 
     /// The queue can be edited: playback runs on this computer.
     pub fn queue_editable(&self) -> bool {
-        self.demo || self.auth.engine_ready && self.ctl.devices.remote.is_none()
+        self.demo || self.auth.engine_ready && self.ctl.devices.remote.is_none() || self.soloist_plays() && self.auth.playback
+    }
+
+    /// Changes what Soloist has next (None: it isn't Soloist that plays). It
+    /// shows at once; if Soloist doesn't take it, its own queue comes back.
+    fn soloist_edit(&mut self, edit: Edit) -> Option<Task<Message>> {
+        if self.demo || !self.soloist_plays() {
+            return None;
+        }
+        let player = self.engine.bound.as_ref()?.id.clone();
+        // Songs added by hand play before the list goes on: they can't move into it.
+        let edit = match edit {
+            Edit::Move { list: List::Queue, from, to_list: List::Context, .. } => Edit::Move { list: List::Queue, from, to_list: List::Queue, to: self.queue.queue.len().saturating_sub(1) },
+            edit => edit,
+        };
+        let q = &mut self.queue;
+        let uri = match edit {
+            Edit::Clear => {
+                q.queue.clear();
+                None
+            }
+            Edit::Remove { list, index } => Some(taken(q, list, index)?.uri),
+            Edit::Move { list, from, to_list, to } => {
+                let item = taken(q, list, from)?;
+                let uri = item.uri.clone();
+                let list = if to_list == List::Queue { &mut q.queue } else { &mut q.upcoming };
+                list.insert(to.min(list.len()), item);
+                Some(uri)
+            }
+        };
+        let core = self.core.clone();
+        let done = |r: Result<(), String>| Message::Done(r.map_err(|e| format!("Soloist's queue stays as it was: {e}")));
+        Some(Task::perform(async move { core.soloist_queue_edit(&player, edit, uri.as_deref()).await.map_err(err) }, done))
     }
 
     /// A song of the queue can be played at once.
@@ -593,6 +632,9 @@ impl App {
                     self.queue = q.snapshot();
                     return Task::none();
                 }
+                if let Some(task) = self.soloist_edit(Edit::Remove { list, index }) {
+                    return task;
+                }
                 let core = self.core.clone();
                 return Task::perform(async move { core.queue_remove(list, index).await.map_err(err) }, Message::Done);
             }
@@ -601,6 +643,9 @@ impl App {
                     q.clear_queue();
                     self.queue = q.snapshot();
                     return Task::none();
+                }
+                if let Some(task) = self.soloist_edit(Edit::Clear) {
+                    return task;
                 }
                 let core = self.core.clone();
                 return Task::perform(async move { core.queue_clear().await.map_err(err) }, Message::Done);
@@ -928,6 +973,9 @@ impl App {
                     q.move_item(list, index, to_list, dest);
                     self.queue = q.snapshot();
                     return Task::none();
+                }
+                if let Some(task) = self.soloist_edit(Edit::Move { list, from: index, to_list, to: dest }) {
+                    return task;
                 }
                 let core = self.core.clone();
                 Task::perform(async move { core.queue_move(list, index, to_list, dest).await.map_err(err) }, Message::Done)

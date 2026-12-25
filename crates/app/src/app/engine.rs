@@ -1446,6 +1446,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn soloists_queue_can_be_changed() {
+        use crate::app::library::{Payload, Target};
+        use crate::app::panel::Pnl;
+        use spotidwid_core::queue::List;
+        let mut app = app("edit-queue");
+        look(&mut app, found(vec![device()], false));
+        let _ = app.soloist_heard(1, plays("a", true, true));
+        let next = Snapshot { queue: vec![named("q", "q"), named("r", "r")], upcoming: vec![named("b", "b"), named("c", "c"), named("d", "d")], ..Snapshot::default() };
+        let _ = app.soloist_queue(1, next);
+        assert!(!app.queue_editable(), "not without a connection of the app's own");
+        app.auth.playback = true;
+        assert!(app.queue_editable());
+        let shown = |app: &App| [&app.queue.queue, &app.queue.upcoming].map(|list| list.iter().map(|i| i.name.as_str()).collect::<String>());
+        let drop = |app: &mut App, list, index, to_list, to| {
+            let _ = app.queue_drop(Payload::Queue { list, index, uri: String::new(), label: String::new() }, Target::Queue(to_list, to));
+        };
+        // Before the row it's dropped on, wherever it comes from.
+        drop(&mut app, List::Context, 0, List::Context, 2);
+        assert_eq!(shown(&app), ["qr", "cbd"]);
+        drop(&mut app, List::Context, 2, List::Queue, 1);
+        assert_eq!(shown(&app), ["qdr", "cb"]);
+        // What was added by hand plays first, so there it stays.
+        drop(&mut app, List::Queue, 0, List::Context, 1);
+        assert_eq!(shown(&app), ["drq", "cb"]);
+        let _ = app.update(Pnl::Remove(List::Queue, 1).into());
+        assert_eq!(shown(&app), ["dq", "cb"]);
+        let _ = app.update(Pnl::Clear.into());
+        assert_eq!(shown(&app), ["", "cb"]);
+    }
+
+    #[tokio::test]
     async fn another_device_shows_its_own_queue() {
         let mut app = app("their-queue");
         look(&mut app, found(vec![phone(true), device()], true));

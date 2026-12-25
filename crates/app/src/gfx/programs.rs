@@ -28,7 +28,10 @@ impl<Key> Default for Programs<Key> {
 impl<Key: Eq + Hash + Copy + Debug + Send + 'static> Programs<Key> {
     /// Makes this one now, unless it's there.
     pub fn need(&mut self, key: Key, make: impl FnOnce() -> RenderPipeline) {
-        self.0.entry(key).or_default().get_or_init(|| timed(key, make));
+        self.0.entry(key).or_default().get_or_init(|| {
+            let _step = crate::slow::Step::new("a program for the graphics card");
+            timed(key, make)
+        });
     }
 
     /// Whether this one is there. The first to ask has it made on the side.
@@ -65,7 +68,8 @@ static CLOSING: AtomicBool = AtomicBool::new(false);
 /// Rings after each job.
 static BELL: Mutex<Option<bell::UnboundedSender<()>>> = Mutex::new(None);
 
-fn aside(job: impl FnOnce() + Send + 'static) {
+/// Does `job` on the thread on the side.
+pub fn aside(job: impl FnOnce() + Send + 'static) {
     let mut side = SIDE.lock().unwrap_or_else(|e| e.into_inner());
     let (jobs, _) = side.get_or_insert_with(|| {
         let (jobs, waiting) = mpsc::channel::<Job>();

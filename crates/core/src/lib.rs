@@ -18,6 +18,7 @@ pub mod meters;
 pub mod milk;
 pub mod playout;
 pub mod queue;
+pub mod reorder;
 pub mod secrets;
 pub mod service;
 pub mod sink;

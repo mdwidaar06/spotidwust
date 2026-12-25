@@ -160,6 +160,7 @@ impl Strain {
         if self.load > Self::TOO_MUCH {
             self.rest = (self.rest * 2).clamp(Self::REST.0, Self::REST.1);
             self.eased = Some(now + self.rest);
+            log::info!("slow: this computer doesn't keep up, so fewer pictures for {} s", self.rest.as_secs());
         }
     }
 }
@@ -401,8 +402,11 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Pacer {
             if !again && !early && pace.visuals {
                 live.count.one_more(now);
                 if state.due.is_none_or(|due| now >= due) {
-                    if let Some(before) = state.kept.replace(now).filter(|_| moving && pace.eased.is_some()) {
-                        live.strain.note(now - before, frame, now);
+                    if let Some(before) = state.kept.replace(now).filter(|_| moving) {
+                        crate::slow::frame(now.saturating_duration_since(before));
+                        if pace.eased.is_some() {
+                            live.strain.note(now - before, frame, now);
+                        }
                     }
                 }
             }

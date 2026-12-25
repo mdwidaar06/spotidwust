@@ -61,6 +61,12 @@ const CALM: i32 = 4;
 // stays readable; these few pixels are laid over it again at full light.
 var<private> vz_spark: vec4<f32>;
 
+// How many heights `layer` has: the calm one never more than 64, each of them
+// for a few of the bars when there are more.
+fn vz_points(layer: i32) -> f32 {
+    return select(u.viz.shape.y, min(u.viz.shape.y, 64.0), layer == CALM);
+}
+
 // Height `i` of `layer`.
 fn vz(layer: i32, i: i32) -> f32 {
     let count = i32(u.viz.shape.y);
@@ -166,10 +172,16 @@ fn vz_taper(at: VzAt) -> f32 {
 
 // How high the curve of `layer` stands at the pixel, and its slope in px per px.
 fn vz_height(at: VzAt, layer: i32, shift: f32) -> vec2<f32> {
-    let per = (at.count - 1.0) / at.width;
+    let per = (max(vz_points(layer), 2.0) - 1.0) / at.width;
     let c = vz_curve(layer, at.x * per + shift);
     let taper = vz_taper(at);
     return vec2<f32>((at.lift + c.x * at.reach) * taper, c.y * at.reach * per * taper);
+}
+
+// How much of the bass's light there is at `pitch`: all of it where the bass
+// is, none in the upper half, so that it never lights the far ends.
+fn vz_near_bass(pitch: f32) -> f32 {
+    return 1.0 - smoothstep(0.08, 0.5, pitch);
 }
 
 // How much the pixel lights up: what it belongs to stands high, or the bass
@@ -188,14 +200,15 @@ fn vz_shine(at: VzAt) -> f32 {
         // A curve lights up by the calm layer: by its own height the light
         // would end in an upright line wherever it is steep.
         let curve = u.viz.shape.x < 12.5;
-        high = vz_curve(select(0, CALM, curve), at.x / at.width * (at.count - 1.0)).x;
+        let layer = select(0, CALM, curve);
+        high = vz_curve(layer, at.x / at.width * (vz_points(layer) - 1.0)).x;
         if curve {
-            return u.viz.shine.x * smoothstep(0.3, 0.95, high) + u.viz.shine.y * mix(1.0, 0.45, pitch);
+            return u.viz.shine.x * smoothstep(0.3, 0.95, high) + u.viz.shine.y * vz_near_bass(pitch);
         }
     } else {
         high = vz(0, i32(clamp(at.x / at.width * at.count, 0.0, at.count - 1.0)));
     }
-    return u.viz.shine.x * smoothstep(0.5, 0.9, high) + u.viz.shine.y * mix(1.0, 0.45, pitch);
+    return u.viz.shine.x * smoothstep(0.5, 0.9, high) + u.viz.shine.y * vz_near_bass(pitch);
 }
 
 // `c` lit up by `k` (0..4): stronger, and nearer to white the more there is of it.
@@ -246,6 +259,9 @@ fn viz_light(p: vec2<f32>) -> vec4<f32> {
     if kind < 0.5 || kind > 1.5 && kind < 2.5 || kind > 4.5 && kind < 5.5 {
         // A curve's, all the way up from where it can reach.
         over = max(edge, stage.y + stage.w - lit.y - at.lift - at.reach);
+    } else if kind > 11.5 && kind < 12.5 {
+        // The blurred one has a long way to thin out in, above its highest point.
+        over = max(edge, at.reach * 0.85);
     }
     var sides = smoothstep(0.0, over, p.y - lit.y);
     if kind > 8.5 && kind < 9.5 || kind > 10.5 && kind < 11.5 || kind > 12.5 && kind < 15.5 {

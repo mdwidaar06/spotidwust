@@ -233,6 +233,11 @@ impl Soloist {
         self.order(vec![line::ask("skip_next"); n]).await
     }
 
+    /// Asks it what it has next.
+    pub async fn ask_queue(&self) -> Result<()> {
+        self.order(vec![line::ask_queue()]).await
+    }
+
     /// Asks it to say again what it plays.
     pub async fn say_again(&self) -> Result<()> {
         self.order(vec![line::ask("get_state")]).await

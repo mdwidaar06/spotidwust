@@ -24,6 +24,7 @@ use crate::prefs::{CoverChange, CoverStyle};
 use crate::ui::spring::Spring;
 use spotidwid_core::queue::Item;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub mod scene;
@@ -557,6 +558,7 @@ impl Pipeline {
             t.used = self.frame;
             return Some(key);
         }
+        let _step = crate::slow::Step::new("a big cover");
         let view = upload(device, queue, self.format, handle)?;
         self.textures.insert(key, Texture { view, used: self.frame });
         Some(key)
@@ -611,8 +613,30 @@ fn upload(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureForma
     Some(texture.create_view(&wgpu::TextureViewDescriptor::default()))
 }
 
-impl shader::Pipeline for Pipeline {
-    fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+/// The program, and how what it needs is laid out.
+#[derive(Clone)]
+struct Program {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+}
+
+/// The program, made as the app starts: a driver takes a while over it, and
+/// the first big cover may only come when the full-screen view opens.
+static EARLY: Mutex<Option<Arc<OnceLock<Program>>>> = Mutex::new(None);
+
+/// Starts on the program for big covers, on the side.
+pub fn get_ready(device: &wgpu::Device, format: wgpu::TextureFormat) {
+    let place = Arc::new(OnceLock::new());
+    *EARLY.lock().unwrap_or_else(|e| e.into_inner()) = Some(place.clone());
+    let device = device.clone();
+    super::programs::aside(move || {
+        place.get_or_init(|| Program::new(&device, format));
+    });
+}
+
+impl Program {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("spotidwid cover"),
             source: wgpu::ShaderSource::Wgsl(include_str!("cover3d.wgsl").into()),
@@ -660,6 +684,17 @@ impl shader::Pipeline for Pipeline {
             multiview: None,
             cache: None,
         });
+        Self { pipeline, layout, format }
+    }
+}
+
+impl shader::Pipeline for Pipeline {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let _step = crate::slow::Step::new("the program for covers");
+        let early = EARLY.lock().unwrap_or_else(|e| e.into_inner()).take();
+        // Still being made, it's waited for: that is sooner than starting over.
+        let early = early.map(|place| place.get_or_init(|| Program::new(device, format)).clone()).filter(|program| program.format == format);
+        let Program { pipeline, layout, .. } = early.unwrap_or_else(|| Program::new(device, format));
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("spotidwid cover sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,

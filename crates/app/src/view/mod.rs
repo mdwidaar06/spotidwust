@@ -241,6 +241,7 @@ fn time_left(ms: u32, duration: u32) -> String {
 /// Each window's view: the main window, or the pop-out player. Touches on
 /// either go through the touch layer (taps, scrolling with momentum, long holds).
 pub fn window(app: &App, id: window::Id) -> Element<'_, Message> {
+    let _step = crate::slow::Step::new("building the window");
     let pop_out = app.widget.id == Some(id);
     if app.in_tray && !pop_out {
         // Hidden, but still redrawn whenever the pop-out player changes.
