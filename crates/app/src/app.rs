@@ -331,6 +331,8 @@ pub struct App {
     pub maximized: bool,
     pub geometry: Option<Geometry>,
     pub toasts: Vec<String>,
+    /// What was just copied: its button shows a tick for a moment.
+    pub copied: Option<String>,
     /// How many toasts have gone: each new oldest one gets its own time.
     toasts_gone: u64,
     /// The keyboard shortcuts sheet is open.
@@ -585,6 +587,7 @@ impl App {
             geometry: prefs.window,
             prefs,
             toasts: Vec::new(),
+            copied: None,
             shortcuts: false,
             sidebar_peek: false,
             see_through: false,
@@ -719,6 +722,32 @@ impl App {
         let http = self.core.http.clone();
         let url = url.to_string();
         Task::perform(covers::fetch(http, url.clone(), px), move |l| Message::Cover(url, l))
+    }
+
+    /// A cover for a card or the top of a page, sharp on this screen.
+    fn card_cover(&mut self, url: &str) -> Task<Message> {
+        // The demo's, and a picture just chosen for a playlist, are here already.
+        if !url.starts_with("http") {
+            return Task::none();
+        }
+        let (key, px) = (self.covers.card_key(url), self.covers.card_px());
+        self.cover(&key, px)
+    }
+
+    /// The window is on another screen, or the interface has another size:
+    /// sharp covers for what is on show.
+    pub(crate) fn covers_rescaled(&mut self) -> Task<Message> {
+        if !self.covers.set_scale(self.interface_scale() * self.mini.os_scale()) {
+            return Task::none();
+        }
+        let page = self.page;
+        Task::batch([self.header_cover(page), self.browse_covers(page), self.entry_covers(), self.widget_art(), self.bar_cover()])
+    }
+
+    /// The player bar's cover.
+    pub(crate) fn bar_cover(&mut self) -> Task<Message> {
+        let Some(url) = self.player.item.as_ref().and_then(|i| i.image.clone()) else { return Task::none() };
+        self.card_cover(&url)
     }
 
     /// Covers for the rows on screen.
@@ -916,6 +945,7 @@ impl App {
         }
         // The song may be known before its cover is.
         tasks.push(self.ask_cover_colors());
+        tasks.push(self.bar_cover());
         let shown = self.player.playing && self.prefs.visualiser.on() && self.prefs.performance.visuals();
         let motion = self.motion_on();
         for (spring, on) in [(&mut self.motion.viz, shown), (&mut self.motion.play_shape, self.player.playing)] {
@@ -1018,7 +1048,7 @@ impl App {
             Page::Liked if shown => Some(LIKED_COLOR),
             Page::Album(_) | Page::Playlist(_) if shown => {
                 let cover = self.collections.get(&self.page).and_then(|c| c.image.as_deref());
-                cover.and_then(|url| self.covers.color(url).or_else(|| self.covers.color(&covers::thumb_url(url))))
+                cover.and_then(|url| self.covers.card_color(url))
             }
             _ => None,
         };
@@ -1345,7 +1375,7 @@ impl App {
                     if let Some(id) = self.window.filter(|_| !self.mini.open) {
                         // A window's place is told in its own scaled pixels, and asked for in the screen's.
                         let p = Point::new(p.x * self.interface_scale(), p.y * self.interface_scale());
-                        return window::is_maximized(id).map(move |m| Message::Placed(p, m));
+                        return is_maximized(id).map(move |m| Message::Placed(p, m));
                     }
                 }
                 window::Event::Resized(size) => {
@@ -1357,7 +1387,7 @@ impl App {
                     self.lyrics_relayout();
                     return match self.window.filter(|_| self.visible) {
                         Some(_) if self.mini.open => self.mini_resized(size),
-                        Some(id) => window::is_maximized(id).map(move |m| Message::Sized(size, m)),
+                        Some(id) => is_maximized(id).map(move |m| Message::Sized(size, m)),
                         None => Task::none(),
                     };
                 }
@@ -2205,6 +2235,16 @@ pub fn nav_index(page: Page) -> f32 {
         // Your Episodes and top music have no sidebar entry: nothing is marked.
         Page::Episodes | Page::Top => 99.0,
     }
+}
+
+/// Whether a window is maximised. On a Mac, iced's own question gives a window
+/// without a frame another style for a moment, which counts as a new size: asked
+/// at each new size, it would never end.
+fn is_maximized(id: window::Id) -> Task<bool> {
+    #[cfg(target_os = "macos")]
+    return window::run(id, platform::screen::filled_by);
+    #[cfg(not(target_os = "macos"))]
+    window::is_maximized(id)
 }
 
 #[allow(unused_variables)]

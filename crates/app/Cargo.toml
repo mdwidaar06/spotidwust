@@ -52,3 +52,6 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gd
 
 [target.'cfg(target_os = "macos")'.dependencies]
 raw-window-handle = "0.6"
+# The versions the tray icon already uses.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSScreen", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }

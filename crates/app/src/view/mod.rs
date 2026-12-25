@@ -178,6 +178,18 @@ pub fn icon_button<'a>(i: Icon, tip: &'a str, message: Message, active: bool) ->
     tip_for(bead(tip, 16.0, active, b), tip)
 }
 
+/// Copies the link of what a page shows; a tick once it has.
+fn copy_link<'a>(app: &App, uri: &str) -> Element<'a, Message> {
+    let url = spotidwid_core::web::open_url_of(uri);
+    let done = app.copied.as_ref() == Some(&url);
+    icon_button(if done { Icon::Check } else { Icon::Link }, if done { "Link copied" } else { "Copy link" }, Message::Lib(Lib::CopyLink(url)), done)
+}
+
+/// Whether a message says that something went well: it gets a tick.
+fn went_well(message: &str) -> bool {
+    ["Added", "Saved", "Removed", "Copied", "Link copied", "Plays next"].iter().any(|start| message.starts_with(start))
+}
+
 /// A hairline between the parts of a card.
 fn rule<'a>() -> Element<'a, Message> {
     container(Space::new().height(1)).width(Length::Fill).style(|_| container::Style { background: Some(iced::Background::Color(theme::border())), ..Default::default() }).into()
@@ -713,7 +725,7 @@ fn corner<'a>(app: &'a App, card: Option<Element<'a, Message>>) -> Element<'a, M
 
 fn toasts(app: &App) -> Element<'_, Message> {
     let list = column(app.toasts.iter().map(|t| {
-        let card = container(row![icon(Icon::Music, theme::ICON_ROW, theme::accent()), text(t.as_str()).size(theme::T_BODY)].spacing(theme::S3).align_y(Alignment::Center))
+        let card = container(row![icon(if went_well(t) { Icon::Check } else { Icon::Music }, theme::ICON_ROW, theme::accent()), text(t.as_str()).size(theme::T_BODY)].spacing(theme::S3).align_y(Alignment::Center))
             .padding([theme::S3, theme::S4])
             .max_width(420)
             .style(theme::card);

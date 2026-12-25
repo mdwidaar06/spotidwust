@@ -5400,7 +5400,7 @@ dependencies = [
 
 [[package]]
 name = "spotidwid"
-version = "0.7.11"
+version = "0.7.12"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5415,6 +5415,8 @@ dependencies = [
  "image",
  "log",
  "notify-rust",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "open",
  "raw-window-handle",
  "reqwest",
@@ -5435,7 +5437,7 @@ dependencies = [
 
 [[package]]
 name = "spotidwid-core"
-version = "0.7.11"
+version = "0.7.12"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

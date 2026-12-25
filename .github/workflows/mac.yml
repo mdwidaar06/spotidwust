@@ -6,7 +6,7 @@ name: Mac
 on:
   push:
     branches: [native-iced]
-    paths: ['.github/workflows/mac.yml', '.github/scripts/mac-try.sh', 'packaging/*mac*']
+    paths: ['.github/workflows/mac.yml', '.github/scripts/mac-try.sh', 'packaging/*mac*', 'crates/app/src/platform/**']
   workflow_dispatch:
 
 permissions:
@@ -19,18 +19,28 @@ concurrency:
 jobs:
   build:
     name: Disk image
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # Built once for the same code: a change to the test alone doesn't build again.
+      - uses: actions/cache@v4
+        id: built
+        with:
+          path: Spotidwid-macOS.dmg
+          key: mac-${{ hashFiles('crates/**', 'vendor/**', 'Cargo.toml', 'Cargo.lock', 'packaging/**') }}
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.built.outputs.cache-hit != 'true'
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+        if: steps.built.outputs.cache-hit != 'true'
         with:
           key: release
-      - run: cargo install cargo-packager --locked --version 0.11.8
+      - run: command -v cargo-packager || cargo install cargo-packager --locked --version 0.11.8
+        if: steps.built.outputs.cache-hit != 'true'
       - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
         run: |
           jq --arg root "$GITHUB_WORKSPACE" 'walk(if type == "string" and startswith("../") then $root + "/" + .[3:] else . end)
             | .beforePackagingCommand = "bash ../packaging/build-macos-universal.sh"' packaging/packager.json > packaging/ci.json
@@ -48,7 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]
+        os: [macos-15, macos-15-intel, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

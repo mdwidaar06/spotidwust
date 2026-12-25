@@ -475,7 +475,7 @@ impl App {
                 if os.is_finite() && os > 0.0 {
                     self.mini.os_scale = os;
                 }
-                Task::none()
+                self.covers_rescaled()
             }
             Mini::Scroll(by) => {
                 self.mini.pl_top = (self.mini.pl_top as i64 + by as i64).clamp(0, self.mini_max_top() as i64) as usize;

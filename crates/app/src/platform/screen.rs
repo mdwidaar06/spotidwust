@@ -62,6 +62,22 @@ pub fn refresh_rate(_: Option<usize>) -> Option<f32> {
     (hz > 1.0).then_some(hz as f32)
 }
 
+/// Whether a window fills its screen, but for the menu bar and the Dock.
+#[cfg(target_os = "macos")]
+pub fn filled_by(window: &dyn iced::window::Window) -> bool {
+    use objc2_app_kit::NSView;
+    use raw_window_handle::RawWindowHandle;
+    let Ok(handle) = window.window_handle() else { return false };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return false };
+    // SAFETY: the view lives as long as its window, and iced calls this on the main thread.
+    let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
+    let Some(window) = view.window() else { return false };
+    let Some(screen) = window.screen() else { return false };
+    let (window, free) = (window.frame(), screen.visibleFrame());
+    let near = |a: f64, b: f64| (a - b).abs() < 2.0;
+    near(window.origin.x, free.origin.x) && near(window.origin.y, free.origin.y) && near(window.size.width, free.size.width) && near(window.size.height, free.size.height)
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn refresh_rate(_: Option<usize>) -> Option<f32> {
     None

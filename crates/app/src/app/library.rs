@@ -773,6 +773,8 @@ pub enum Lib {
     /// Saving or removing a playlist or album failed: it was this before.
     SaveFailed(Page, bool, String),
     CopyLink(String),
+    /// The tick on the button that copied this has been seen.
+    Copied(String),
     FinderToggle(Page),
     FinderQuery(Page, String),
     FinderFire(Page, u64),
@@ -994,9 +996,16 @@ impl App {
         self.library.refresh();
     }
 
-    fn header_cover(&mut self, page: Page) -> Task<Message> {
+    /// Puts it on the clipboard, and a tick on its button for a moment.
+    pub(super) fn copy(&mut self, what: String) -> Task<Message> {
+        self.copied = Some(what.clone());
+        let seen = what.clone();
+        Task::batch([iced::clipboard::write(what), Task::perform(tokio::time::sleep(std::time::Duration::from_millis(1800)), move |()| Lib::Copied(seen.clone()).into())])
+    }
+
+    pub(super) fn header_cover(&mut self, page: Page) -> Task<Message> {
         match self.collections.get(&page).and_then(|c| c.image.clone()) {
-            Some(url) => self.cover(&url, 300),
+            Some(url) => self.card_cover(&url),
             None => Task::none(),
         }
     }
@@ -1062,6 +1071,8 @@ impl App {
     /// Covers for the entry rows on screen in Library, the sidebar and search.
     pub(super) fn entry_covers(&mut self) -> Task<Message> {
         let mut urls: Vec<String> = Vec::new();
+        // Those on cards.
+        let mut cards: Vec<String> = Vec::new();
         // Liked Songs is pinned above the playlists in the sidebar: row 0.
         let side = self.library.sidebar.window(self.library.playlists().len() + 1, self.sidebar_row());
         urls.extend(self.library.playlists()[side.start.saturating_sub(1)..side.end.saturating_sub(1)].iter().filter_map(Entry::thumb));
@@ -1075,19 +1086,23 @@ impl App {
                 let s = &self.search;
                 if s.tab == SearchTab::All {
                     for e in s.artists.iter().chain(&s.albums).chain(&s.playlists).chain(&s.shows).take(40) {
-                        urls.extend(e.thumb());
+                        cards.extend(e.image.clone());
                     }
+                    // The top result can be a song.
+                    cards.extend(s.songs.items.first().and_then(|t| t.image.clone()));
                 } else {
                     let list = s.entries(s.tab);
                     urls.extend(list[s.rows.window(list.len(), ENTRY_HEIGHT)].iter().filter_map(Entry::thumb));
                 }
                 if self.query_is_empty() {
-                    urls.extend(self.library.playlists().iter().take(12).filter_map(Entry::thumb));
+                    cards.extend(self.library.playlists().iter().take(12).filter_map(|e| e.image.clone()));
                 }
             }
             _ => {}
         }
-        Task::batch(urls.iter().map(|u| self.cover(u, crate::covers::THUMB_PX)).collect::<Vec<_>>())
+        let mut tasks: Vec<_> = urls.iter().map(|u| self.cover(u, crate::covers::THUMB_PX)).collect();
+        tasks.extend(cards.iter().map(|u| self.card_cover(u)));
+        Task::batch(tasks)
     }
 
     pub fn query_is_empty(&self) -> bool {
@@ -1465,7 +1480,12 @@ impl App {
             }
             Lib::CopyLink(url) => {
                 self.toast("Link copied");
-                return iced::clipboard::write(url);
+                return self.copy(url);
+            }
+            Lib::Copied(what) => {
+                if self.copied.as_ref() == Some(&what) {
+                    self.copied = None;
+                }
             }
             Lib::FinderToggle(page) => {
                 if let Some(c) = self.collections.get_mut(&page) {
@@ -1962,6 +1982,33 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn covers_come_as_big_as_they_are_shown() {
+        use std::io::{Read, Write};
+        // One address for every size, as Spotify's mixes have.
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(300, 300, image::Rgba([9, 120, 200, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/mix/1/en/default", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut one in server.incoming().flatten() {
+                let mut asked = [0; 2048];
+                let n = one.read(&mut asked).unwrap();
+                assert!(asked[..n].starts_with(b"GET /mix/1/en/default HTTP"), "nothing of ours in the address");
+                let _ = write!(one, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.get_ref().len());
+                let _ = one.write_all(png.get_ref());
+            }
+        });
+        let mut covers = crate::covers::Covers::default();
+        for (key, px) in [(crate::covers::thumb_url(&url), crate::covers::THUMB_PX), (covers.card_key(&url), covers.card_px())] {
+            let made = crate::covers::fetch(reqwest::Client::builder().no_proxy().build().unwrap(), key.clone(), px).await;
+            covers.put(key, made);
+        }
+        let wide = |h: Option<&iced::widget::image::Handle>| if let Some(iced::widget::image::Handle::Rgba { width, .. }) = h { *width } else { 0 };
+        assert_eq!((wide(covers.thumb(Some(&url)).as_ref()), wide(covers.card(&url))), (64, 176));
+        assert!(covers.card_color(&url).is_some());
+    }
 
     #[test]
     fn album_headers_say_single_ep_or_album() {

@@ -11,6 +11,8 @@ say() { printf '[%s] %s\n' "$1" "$2" | tee -a "$out/summary.txt"; [ "$1" != FAIL
 
 sw_vers | tee "$out/os.txt"; uname -m | tee -a "$out/os.txt"
 
+echo "reduce motion: $(defaults read com.apple.universalaccess reduceMotion 2> /dev/null || echo unset)" | tee -a "$out/os.txt"
+
 mount="$(mktemp -d)"
 hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount" > /dev/null && say PASS "the disk image opens" || say FAIL "the disk image doesn't open"
 [ -L "$mount/Applications" ] && say PASS "it has the link to Applications" || say FAIL "no link to Applications"
@@ -23,6 +25,9 @@ plutil -p "$app/Contents/Info.plist" > "$out/Info.txt"
 otool -L "$bin" > "$out/libraries.txt"
 grep -E '^\s+/(opt|usr/local)/' "$out/libraries.txt" && say FAIL "it needs libraries other Macs don't have" || say PASS "it needs only what every Mac has"
 
+# The processor time a process has used, in seconds.
+used() { ps -o cputime= -p "$1" | awk -F: '{ t = 0; for (i = 1; i <= NF; i++) t = t * 60 + $i; print t }'; }
+
 # try <name> <settings> <VAR=value>...: starts the app, takes a picture, measures and closes it.
 try() {
   local name="$1" settings="$2"; shift 2
@@ -34,22 +39,39 @@ try() {
   screencapture -x "$out/$name.png"
   if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
     # Processor time over ten seconds, and memory.
-    local a b; a="$(ps -o cputime= -p "$pid")"; sleep 10; b="$(ps -o cputime= -p "$pid")"
-    say PASS "$name: runs; processor time $a, ten seconds later $b; memory $(( $(ps -o rss= -p "$pid") / 1024 )) MB"
+    local a b; a="$(used "$pid")"; sleep 10; b="$(used "$pid")"
+    local busy; busy="$(echo "($b - $a) * 10 / 1" | bc)"
+    # Nothing plays on the first screen: it has to be all but idle.
+    [ "$name" != first ] || [ "$busy" -le 10 ] || say FAIL "first: busy without a reason"
+    say PASS "$name: runs; processor $busy %, ${a} s since the start; memory $(( $(ps -o rss= -p "$pid") / 1024 )) MB"
+    # What it is busy with, and how often macOS tells it something.
+    sample "$pid" 2 -file "$out/$name-sample.txt" > /dev/null 2>&1
     kill "$pid"; sleep 2; kill -9 "$pid" 2> /dev/null
   else
     say FAIL "$name: the app closed by itself"
   fi
   cp "$home/cache/spotidwid.log" "$out/$name-own.log" 2> /dev/null
-  grep -iE "panicked|ERROR" "$out/$name.log" "$out/$name-own.log" 2> /dev/null | head -5
+  echo "::group::$name: log"
+  sed -E 's/^\[[^ ]+ //; s/0x[0-9a-f]+/0x/g' "$out/$name.log" | sort | uniq -c | sort -rn | cut -c1-260 | head -${LINES_SHOWN:-25}
+  echo '::endgroup::'
+  if [ -s "$out/$name-sample.txt" ]; then
+    echo "::group::$name: busy with"
+    sed -n '/Sort by top of stack/,/Binary Images/p' "$out/$name-sample.txt" | head -25
+    echo '::endgroup::'
+  fi
+  # Artifacts can't be downloaded from everywhere: a smaller picture goes into the log.
+  sips -s format jpeg -s formatOptions 70 -Z 1100 "$out/$name.png" --out "$apps/$name.jpg" > /dev/null
+  echo "::group::$name: picture"; echo "base64 $name.jpg"; base64 -i "$apps/$name.jpg" | fold -w 4000; echo "end $name.jpg"; echo '::endgroup::'
 }
 
 window='"window":{"x":40,"y":60,"width":1200,"height":720}'
 try first "{\"ui\":{\"native\":{$window}}}"
+LINES_SHOWN=40 try told "{\"ui\":{\"native\":{$window}}}" RUST_LOG=info,winit=trace
+grep -B2 -A60 "Call graph" "$out/told-sample.txt" | cut -c1-200
 try home "{\"ui\":{\"native\":{$window}}}" SPOTIDWID_DEMO=1
 try settings "{\"ui\":{\"native\":{$window}}}" SPOTIDWID_DEMO=1 SPOTIDWID_DEMO_OPEN=settings
 try sound "{\"ui\":{\"native\":{$window}}}" SPOTIDWID_DEMO=1 SPOTIDWID_DEMO_OPEN=settings,sound
-try milkdrop "{\"ui\":{\"native\":{$window,\"milk\":{\"preset\":\"library:Ocean/martin - extreme heat\",\"behind\":true,\"strength\":1.0,\"every\":0}}}}" SPOTIDWID_DEMO=1
+try milkdrop "{\"ui\":{\"native\":{$window,\"motion\":\"on\",\"milk\":{\"preset\":\"library:Ocean/martin - extreme heat\",\"behind\":true,\"strength\":1.0,\"every\":0}}}}" SPOTIDWID_DEMO=1
 try small "{\"ui\":{\"native\":{$window,\"widget\":{\"position\":[610,80]}}}}" SPOTIDWID_DEMO=1 SPOTIDWID_DEMO_OPEN=mini,widget
 
 cp ~/Library/Logs/DiagnosticReports/spotidwid* "$out/" 2> /dev/null && say FAIL "macOS wrote crash reports"
