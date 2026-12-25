@@ -111,7 +111,7 @@ impl App {
             Acc::Close => {}
             Acc::CopyRedirect => {
                 self.toast("Copied. Paste it as the redirect URI in Spotify's dashboard.");
-                return iced::clipboard::write(self.auth.redirect_uri.clone());
+                return self.copy(self.auth.redirect_uri.clone());
             }
             Acc::Account => return self.update(Message::OpenUrl(ACCOUNT_URL.into())),
             Acc::Profile => {

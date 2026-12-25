@@ -16,7 +16,6 @@ use iced::widget::{button, column, container, image, mouse_area, responsive, row
 use iced::{gradient, Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Radians, Shadow};
 use spotidwid_core::auth::Kind;
 use spotidwid_core::queue::Item;
-use spotidwid_core::web::open_url_of;
 use spotidwid_core::Transport;
 use std::borrow::Borrow;
 
@@ -97,7 +96,7 @@ fn text_button<'a>(label: &'a str, message: Message) -> Element<'a, Message> {
 
 /// A round picture, cropped to fill the circle (artists).
 fn round<'a>(app: &'a App, url: Option<String>, size: f32) -> Element<'a, Message> {
-    match url.and_then(|u| app.covers.get(&u).cloned()) {
+    match url.and_then(|u| app.covers.card(&u).cloned()) {
         Some(h) => image(h).width(size).height(size).content_fit(ContentFit::Cover).border_radius(size / 2.0).into(),
         None => cover(app, None, size, true, Icon::User),
     }
@@ -233,7 +232,7 @@ fn artist_body<'a>(app: &'a App, page: Page, a: &'a ArtistPage, width: f32) -> E
         play_button(playing, (!a.top.items.is_empty()).then_some(m(Browse::Play(page, false)))),
         icon_button(Icon::Shuffle, if a.shuffling { "Getting songs ready…" } else { "Shuffle play" }, m(Browse::Play(page, true)), a.shuffling),
         follow_button(page, a.following),
-        icon_button(Icon::Link, "Copy link", Message::Lib(Lib::CopyLink(open_url_of(&a.uri))), false),
+        super::copy_link(app, &a.uri),
     ]
     .spacing(theme::S2)
     .align_y(Alignment::Center);
@@ -367,7 +366,7 @@ fn show_head<'a>(app: &'a App, page: Page, s: &'a ShowPage, width: f32) -> Eleme
     let actions = row![
         play_button(playing, (!s.episodes.list.items.is_empty()).then_some(m(Browse::Play(page, false)))),
         follow_button(page, s.following),
-        icon_button(Icon::Link, "Copy link", Message::Lib(Lib::CopyLink(open_url_of(&s.uri))), false),
+        super::copy_link(app, &s.uri),
     ]
     .spacing(theme::S2)
     .align_y(Alignment::Center);

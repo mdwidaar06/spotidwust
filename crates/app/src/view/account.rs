@@ -166,7 +166,7 @@ pub fn settings(app: &App) -> Vec<Element<'_, Message>> {
     vec![
         head.into(),
         setting("Your Client ID", "Spotidwid connects with the one you registered with Spotify.", own.into()),
-        setting("Redirect address", format!("{}  The same for everyone.", a.redirect_uri), action("Copy", Message::Account(Acc::CopyRedirect))),
+        setting("Redirect address", format!("{}  The same for everyone.", a.redirect_uri), action(if app.copied.as_ref() == Some(&a.redirect_uri) { "Copied ✓" } else { "Copy" }, Message::Account(Acc::CopyRedirect))),
         setting("Register Spotidwid", "It takes about two minutes in Spotify's developer dashboard.", action("Setup guide", Message::OpenUrl(GUIDE.into()))),
         setting("Authorize your Client ID", "For your library, search and playlists. Spotify opens in your browser.", web),
         setting("Authorize the built-in player", "Also gets artists' albums and popular songs, and Spotify's lyrics, when you play with Soloist.", player),

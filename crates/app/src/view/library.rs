@@ -22,7 +22,9 @@ fn m(l: Lib) -> Message {
 /// A cover from the cache, or a quiet placeholder with an icon.
 pub(super) fn cover<'a>(app: &'a App, url: Option<String>, size: f32, round: bool, placeholder: Icon) -> Element<'a, Message> {
     let radius = if round { size / 2.0 } else if size > 100.0 { 8.0 } else { 4.0 };
-    match url.and_then(|u| app.covers.get(&u).cloned()) {
+    // A thumbnail is enough for a row; anything bigger gets a sharp one.
+    let picture = url.and_then(|u| if size > 48.0 { app.covers.card(&u).cloned() } else { app.covers.thumb(Some(&u)) });
+    match picture {
         Some(h) => image(h).width(size).height(size).border_radius(theme::round(radius)).into(),
         None => container(icon(placeholder, (size * 0.38).clamp(14.0, 48.0), theme::FAINT))
             .center(size)
@@ -417,7 +419,7 @@ pub fn collection(app: &App, page: Page) -> Element<'_, Message> {
     }
     if !c.liked {
         // Liked Songs is private to you: it has no link.
-        actions = actions.push(icon_button(Icon::Link, "Copy link", m(Lib::CopyLink(spotidwid_core::web::open_url_of(&c.uri))), false));
+        actions = actions.push(super::copy_link(app, &c.uri));
     }
     actions = actions.push(Space::new().width(Length::Fill));
     let find = match (c.kind, c.liked) {

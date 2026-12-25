@@ -331,6 +331,8 @@ pub struct App {
     pub maximized: bool,
     pub geometry: Option<Geometry>,
     pub toasts: Vec<String>,
+    /// What was just copied: its button shows a tick for a moment.
+    pub copied: Option<String>,
     /// How many toasts have gone: each new oldest one gets its own time.
     toasts_gone: u64,
     /// The keyboard shortcuts sheet is open.
@@ -585,6 +587,7 @@ impl App {
             geometry: prefs.window,
             prefs,
             toasts: Vec::new(),
+            copied: None,
             shortcuts: false,
             sidebar_peek: false,
             see_through: false,
@@ -719,6 +722,32 @@ impl App {
         let http = self.core.http.clone();
         let url = url.to_string();
         Task::perform(covers::fetch(http, url.clone(), px), move |l| Message::Cover(url, l))
+    }
+
+    /// A cover for a card or the top of a page, sharp on this screen.
+    fn card_cover(&mut self, url: &str) -> Task<Message> {
+        // The demo's, and a picture just chosen for a playlist, are here already.
+        if !url.starts_with("http") {
+            return Task::none();
+        }
+        let (key, px) = (self.covers.card_key(url), self.covers.card_px());
+        self.cover(&key, px)
+    }
+
+    /// The window is on another screen, or the interface has another size:
+    /// sharp covers for what is on show.
+    pub(crate) fn covers_rescaled(&mut self) -> Task<Message> {
+        if !self.covers.set_scale(self.interface_scale() * self.mini.os_scale()) {
+            return Task::none();
+        }
+        let page = self.page;
+        Task::batch([self.header_cover(page), self.browse_covers(page), self.entry_covers(), self.widget_art(), self.bar_cover()])
+    }
+
+    /// The player bar's cover.
+    pub(crate) fn bar_cover(&mut self) -> Task<Message> {
+        let Some(url) = self.player.item.as_ref().and_then(|i| i.image.clone()) else { return Task::none() };
+        self.card_cover(&url)
     }
 
     /// Covers for the rows on screen.
@@ -913,6 +942,7 @@ impl App {
         }
         // The song may be known before its cover is.
         tasks.push(self.ask_cover_colors());
+        tasks.push(self.bar_cover());
         let shown = self.player.playing && self.prefs.visualiser.on() && self.prefs.performance.visuals();
         let motion = self.motion_on();
         for (spring, on) in [(&mut self.motion.viz, shown), (&mut self.motion.play_shape, self.player.playing)] {
@@ -1015,7 +1045,7 @@ impl App {
             Page::Liked if shown => Some(LIKED_COLOR),
             Page::Album(_) | Page::Playlist(_) if shown => {
                 let cover = self.collections.get(&self.page).and_then(|c| c.image.as_deref());
-                cover.and_then(|url| self.covers.color(url).or_else(|| self.covers.color(&covers::thumb_url(url))))
+                cover.and_then(|url| self.covers.card_color(url))
             }
             _ => None,
         };

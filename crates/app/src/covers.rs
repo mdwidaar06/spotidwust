@@ -1,5 +1,6 @@
 //! Cover art: downloaded once, decoded off the UI thread into RGBA at the
-//! size it is shown (64 px thumbnails in lists), cached in memory. The ones
+//! size it is shown (64 px thumbnails in lists, sharp ones on cards and at the
+//! top of pages), cached in memory. The ones
 //! not looked at for longest go first when there are too many.
 use iced::widget::image;
 use spotidwid_core::color::{pick_color, pick_colors, Rgb};
@@ -22,6 +23,8 @@ pub struct Covers {
     /// Counts the looks at them: each entry has the number of its last.
     looks: Cell<u64>,
     colors: HashMap<String, Rgb>,
+    /// How many of the screen's pixels one of the interface's takes (0: not known, so 1).
+    scale: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -40,6 +43,9 @@ const MOST_BYTES: usize = 64 << 20;
 /// The size covers are fetched at for lists, the player bar and the queue.
 pub const THUMB_PX: u32 = 64;
 
+/// The widest a cover is shown on a card or at the top of a page, in the interface's pixels.
+const CARD: f32 = 176.0;
+
 /// The address of a cover's list thumbnail.
 pub fn thumb_url(url: &str) -> String {
     spotidwid_core::web::thumb(url, THUMB_PX)
@@ -49,6 +55,41 @@ impl Covers {
     /// A cover's list thumbnail, once it has loaded.
     pub fn thumb(&self, url: Option<&str>) -> Option<image::Handle> {
         self.get(&thumb_url(url?)).cloned()
+    }
+
+    /// How big the screen shows the interface. True when it changed: covers
+    /// already here for cards aren't sharp any more.
+    pub fn set_scale(&mut self, scale: f32) -> bool {
+        let before = self.card_px();
+        self.scale = scale;
+        self.card_px() != before
+    }
+
+    /// How many pixels a cover on a card needs to be sharp.
+    pub fn card_px(&self) -> u32 {
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        (CARD * scale.clamp(1.0, 3.5)).ceil() as u32
+    }
+
+    /// What a card's cover is kept under. Pictures that have one address for
+    /// every size (playlists, mixes, artists) keep their thumbnail apart by
+    /// the part after the #, which is never sent.
+    pub fn card_key(&self, url: &str) -> String {
+        if url.starts_with("demo://") {
+            return format!("{url}/big");
+        }
+        let px = self.card_px();
+        format!("{}#{px}", spotidwid_core::web::thumb(url, px))
+    }
+
+    /// A cover for a card or the top of a page; its thumbnail until it's here.
+    pub fn card(&self, url: &str) -> Option<&image::Handle> {
+        self.get(&self.card_key(url)).or_else(|| self.get(&thumb_url(url)))
+    }
+
+    /// The colour of a card's cover, or of its thumbnail.
+    pub fn card_color(&self, url: &str) -> Option<Rgb> {
+        self.color(&self.card_key(url)).or_else(|| self.color(&thumb_url(url)))
     }
 
     pub fn get(&self, url: &str) -> Option<&image::Handle> {
@@ -135,7 +176,7 @@ impl Covers {
 
 /// Downloads and decodes a cover to `px` square, picking its colour on the way.
 pub async fn fetch(http: reqwest::Client, url: String, px: u32) -> Option<Loaded> {
-    let bytes = http.get(&url).send().await.ok()?.error_for_status().ok()?.bytes().await.ok()?;
+    let bytes = http.get(url.split('#').next()?).send().await.ok()?.error_for_status().ok()?.bytes().await.ok()?;
     tokio::task::spawn_blocking(move || {
         let img = ::image::load_from_memory(&bytes).ok()?;
         let small = img.thumbnail_exact(32, 32).into_rgba8();
@@ -172,6 +213,25 @@ mod tests {
         assert!(covers.map.len() <= MAX);
         assert!(covers.get(&(MAX * 2 - 1).to_string()).is_some());
         assert!(covers.want("30"), "it went, and is fetched again");
+    }
+
+    #[test]
+    fn a_card_has_a_sharp_cover_next_to_the_rows_thumbnail() {
+        let mut covers = Covers::default();
+        // A mix has one address for every size: Home's rows fetched its thumbnail first.
+        let mix = "https://dailymix-images.scdn.co/v2/img/x/1/en/default";
+        covers.put(thumb_url(mix), picture(64));
+        let wide = |h: Option<&image::Handle>| h.map(|h| if let image::Handle::Rgba { width, .. } = h { *width } else { 0 });
+        assert_eq!(wide(covers.card(mix)), Some(64), "until the sharp one is here");
+        let key = covers.card_key(mix);
+        assert!(covers.want(&key), "the thumbnail doesn't stand in its way");
+        covers.put(key, picture(covers.card_px()));
+        assert_eq!((wide(covers.card(mix)), wide(covers.thumb(Some(mix)).as_ref())), (Some(176), Some(64)));
+        // Albums have files of 64, 300 and 640 pixels: the one that's enough is asked for.
+        let album = "https://i.scdn.co/image/ab67616d00004851abcdef";
+        assert_eq!(covers.card_key(album), "https://i.scdn.co/image/ab67616d00001e02abcdef#176");
+        assert!(covers.set_scale(2.0) && !covers.set_scale(2.0));
+        assert_eq!(covers.card_key(album), "https://i.scdn.co/image/ab67616d0000b273abcdef#352");
     }
 
     #[test]

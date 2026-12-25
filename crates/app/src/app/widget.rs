@@ -649,7 +649,7 @@ impl App {
             return Task::none();
         }
         let Some(url) = self.player.item.as_ref().and_then(|i| i.image.clone()) else { return Task::none() };
-        self.cover(&spotidwid_core::web::thumb(&url, 300), 160)
+        self.card_cover(&url)
     }
 
     /// The add button: a song not saved yet is saved right here (the tick is

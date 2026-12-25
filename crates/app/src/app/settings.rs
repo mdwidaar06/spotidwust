@@ -716,13 +716,14 @@ impl App {
         self.save_prefs();
         self.apply_fonts();
         self.sync_scene();
+        let covers = self.covers_rescaled();
         let player = self.player.clone();
         // On Windows 11 the window itself has corners too.
         let corners = match self.window.filter(|_| !self.mini.open) {
             Some(id) => super::mini::square_corners(id, self.prefs.corners == Corners::Square),
             None => Task::none(),
         };
-        Task::batch([corners, self.after_player_change(&player)])
+        Task::batch([covers, corners, self.after_player_change(&player)])
     }
 
     /// Sets the interface in the fonts Settings asks for.

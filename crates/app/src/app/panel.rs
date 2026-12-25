@@ -84,7 +84,13 @@ pub fn big_art(url: &str) -> String {
     if url.starts_with("demo://") {
         format!("{url}/big")
     } else {
-        spotidwid_core::web::thumb(url, 640)
+        let big = spotidwid_core::web::thumb(url, 640);
+        // One address for every size: kept apart from the thumbnail.
+        if big == crate::covers::thumb_url(url) {
+            format!("{big}#640")
+        } else {
+            big
+        }
     }
 }
 

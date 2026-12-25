@@ -18,8 +18,6 @@ use std::time::{Duration, Instant};
 
 /// Episode rows: cover, title, two lines of description and a footer.
 pub const EPISODE_ROW: f32 = 128.0;
-/// Episode covers show at 96 px; decoded a little larger to stay sharp.
-const EPISODE_COVER_PX: u32 = 128;
 /// Rows that stand in for the popular songs while they load.
 pub const POPULAR: usize = 5;
 /// Episodes of a podcast, and saved episodes, fetched at most.
@@ -872,28 +870,28 @@ impl App {
         ((self.window_size.width / 140.0).ceil() as usize).clamp(4, 20)
     }
 
-    fn covers_for(&mut self, urls: Vec<(String, u32)>) -> Task<Message> {
-        Task::batch(urls.into_iter().map(|(u, px)| self.cover(&u, px)).collect::<Vec<_>>())
+    fn covers_for(&mut self, urls: Vec<String>) -> Task<Message> {
+        Task::batch(urls.iter().map(|u| self.card_cover(u)).collect::<Vec<_>>())
     }
 
     /// The artist picture, the latest release and the discography cards on show.
     fn artist_covers(&mut self, page: Page) -> Task<Message> {
         let fit = self.cards_fit();
         let Some(a) = self.browse.artists.get(&page) else { return Task::none() };
-        let mut urls: Vec<(String, u32)> = a.image.iter().map(|u| (u.clone(), 300)).collect();
-        urls.extend(a.latest.and_then(|l| a.releases[l].thumb()).map(|u| (u, crate::covers::THUMB_PX)));
+        let mut urls: Vec<String> = a.image.iter().cloned().collect();
+        urls.extend(a.latest.and_then(|l| a.releases[l].image.clone()));
         for (g, list) in &a.groups {
             let n = if a.expanded.contains(g) { GRID_MAX } else { fit };
-            urls.extend(list.iter().take(n).filter_map(|&i| a.releases[i].thumb()).map(|u| (u, crate::covers::THUMB_PX)));
+            urls.extend(list.iter().take(n).filter_map(|&i| a.releases[i].image.clone()));
         }
         self.covers_for(urls)
     }
 
     /// A podcast's picture and the covers of the episode rows on screen.
     fn show_covers(&mut self, page: Page) -> Task<Message> {
-        let mut urls: Vec<(String, u32)> = self.browse.shows.get(&page).and_then(|s| s.image.clone()).map(|u| (u, 300)).into_iter().collect();
+        let mut urls: Vec<String> = self.browse.shows.get(&page).and_then(|s| s.image.clone()).into_iter().collect();
         if let Some(e) = self.episodes(page) {
-            urls.extend(e.list.items[e.list.window()].iter().filter_map(|i| i.image.clone()).map(|u| (u, EPISODE_COVER_PX)));
+            urls.extend(e.list.items[e.list.window()].iter().filter_map(|i| i.image.clone()));
         }
         self.covers_for(urls)
     }
@@ -903,11 +901,11 @@ impl App {
         let fit = self.cards_fit();
         let t = &self.browse.top;
         let n = if t.all_artists { GRID_MAX } else { fit };
-        let urls = t.current().artists.iter().take(n).filter_map(Entry::thumb).map(|u| (u, crate::covers::THUMB_PX)).collect();
+        let urls = t.current().artists.iter().take(n).filter_map(|e| e.image.clone()).collect();
         Task::batch([self.covers_for(urls), self.visible_covers(Page::Top)])
     }
 
-    fn browse_covers(&mut self, page: Page) -> Task<Message> {
+    pub(super) fn browse_covers(&mut self, page: Page) -> Task<Message> {
         match page {
             Page::Artist(_) => Task::batch([self.visible_covers(page), self.artist_covers(page)]),
             Page::Show(_) | Page::Episodes => self.show_covers(page),
@@ -920,7 +918,7 @@ impl App {
     fn shelf_covers(&mut self) -> Task<Message> {
         let fit = self.cards_fit();
         let shown = self.browse.shelves.list.iter().flat_map(|s| s.cards.iter().take(if s.open { GRID_MAX } else { fit }));
-        let urls = shown.filter_map(Entry::thumb).map(|u| (u, crate::covers::THUMB_PX)).collect();
+        let urls = shown.filter_map(|e| e.image.clone()).collect();
         self.covers_for(urls)
     }
 

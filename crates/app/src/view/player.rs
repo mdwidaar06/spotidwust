@@ -18,7 +18,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     let item = app.player.item.as_ref();
 
     // --- Left: cover, title, artist, heart -----------------------------------
-    let cover: Element<'_, Message> = match app.covers.thumb(item.and_then(|i| i.image.as_deref())) {
+    let cover: Element<'_, Message> = match item.and_then(|i| i.image.as_deref()).and_then(|u| app.covers.card(u)).cloned() {
         Some(handle) => image(handle).width(48).height(48).border_radius(theme::radius_cover()).into(),
         None => container(icon(Icon::Music, theme::ICON_PLAYER, theme::FAINT))
             .center(48)

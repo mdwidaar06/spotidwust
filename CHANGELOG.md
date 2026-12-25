@@ -4,6 +4,19 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.12] - 2026-12-25
+
+Sharp covers everywhere.
+
+### Fixed
+- **Playlist, album, artist and podcast covers are sharp** on Home, at the top of their pages, in search, in the player bar
+  and in the pop-out player, with the built-in player and with Spotify Soloist. They were stretched from the small pictures
+  meant for lists. They also fit your screen's scaling and the interface size you chose.
+
+### New
+- **A tick when something worked:** the *Copy link* button turns into one for a moment, and so do the messages for what was
+  added, saved, removed or copied.
+
 ## [0.7.11] - 2026-12-25
 
 Faster, steadier and prettier water: the last update before 0.8.0.
