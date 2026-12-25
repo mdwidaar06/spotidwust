@@ -11,6 +11,8 @@ say() { printf '[%s] %s\n' "$1" "$2" | tee -a "$out/summary.txt"; [ "$1" != FAIL
 
 sw_vers | tee "$out/os.txt"; uname -m | tee -a "$out/os.txt"
 
+echo "reduce motion: $(defaults read com.apple.universalaccess reduceMotion 2> /dev/null || echo unset)" | tee -a "$out/os.txt"
+
 mount="$(mktemp -d)"
 hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount" > /dev/null && say PASS "the disk image opens" || say FAIL "the disk image doesn't open"
 [ -L "$mount/Applications" ] && say PASS "it has the link to Applications" || say FAIL "no link to Applications"
@@ -69,7 +71,7 @@ grep -B2 -A60 "Call graph" "$out/told-sample.txt" | cut -c1-200
 try home "{\"ui\":{\"native\":{$window}}}" SPOTIDWID_DEMO=1
 try settings "{\"ui\":{\"native\":{$window}}}" SPOTIDWID_DEMO=1 SPOTIDWID_DEMO_OPEN=settings
 try sound "{\"ui\":{\"native\":{$window}}}" SPOTIDWID_DEMO=1 SPOTIDWID_DEMO_OPEN=settings,sound
-try milkdrop "{\"ui\":{\"native\":{$window,\"milk\":{\"preset\":\"library:Ocean/martin - extreme heat\",\"behind\":true,\"strength\":1.0,\"every\":0}}}}" SPOTIDWID_DEMO=1 RUST_LOG=info,wgpu=info,naga=info
+try milkdrop "{\"ui\":{\"native\":{$window,\"motion\":\"on\",\"milk\":{\"preset\":\"library:Ocean/martin - extreme heat\",\"behind\":true,\"strength\":1.0,\"every\":0}}}}" SPOTIDWID_DEMO=1
 try small "{\"ui\":{\"native\":{$window,\"widget\":{\"position\":[610,80]}}}}" SPOTIDWID_DEMO=1 SPOTIDWID_DEMO_OPEN=mini,widget
 
 cp ~/Library/Logs/DiagnosticReports/spotidwid* "$out/" 2> /dev/null && say FAIL "macOS wrote crash reports"
