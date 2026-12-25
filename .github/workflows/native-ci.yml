@@ -34,3 +34,11 @@ jobs:
             libasound2-dev libdbus-1-dev libxkbcommon-dev libssl-dev libwayland-dev
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+        if: runner.os != 'macOS'
+      # GitHub's Macs are too small to play in time while hundreds of other
+      # tests run. There the sound's tests go one by one, after the others.
+      - name: Tests on a Mac
+        if: runner.os == 'macOS'
+        run: |
+          cargo test --workspace --locked -- --skip output::tests:: --skip engine::tests::
+          cargo test --workspace --locked -- --test-threads=1 output::tests:: engine::tests::

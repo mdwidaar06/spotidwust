@@ -149,8 +149,8 @@ struct Shared {
     eq: Arc<Equalizer>,
 }
 
-/// Asks for this thread to be woken on time. A Mac lets the others sleep on
-/// for a tenth of a second and more, to save power, and the sound would stop.
+/// Asks for this thread to be woken on time: a Mac may let others sleep a
+/// little longer to save power, and a late one leaves a hole in the sound.
 fn urgent() {
     #[cfg(target_os = "macos")]
     // SAFETY: it only changes how the thread that calls it is scheduled.
