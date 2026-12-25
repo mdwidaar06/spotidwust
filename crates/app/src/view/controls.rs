@@ -287,12 +287,14 @@ pub(super) fn output_row(app: &App) -> Element<'_, Message> {
     let gone = chosen.iter().filter(|c| list.iter().all(|s| s.id != c.id));
     let options: Vec<Speaker> = std::iter::once(Speaker(None)).chain(gone.chain(list).cloned().map(|s| Speaker(Some(s)))).collect();
     let on = options.iter().find(|o| o.0.as_ref().map(|s| &s.id) == chosen.as_ref().map(|s| &s.id)).cloned();
+    // As high as it needs to be; a long list scrolls.
+    let menu = if options.len() > 9 { Length::Fixed(280.0) } else { Length::Shrink };
     let pick = pick_list(options, on, |o: Speaker| Message::Ctl(Ctl::UseSpeakers(o.0)))
         .on_open(Message::Ctl(Ctl::FindSpeakers))
         .text_size(theme::T_BODY)
         .padding([6.0, theme::S3])
         .width(280)
-        .menu_height(280.0)
+        .menu_height(menu)
         .style(theme::pick)
         .menu_style(theme::pick_menu);
     setting(LABEL, note, pick.into())
@@ -305,7 +307,7 @@ struct Speaker(Option<Speakers>);
 impl std::fmt::Display for Speaker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         /// The longest name that fits on the line, in letters.
-        const FITS: usize = 34;
+        const FITS: usize = 30;
         let name = self.0.as_ref().map_or(SYSTEM_DEFAULT, |s| &s.name);
         match name.char_indices().nth(FITS) {
             Some((end, _)) => write!(f, "{}…", name[..end].trim_end()),
@@ -457,7 +459,7 @@ mod tests {
         let named = |name: &str| Speaker(Some(Speakers { id: "1".into(), name: name.into() })).to_string();
         assert_eq!(Speaker(None).to_string(), "System default");
         assert_eq!(named("Kopfhörer"), "Kopfhörer");
-        assert_eq!(named("Kopfhörer (Momentum 4 Wireless Stereo)"), "Kopfhörer (Momentum 4 Wireless Ste…");
+        assert_eq!(named("Kopfhörer (Momentum 4 Wireless Stereo)"), "Kopfhörer (Momentum 4 Wireless…");
     }
 
     #[test]

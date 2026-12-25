@@ -26,18 +26,9 @@ The version in `Cargo.toml` stays as it is until 0.8.0 is finished: raising it p
 
 ## Left
 
-1. **Output picker in Settings, Sound** (`view/engine.rs`, `app/engine.rs`, `find.rs`): a list with "The computer's
-   default" and what `output::devices()` returns. That call may take a moment: never while drawing, but when the tab or the
-   list is opened. Say so when the chosen device isn't plugged in (the default one plays then). A made-up list in demo mode.
-   Soloist always plays on the computer's default device: say that too.
-2. **Equalizer**: name the device it is for, under its switch.
-3. **Lyrics timing**: a slider in Settings, Lyrics, up to 3 s earlier or later, in tenths. The simplest way is to move the
-   times in the lyrics when they arrive and when the slider moves (keep the ones that came), so a click on a line still
-   goes to where it is sung. Then `lyrics_restyle`.
-4. **Try the devices for real** on Linux with PulseAudio and two null sinks. On Linux the default device moving while music
-   plays isn't noticed until the sound starts again. On Windows it is (`DeviceChanged`).
-5. The changelog of 0.8.0 is in `f8b64d4` too, with the parts before the soft pause; add the rest. Then the checks and the release, as in
-   [RELEASING.md](RELEASING.md), and a comparison with the version before.
+Everything is in: the engine, the output picker, the equalizer's device, the lyrics timing. Tried on Linux with PulseAudio
+and two null sinks (`output::tests::real_devices` says how). What's left is the decision below, the checks on Windows and
+the release, as in [RELEASING.md](RELEASING.md), and a comparison with the version before.
 
 ## To decide
 

@@ -37,7 +37,7 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
     let live = app.engine.engine != Engine::Soloist;
     let note = match &app.ctl.eq.on {
         _ if !live => "The equalizer only applies to the built-in player. Spotify Soloist plays its own audio.".to_string(),
-        Some(on) => format!("For {on}. Each of your headphones and speakers keeps its own."),
+        Some(on) => format!("For {on}. Each device keeps its own."),
         None => "Each of your headphones and speakers keeps its own.".to_string(),
     };
     let switch = crate::ui::switch::switch(eq.enabled && live, app.motion_on()).on_toggle_maybe(live.then_some(|on| Message::Ctl(Ctl::EqEnabled(on))));

@@ -31,8 +31,8 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     ];
     let from = LyricsFrom::saved(&app.core.settings().lyrics_source);
     let source = vec![setting("Look for them on", "Auto asks Spotify, then LRCLIB, a free library of lyrics.", one_of(&LyricsFrom::ALL, from, LyricsFrom::label, Set::LyricsFrom))];
-    let source = column![section("Timing", vec![timing(p.lyrics_later)]), section("Source", source), remark("Words light up one by one only when the lyrics say when each is sung. Otherwise the whole line does.")].spacing(theme::S2);
-    column![column![preview, section("Style", style), section("In full screen", full)].spacing(theme::S4), source]
+    let source = column![section("Source", source), remark("Words light up one by one only when the lyrics say when each is sung. Otherwise the whole line does.")].spacing(theme::S2);
+    column![column![preview, section("Style", style), section("In full screen", full), section("Timing", vec![timing(p.lyrics_later)])].spacing(theme::S4), source]
 }
 
 /// Moves the lyrics earlier or later. The middle is where they are by themselves.
@@ -45,9 +45,9 @@ fn timing<'a>(later: i32) -> Element<'a, Message> {
         .width(180)
         .height(16.0)
         .color(theme::accent());
-    let reading = text(timing_reading(later)).size(theme::T_SMALL).color(theme::DIM).width(72).align_x(Horizontal::Right);
+    let reading = text(timing_reading(later)).size(theme::T_SMALL).color(theme::DIM).width(84).align_x(Horizontal::Right);
     let control = row![track, reading].spacing(theme::S2).align_y(Alignment::Center);
-    setting("Lyrics timing", "Do they light up too late or too soon? Move them to the left for earlier, to the right for later.", control.into())
+    setting("Lyrics timing", "To the left if they light up too late, to the right if too soon.", control.into())
 }
 
 /// "0.4 s earlier", or "In time" as they came.
