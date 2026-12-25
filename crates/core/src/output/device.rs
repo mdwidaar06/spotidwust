@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 /// Trouble that lasts longer than this, without a sound in between, won't pass.
 const PATIENCE: Duration = Duration::from_millis(400);
 
+/// What PulseAudio takes at a time. It has two of these waiting.
+const PULSE_FRAMES: u32 = 1024;
+
 /// What the devices are asked for. On Linux that's PulseAudio, or PipeWire in
 /// its place: ALSA only knows the sound cards, not what's plugged in.
 fn host() -> cpal::Host {
@@ -64,6 +67,11 @@ pub fn usual() -> Option<Device> {
     (device.id != "alsa:default").then_some(device)
 }
 
+/// Whether it's plugged in. This may take a moment.
+pub fn there(id: &str) -> bool {
+    list().iter().any(|d| d.id == id)
+}
+
 fn find(id: &str) -> Option<cpal::Device> {
     let id = if cfg!(windows) { format!("wasapi:{id}") } else { id.to_string() }.parse().ok()?;
     cpal::host_from_id(cpal::DeviceId::host(&id)).ok()?.device_by_id(&id)
@@ -88,11 +96,15 @@ fn play(device: &cpal::Device, ring: &Arc<Ring>, say: &Say) -> Result<Stream> {
     let mut ways = Vec::new();
     // Windows and Linux change the rate themselves if they have to. A Mac
     // would switch the device over, for every other program too.
+    // PulseAudio takes two seconds at once unless it's told not to: a pause
+    // would be heard that much later.
+    let pulse = device.id().is_ok_and(|id| id.to_string().starts_with("pulseaudio:"));
+    let buffer_size = if pulse { BufferSize::Fixed(PULSE_FRAMES) } else { BufferSize::Default };
     if cfg!(not(target_os = "macos")) {
-        ways.push((SampleFormat::F32, StreamConfig { channels: 2, sample_rate: SAMPLE_RATE as u32, buffer_size: BufferSize::Default }));
+        ways.push((SampleFormat::F32, StreamConfig { channels: 2, sample_rate: SAMPLE_RATE as u32, buffer_size }));
     }
     if let Ok(usual) = device.default_output_config() {
-        ways.push((usual.sample_format(), usual.config()));
+        ways.push((usual.sample_format(), StreamConfig { buffer_size, ..usual.config() }));
     }
     let mut failed = anyhow!("the speakers don't say what they can play");
     for (format, config) in ways {

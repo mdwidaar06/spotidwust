@@ -35,7 +35,7 @@ screenshot if you can, your Windows version and the display's scaling.
 - [ ] Hand the music to your phone with the devices button, and take it back.
 - [ ] The sleep timer, and the equalizer.
 - [ ] Settings → Sound → **Play on**: the music moves to the headphones or speakers you pick, and each has its own
-  equalizer. Unplug them: it goes on on what the computer uses. Plug them in again: it's back on them.
+  equalizer. Unplug them: it goes on on what the computer uses. Plug them in again: a few seconds later it's back on them.
 - [ ] Volume levelling and the crossfade, on and off while a song plays. An album in order stays without a gap.
 
 ## Library and lists

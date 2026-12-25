@@ -78,6 +78,10 @@ const LINGER: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_secs(2);
 /// and one that didn't last this long.
 const SHORT: Duration = Duration::from_millis(250);
+/// PulseAudio moves the music to another device without a word.
+const SILENT_MOVES: bool = cfg!(target_os = "linux");
+/// How often it's looked where the music plays, or whether the device chosen is back.
+const LOOK: Duration = Duration::from_secs(4);
 /// A device that takes nothing for this long doesn't work any more.
 const STUCK: Duration = Duration::from_secs(3);
 /// How long it may be silent after something was asked for, before that's said.
@@ -118,6 +122,10 @@ struct Desk {
     wanted: Option<String>,
     /// The device may be another one than before, though it goes on by itself.
     moved: bool,
+    /// Another device plays instead of the one chosen.
+    instead: bool,
+    /// Whether the device chosen was there when it was looked for last.
+    there: bool,
     /// How often it was asked which one it is, and the last answer.
     asked: u64,
     on: Option<Device>,
@@ -155,6 +163,8 @@ pub(crate) type Say = Arc<dyn Fn(Word) + Send + Sync>;
 type Open = Box<dyn FnMut(&Arc<Ring>, Say, Option<&str>) -> Result<(Box<dyn Any>, Option<Device>)> + Send>;
 /// Which the default one is.
 type Usual = fn() -> Option<Device>;
+/// Whether there is a device by this id.
+type There = Box<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// Plays until it is dropped.
 pub struct Output(Arc<Shared>);
@@ -171,10 +181,10 @@ impl Output {
             let (stream, device) = device::open(ring, say, wanted)?;
             Ok((Box::new(stream), device))
         });
-        Self::on(open, device::usual, eq, tell)
+        Self::on(open, device::usual, Box::new(device::there), eq, tell)
     }
 
-    pub(crate) fn on(open: Open, usual: Usual, eq: Arc<Equalizer>, tell: impl Fn(Told) + Send + 'static) -> Self {
+    pub(crate) fn on(open: Open, usual: Usual, there: There, eq: Arc<Equalizer>, tell: impl Fn(Told) + Send + 'static) -> Self {
         let desk = Desk {
             mixer: Mixer::default(),
             gate: Place::default(),
@@ -185,6 +195,8 @@ impl Output {
             broken: false,
             wanted: None,
             moved: false,
+            instead: false,
+            there: false,
             asked: 0,
             on: None,
             hungry: false,
@@ -194,7 +206,7 @@ impl Output {
         };
         let shared = Arc::new(Shared { desk: Mutex::new(desk), work: Condvar::new(), room: Condvar::new(), ring: Arc::default(), eq });
         let worker = shared.clone();
-        std::thread::Builder::new().name("sound".into()).spawn(move || worker.run(open, usual, tell)).expect("a thread");
+        std::thread::Builder::new().name("sound".into()).spawn(move || worker.run(open, usual, there.into(), tell)).expect("a thread");
         Self(shared)
     }
 
@@ -321,7 +333,7 @@ impl Shared {
         }
     }
 
-    fn run(self: Arc<Self>, mut open: Open, usual: Usual, tell: impl Fn(Told)) {
+    fn run(self: Arc<Self>, mut open: Open, usual: Usual, there: Arc<dyn Fn(&str) -> bool + Send + Sync>, tell: impl Fn(Told)) {
         let mut device: Option<Box<dyn Any>> = None;
         let mut filter = EqState::default();
         let mut block = vec![[0.0; 2]; 1024];
@@ -332,6 +344,8 @@ impl Shared {
         let (mut retry, mut mute) = (idle, false);
         // When the device was opened.
         let mut since = idle;
+        // When to look what became of the devices, if there's a reason to.
+        let mut look: Option<Instant> = None;
         // Up to where it took the sound, and since when.
         let mut taken = (0, idle);
         // When it was last said that the music is heard.
@@ -386,7 +400,9 @@ impl Shared {
                     Ok((opened, which)) => {
                         (device, mute, since) = (Some(opened), false, Instant::now());
                         desk.asked += 1;
-                        (desk.moved, desk.on) = (which.is_none(), which);
+                        desk.instead = wanted.is_some() && which.is_none();
+                        look = if desk.instead { Some(since) } else { SILENT_MOVES.then_some(since + LOOK) };
+                        (desk.moved, desk.there, desk.on) = (which.is_none(), true, which);
                     }
                     Err(e) => {
                         log::warn!("can't play: {e:#}");
@@ -399,6 +415,11 @@ impl Shared {
                 continue;
             }
 
+            let due = desk.playing && device.is_some() && look.is_some_and(|t| now >= t);
+            if due {
+                look = Some(now + LOOK);
+                desk.moved |= desk.wanted.is_none();
+            }
             if std::mem::take(&mut desk.moved) {
                 // That may take a while, and the music doesn't wait for it.
                 desk.asked += 1;
@@ -409,6 +430,25 @@ impl Shared {
                     let mut desk = shared.desk.lock();
                     if desk.asked == asked {
                         desk.on = which;
+                        shared.work.notify_all();
+                    }
+                });
+            }
+            if let Some(wanted) = desk.wanted.clone().filter(|_| due) {
+                let (shared, there, asked) = (Arc::downgrade(&self), there.clone(), desk.asked);
+                std::thread::spawn(move || {
+                    let found = there(&wanted);
+                    let Some(shared) = shared.upgrade() else { return };
+                    let mut desk = shared.desk.lock();
+                    if desk.asked != asked || desk.wanted != Some(wanted) {
+                        return;
+                    }
+                    // It's back, or the music was moved away from it. One that was
+                    // there all along can't be used, and isn't tried again and again.
+                    let was = std::mem::replace(&mut desk.there, found);
+                    let again = if desk.instead { found && !was } else { !found && SILENT_MOVES };
+                    if again {
+                        desk.broken = true;
                         shared.work.notify_all();
                     }
                 });
@@ -477,7 +517,7 @@ impl Shared {
                 } else if let Some((frame, _)) = desk.news.front() {
                     until = until.min(self.ring.when(*frame));
                 }
-                until = until.max(now + Duration::from_millis(1));
+                until = look.map_or(until, |t| until.min(t)).max(now + Duration::from_millis(1));
             }
             if let Some(since) = desk.awaited.filter(|_| desk.playing) {
                 until = until.min(since + SOON);
@@ -725,6 +765,93 @@ mod tests {
         bench.wait_for(Told::Starts(place(1, 1)));
         let at = bench.at();
         assert!((20_000..24_000).contains(&at), "{at}");
+    }
+
+    #[test]
+    fn it_goes_back_to_the_device_chosen_once_thats_there_again() {
+        let bench = Bench::new();
+        let mut player = Player::new(&bench.output);
+        bench.output.cut(place(1, 0));
+        bench.output.set_device(Some("headphones".into()));
+        bench.output.play(true);
+        player.load(1, 0);
+        let device = |id: &str| Told::On(Device { id: id.into(), name: id.into() });
+        bench.wait_for(device("headphones"));
+        *bench.speakers.unplugged.lock() = Some("headphones".into());
+        bench.speakers.say.lock().clone().unwrap()(Word::Broken);
+        bench.wait_for(device("usual"));
+        std::thread::sleep(Duration::from_millis(100));
+        *bench.speakers.unplugged.lock() = None;
+        bench.wait_for(device("headphones"));
+        assert_eq!(bench.speakers.opened.load(Ordering::Relaxed), 3);
+    }
+
+    /// Music on a real sound server, moved from one device to the other. Run it with
+    /// `pactl load-module module-null-sink sink_name=one` and `sink_name=two`, the first the default.
+    #[test]
+    #[ignore = "needs PulseAudio with the sinks one and two"]
+    fn real_devices() {
+        let pactl = |args: &str| {
+            let out = std::process::Command::new("pactl").args(args.split(' ')).output().unwrap();
+            assert!(out.status.success(), "{args}: {out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let there = device::list();
+        println!("{there:?}, usually {:?}", device::usual());
+        let id = |name: &str| there.iter().find(|d| d.id.ends_with(name)).unwrap().id.clone();
+        let (say, told) = std::sync::mpsc::channel();
+        let output = Output::new(Arc::default(), move |t| say.send((Instant::now(), t)).unwrap());
+        let mut player = Player::new(&output);
+        // Waits for the device that is named so, and asks the server whether it's true.
+        let on = |name: &str| {
+            let start = Instant::now();
+            loop {
+                let (at, t) = told.recv_timeout(Duration::from_secs(8)).unwrap_or_else(|_| panic!("never on {name}"));
+                assert!(start.elapsed() < Duration::from_secs(8), "never on {name}");
+                match t {
+                    Told::On(d) if d.id.ends_with(name) => {
+                        println!("on {name} after {:?}", at - start);
+                        break;
+                    }
+                    Told::Plays | Told::Starts(_) => {}
+                    other => println!("  {other:?}"),
+                }
+            }
+            while output.heard().unwrap().lead != Some(Duration::ZERO) {
+                assert!(start.elapsed() < Duration::from_secs(8), "silent on {name}: {:?}", output.heard());
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            println!("  heard after {:?}", start.elapsed());
+            let sink = pactl("list short sinks").lines().find(|l| l.contains(name)).unwrap().split('\t').next().unwrap().to_string();
+            let inputs = pactl("list short sink-inputs");
+            assert!(inputs.lines().any(|l| l.split('\t').nth(1) == Some(sink.as_str())), "{name} is {sink}: {inputs}");
+            std::thread::sleep(Duration::from_millis(500));
+            println!("{}", pactl("list sink-inputs").lines().filter(|l| l.contains("atency")).collect::<Vec<_>>().join(""));
+        };
+        output.set_volume(0.5);
+        output.cut(place(1, 0));
+        output.play(true);
+        player.load(1, 0);
+        std::thread::spawn(move || player.decode(1, 0, SAMPLE_RATE * 60));
+        on("one");
+        output.set_device(Some(id("two")));
+        on("two");
+        output.set_device(None);
+        on("one");
+        output.set_device(Some(id("two")));
+        on("two");
+        let module = pactl("list short modules").lines().find(|l| l.contains("sink_name=two")).unwrap().split('\t').next().unwrap().to_string();
+        pactl(&format!("unload-module {module}"));
+        on("one");
+        pactl("load-module module-null-sink sink_name=two");
+        on("two");
+        // The computer's default is another one from now on.
+        output.set_device(None);
+        on("one");
+        pactl("set-default-sink two");
+        on("two");
+        pactl("set-default-sink one");
+        println!("at {:?} s", output.heard().unwrap().at as f64 / SAMPLE_RATE as f64);
     }
 
     #[test]

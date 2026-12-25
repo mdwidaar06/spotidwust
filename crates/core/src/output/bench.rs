@@ -17,6 +17,8 @@ pub struct Speakers {
     pub opened: Arc<AtomicUsize>,
     pub missing: Arc<AtomicUsize>,
     pub say: Arc<Mutex<Option<Say>>>,
+    /// The device that isn't there now.
+    pub unplugged: Arc<Mutex<Option<String>>>,
 }
 
 struct On(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
@@ -35,7 +37,9 @@ fn named(id: &str) -> Device {
 impl Speakers {
     /// An output that plays on these.
     pub fn output(&self, tell: impl Fn(Told) + Send + 'static) -> Output {
-        Output::on(self.clone().open(), || Some(named("usual")), Arc::<Equalizer>::default(), tell)
+        let unplugged = self.unplugged.clone();
+        let there = Box::new(move |id: &str| unplugged.lock().as_deref() != Some(id));
+        Output::on(self.clone().open(), || Some(named("usual")), there, Arc::<Equalizer>::default(), tell)
     }
 
     fn open(self) -> Open {
@@ -57,7 +61,7 @@ impl Speakers {
                     std::thread::sleep(next.saturating_duration_since(Instant::now()));
                 }
             });
-            Ok((Box::new(On(on, Some(thread))), wanted.map(named)))
+            Ok((Box::new(On(on, Some(thread))), wanted.filter(|w| self.unplugged.lock().as_deref() != Some(*w)).map(named)))
         })
     }
 
