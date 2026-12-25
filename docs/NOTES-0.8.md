@@ -27,11 +27,10 @@ The version in `Cargo.toml` stays as it is until 0.8.0 is finished: raising it p
 ## Left
 
 Everything is in: the engine, the output picker, the equalizer's device, the lyrics timing. Tried on Linux with PulseAudio
-and two null sinks (`output::tests::real_devices` says how). What's left is the decision below, the checks on Windows and
+and two null sinks (`output::tests::real_devices` says how). What's left is the checks on Windows and
 the release, as in [RELEASING.md](RELEASING.md), and a comparison with the version before.
 
-## To decide
+## Decided
 
-Spotify's developer policy from 7 January 2027 says not to "segue, mix, re-mix, or overlap" songs. That is what the
-crossfade does. Keep it (off by default) or take it out: the owner decides. The same policy is why visualisers and the
-equalizer didn't listen to Spotify Soloist at first; since 0.7.7 the visualisers do, on Windows.
+The crossfade stays, off by default: the owner's decision, 25 December 2026. Spotify's developer policy from 7 January 2027
+says not to "segue, mix, re-mix, or overlap" songs, so it may have to go later.
