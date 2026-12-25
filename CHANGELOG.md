@@ -4,6 +4,32 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.7.11] - Unreleased
+
+Faster, steadier and prettier water: the last update before 0.8.0.
+
+### New
+- **Change what comes next on Soloist:** drag songs in the queue, move one to the front, take one out, or clear what you
+  added, as with the built-in player. The song that plays isn't touched. It needs Spotidwid's own connection to Spotify
+  (**Allow** in the settings).
+- **MilkDrop: resolution and frames per second.** From 360p to every pixel of your screen, and from 30 to as many pictures
+  as it shows (*Settings → Visualisers*). *Auto* is as before.
+- **An Ocean list in MilkDrop:** sixteen presets with seas, rivers and reflections, fourteen of them new here, such as
+  *extreme heat*, *stormy sea*, *sunset over the river* and *rogue wave*.
+- **Full-screen lyrics: blur behind the words, and light on the words.** Two switches in *Settings → Lyrics*. The second
+  makes the words glow and take on the colours near them. Both are off until you turn them on.
+
+### Smoother
+- Settings and the volume are saved on the side, so moving a slider no longer waits for the disk.
+- Covers you haven't seen for longest make room for new ones; before, all of them went at once and came back together.
+- The full-screen view no longer stops for a moment the first time you open it.
+- A slow moment leaves a line in `spotidwid.log`, so its cause can be found.
+
+### Fixed
+- The light on the bass lies under the bass: with the equalizer in the middle, the left side no longer lights up.
+- The glow over the blurred equalizer fades out softly in wide windows; it stopped at an edge half way.
+- Sparks and other particles in MilkDrop presets move. In more than eighty presets they stood still or were missing.
+
 ## [0.7.10] - 2026-12-24
 
 Spotify's own Home, seventeen full themes, and albums on every artist page. If you have 0.7.7 or later, it installs itself: click

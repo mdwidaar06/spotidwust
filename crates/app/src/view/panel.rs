@@ -591,6 +591,22 @@ fn now_playing(app: &App) -> Element<'_, Message> {
 /// they're laid out in: left, top, right, bottom.
 const FULL_PAST: [f32; 4] = [p::FULL_GAP * 0.5, 0.0, p::FULL_PAD, p::FULL_PAD];
 
+/// The full-screen lyrics with what is chosen for them: soft behind the words, and light on them.
+fn lit<'a>(app: &'a App, lyrics: Element<'a, Message>) -> Element<'a, Message> {
+    use crate::gfx::glass::{glass, Mode};
+    let mut lyrics = lyrics;
+    if app.panel.lyrics.lyrics.lines.is_empty() {
+        return lyrics;
+    }
+    if app.prefs.lyrics_shine {
+        lyrics = glass(super::key_of("lyrics-shine"), Mode::Shine { fade: 24.0 }, super::scene(), lyrics).into();
+    }
+    if app.prefs.lyrics_haze {
+        lyrics = glass(super::key_of("lyrics-haze"), Mode::Haze { fade: 70.0 }, super::scene(), lyrics).into();
+    }
+    lyrics
+}
+
 pub fn full(app: &App) -> Element<'_, Message> {
     let geom = app.lyrics_geom_in(true);
     let inner = (app.window_size.width - super::GAP * 2.0 - p::FULL_PAD * 2.0).max(320.0);
@@ -624,7 +640,7 @@ pub fn full(app: &App) -> Element<'_, Message> {
         return super::milk::page(app, tabs, place, close);
     }
     let content = match app.panel.tab {
-        Tab::Lyrics => lyrics_body(app, geom, Surface::Panel),
+        Tab::Lyrics => lit(app, lyrics_body(app, geom, Surface::Panel)),
         // It has the space to itself, out to the window's edge and down to the bar.
         Tab::Visualiser if app.prefs.full_scope => viz::scope(viz::Place::Full, theme::accent()).past(FULL_PAST).into(),
         Tab::Visualiser => viz::spectrum(viz::Place::Full, app.prefs.viz_style, theme::accent()).past(FULL_PAST).into(),

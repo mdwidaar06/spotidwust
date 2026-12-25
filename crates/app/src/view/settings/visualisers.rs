@@ -6,7 +6,7 @@ use crate::app::milk::{Mlk, EVERY};
 use crate::app::settings::Set;
 use crate::app::{App, Message, Pnl};
 use crate::live;
-use crate::prefs::{BassAt, FrameRate, NowShows, Reaction, Visualiser, VisualiserStyle, VizStyle};
+use crate::prefs::{BassAt, FrameRate, NowShows, Reaction, Sharpness, Visualiser, VisualiserStyle, VizStyle};
 use crate::ui::theme;
 use crate::view::choice::{tiles, Tile};
 use crate::gfx::viz;
@@ -77,7 +77,22 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         milk.push(setting("Strength", "How clearly you see it behind the app.", slider(p.milk.strength, percent(p.milk.strength), |v| Set::Milk(Mlk::Strength(v)))));
     }
     milk.push(setting("Colours from MilkDrop", "While you see it, the app's buttons, highlights and background take its colours.", switch(app, p.milk.colours, |on| Set::Milk(Mlk::Colours(on)))));
+    let sharp = match p.milk.sharpness {
+        Sharpness::Auto => "Goes with the Performance setting: soft, and easy on the computer.",
+        Sharpness::P360 | Sharpness::P720 => "Sharper is more work for the graphics card.",
+        Sharpness::P1080 | Sharpness::P1440 => "Sharp. Needs a good graphics card. Never more than the window has.",
+        Sharpness::Screen => "Every pixel of the window: the sharpest, and the most work.",
+    };
+    let rate = match p.milk.frame_rate {
+        FrameRate::Auto => "As the other visualisers. Behind the app 30, which is easier on the computer.",
+        FrameRate::Thirty => "Easy on the computer and the battery.",
+        FrameRate::Sixty => "Smooth on most screens.",
+        FrameRate::OneTwenty => "For fast screens. Twice the work of 60.",
+        FrameRate::Screen => "As many as your screen shows: the smoothest, and the most work.",
+    };
     milk.extend([
+        setting("MilkDrop resolution", sharp, one_of(&Sharpness::ALL, p.milk.sharpness, Sharpness::label, |s| Set::Milk(Mlk::Sharpness(s)))),
+        setting("MilkDrop frames per second", rate, one_of(&FrameRate::ALL, p.milk.frame_rate, FrameRate::label, |rate| Set::Milk(Mlk::FrameRate(rate)))),
         setting("Change presets", "By themselves, while music plays.", one_of(&EVERY, p.milk.every, seconds, |every| Set::Milk(Mlk::Every(every)))),
         setting("Shuffle presets", "Otherwise one after the other, as in the library.", switch(app, p.milk.shuffle, |on| Set::Milk(Mlk::Shuffle(on)))),
         setting("Your own presets", "Put .milk files in the folder that opens.", action("Open folder", Message::Milk(Mlk::Folder))),

@@ -9,7 +9,8 @@ use super::controls::PopoverKind;
 use super::panel::Tab;
 use super::{App, Message};
 use crate::gfx::projector::Projector;
-use crate::prefs::{FrameRate, Performance, Shelf};
+use crate::live;
+use crate::prefs::{FrameRate, Performance, Sharpness, Shelf};
 use crate::ui::theme;
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{Size, Task};
@@ -42,6 +43,9 @@ const DEEPEST: usize = 5;
 
 /// The choices for changing by itself, in seconds (0: never).
 pub const EVERY: [u32; 4] = [0, 15, 30, 60];
+
+/// No picture is larger than that, on whatever screen.
+const MOST_PIXELS: f32 = 3840.0;
 
 /// The height of the list's rows, in px.
 pub const ROW: f32 = 44.0;
@@ -237,6 +241,8 @@ pub enum Mlk {
     Strength(f32),
     /// The app takes its colours from it.
     Colours(bool),
+    Sharpness(Sharpness),
+    FrameRate(FrameRate),
     /// The colours it has at the moment.
     Seen(Vec<Rgb>),
     /// Opens the folder for presets of your own.
@@ -324,7 +330,7 @@ impl Milk {
 
 impl App {
     /// MilkDrop is to be seen in the full-screen view.
-    fn milk_full(&self) -> bool {
+    pub fn milk_full(&self) -> bool {
         self.panel.full && self.panel.tab == Tab::MilkDrop
     }
 
@@ -466,6 +472,14 @@ impl App {
             }
             // Saved as the slider is let go.
             Mlk::Strength(strength) => prefs.strength = ((strength * 20.0).round() / 20.0).clamp(0.0, 1.0),
+            Mlk::Sharpness(sharpness) => {
+                prefs.sharpness = sharpness;
+                self.save_prefs();
+            }
+            Mlk::FrameRate(rate) => {
+                prefs.frame_rate = rate;
+                self.save_prefs();
+            }
             Mlk::Colours(on) => {
                 prefs.colours = on;
                 if let Some(milk) = milk {
@@ -518,9 +532,18 @@ impl App {
         }
     }
 
+    /// How long each picture lasts, where MilkDrop has a frame rate of its own.
+    pub fn milk_each(&self) -> Option<Duration> {
+        let rate = Some(self.prefs.milk.frame_rate).filter(|rate| *rate != FrameRate::Auto)?;
+        Some(live::lasting(rate.pictures(self.prefs.performance, true), self.screen_rate()))
+    }
+
     /// How long a picture behind the app lasts at least: 30 a second are
     /// enough there, unless more were asked for.
     pub fn milk_behind_each(&self) -> Duration {
+        if let Some(own) = self.milk_each() {
+            return own;
+        }
         let rate = match self.prefs.frame_rate {
             FrameRate::Auto | FrameRate::Thirty => 30.0,
             _ => 60.0,
@@ -533,8 +556,16 @@ impl App {
         self.panel.milk.as_ref().map(|milk| &milk.colours[..]).filter(|colours| !colours.is_empty())
     }
 
-    /// The longer side of the pictures in the full-screen view, in pixels.
-    pub fn milk_longest(&self) -> f32 {
+    /// The longer side of the pictures in the full-screen view, or behind the
+    /// app, in pixels. Never more than the window has.
+    pub fn milk_longest(&self, behind: bool) -> f32 {
+        if let Some(asked) = self.prefs.milk.sharpness.longest() {
+            let shown = self.window_size.width.max(self.window_size.height) * self.interface_scale() * self.mini.os_scale();
+            return asked.min(shown).clamp(64.0, MOST_PIXELS);
+        }
+        if behind {
+            return BEHIND;
+        }
         match self.prefs.performance {
             Performance::Low => 512.0,
             Performance::Balanced => 768.0,

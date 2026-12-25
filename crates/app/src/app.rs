@@ -1145,10 +1145,18 @@ impl App {
         let playhead = self.playhead();
         // MilkDrop behind the app needs fewer pictures than what else moves with the music.
         let (music, behind) = (self.shows_music(), !pop_out && self.milk_behind());
-        let few = if behind && !music { self.milk_behind_each() } else { Duration::ZERO };
+        let (usual, own) = (lasting(p.frame_rate), self.milk_each().filter(|_| !pop_out));
+        let full = !pop_out && self.milk_full();
+        let frame = match own {
+            Some(own) if full || behind && !music => own,
+            Some(own) if behind => own.min(usual),
+            _ if behind && !music => usual.max(self.milk_behind_each()),
+            _ => usual,
+        };
+        let auto = if own.is_some() && (full || behind) { p.milk.frame_rate } else { p.frame_rate } == FrameRate::Auto;
         Pace {
-            frame: lasting(p.frame_rate).max(few),
-            eased: (p.frame_rate == FrameRate::Auto).then(|| lasting(FrameRate::Thirty)),
+            frame,
+            eased: auto.then(|| lasting(FrameRate::Thirty)),
             visuals: !pop_out && seen && (music || behind),
             // Another device's audio never reaches the visualisers.
             here: self.music_heard(),

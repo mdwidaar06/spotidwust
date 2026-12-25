@@ -416,17 +416,19 @@ mod studio {
         /// Plays a preset for some frames, and gives back the last picture, how
         /// long the processor took to work out a frame, to order it drawn, and in all.
         fn play(&mut self, preset: &Preset, made: Option<Arc<Made>>, frames: usize) -> (image::RgbaImage, [f64; 3]) {
-            let mut show = Show::new(preset, 7);
+            let given = |name: &str, usual: f32| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(usual);
+            let (seed, kick) = (given("MILK_SEED", 7.0), given("MILK_KICK", 0.8));
+            let mut show = Show::new(preset, seed as u64);
             if let Some(made) = &made {
                 show.dress(made.program.clone());
             }
             let (mut spent, mut ordered, start) = (0.0, 0.0, Instant::now());
             let mut texture = None;
             for i in 0..frames {
-                let beat = 1.0 + 0.8 * (-((i % 15) as f32) / 4.0).exp();
+                let beat = 1.0 + kick * (-((i % 15) as f32) / 4.0).exp();
                 let wave: Vec<f32> = (0..576).map(|k| ((k + i * 1470) as f32 * 0.031).sin() * 0.3 * beat + ((k + i * 1470) as f32 * 0.171).sin() * 0.12).collect();
                 let began = Instant::now();
-                let picture = show.step(1.0 / 30.0, self.size, Some(&Sound { energy: [beat, 1.0, 1.1], energy_att: [1.0 + beat * 0.1; 3], wave: &wave }));
+                let picture = show.step(1.0 / 30.0, self.size, Some(&Sound { energy: [beat, 1.0 + (beat - 1.0) * (kick - 0.8).max(0.0) * 0.5, 1.1], energy_att: [1.0 + beat * 0.1; 3], wave: &wave }));
                 spent += began.elapsed().as_secs_f64();
                 let shot = Shot { picture: picture.map(Arc::new), radius: 0.0, strength: 1.0, spot: crate::gfx::milk::Spot::Page, made: made.iter().cloned().collect(), order: None, seen: None };
                 let began = Instant::now();

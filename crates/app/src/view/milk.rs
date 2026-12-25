@@ -3,7 +3,7 @@
 //! the whole app.
 use super::{icon, icon_button, SEMIBOLD};
 use crate::app::controls::PopoverKind;
-use crate::app::milk::{list_height, list_id, Milk, Mlk, BEHIND, EVERY, ROW};
+use crate::app::milk::{list_height, list_id, Milk, Mlk, EVERY, ROW};
 use crate::app::{App, Message};
 use crate::gfx::milk::Spot;
 use crate::gfx::projector::Screen;
@@ -14,7 +14,6 @@ use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, row, scrollable, shader, stack, text, text_input, tooltip, Space};
 use iced::{Alignment, Color, Element, Font, Length, Padding};
-use std::time::Duration;
 
 fn m(message: Mlk) -> Message {
     Message::Milk(message)
@@ -41,8 +40,8 @@ fn screen(app: &App, spot: Spot) -> Option<Screen<Message>> {
         playing: app.player.playing && app.music_heard() && app.visible,
         colours: app.prefs.milk.colours.then_some(|seen| m(Mlk::Seen(seen))),
         change: app.milk_every().map(|seconds| (seconds, m(Mlk::Next))),
-        longest: if page { app.milk_longest() } else { BEHIND },
-        each: if page { Duration::ZERO } else { app.milk_behind_each() },
+        longest: app.milk_longest(!page),
+        each: if page { app.milk_each().unwrap_or_default() } else { app.milk_behind_each() },
         radius: if page { theme::radius() } else { 0.0 },
         // Behind the app never so much that its text would be hard to read.
         strength: if page { 1.0 } else { app.prefs.milk.strength * 0.7 },

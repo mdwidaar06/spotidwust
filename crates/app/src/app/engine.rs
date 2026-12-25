@@ -1446,6 +1446,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn milkdrop_can_have_its_own_pace_and_size() {
+        use crate::prefs::{FrameRate, Sharpness};
+        let mut app = app("milk-pace");
+        app.window_size = iced::Size::new(1600.0, 900.0);
+        let usual = (app.pace(false).frame, app.milk_longest(false));
+        assert_eq!(app.milk_each(), None);
+        assert!(app.milk_longest(true) < usual.1);
+        app.prefs.milk.sharpness = Sharpness::P720;
+        assert_eq!(app.milk_longest(false), 1280.0);
+        app.prefs.milk.sharpness = Sharpness::P1440;
+        assert_eq!(app.milk_longest(true), 1600.0, "not more than the window has");
+        app.prefs.milk.frame_rate = FrameRate::OneTwenty;
+        assert_eq!(app.pace(false).frame, usual.0, "only where MilkDrop is to be seen");
+        app.panel.full = true;
+        app.panel.tab = crate::app::panel::Tab::MilkDrop;
+        let own = app.pace(false);
+        assert!(own.frame < usual.0 && own.eased.is_none());
+        app.prefs.milk.frame_rate = FrameRate::Thirty;
+        assert!(app.pace(false).frame > usual.0);
+    }
+
+    #[tokio::test]
     async fn soloists_queue_can_be_changed() {
         use crate::app::library::{Payload, Target};
         use crate::app::panel::Pnl;

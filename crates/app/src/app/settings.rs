@@ -270,6 +270,9 @@ pub enum Set {
     LyricsSize(LyricsSize),
     LyricsAlign(LyricsAlign),
     LyricsBlur(bool),
+    /// In the full-screen view: soft behind the words, and light on them.
+    LyricsHaze(bool),
+    LyricsShine(bool),
     LyricsFrom(LyricsFrom),
     /// The Lyrics tab's own lyrics go on from this many ms.
     Sample(u32),
@@ -511,6 +514,8 @@ impl App {
             Set::LyricsSize(size) => self.prefs.lyrics_size = size,
             Set::LyricsAlign(align) => self.prefs.lyrics_align = align,
             Set::LyricsBlur(on) => self.prefs.lyrics_blur = on,
+            Set::LyricsHaze(on) => self.prefs.lyrics_haze = on,
+            Set::LyricsShine(on) => self.prefs.lyrics_shine = on,
             Set::LyricsFrom(from) => {
                 let saved = self.set_core(|s| s.lyrics_source = from.label().to_lowercase());
                 // Look for this song's again, there.

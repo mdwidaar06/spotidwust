@@ -57,13 +57,15 @@ how blurred and how visible it is (*Custom*), and *In front* puts it over the ba
 thousands more by the people who have made them since: the [Cream of the
 Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) collection. The list button below the picture
 opens the library. Search it by name or by who made a preset, pick a theme on the left, and give the ones you like a
-heart. The arrows, the shuffle button and the timer stay within what you picked on the left.
+heart. *Ocean* has the ones with water in them. The arrows, the shuffle button and the timer stay within what you picked on the left.
 
 **Add your own…** opens a folder for `.milk` files of yours. Some want picture files that don't come with them: these
 are marked, because they look simpler here.
 
 It can also be **the background of the whole app**: *Settings → Visualisers → Behind the whole app*. *Strength* says how
 clearly you see it. With *Colours from MilkDrop* the app's buttons, highlights and background follow its colours. It rests while the music is paused, and while the window is out of sight.
+
+*MilkDrop resolution* and *MilkDrop frames per second* make it sharper and smoother, or easier on the computer.
 
 <img src="pictures/milkdrop.webp" width="800" alt="The MilkDrop preset Neon Canyon in the full-screen view">
 
@@ -73,7 +75,8 @@ clearly you see it. With *Colours from MilkDrop* the app's buttons, highlights a
 ## Lyrics
 
 They come from Spotify, or else from LRCLIB, a free library of lyrics. Click a line to jump to it. Words light up one by
-one when the lyrics say when each is sung; otherwise the whole line does.
+one when the lyrics say when each is sung; otherwise the whole line does. In the full-screen
+view the background behind them can go soft, and the words can glow in the colours near them (*Settings → Lyrics*).
 
 ## Small players
 
@@ -121,10 +124,10 @@ On a Mac, Ctrl is ⌘ and Alt is ⌥.
   Spotidwid can play through [Spotify Soloist](../SETUP-WINDOWS.md#spotify-soloist-optional), which can do lossless.
 - **Spotify's own playlists** such as Discover Weekly and Daily Mix, recommendations and related artists. Spotify closed
   them to new apps. Where something is missing, Spotidwid finds another way or leaves the section out.
-- **Change the queue of another device.** Spotify only lets other players add songs to it.
+- **Change the queue of another device,** such as your phone. Songs can only be added to it. Soloist's can be changed.
 - **Show up in your phone's list of devices,** unless you play through
   [Spotify Soloist](../SETUP-WINDOWS.md#spotify-soloist-optional). With Soloist, the
-  equalizer, taking songs out of the queue and moving them don't work, and the visualisers move on Windows only.
+  equalizer doesn't work, and the visualisers move on Windows only.
 
 ## If something isn't right
 

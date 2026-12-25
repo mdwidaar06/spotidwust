@@ -21,10 +21,16 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         setting("Alignment", "", one_of(&LyricsAlign::ALL, p.lyrics_align, LyricsAlign::label, Set::LyricsAlign)),
         setting("Soft focus", focus, switch(app, p.lyrics_blur, Set::LyricsBlur)),
     ];
+    let off = "Off for now: Performance is set to Low.";
+    let costs = |what: &'static str| if p.performance.visuals() { what } else { off };
+    let full = vec![
+        setting("Blur behind the words", costs("Softens the background around the lyrics. A little more work for the graphics card."), switch(app, p.lyrics_haze, Set::LyricsHaze)),
+        setting("Light on the words", costs("They glow, and take on the colours near them. A little more work for the graphics card."), switch(app, p.lyrics_shine, Set::LyricsShine)),
+    ];
     let from = LyricsFrom::saved(&app.core.settings().lyrics_source);
     let source = vec![setting("Look for them on", "Auto asks Spotify, then LRCLIB, a free library of lyrics.", one_of(&LyricsFrom::ALL, from, LyricsFrom::label, Set::LyricsFrom))];
     let source = column![section("Source", source), remark("Words light up one by one only when the lyrics say when each is sung. Otherwise the whole line does.")].spacing(theme::S2);
-    column![column![preview, section("Style", style)].spacing(theme::S4), source]
+    column![column![preview, section("Style", style), section("In full screen", full)].spacing(theme::S4), source]
 }
 
 fn movement_note(motion: LyricsMotion) -> &'static str {

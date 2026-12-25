@@ -10,12 +10,17 @@
 //!
 //! Also left out: copies of another preset, what isn't a preset, and the
 //! pack's folder of transitions, which only turn the picture black.
+//!
+//! `Ocean` isn't from that collection: a folder of presets with water in them,
+//! put beside the others by hand (THIRD_PARTY.md says where they are from).
 use spotidwid_core::milk::pack::{pack, Source};
 use spotidwid_core::milk::{Program, Pack, Preset};
 use std::collections::HashSet;
 use std::path::Path;
 
 const TRANSITIONS: &str = "! Transition";
+/// Picked by hand, with some that are on their own shelves too.
+const PICKED: &str = "Ocean/";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -46,7 +51,7 @@ fn main() {
             refused += 1;
         } else if !preset.as_ref().is_some_and(whole) {
             poorer += 1;
-        } else if !known.insert(bare) {
+        } else if !path.starts_with(PICKED) && !known.insert(bare) {
             println!("a copy: {path}");
             copies += 1;
         } else {

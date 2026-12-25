@@ -1408,6 +1408,10 @@ pub struct Prefs {
     /// A typeface for the lyrics alone (none: the interface's).
     #[serde(deserialize_with = "known_or_default")]
     pub lyrics_typeface: Option<Typeface>,
+    /// What is behind the full-screen lyrics goes soft.
+    pub lyrics_haze: bool,
+    /// They glow there, in the colours near them.
+    pub lyrics_shine: bool,
     /// How the backdrop moves.
     #[serde(deserialize_with = "known_or_default")]
     pub background: Background,
@@ -1561,6 +1565,8 @@ impl Default for Prefs {
             text_weight: TextWeight::Regular,
             interface_size: InterfaceSize::Standard,
             lyrics_typeface: None,
+            lyrics_haze: false,
+            lyrics_shine: false,
             background: Background::Flow,
             performance: Performance::Balanced,
             frame_rate: FrameRate::Auto,
@@ -1911,6 +1917,53 @@ impl Shelf {
     }
 }
 
+/// How many pixels MilkDrop's pictures have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Sharpness {
+    /// As the performance setting has it.
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "360p")]
+    P360,
+    #[serde(rename = "720p")]
+    P720,
+    #[serde(rename = "1080p")]
+    P1080,
+    #[serde(rename = "1440p")]
+    P1440,
+    /// As many as it's shown with.
+    #[serde(rename = "screen")]
+    Screen,
+}
+
+impl Sharpness {
+    pub const ALL: [Sharpness; 6] = [Sharpness::Auto, Sharpness::P360, Sharpness::P720, Sharpness::P1080, Sharpness::P1440, Sharpness::Screen];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Sharpness::Auto => "Auto",
+            Sharpness::P360 => "360p",
+            Sharpness::P720 => "720p",
+            Sharpness::P1080 => "1080p",
+            Sharpness::P1440 => "1440p",
+            Sharpness::Screen => "Screen",
+        }
+    }
+
+    /// The longer side of a picture in pixels (`None`: as performance has it).
+    pub fn longest(self) -> Option<f32> {
+        match self {
+            Sharpness::Auto => None,
+            Sharpness::P360 => Some(640.0),
+            Sharpness::P720 => Some(1280.0),
+            Sharpness::P1080 => Some(1920.0),
+            Sharpness::P1440 => Some(2560.0),
+            Sharpness::Screen => Some(f32::INFINITY),
+        }
+    }
+}
+
 /// MilkDrop, in the full-screen view and behind the app.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1928,11 +1981,14 @@ pub struct MilkPrefs {
     pub strength: f32,
     /// The app takes its colours from it while it's to be seen.
     pub colours: bool,
+    pub sharpness: Sharpness,
+    /// Its own pictures a second (Auto: as the other visualisers, and 30 behind the app).
+    pub frame_rate: FrameRate,
 }
 
 impl Default for MilkPrefs {
     fn default() -> Self {
-        Self { preset: String::new(), every: 30, shuffle: false, shelf: Shelf::All, favourites: Vec::new(), behind: false, strength: 0.5, colours: false }
+        Self { preset: String::new(), every: 30, shuffle: false, shelf: Shelf::All, favourites: Vec::new(), behind: false, strength: 0.5, colours: false, sharpness: Sharpness::Auto, frame_rate: FrameRate::Auto }
     }
 }
 
@@ -1943,7 +1999,7 @@ mod tests {
     #[test]
     fn round_trips_through_ui_json() {
         let mut ui = serde_json::json!({ "theme": "keep me" });
-        let milk = MilkPrefs { preset: "pack/One.milk".into(), every: 0, shuffle: true, shelf: Shelf::Theme("Dancer".into()), favourites: vec!["Halo".into()], behind: true, strength: 0.3, colours: true };
+        let milk = MilkPrefs { preset: "pack/One.milk".into(), every: 0, shuffle: true, shelf: Shelf::Theme("Dancer".into()), favourites: vec!["Halo".into()], behind: true, strength: 0.3, colours: true, sharpness: Sharpness::P1080, frame_rate: FrameRate::Sixty };
         let prefs = Prefs { performance: Performance::Rich, last_page: Some("liked".into()), panel: Some(Panel::NowPlaying), milk, ..Prefs::default() };
         prefs.store(&mut ui);
         assert_eq!(ui["theme"], "keep me");

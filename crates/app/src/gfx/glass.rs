@@ -101,7 +101,16 @@ pub enum Mode {
     Bead { radius: f32, tint: [f32; 3], tint_amount: f32 },
     /// The backdrop of a whole window in small, visualiser and all.
     Picture { radius: f32 },
+    /// What is behind the content goes soft, more and more from its edge
+    /// inwards over `fade` px. Nothing where the frame can't be copied.
+    Haze { fade: f32 },
+    /// Over the content: its bright parts glow, and take on the colours near them.
+    Shine { fade: f32 },
 }
+
+/// How far the haze and the shine blur, in px.
+const HAZE: f32 = 16.0;
+const SHINE: f32 = 13.0;
 
 /// How wide the window in a picture is, in its own px.
 const PICTURED: f32 = 640.0;
@@ -216,13 +225,20 @@ fn place(rect: Rectangle, drawn: Rectangle, placed: Rectangle) -> (Rectangle, f3
 impl GlassPrimitive {
     /// Whether the surface is drawn from a copy of what is under it.
     fn sees(&self) -> bool {
-        matches!(self.mode, Mode::Glass { .. }) && self.scene.blur && !self.painted && COPIES.load(Ordering::Relaxed)
+        matches!(self.mode, Mode::Glass { .. } | Mode::Haze { .. } | Mode::Shine { .. }) && self.scene.blur && !self.painted && COPIES.load(Ordering::Relaxed)
+    }
+
+    /// It only changes what is there already.
+    fn adds(&self) -> bool {
+        matches!(self.mode, Mode::Haze { .. } | Mode::Shine { .. })
     }
 
     /// The blur's spread, in the window's px.
     fn spread(&self, scale_factor: f32) -> f32 {
         match self.mode {
             Mode::Glass { blur, .. } => blur * self.scene.blur_scale.clamp(0.0, 2.0) * scale_factor,
+            Mode::Haze { .. } => HAZE * scale_factor,
+            Mode::Shine { .. } => SHINE * scale_factor,
             _ => 0.0,
         }
     }
@@ -239,6 +255,7 @@ impl GlassPrimitive {
         let (radius, mode, tint, tint_amount, refraction) = match self.mode {
             Mode::Glass { radius, tint, tint_amount, refraction, .. } => (radius, 1.0, tint, tint_amount, refraction),
             Mode::Picture { radius } => (radius, 2.0, [0.0; 3], 0.0, 0.0),
+            Mode::Haze { fade } | Mode::Shine { fade } => (fade, 1.0, [0.0; 3], 0.0, 0.0),
             _ => (0.0, 0.0, [0.0; 3], 0.0, 0.0),
         };
         // It is a part of what lies behind the app. Surfaces show it through
@@ -331,6 +348,8 @@ enum Part {
     Plain,
     Lens,
     Acrylic,
+    Haze,
+    Shine,
     /// A blur pass to half the size, and one back up.
     Down,
     Up,
@@ -366,6 +385,8 @@ impl Maker {
             Part::Plain => ("spotidwid backdrop", "fs_main", None, self.format, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
             Part::Lens => ("spotidwid glass", "fs_lens", Some(&self.two), self.format, None),
             Part::Acrylic => ("spotidwid acrylic", "fs_acrylic", Some(&self.two), self.format, None),
+            Part::Haze => ("spotidwid haze", "fs_haze", Some(&self.two), self.format, None),
+            Part::Shine => ("spotidwid shine", "fs_shine", Some(&self.two), self.format, None),
             Part::Down => ("spotidwid blur down", "fs_down", Some(&self.one), BLUR_FORMAT, None),
             Part::Up => ("spotidwid blur up", "fs_up", Some(&self.one), BLUR_FORMAT, None),
         };
@@ -497,6 +518,12 @@ impl Pipeline {
     /// with it is still being made.
     fn program(&mut self, part: Part, viz: Option<viz::Kind>) -> Program {
         let (plain, whole) = ((part, None), (part, viz));
+        if matches!(part, Part::Haze | Part::Shine) {
+            // The picture does without it until it's there.
+            let maker = self.maker.clone();
+            self.programs.want(plain, move || maker.make(plain));
+            return plain;
+        }
         self.programs.need(plain, || self.maker.make(plain));
         let maker = self.maker.clone();
         if viz.is_some() && self.programs.want(whole, move || maker.make(whole)) { whole } else { plain }
@@ -578,6 +605,8 @@ impl Primitive for GlassPrimitive {
         let uniforms = self.uniforms(viewport, bounds, copied.as_ref());
         let part = match copied {
             None => Part::Plain,
+            Some(_) if matches!(self.mode, Mode::Haze { .. }) => Part::Haze,
+            Some(_) if matches!(self.mode, Mode::Shine { .. }) => Part::Shine,
             Some(_) if self.scene.look == Look::Acrylic => Part::Acrylic,
             Some(_) => Part::Lens,
         };
@@ -591,6 +620,9 @@ impl Primitive for GlassPrimitive {
         if slot.copied.is_some() {
             // It needs what has been drawn so far: see `render`.
             return false;
+        }
+        if self.adds() {
+            return true;
         }
         if let Some(program) = pipeline.programs.get(&slot.program) {
             render_pass.set_pipeline(program);
@@ -607,7 +639,9 @@ impl Primitive for GlassPrimitive {
             if !frame.usage().contains(wgpu::TextureUsages::COPY_SRC) && COPIES.swap(false, Ordering::Relaxed) {
                 log::info!("this window's frame can't be copied: glass shows the backdrop only");
             }
-            pipeline.pass(encoder, (Part::Plain, None), &[bind_group], target, *clip, true);
+            if !self.adds() {
+                pipeline.pass(encoder, (Part::Plain, None), &[bind_group], target, *clip, true);
+            }
             return;
         }
         let from = copied.region;
@@ -757,7 +791,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
         let content = |renderer: &mut iced::Renderer| {
             self.content.as_widget().draw(&tree.children[0], renderer, theme, style, child, cursor, viewport);
         };
-        if opacity < 0.01 {
+        let adds = matches!(self.mode, Mode::Haze { .. } | Mode::Shine { .. });
+        if opacity < 0.01 || adds && (theme::software() || !self.scene.blur) {
             content(renderer);
             return;
         }
@@ -789,10 +824,13 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
         }
         let area = if matches!(self.mode, Mode::Glass { .. }) { bounds.expand(self.shadow) } else { bounds };
         let values = if self.scene.still { live::sample() } else { live::values() };
-        renderer.draw_primitive(
-            area,
-            GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, values, mode: self.mode, rect: bounds, area, painted: self.painted },
-        );
+        let surface = GlassPrimitive { key: self.key, shadow: self.shadow, scene: self.scene, values, mode: self.mode, rect: bounds, area, painted: self.painted };
+        if let Mode::Shine { .. } = self.mode {
+            renderer.with_layer(*viewport, content);
+            renderer.with_layer(*viewport, |renderer| renderer.draw_primitive(area, surface));
+            return;
+        }
+        renderer.draw_primitive(area, surface);
         if let Some((under, layout)) = self.under.as_ref().zip(layout.children().nth(1)) {
             under.as_widget().draw(&tree.children[1], renderer, theme, style, layout, cursor, viewport);
         }

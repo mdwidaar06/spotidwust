@@ -489,6 +489,8 @@ impl Reader<'_> {
                 self.at += 1;
                 let right = self.expression()?;
                 let (sign, _, f) = BETWEEN.iter().find(|(known, ..)| *known == &sign[..1]).ok_or(Nonsense)?;
+                // The place in the memory is still needed to put the sum there.
+                let used = if let Value::Memory { .. } = left { self.used } else { used };
                 let sum = self.two(used, sign, *f, left, right);
                 self.assign(left, sum)?
             }
@@ -703,6 +705,12 @@ mod tests {
         ] {
             assert!((after(&format!("x={sum};"), 1).get("x") - value).abs() < 1e-9, "{sum}");
         }
+    }
+
+    #[test]
+    fn the_memory_can_be_added_to_at_a_place_worked_out() {
+        let part = after("n=4; megabuf(n+1)=2; megabuf(n+1) += megabuf(n+1)*3; megabuf(n+1) *= (1-n); gmegabuf(n*2) -= 5; x=megabuf(5); y=gmegabuf(8); z=megabuf(n+1)+=1;", 1);
+        assert_eq!(["x", "y", "z"].map(|name| part.get(name)), [-24.0, -5.0, -23.0]);
     }
 
     #[test]

@@ -376,6 +376,45 @@ fn fs_lens(in: VsOut) -> @location(0) vec4<f32> {
     return laid(on, col + rim_light(n, d));
 }
 
+// How far a pixel is into the area, from 0 at its edge to 1 `u.params.x` px in.
+fn into(at: vec2<f32>) -> f32 {
+    let p = at / u.viewport.z - u.rect.xy;
+    let near = min(p, u.rect.zw - p) / max(u.params.x, 1.0);
+    let way = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), near);
+    return way.x * way.y;
+}
+
+// Behind words: what is there goes soft, and only what is bright gets a little darker.
+@fragment
+fn fs_haze(in: VsOut) -> @location(0) vec4<f32> {
+    let at = copied(in.position.xy);
+    let sharp = textureSampleLevel(source, smooth_sampler, at, 0.0);
+    var soft = textureSampleLevel(blurred, smooth_sampler, at, 0.0).rgb;
+    let light = luminance(soft);
+    soft *= min(1.0, (0.2 + 0.45 * light) / max(light, 1e-3));
+    return vec4<f32>(mix(sharp.rgb, soft + dither(in.position.xy), into(in.position.xy)), sharp.a);
+}
+
+// Over words: their light spills onto what is near, and they take on some of
+// the colour of the light around them.
+@fragment
+fn fs_shine(in: VsOut) -> @location(0) vec4<f32> {
+    let at = copied(in.position.xy);
+    let sharp = textureSampleLevel(source, smooth_sampler, at, 0.0);
+    let near = max(textureSampleLevel(blurred, smooth_sampler, at, 0.0).rgb, vec3<f32>(0.0));
+    let light = luminance(near);
+    // The colour alone, and livelier than it is there: the words' own white is in it too.
+    let hue = max(mix(vec3<f32>(light), near, 2.4), vec3<f32>(0.0));
+    let colour = hue / max(max(hue.r, max(hue.g, hue.b)), 1e-3);
+    let word = smoothstep(0.1, 0.45, luminance(sharp.rgb) - light);
+    var col = sharp.rgb * mix(vec3<f32>(1.0), colour, 0.42 * word);
+    // Only where it is a good deal lighter near than here: an even background
+    // stays as it is, and quiet lines don't run together.
+    let spill = max(near - sharp.rgb - 0.07, vec3<f32>(0.0)) * mix(vec3<f32>(1.0), colour, 0.6);
+    col = 1.0 - (1.0 - min(col, vec3<f32>(1.0))) * (1.0 - min(spill * 0.85, vec3<f32>(1.0)));
+    return vec4<f32>(mix(sharp.rgb, col + dither(in.position.xy), into(in.position.xy)), sharp.a);
+}
+
 // The blur (dual Kawase): each pass down halves the size, each pass up
 // doubles it again. `u.capture.z` is how far the taps reach, in texels.
 fn tap(uv: vec2<f32>, texel: vec2<f32>) -> vec4<f32> {
