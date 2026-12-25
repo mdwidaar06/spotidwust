@@ -29,7 +29,8 @@ processor time while playing, paused and minimised.
 
 ## 0.8.0
 
-Under way: [NOTES-0.8.md](NOTES-0.8.md) says what is done, what is left, and how to go on.
+The crossfade stays in, off by default: the owner's decision, 25 December 2026. Spotify's developer policy from 7 January
+2027 says not to "segue, mix, re-mix, or overlap" songs, so it may have to go later.
 
 How it's worked on from here: light on usage. Small and simple jobs go to the lighter models, the strongest one is kept
 for the hard parts, with few helpers and short lists.
@@ -49,7 +50,7 @@ allow songs to overlap or be analysed: that has to be decided first.
 
 ## 0.9.0
 
-- The Mac version comes back, and gets the same care as the Windows one.
+- The Mac version gets the same care as the Windows one.
 - What you're listening to on Discord, and on Last.fm. Both off unless you switch them on.
 - Start with Windows, in the tray.
 - Your own keyboard shortcuts.

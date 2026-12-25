@@ -7,8 +7,8 @@ the middle one for new features.
 ## [0.8.0] - not out yet
 
 A sound engine of its own: everything you press is heard at once, and one song
-follows the next without a gap. And touch works in every corner. For Windows
-and Linux; the Mac version follows later.
+follows the next without a gap. And touch works in every corner. The Mac's
+version joins a little later than the others.
 
 ### New
 - **Pause, jumping in a song and the volume work at once.** Before, you heard
