@@ -15,6 +15,7 @@ mod mixer;
 mod resample;
 mod ring;
 
+#[cfg(not(windows))]
 pub(crate) use device::list;
 pub use feed::{Feed, Follow};
 pub use ring::{Frame, Overheard, Ring};
