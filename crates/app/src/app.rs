@@ -1342,7 +1342,7 @@ impl App {
                     if let Some(id) = self.window.filter(|_| !self.mini.open) {
                         // A window's place is told in its own scaled pixels, and asked for in the screen's.
                         let p = Point::new(p.x * self.interface_scale(), p.y * self.interface_scale());
-                        return window::is_maximized(id).map(move |m| Message::Placed(p, m));
+                        return is_maximized(id).map(move |m| Message::Placed(p, m));
                     }
                 }
                 window::Event::Resized(size) => {
@@ -1354,7 +1354,7 @@ impl App {
                     self.lyrics_relayout();
                     return match self.window.filter(|_| self.visible) {
                         Some(_) if self.mini.open => self.mini_resized(size),
-                        Some(id) => window::is_maximized(id).map(move |m| Message::Sized(size, m)),
+                        Some(id) => is_maximized(id).map(move |m| Message::Sized(size, m)),
                         None => Task::none(),
                     };
                 }
@@ -2194,6 +2194,16 @@ pub fn nav_index(page: Page) -> f32 {
         // Your Episodes and top music have no sidebar entry: nothing is marked.
         Page::Episodes | Page::Top => 99.0,
     }
+}
+
+/// Whether a window is maximised. On a Mac, iced's own question gives a window
+/// without a frame another style for a moment, which counts as a new size: asked
+/// at each new size, it would never end.
+fn is_maximized(id: window::Id) -> Task<bool> {
+    #[cfg(target_os = "macos")]
+    return window::run(id, platform::screen::filled_by);
+    #[cfg(not(target_os = "macos"))]
+    window::is_maximized(id)
 }
 
 #[allow(unused_variables)]

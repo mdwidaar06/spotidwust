@@ -45,7 +45,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p spotidwid --locked
 
+      # Releases without a file for the Mac mustn't keep the app from being tried there.
       - name: Check for updates against the published releases
+        continue-on-error: ${{ runner.os == 'macOS' }}
         run: cargo test -p spotidwid-core --locked -- --ignored --nocapture published
 
       - name: Run and check (Windows)
