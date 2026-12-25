@@ -1,12 +1,20 @@
 # Going on with 0.8.0
 
-0.8.0 is paused until its next go-ahead: 0.7.2 came first. This page is for whoever picks it up; delete it when 0.8.0 is
+This page is for whoever picks it up; delete it when 0.8.0 is
 released.
 
-**Where it is.** On `native-iced`, with the fixes of 0.7.2 in it. The version in `Cargo.toml` stays 0.7.2 until 0.8.0 is
-finished: raising it publishes.
+**Where it is.** Not in the code of `native-iced` at the moment. It was set aside twice for quick fixes: all of it is in
+commit `f8b64d4`, and `341498f` took it out again. Many versions came after that (0.7.3 to 0.7.11), and they changed the same
+files: `engine.rs`, `analysis.rs`, `eq.rs`, `soloist.rs`, the settings.
 
-## Done
+**How to bring it back.** `git diff 341498f 341498f^` is 0.8.0 as one change. Go through it by part (sound output, then
+soft pause, then the chosen device, then touch) and keep what newer versions do. Some of it has come another way since:
+Soloist's line (`soloist/`), its picture of the sound (`listen.rs`), its queue (`reorder.rs`), playing on speakers
+(`speakers.rs`), and the list of devices. Don't bring back an older copy of those. Look at what is there first.
+
+The version in `Cargo.toml` stays as it is until 0.8.0 is finished: raising it publishes.
+
+## Done, in `f8b64d4`
 
 - The player's own sound output (`crates/core/src/output/`), gapless, crossfade (off), volume levelling (off).
 - Spotify Soloist's own line (`crates/core/src/soloist/link.rs`).
@@ -28,11 +36,11 @@ finished: raising it publishes.
    goes to where it is sung. Then `lyrics_restyle`.
 4. **Try the devices for real** on Linux with PulseAudio and two null sinks. On Linux the default device moving while music
    plays isn't noticed until the sound starts again. On Windows it is (`DeviceChanged`).
-5. The changelog has the parts before the soft pause; add the rest. Then the checks and the release, as in
+5. The changelog of 0.8.0 is in `f8b64d4` too, with the parts before the soft pause; add the rest. Then the checks and the release, as in
    [RELEASING.md](RELEASING.md), and a comparison with the version before.
 
 ## To decide
 
 Spotify's developer policy from 7 January 2027 says not to "segue, mix, re-mix, or overlap" songs. That is what the
 crossfade does. Keep it (off by default) or take it out: the owner decides. The same policy is why visualisers and the
-equalizer don't listen to Spotify Soloist.
+equalizer didn't listen to Spotify Soloist at first; since 0.7.7 the visualisers do, on Windows.
