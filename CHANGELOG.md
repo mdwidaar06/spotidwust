@@ -4,7 +4,7 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
-## [0.7.11] - Unreleased
+## [0.7.11] - 2026-12-25
 
 Faster, steadier and prettier water: the last update before 0.8.0.
 
