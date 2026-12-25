@@ -149,6 +149,16 @@ struct Shared {
     eq: Arc<Equalizer>,
 }
 
+/// Asks for this thread to be woken on time. A Mac lets the others sleep on
+/// for a tenth of a second and more, to save power, and the sound would stop.
+fn urgent() {
+    #[cfg(target_os = "macos")]
+    // SAFETY: it only changes how the thread that calls it is scheduled.
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
+    }
+}
+
 /// What a device says of itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Word {
@@ -207,7 +217,11 @@ impl Output {
         };
         let shared = Arc::new(Shared { desk: Mutex::new(desk), work: Condvar::new(), room: Condvar::new(), ring: Arc::default(), eq });
         let worker = shared.clone();
-        std::thread::Builder::new().name("sound".into()).spawn(move || worker.run(open, usual, there.into(), tell)).expect("a thread");
+        let spawned = std::thread::Builder::new().name("sound".into()).spawn(move || {
+            urgent();
+            worker.run(open, usual, there.into(), tell)
+        });
+        spawned.expect("a thread");
         Self(shared)
     }
 

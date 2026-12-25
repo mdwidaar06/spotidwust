@@ -37,6 +37,8 @@ fn named(id: &str) -> Device {
 impl Speakers {
     /// An output that plays on these.
     pub fn output(&self, tell: impl Fn(Told) + Send + 'static) -> Output {
+        // The tests go by the clock too.
+        super::urgent();
         let unplugged = self.unplugged.clone();
         let there = Box::new(move |id: &str| unplugged.lock().as_deref() != Some(id));
         Output::on(self.clone().open(), || Some(named("usual")), there, Arc::<Equalizer>::default(), tell)
@@ -52,8 +54,15 @@ impl Speakers {
             let on = Arc::new(AtomicBool::new(true));
             let (alive, played, mut outlet) = (on.clone(), self.played.clone(), Outlet::new(ring.clone()));
             let thread = std::thread::spawn(move || {
+                super::urgent();
                 let mut next = Instant::now();
                 while alive.load(Ordering::Relaxed) {
+                    // Real ones don't hurry after they were held up.
+                    let late = next.elapsed();
+                    if late > Duration::from_millis(20) {
+                        println!("the speakers were held up for {late:?}");
+                        next = Instant::now();
+                    }
                     let mut out = [[9.0; 2]; 441];
                     outlet.fill(&mut out, next + Duration::from_millis(30));
                     played.lock().extend(out);
