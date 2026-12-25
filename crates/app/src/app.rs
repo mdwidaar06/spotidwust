@@ -735,6 +735,9 @@ impl App {
     }
 
     fn load_page(&mut self, page: Page) -> Task<Message> {
+        if page == Page::Settings {
+            return self.fetch_speakers();
+        }
         if !self.auth.web && !self.demo {
             return Task::none();
         }
@@ -1908,6 +1911,7 @@ impl App {
                 }
                 CoreEvent::PlaysOn(device) => {
                     log::info!("plays on {}", device.name);
+                    self.ctl.eq.on = Some(device.name);
                     match self.core.keep_equalizer() {
                         Ok(eq) => self.ctl.eq.settings = eq,
                         Err(e) => self.toast(format!("Couldn't save the equalizer: {e}")),

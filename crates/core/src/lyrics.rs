@@ -44,6 +44,19 @@ impl Lyrics {
         let p = position_ms.saturating_add(LEAD_MS);
         self.lines.iter().rposition(|l| l.t.is_some_and(|t| t <= p))
     }
+
+    /// The same lyrics, `by` ms later in the song, or earlier below 0. None
+    /// starts before the song does.
+    pub fn moved(&self, by: i32) -> Lyrics {
+        let mut moved = self.clone();
+        for line in &mut moved.lines {
+            let words = line.words.iter_mut().flat_map(|w| [Some(&mut w.t), w.end.as_mut()]);
+            for t in [line.t.as_mut()].into_iter().chain(words).flatten() {
+                *t = t.saturating_add_signed(by);
+            }
+        }
+        moved
+    }
 }
 
 /// Word times that can be used: in order, and more than the line's own start
@@ -285,6 +298,19 @@ mod tests {
         assert_eq!(lines, vec![line(1000, "All of it"), line(2000, "Not this"), line(4000, "♪")]);
         // A line of one word needs no more than one.
         assert_eq!(words(&parse_lrc("[00:01.00] <00:01.20> Hey")[0]), [("Hey", 1200, None)]);
+    }
+
+    #[test]
+    fn they_can_be_moved_earlier_or_later() {
+        let sung = Line { words: vec![Word { at: 0, t: 1000, end: Some(1400) }, Word { at: 4, t: 1500, end: None }], ..line(1000, "One two") };
+        let untimed = Line { t: None, text: "Three".into(), words: Vec::new() };
+        let lyrics = Lyrics { lines: vec![sung, untimed, line(3000, "Four")], source: "LRCLIB".into() };
+        let times = |l: &Lyrics| (l.lines.iter().map(|l| l.t).collect::<Vec<_>>(), l.lines[0].words.iter().map(|w| (w.t, w.end)).collect::<Vec<_>>());
+        assert_eq!(lyrics.moved(0), lyrics);
+        assert_eq!(times(&lyrics.moved(500)), (vec![Some(1500), None, Some(3500)], vec![(1500, Some(1900)), (2000, None)]));
+        // Nothing starts before the song does.
+        assert_eq!(times(&lyrics.moved(-1200)), (vec![Some(0), None, Some(1800)], vec![(0, Some(200)), (300, None)]));
+        assert_eq!((lyrics.active(3000), lyrics.moved(500).active(3000), lyrics.moved(-500).active(2400)), (Some(2), Some(0), Some(2)));
     }
 
     #[test]

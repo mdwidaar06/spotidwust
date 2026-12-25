@@ -35,7 +35,11 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
     let eq = &app.ctl.eq.settings;
     // Spotify Soloist plays its own audio, out of the equalizer's reach.
     let live = app.engine.engine != Engine::Soloist;
-    let note = if live { "Ten bands, from deep bass at 32 Hz to air at 16 kHz." } else { "The equalizer only applies to the built-in player. Spotify Soloist plays its own audio." };
+    let note = match &app.ctl.eq.on {
+        _ if !live => "The equalizer only applies to the built-in player. Spotify Soloist plays its own audio.".to_string(),
+        Some(on) => format!("For {on}. Each of your headphones and speakers keeps its own."),
+        None => "Each of your headphones and speakers keeps its own.".to_string(),
+    };
     let switch = crate::ui::switch::switch(eq.enabled && live, app.motion_on()).on_toggle_maybe(live.then_some(|on| Message::Ctl(Ctl::EqEnabled(on))));
 
     let current = Preset::find(&eq.preset).map(Choice::Preset).unwrap_or(Choice::Custom);

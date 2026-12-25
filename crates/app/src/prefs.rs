@@ -1412,6 +1412,9 @@ pub struct Prefs {
     pub lyrics_haze: bool,
     /// They glow there, in the colours near them.
     pub lyrics_shine: bool,
+    /// How much later than they say the lyrics light up, in ms (below 0: earlier).
+    #[serde(deserialize_with = "known_or_default")]
+    pub lyrics_later: i32,
     /// How the backdrop moves.
     #[serde(deserialize_with = "known_or_default")]
     pub background: Background,
@@ -1567,6 +1570,7 @@ impl Default for Prefs {
             lyrics_typeface: None,
             lyrics_haze: false,
             lyrics_shine: false,
+            lyrics_later: 0,
             background: Background::Flow,
             performance: Performance::Balanced,
             frame_rate: FrameRate::Auto,

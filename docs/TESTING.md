@@ -34,6 +34,9 @@ screenshot if you can, your Windows version and the display's scaling.
 - [ ] Media keys, headset buttons, the lock screen and the taskbar's preview.
 - [ ] Hand the music to your phone with the devices button, and take it back.
 - [ ] The sleep timer, and the equalizer.
+- [ ] Settings → Sound → **Play on**: the music moves to the headphones or speakers you pick, and each has its own
+  equalizer. Unplug them: it goes on on what the computer uses. Plug them in again: it's back on them.
+- [ ] Volume levelling and the crossfade, on and off while a song plays. An album in order stays without a gap.
 
 ## Library and lists
 
@@ -52,7 +55,8 @@ screenshot if you can, your Windows version and the display's scaling.
 - [ ] Every visualiser in the player bar, under the cover and in the full-screen view (Ctrl Shift F).
 - [ ] MilkDrop: change the preset, let it change by itself, search the library, pick a theme, add a favourite, and add
   `.milk` files of your own. The same behind the whole app: text stays easy to read, and it rests while paused.
-- [ ] Lyrics in each movement, on a song timed by the line and on one timed by the word. Click a line.
+- [ ] Lyrics in each movement, on a song timed by the line and on one timed by the word. Click a line. Move them earlier and
+  later in the settings.
 - [ ] Motion **Off**: nothing slides, pulses or flashes. Performance **Low**: everything still works.
 - [ ] A narrow window: nothing is cut off.
 

@@ -21,6 +21,12 @@ and Linux; the Mac version follows later.
   Off unless you switch it on.
 - **Volume levelling** (Settings → Sound): every song about as loud as the
   others. Off unless you switch it on.
+- **Choose what you hear it on** (Settings → Sound): headphones or speakers, for
+  Spotidwid alone. Other apps stay where they are.
+- **An equalizer for each of them.** Your headphones and your speakers each keep
+  their own, and it changes over by itself when you switch.
+- **Lyrics too late or too soon?** Settings → Lyrics moves them, up to three
+  seconds either way.
 - **Sound quality** of the built-in player (Settings → Sound): 96, 160 or
   320 kbps.
 

@@ -1,6 +1,7 @@
 //! The sleep timer and devices buttons of the player bar, the popovers they
 //! open, and the "Playing on" line under the song's title.
 use super::anchor::anchor;
+use super::settings::setting;
 use super::{icon, BAR_ROOM, GAP, SEMIBOLD};
 use crate::app::controls::{Ctl, Device, Output, Popover, PopoverKind, Sleep, SleepChoice, SLEEP_MINUTES};
 use crate::app::engine::Engine;
@@ -11,7 +12,7 @@ use crate::ui::line::one_line;
 use crate::ui::theme;
 use crate::ui::trail::trail;
 use iced::mouse;
-use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, tooltip, Space};
+use iced::widget::{button, column, container, mouse_area, opaque, pick_list, row, scrollable, space, stack, text, tooltip, Space};
 use iced::{Alignment, Element, Font, Length, Padding};
 use spotidwid_core::soloist;
 use spotidwid_core::speakers::Speakers;
@@ -273,6 +274,46 @@ fn output_line(chosen: Option<Speakers>, list: &[Speakers]) -> (String, bool) {
     }
 }
 
+/// The row in Settings that says what this computer plays on, and changes it.
+pub(super) fn output_row(app: &App) -> Element<'_, Message> {
+    const LABEL: &str = "Play on";
+    if !speakers_can_be_chosen(app) {
+        return setting(LABEL, "Soloist plays on what your computer uses.", text(SYSTEM_DEFAULT).size(theme::T_BODY).color(theme::FAINT).into());
+    }
+    let (chosen, list) = (app.core.settings().speakers, &app.ctl.devices.speakers);
+    let missing = output_line(chosen.clone(), list).1;
+    let note = if missing { "Not connected now: it plays on what your computer uses until they're back." } else { "The headphones or speakers for your music. Other apps stay where they are." };
+    // Ones that aren't connected are listed too, as they are in use.
+    let gone = chosen.iter().filter(|c| list.iter().all(|s| s.id != c.id));
+    let options: Vec<Speaker> = std::iter::once(Speaker(None)).chain(gone.chain(list).cloned().map(|s| Speaker(Some(s)))).collect();
+    let on = options.iter().find(|o| o.0.as_ref().map(|s| &s.id) == chosen.as_ref().map(|s| &s.id)).cloned();
+    let pick = pick_list(options, on, |o: Speaker| Message::Ctl(Ctl::UseSpeakers(o.0)))
+        .on_open(Message::Ctl(Ctl::FindSpeakers))
+        .text_size(theme::T_BODY)
+        .padding([6.0, theme::S3])
+        .width(280)
+        .menu_height(280.0)
+        .style(theme::pick)
+        .menu_style(theme::pick_menu);
+    setting(LABEL, note, pick.into())
+}
+
+/// Speakers to choose, or the computer's default ones.
+#[derive(Debug, Clone, PartialEq)]
+struct Speaker(Option<Speakers>);
+
+impl std::fmt::Display for Speaker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        /// The longest name that fits on the line, in letters.
+        const FITS: usize = 34;
+        let name = self.0.as_ref().map_or(SYSTEM_DEFAULT, |s| &s.name);
+        match name.char_indices().nth(FITS) {
+            Some((end, _)) => write!(f, "{}…", name[..end].trim_end()),
+            None => f.write_str(name),
+        }
+    }
+}
+
 fn speakers_list(app: &App) -> iced::widget::Column<'_, Message> {
     let chosen = app.core.settings().speakers.map(|s| s.id);
     let option = |name: String, to: Option<Speakers>| -> Element<'_, Message> {
@@ -409,6 +450,14 @@ mod tests {
         let d = Device { id: "a".into(), name: "Kitchen".into(), kind: "Speaker".into(), volume: Some(35), active: false };
         assert_eq!(device_sub(&d), "Speaker · 35%");
         assert_eq!(device_sub(&Device { volume: None, ..d }), "Speaker");
+    }
+
+    #[test]
+    fn a_long_name_stays_on_its_line() {
+        let named = |name: &str| Speaker(Some(Speakers { id: "1".into(), name: name.into() })).to_string();
+        assert_eq!(Speaker(None).to_string(), "System default");
+        assert_eq!(named("Kopfhörer"), "Kopfhörer");
+        assert_eq!(named("Kopfhörer (Momentum 4 Wireless Stereo)"), "Kopfhörer (Momentum 4 Wireless Ste…");
     }
 
     #[test]

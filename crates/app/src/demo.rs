@@ -128,6 +128,7 @@ pub fn fill(app: &mut App) {
     app.auth.engine_ready = true;
     app.auth.client_id_valid = true;
     app.auth.redirect_uri = "http://127.0.0.1:8989/login".into();
+    app.ctl.eq.on = speakers().first().map(|s| s.name.clone());
     app.user_name = Some("Demo".into());
     app.me_id = Some("demo".into());
     // No picture: the account button shows its stand-in. The profile link

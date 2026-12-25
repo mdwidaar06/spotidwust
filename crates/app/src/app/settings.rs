@@ -327,6 +327,8 @@ pub enum Set {
     Blur(f32),
     PanelOpacity(f32),
     FlowSpeed(f32),
+    /// The lyrics this many ms later (below 0: earlier).
+    LyricsLater(f32),
     Save,
     /// The sliders back to where they start.
     ResetFine,
@@ -342,6 +344,14 @@ impl From<Set> for Message {
     fn from(set: Set) -> Self {
         Message::Set(set)
     }
+}
+
+/// How far the lyrics can be moved either way, in ms.
+pub const MOST_LATER: f32 = 3000.0;
+
+/// To the nearest tenth of a second, as far as they can be moved.
+fn later(ms: f32) -> i32 {
+    ((ms / 100.0).round() * 100.0).clamp(-MOST_LATER, MOST_LATER) as i32
 }
 
 impl App {
@@ -642,6 +652,12 @@ impl App {
                 self.sync_scene();
                 return Task::none();
             }
+            Set::LyricsLater(ms) => {
+                self.prefs.lyrics_later = later(ms);
+                self.lyrics_retime();
+                self.recentre_lyrics(false);
+                return Task::none();
+            }
             Set::Save => {}
             Set::ResetFine => {
                 let start = Prefs::default();
@@ -741,6 +757,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lyrics_move_in_tenths_of_a_second() {
+        assert_eq!([0.0, 49.0, -260.0, 1234.0, 9000.0, -9000.0].map(later), [0, 0, -300, 1200, 3000, -3000]);
+    }
 
     #[test]
     fn the_lyrics_source_is_saved_as_the_core_reads_it() {

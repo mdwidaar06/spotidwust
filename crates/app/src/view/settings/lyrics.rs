@@ -1,13 +1,15 @@
 //! The Lyrics tab, with lyrics of its own that show what the settings do.
 use super::rows::{one_of, remark, section, setting, switch};
 use crate::app::panel::{LyricsGeom, Surface};
-use crate::app::settings::{LyricsFrom, Set, Tab};
+use crate::app::settings::{LyricsFrom, Set, Tab, MOST_LATER};
 use crate::app::{App, Message};
 use crate::live::Playhead;
 use crate::prefs::{LyricsAlign, LyricsMotion, LyricsSize, Performance};
+use crate::ui::slider::slider;
 use crate::ui::{lyric, theme};
-use iced::widget::{column, container};
-use iced::{Element, Length};
+use iced::alignment::Horizontal;
+use iced::widget::{column, container, row, text};
+use iced::{Alignment, Element, Length};
 use spotidwid_core::lyrics::{Line, Lyrics, LEAD_MS};
 use std::sync::LazyLock;
 
@@ -29,8 +31,31 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     ];
     let from = LyricsFrom::saved(&app.core.settings().lyrics_source);
     let source = vec![setting("Look for them on", "Auto asks Spotify, then LRCLIB, a free library of lyrics.", one_of(&LyricsFrom::ALL, from, LyricsFrom::label, Set::LyricsFrom))];
-    let source = column![section("Source", source), remark("Words light up one by one only when the lyrics say when each is sung. Otherwise the whole line does.")].spacing(theme::S2);
+    let source = column![section("Timing", vec![timing(p.lyrics_later)]), section("Source", source), remark("Words light up one by one only when the lyrics say when each is sung. Otherwise the whole line does.")].spacing(theme::S2);
     column![column![preview, section("Style", style), section("In full screen", full)].spacing(theme::S4), source]
+}
+
+/// Moves the lyrics earlier or later. The middle is where they are by themselves.
+fn timing<'a>(later: i32) -> Element<'a, Message> {
+    let all = MOST_LATER * 2.0;
+    let track = slider((later as f32 / all + 0.5).clamp(0.0, 1.0), move |v| Set::LyricsLater((v - 0.5) * all).into())
+        .on_release(|_| Set::Save.into())
+        .step(100.0 / all)
+        .centered()
+        .width(180)
+        .height(16.0)
+        .color(theme::accent());
+    let reading = text(timing_reading(later)).size(theme::T_SMALL).color(theme::DIM).width(72).align_x(Horizontal::Right);
+    let control = row![track, reading].spacing(theme::S2).align_y(Alignment::Center);
+    setting("Lyrics timing", "Do they light up too late or too soon? Move them to the left for earlier, to the right for later.", control.into())
+}
+
+/// "0.4 s earlier", or "In time" as they came.
+fn timing_reading(later: i32) -> String {
+    match later {
+        0 => "In time".into(),
+        _ => format!("{:.1} s {}", later.unsigned_abs() as f32 / 1000.0, if later < 0 { "earlier" } else { "later" }),
+    }
 }
 
 fn movement_note(motion: LyricsMotion) -> &'static str {
@@ -84,4 +109,12 @@ fn sample(app: &App, width: f32) -> Element<'_, Message> {
         on_next: Set::Sample(next as u32 * SAMPLE_LINE).into(),
     };
     container(lines).width(Length::Fill).height(SAMPLE_HEIGHT).into()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_timing_is_said_in_words() {
+        assert_eq!([0, -400, 3000].map(super::timing_reading), ["In time", "0.4 s earlier", "3.0 s later"]);
+    }
 }

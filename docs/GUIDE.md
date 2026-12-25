@@ -10,7 +10,8 @@ inside the app: right-click almost anything, press **?** for the shortcuts, or t
   moves the music between them.
 - **Queue:** drag songs to where you want them, remove them, clear it, or save it as a playlist.
 - **Seek bar** with the song's real waveform. It fills in while a song plays for the first time, and is remembered.
-- **Equalizer** with ten bands and 15 presets (Settings, Sound).
+- **Equalizer** with ten bands and 15 presets (Settings, Sound). Each of your headphones and speakers keeps its own.
+- **Play on** (Settings, Sound): the headphones or speakers for your music. Other apps stay where they are.
 - **Sleep timer:** 5 to 90 minutes, or the end of the song.
 - Media keys, headset buttons, the volume flyout and the lock screen work, and Windows shows play buttons on the
   taskbar's preview.
@@ -77,6 +78,8 @@ clearly you see it. With *Colours from MilkDrop* the app's buttons, highlights a
 They come from Spotify, or else from LRCLIB, a free library of lyrics. Click a line to jump to it. Words light up one by
 one when the lyrics say when each is sung; otherwise the whole line does. In the full-screen
 view the background behind them can go soft, and the words can glow in the colours near them (*Settings → Lyrics*).
+
+If they light up too late or too soon, move *Lyrics timing* there, up to three seconds either way.
 
 ## Small players
 

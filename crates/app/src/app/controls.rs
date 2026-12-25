@@ -66,6 +66,8 @@ pub enum Ctl {
     // This computer's speakers
     /// The list of speakers was opened or closed.
     ShowSpeakers,
+    /// Read again which there are.
+    FindSpeakers,
     Speakers(Vec<Speakers>),
     /// Play on these; `None` for the computer's default ones.
     UseSpeakers(Option<Speakers>),
@@ -330,6 +332,8 @@ pub fn next_wake(remaining: Duration) -> Duration {
 #[derive(Debug, Default)]
 pub struct EqEditor {
     pub settings: EqSettings,
+    /// The headphones or speakers they are for, once something played.
+    pub on: Option<String>,
     /// A change is waiting for the next flush.
     pending: bool,
     seq: u64,
@@ -427,6 +431,7 @@ impl App {
             Ctl::Close => self.ctl.popover = None,
             Ctl::RefreshDevices => return Task::batch([self.fetch_devices(), self.fetch_speakers()]),
             Ctl::ShowSpeakers => self.ctl.devices.show_speakers ^= true,
+            Ctl::FindSpeakers => return self.fetch_speakers(),
             Ctl::Speakers(found) => self.ctl.devices.speakers = found,
             Ctl::UseSpeakers(chosen) => return self.use_speakers(chosen),
             Ctl::UsingSpeakers(saved) => return self.using_speakers(saved),
@@ -563,7 +568,7 @@ impl App {
     }
 
     /// Lists the speakers, off the interface's thread: it may take a moment.
-    fn fetch_speakers(&self) -> Task<Message> {
+    pub(super) fn fetch_speakers(&self) -> Task<Message> {
         if self.demo {
             return Task::done(Ctl::Speakers(crate::demo::speakers()).into());
         }

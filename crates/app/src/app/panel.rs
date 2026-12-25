@@ -264,7 +264,10 @@ pub struct LyricsView {
     pub loading: bool,
     /// Lyrics are turned off in Settings.
     pub off: bool,
+    /// As they are shown: moved by what is set in Settings.
     pub lyrics: Lyrics,
+    /// As they came.
+    came: Lyrics,
     /// The line being sung.
     pub active: Option<usize>,
     /// How the panel (or the full view) and the pop-out player's drawer scroll.
@@ -686,14 +689,11 @@ impl App {
             Pnl::Insert(items, list, at) => return self.queue_insert(items, list, at),
             Pnl::Lyrics(uri, lyrics) => {
                 if uri == self.panel.lyrics.uri {
-                    let position = self.position_ms();
                     let l = &mut self.panel.lyrics;
                     l.loading = false;
-                    l.lyrics = lyrics;
-                    l.panel.reset();
-                    l.drawer.reset();
-                    l.active = l.lyrics.active(position);
-                    self.recentre_lyrics(true);
+                    l.came = lyrics;
+                    self.lyrics_retime();
+                    self.lyrics_restyle();
                 }
             }
             Pnl::LyricsScrolled(s, v) => {
@@ -882,6 +882,14 @@ impl App {
         self.scroll_lyrics(Surface::Panel, true);
     }
 
+    /// The lyrics as they came, moved to where they fit the song.
+    pub(super) fn lyrics_retime(&mut self) {
+        let position = self.position_ms();
+        let l = &mut self.panel.lyrics;
+        l.lyrics = l.came.moved(self.prefs.lyrics_later);
+        l.active = l.lyrics.active(position);
+    }
+
     /// Their style, size or place changed in Settings: lay the lyrics out
     /// again and centre them, wherever they show.
     pub(super) fn lyrics_restyle(&mut self) {
@@ -904,7 +912,7 @@ impl App {
     }
 
     /// Every view of the lyrics on screen: the line being sung to the middle.
-    fn recentre_lyrics(&mut self, snap: bool) {
+    pub(super) fn recentre_lyrics(&mut self, snap: bool) {
         for s in Surface::ALL {
             if self.lyrics_shown(s) {
                 self.scroll_lyrics(s, snap);
