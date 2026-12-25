@@ -2,11 +2,13 @@ name: Mac
 
 # Builds the Mac's disk image as a release does, then opens it on an Apple
 # Silicon Mac and on an Intel one, starts the app and photographs it
-# (.github/scripts/mac-try.sh). Nothing is published.
+# (.github/scripts/mac-try.sh). When all of that went well, the image joins the
+# release of this version, if it's out and made from the same code. That way
+# Windows and Linux don't wait for GitHub's Macs.
 on:
   push:
     branches: [native-iced]
-    paths: ['.github/workflows/mac.yml', '.github/scripts/mac-try.sh', 'packaging/*mac*', 'crates/app/src/platform/**']
+    paths: ['Cargo.toml', '.github/workflows/mac.yml', '.github/scripts/mac-try.sh', 'packaging/*mac*', 'crates/app/src/platform/**']
   workflow_dispatch:
 
 permissions:
@@ -58,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, macos-latest]
+        os: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -72,3 +74,37 @@ jobs:
         with:
           name: results-${{ matrix.os }}
           path: results/
+
+  publish:
+    name: Add to the release
+    needs: try
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: Spotidwid-macOS
+      - run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml | head -1)"
+          tag="v$version"
+          # The other systems' files may still be on their way.
+          for _ in $(seq 60); do gh release view "$tag" > /dev/null 2>&1 && break; sleep 30; done
+          gh release view "$tag" > /dev/null || { echo "::notice::$tag isn't out, so nothing to add to."; exit 0; }
+          if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx Spotidwid-macOS.dmg; then
+            echo "$tag has its Mac version already."; exit 0
+          fi
+          git fetch --tags --force origin
+          git diff --quiet "$tag" HEAD -- crates vendor Cargo.toml Cargo.lock packaging || { echo "::notice::The code isn't the one $tag was made from any more."; exit 0; }
+          sha256sum Spotidwid-macOS.dmg | tee Spotidwid-macOS.dmg.sha256
+          gh release upload "$tag" Spotidwid-macOS.dmg Spotidwid-macOS.dmg.sha256
+          link="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/Spotidwid-macOS.dmg"
+          gh release view "$tag" --json body --jq .body > notes.md
+          sed -i "s#^| \*\*Mac\*\*.*#| **Mac** (macOS 11 or later) | **[Spotidwid-macOS.dmg]($link)**: open it and drag Spotidwid to Applications |#" notes.md
+          gh release edit "$tag" --notes-file notes.md

@@ -8,7 +8,7 @@ Release. The download links in the README always point to the newest release:
 |---|---|
 | Windows installer | `https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Setup-x64.exe` |
 | Windows portable | `https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Portable-x64.exe` |
-| macOS (universal) | `https://github.com/mdwidaar06/spotidwust/releases/download/v0.7.0/Spotidwid-macOS.dmg` (left out since 0.7.1: see the matrix in the workflow) |
+| macOS (universal) | `https://github.com/mdwidaar06/spotidwust/releases/download/v0.7.12/Spotidwid-macOS.dmg` (joins each release later than the others, see below: raise the version in the README's two links once it has) |
 | Linux AppImage | `https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-x86_64.AppImage` |
 | Linux .deb | `https://github.com/mdwidaar06/spotidwust/releases/latest/download/Spotidwid-Linux-amd64.deb` |
 
@@ -26,6 +26,13 @@ The **Release** workflow sees a version that has no tag yet. It builds every ins
 if signing is set up (below), creates the tag `v0.4.0` on that commit and publishes the release:
 the download table, that version's changelog section, then a list of the changes. A push that
 doesn't raise the version publishes nothing.
+
+The Mac's disk image comes from the **Mac** workflow, so that Windows and Linux don't wait for
+GitHub's Macs. It builds the image, tries it on an Apple chip and an Intel one, and adds it to the
+release when all went well.
+
+Push nothing else until the release is out: GitHub refuses to make the tag when the commit isn't
+the newest on the branch any more and workflow files changed since the last release.
 
 Pushing a tag like `v0.4.0` by hand does the same. A tag that doesn't match the version in
 `Cargo.toml` stops the build, so the installer and the app's Settings page never show different
