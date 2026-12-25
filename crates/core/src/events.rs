@@ -14,6 +14,8 @@ pub enum Event {
     Queue(Snapshot),
     /// The song ended and playback paused there, as `pause_after_song` asked.
     PausedAfterSong,
+    /// The built-in player plays on this device now, with that one's equalizer.
+    PlaysOn(crate::speakers::Speakers),
     /// Something couldn't be played.
     PlayerError(String),
     /// Spotify refuses the key of the song that should play, as it does for

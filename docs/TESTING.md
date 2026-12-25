@@ -66,4 +66,6 @@ screenshot if you can, your Windows version and the display's scaling.
 
 - [ ] A tap presses once. A list follows the finger, keeps rolling after a flick, and stops when touched.
 - [ ] Hold a song for its menu, or hold and drag it onto a playlist.
+- [ ] Drag the pop-out player and the Winamp player by an empty spot. Hold the Winamp player for its menu.
+- [ ] Drag up and down on the pop-out player's volume. Drag a point of the equalizer, and in the colour picker.
 - [ ] Swipe the cover, or the song's name in the player bar, for the next and the previous song.

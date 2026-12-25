@@ -10,7 +10,6 @@ use crate::lyrics::{self, Lyrics};
 use crate::kept::Kept;
 use crate::queue::{Item, List, Repeat, Snapshot};
 use crate::secrets::{self, Secret};
-use crate::sink::Wanted;
 use crate::soloist::{self, Soloist};
 use crate::speakers::{self, Speakers};
 use crate::web::WebApi;
@@ -131,8 +130,6 @@ pub struct Core {
     editing: tokio::sync::Mutex<()>,
     pub analyzer: Arc<Analyzer>,
     soloist: Soloist,
-    /// The speakers the built-in player plays on.
-    wanted: Arc<Wanted>,
     eq: Arc<Equalizer>,
     events: Events,
 }
@@ -156,6 +153,10 @@ pub fn default_dirs() -> (PathBuf, PathBuf) {
     (config, cache)
 }
 
+fn options(settings: &Settings) -> engine::Options {
+    engine::Options { kbps: settings.bitrate, levelling: settings.normalisation, crossfade: settings.crossfade.clamp(0.0, engine::MOST_CROSSFADE) }
+}
+
 impl Core {
     pub fn new(config_dir: PathBuf, cache_dir: PathBuf, events: Events) -> Result<Arc<Self>> {
         std::fs::create_dir_all(&config_dir)?;
@@ -165,13 +166,11 @@ impl Core {
         let http = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
         let web_grant = Arc::new(Grant::new(Kind::Web, settings.client_id.trim(), http.clone()));
         let playback_grant = Arc::new(Grant::new(Kind::Playback, auth::PLAYBACK_CLIENT_ID, http.clone()));
-        let eq = Arc::new(Equalizer::new(settings.equalizer.clone()));
+        let eq = Arc::new(Equalizer::new(settings.equalizer.clone(), settings.equalizers.clone()));
         // On Windows the settings folder may follow the user around a network: the program stays here.
         let soloist_dir = if cfg!(windows) { &cache_dir } else { &config_dir }.join("soloist");
         let analyzer = Analyzer::new(cache_dir.join("waveforms"));
-        let wanted = Arc::new(Wanted::new(settings.speakers.as_ref().map(|s| s.name.clone())));
         Ok(Arc::new(Self {
-            wanted,
             soloist: Soloist::new(soloist_dir, http.clone(), events.clone(), analyzer.clone()),
             analyzer,
             web: WebApi::new(http.clone(), web_grant.clone()),
@@ -295,19 +294,18 @@ impl Core {
         let s = self.settings();
         let kept = self.kept.lock().clone();
         log::info!("starting the built-in player");
-        let engine = Engine::start(
-            self.events.clone(),
-            self.playback_grant.clone(),
-            self.analyzer.clone(),
-            self.eq.clone(),
-            self.cache_dir.clone(),
-            self.wanted.clone(),
-            kept,
-            engine::Options { kbps: s.bitrate, normalisation: s.normalisation, gapless: s.gapless, volume: s.volume },
-        )
-        .await
-        .inspect_err(|e| log::warn!("the built-in player didn't start: {e:#}"))?;
+        let (events, grant, analyzer) = (self.events.clone(), self.playback_grant.clone(), self.analyzer.clone());
+        let engine = Engine::start(events, grant, analyzer, self.eq.clone(), self.cache_dir.clone(), options(&s), s.volume)
+            .await
+            .inspect_err(|e| log::warn!("the built-in player didn't start: {e:#}"))?;
         log::info!("the built-in player is ready");
+        if let Some(kept) = kept {
+            engine.restore(kept);
+        }
+        // As they are by now: it may have taken a while.
+        let s = self.settings();
+        engine.set_options(options(&s));
+        engine.set_device(s.speakers.map(|s| s.id));
         let state = engine.state();
         *slot = Some(engine);
         Ok(state)
@@ -522,6 +520,15 @@ impl Core {
         }
     }
 
+    /// Changes settings, and has the player follow them if it should.
+    pub async fn update_playback(&self, change: impl FnOnce(&mut Settings)) -> Result<()> {
+        self.update_settings(change)?;
+        if let Some(engine) = self.engine.lock().await.as_ref() {
+            engine.set_options(options(&self.settings()));
+        }
+        Ok(())
+    }
+
     // --- Analyser, lyrics, equalizer ---------------------------------------
 
     pub fn waveform(&self, track_id: &str) -> Vec<f32> {
@@ -686,8 +693,20 @@ impl Core {
     pub fn set_equalizer(&self, equalizer: EqSettings) -> Result<EqSettings> {
         let equalizer = equalizer.sanitized();
         self.eq.set(equalizer.clone());
-        self.update_settings(|s| s.equalizer = equalizer.clone())?;
+        self.keep_equalizer()?;
         Ok(equalizer)
+    }
+
+    /// Saves the equalizer of the device that plays, after `Event::PlaysOn`
+    /// too, and returns it.
+    pub fn keep_equalizer(&self) -> Result<EqSettings> {
+        let (now, devices) = (self.eq.get(), self.eq.devices());
+        let kept = self.settings.lock();
+        if (&kept.equalizer, &kept.equalizers) != (&now, &devices) {
+            drop(kept);
+            self.update_settings(|s| (s.equalizer, s.equalizers) = (now.clone(), devices))?;
+        }
+        Ok(now)
     }
 
     // --- Secrets and Soloist -------------------------------------------------
@@ -768,9 +787,11 @@ impl Core {
 
     /// Chooses the speakers to play on; `None` for the computer's default
     /// ones. Soloist takes them up from its next start on.
-    pub fn set_speakers(&self, speakers: Option<Speakers>) -> Result<()> {
+    pub async fn set_speakers(&self, speakers: Option<Speakers>) -> Result<()> {
         self.update_settings(|s| s.speakers = speakers.clone())?;
-        self.wanted.set(speakers.map(|s| s.name));
+        if let Some(engine) = self.engine.lock().await.as_ref() {
+            engine.set_device(speakers.map(|s| s.id));
+        }
         Ok(())
     }
 

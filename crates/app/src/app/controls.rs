@@ -69,6 +69,8 @@ pub enum Ctl {
     Speakers(Vec<Speakers>),
     /// Play on these; `None` for the computer's default ones.
     UseSpeakers(Option<Speakers>),
+    /// The choice was saved, or wasn't.
+    UsingSpeakers(Result<(), String>),
 }
 
 impl From<Ctl> for Message {
@@ -427,6 +429,7 @@ impl App {
             Ctl::ShowSpeakers => self.ctl.devices.show_speakers ^= true,
             Ctl::Speakers(found) => self.ctl.devices.speakers = found,
             Ctl::UseSpeakers(chosen) => return self.use_speakers(chosen),
+            Ctl::UsingSpeakers(saved) => return self.using_speakers(saved),
             Ctl::Devices(seq, _) if seq != self.ctl.devices.seq => {}
             Ctl::Devices(_, result) => {
                 // While a device is shown, the player bar mirrors it: what plays
@@ -572,7 +575,12 @@ impl App {
         if self.core.settings().speakers == chosen {
             return Task::none();
         }
-        if let Err(e) = self.core.set_speakers(chosen) {
+        let core = self.core.clone();
+        Task::perform(async move { core.set_speakers(chosen).await.map_err(err) }, |result| Ctl::UsingSpeakers(result).into())
+    }
+
+    fn using_speakers(&mut self, saved: Result<(), String>) -> Task<Message> {
+        if let Err(e) = saved {
             self.toast(format!("Couldn't save the setting: {e}"));
             return Task::none();
         }

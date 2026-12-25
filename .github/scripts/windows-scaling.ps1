@@ -310,6 +310,21 @@ foreach ($scale in $Scales) {
   [Desk]::Click($x, $y)
   if (-not (Wait-Until { -not [Desk]::Maximised($h) } 10)) { Fail "$scale %: a second click on the maximise button did nothing" }
   Check $h 'clicked again' $big
+  # Every single click counts, also after Windows' menu of layouts has been open.
+  if ($scale -eq $Scales[0]) {
+    $lost = 0
+    foreach ($i in 1..20) {
+      $was = [Desk]::Maximised($h)
+      $x, $y = Max-Button $h
+      [Desk]::Move($x, $y); Start-Sleep -Milliseconds $(if ($i % 4 -eq 0) { 1500 } else { 100 })
+      [Desk]::Click($x, $y)
+      if (-not (Wait-Until { [Desk]::Maximised($h) -ne $was } 5)) { $lost++; Note "  click $i was lost"; Show-Log }
+      Start-Sleep -Milliseconds 400
+    }
+    if ($lost) { Fail "$scale %: $lost of 20 clicks on the maximise button were lost" } else { Note '  20 clicks on the maximise button, none lost' }
+    if ([Desk]::Maximised($h)) { [Desk]::Command($h, 0xF120); Start-Sleep -Seconds 1 }
+    Check $h 'after twenty clicks' $big
+  }
 
   # The free parts of the title bar take a double click: beside the search and right under it.
   foreach ($spot in @(400, 18), @(540, 36)) {

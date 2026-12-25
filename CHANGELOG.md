@@ -4,6 +4,37 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.8.0] - not out yet
+
+A sound engine of its own: everything you press is heard at once, and one song
+follows the next without a gap. And touch works in every corner. For Windows
+and Linux; the Mac version follows later.
+
+### New
+- **Pause, jumping in a song and the volume work at once.** Before, you heard
+  what was already on its way to the speakers first.
+- **The music comes and goes softly:** a short fade when you pause, go on, skip
+  or jump, instead of a hard cut.
+- **No gap between songs.** Live albums and mixes play as they were made.
+- **Crossfade** (Settings → Sound), if you want one: a song fades into the next
+  for as many seconds as you choose. An album played in order stays as it is.
+  Off unless you switch it on.
+- **Volume levelling** (Settings → Sound): every song about as loud as the
+  others. Off unless you switch it on.
+- **Sound quality** of the built-in player (Settings → Sound): 96, 160 or
+  320 kbps.
+
+### Touch
+- The pop-out player and the Winamp player move when you drag them by an empty
+  spot, and the title bar of the big window too.
+- The Winamp player's sliders follow the finger. Hold it for its menu.
+- Drag up or down on the pop-out player's volume to change it.
+- The colour picker and the equalizer's curve follow the finger instead of
+  scrolling the page.
+
+### Fixed
+- The sound follows when you plug in headphones or choose another device.
+
 ## [0.7.11] - 2026-12-25
 
 Faster, steadier and prettier water: the last update before 0.8.0.

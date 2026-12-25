@@ -2,7 +2,7 @@
 //! Spotify Soloist up, and the banner that says when the player needs
 //! something (the state and the switching are in `app::engine`).
 use super::choice::segmented;
-use super::settings::{setting, switch, under};
+use super::settings::{setting, slider_to, switch, under};
 use super::{icon, BOLD, SEMIBOLD};
 use crate::app::engine::{self, quality_line, Banner, Eng, Engine, KeyDraft, Stage, STEPS};
 use crate::app::{App, Message};
@@ -12,6 +12,7 @@ use crate::ui::progress::waiting;
 use crate::ui::theme;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, Space};
 use iced::{Alignment, Background, Border, Element, Length, Theme};
+use spotidwid_core::engine::MOST_CROSSFADE;
 use spotidwid_core::secrets::Source;
 use spotidwid_core::soloist::{Failure, LEVELS};
 
@@ -26,7 +27,18 @@ const CARD: f32 = 480.0;
 pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
     let e = &app.engine;
     let choice = segmented(Engine::ALL.iter().map(|x| (x.label(), Eng::Use(*x).into())).collect(), Engine::ALL.iter().position(|x| *x == e.engine).unwrap_or(0));
-    vec![setting("Engine", e.engine.note(), choice)]
+    let mut rows = vec![setting("Engine", e.engine.note(), choice)];
+    if e.engine == Engine::BuiltIn {
+        const QUALITIES: [(&str, u16); 3] = [("96 kbps", 96), ("160 kbps", 160), ("320 kbps", 320)];
+        let quality = segmented(QUALITIES.map(|(label, kbps)| (label, Eng::Kbps(kbps).into())).to_vec(), QUALITIES.iter().position(|q| q.1 == e.kbps).unwrap_or(2));
+        rows.push(setting("Quality", "320 sounds best, 96 needs the least data.", quality));
+        let levelling = crate::ui::switch::switch(e.levelling, app.motion_on()).on_toggle(|on| Eng::Levelling(on).into());
+        rows.push(setting("Volume levelling", "Every song about as loud as the others.", levelling.into()));
+        let reading = if e.crossfade > 0.0 { format!("{} s", e.crossfade) } else { "Off".into() };
+        let crossfade = slider_to(e.crossfade / MOST_CROSSFADE, reading, |v| Eng::Crossfade(v).into(), Eng::Play.into());
+        rows.push(setting("Crossfade", "One song fades into the next. An album played in order stays as it is, without a gap.", crossfade));
+    }
+    rows
 }
 
 /// The rows of the "Spotify Soloist" section, while that is what plays: what

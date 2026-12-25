@@ -11,6 +11,7 @@ use super::{mini_time, show, text_base, text_strip, time_digits, Sheet};
 use crate::app::mini::{fmt, row_text, Control, Mini, Part, PL_H, SHADE_H, SKIN_ROW, SKIN_ROWS, SKIN_ROWS_TOP, W};
 use crate::app::{App, Message};
 use crate::skin::{Pixmap, Rect, Rgb, Skin};
+use crate::ui::touch::{claim, Zone};
 use iced::advanced::mouse::{click, Click};
 use iced::widget::canvas::{self, Frame, Geometry};
 use iced::widget::{image, stack};
@@ -313,6 +314,14 @@ impl canvas::Program<Message> for Playlist<'_> {
         let shown = app.mini_display_rows().saturating_sub(top).min(SKIN_ROWS);
         let handle_top = 20.0 + handle_offset(top, max_top) as f32;
         let at = |p: Point| spot(p, mini.pl_shaded, shown, max_top > 0, handle_top);
+        if let Some(p) = local {
+            let zone = match at(p) {
+                Spot::Row(_) => Zone::Grab,
+                Spot::Title | Spot::Frame => Zone::Handle { menu: true },
+                _ => Zone::Direct,
+            };
+            claim(zone, cursor, bounds);
+        }
         match event {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if inside => {
                 let p = local?;

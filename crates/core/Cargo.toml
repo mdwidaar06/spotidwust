@@ -27,7 +27,8 @@ dotenvy = "0.15"
 # Where you are, for what Spotify puts on Home. chrono has it already.
 iana-time-zone = "0.1"
 librespot-core = "0.8"
-librespot-playback = { version = "0.8", features = ["rodio-backend"] }
+# It only decodes: what plays the sound is in `output/`.
+librespot-playback = { version = "0.8", default-features = false, features = ["native-tls"] }
 librespot-metadata = "0.8"
 # What Spotify tells its own players about artists and songs.
 librespot-protocol = "0.8"
@@ -35,6 +36,8 @@ protobuf = "3.7"
 librespot-audio = "0.8"
 # Only for the decoder hint; librespot-playback picks the codecs.
 symphonia = { version = "0.5", default-features = false }
+# Plays the sound.
+cpal = "0.18"
 # Hears from Spotify Soloist how good what it plays is, with what librespot uses for its own.
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
@@ -52,9 +55,12 @@ windows = { version = "0.62", features = ["Win32_Devices_FunctionDiscovery", "Wi
 windows-core = "0.62"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
-[target.'cfg(not(windows))'.dependencies]
-# Lists the speakers, as librespot's own output knows them.
-cpal = "0.16"
+# The thread that feeds the speakers goes before all others.
+cpal = { version = "0.18", features = ["realtime"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Which speakers and headphones there are, and playing on a chosen one.
+cpal = { version = "0.18", features = ["pulseaudio"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

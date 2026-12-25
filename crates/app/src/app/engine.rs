@@ -27,6 +27,7 @@ use iced::{event, mouse, Event, Subscription, Task};
 use serde_json::Value;
 use spotidwid_core::auth::Kind;
 use spotidwid_core::config::Settings;
+use spotidwid_core::engine::MOST_CROSSFADE;
 use spotidwid_core::secrets::{self, Secret, Source};
 use spotidwid_core::queue::{Item, Snapshot};
 use spotidwid_core::soloist::{Heard, self, Failure, Quality, Status};
@@ -124,6 +125,13 @@ impl std::fmt::Debug for KeyDraft {
 pub enum Eng {
     /// The Engine segmented control.
     Use(Engine),
+    /// How the built-in player plays.
+    Kbps(u16),
+    Levelling(bool),
+    /// The slider, 0..1: heard and saved when it's let go.
+    Crossfade(f32),
+    Play,
+    Played(Result<(), String>),
     // The setup
     /// Open it, and go on as far as it gets.
     SetUp,
@@ -260,6 +268,11 @@ pub struct Banner {
 #[derive(Debug)]
 pub struct EngineState {
     pub engine: Engine,
+    /// How the built-in player plays: the stream's kbps, every song about as
+    /// loud as the others, and for how many seconds one runs into the next.
+    pub kbps: u16,
+    pub levelling: bool,
+    pub crossfade: f32,
     pub status: Status,
     /// Since when it's been that.
     since: Instant,
@@ -327,6 +340,9 @@ impl EngineState {
             new_key: false,
             help: None,
             declined: false,
+            kbps: settings.bitrate,
+            levelling: settings.normalisation,
+            crossfade: settings.crossfade,
             key: None,
             key_input: KeyDraft::default(),
             key_error: None,
@@ -506,6 +522,18 @@ impl App {
                 self.engine.new_key = false;
                 self.engine.key_input = KeyDraft::default();
             }
+            Eng::Kbps(kbps) => {
+                self.engine.kbps = kbps;
+                return self.play_so();
+            }
+            Eng::Levelling(on) => {
+                self.engine.levelling = on;
+                return self.play_so();
+            }
+            Eng::Crossfade(share) => self.engine.crossfade = (share * MOST_CROSSFADE).round(),
+            Eng::Play => return self.play_so(),
+            Eng::Played(Ok(())) => return self.panel_follow_song(),
+            Eng::Played(Err(e)) => self.toast(format!("Couldn't save the setting: {e}")),
             Eng::KeyInput(draft) => {
                 self.engine.key_error = None;
                 self.engine.key_input = draft;
@@ -564,6 +592,15 @@ impl App {
             Eng::CheckBlur => return op::is_focused(device_input_id()).map(|focused| Eng::Focused(focused).into()),
         }
         Task::none()
+    }
+
+    /// Has the built-in player play as Settings says.
+    fn play_so(&self) -> Task<Message> {
+        let (core, kbps, levelling, crossfade) = (self.core.clone(), self.engine.kbps, self.engine.levelling, self.engine.crossfade);
+        Task::perform(
+            async move { core.update_playback(|s| (s.bitrate, s.normalisation, s.crossfade) = (kbps, levelling, crossfade)).await.map_err(err) },
+            |result| Eng::Played(result).into(),
+        )
     }
 
     /// Looks where the key comes from.

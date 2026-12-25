@@ -18,6 +18,7 @@ use crate::ui::slide::slide;
 use crate::ui::slider::slider;
 use crate::ui::line::one_line;
 use crate::ui::theme;
+use crate::ui::touch::{zone, Zone};
 use iced::widget::{button, column, container, image, mouse_area, row, text, tooltip, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use spotidwid_core::queue::Repeat;
@@ -152,7 +153,7 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
     let body = mouse_area(container(content).width(Length::Fill).height(Length::Fill)).on_press(m(Wgt::Drag));
 
     let mode = super::player::bar_mode(app, theme::radius());
-    glass::glass(key_of("widget-card"), mode, scene, body).shadow(w::MARGIN).painted().into()
+    glass::glass(key_of("widget-card"), mode, scene, zone(body, Zone::Handle { menu: false })).shadow(w::MARGIN).painted().into()
 }
 
 /// The plain play button: it squashes when pressed and doesn't lean toward the pointer.
@@ -185,7 +186,8 @@ fn chrome_button<'a>(i: Icon, tip: &'a str, message: Message, on: bool) -> Eleme
     super::tip_at(bead(tip, 12.0, on, b), super::keyed(tip), tooltip::Position::Bottom)
 }
 
-/// The volume: its icon and a short level line. The wheel changes it, a
+/// The volume: its icon and a short level line. The wheel changes it, and
+/// so does a finger dragged up or down; a
 /// click or a middle-click mutes.
 fn volume(app: &App) -> Element<'_, Message> {
     let v = app.volume().clamp(0.0, 1.0);
@@ -196,7 +198,7 @@ fn volume(app: &App) -> Element<'_, Message> {
     let glyph = column![icon(i, 16.0, theme::DIM), line].spacing(3).align_x(Alignment::Center);
     let b = super::plain_button(glyph, 32).on_press(Message::ToggleMute);
     let area = mouse_area(bead("widget-volume", 16.0, false, b)).on_middle_press(Message::ToggleMute).on_scroll(|delta| m(Wgt::Volume(delta)));
-    super::controls::tip_owned(area, super::player::volume_tip(v))
+    super::controls::tip_owned(zone(area, Zone::Dial), super::player::volume_tip(v))
 }
 
 /// Under the card: the drawer's two tabs and the handle between them.

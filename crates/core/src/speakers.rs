@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Speakers {
-    /// The computer's own name for them: that's what Soloist goes by.
+    /// The computer's own name for them, the same at every start: that's what Soloist goes by.
     pub id: String,
     pub name: String,
 }
@@ -20,20 +20,7 @@ pub fn list() -> Vec<Speakers> {
 /// All that are plugged in. This may take a moment.
 #[cfg(not(windows))]
 pub fn list() -> Vec<Speakers> {
-    use cpal::traits::{DeviceTrait, HostTrait};
-    match cpal::default_host().output_devices() {
-        Ok(all) => all.filter_map(|d| d.name().ok()).filter(|name| sensible(name)).map(|name| Speakers { id: name.clone(), name }).collect(),
-        Err(e) => {
-            log::warn!("can't list the speakers: {e}");
-            Vec::new()
-        }
-    }
-}
-
-/// Linux has a dozen names for every sound card. These play on it as others do.
-#[cfg(not(windows))]
-fn sensible(name: &str) -> bool {
-    cfg!(not(target_os = "linux")) || name.starts_with("sysdefault:") || name.starts_with("hdmi:")
+    crate::output::list()
 }
 
 #[cfg(windows)]

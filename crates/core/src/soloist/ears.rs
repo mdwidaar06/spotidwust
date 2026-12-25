@@ -48,7 +48,6 @@ impl Ears {
                     log::warn!("can't hear Soloist, so the visualisers rest: {e}");
                 }
                 of.audible.store(false, Relaxed);
-                of.analyzer.ended();
             };
             let thread = std::thread::Builder::new().name("soloist-ears".into()).spawn(work).ok().map(|t| t.thread().clone());
             Self { shared, thread }
@@ -208,7 +207,7 @@ mod windows {
         let capture = Capture::open(program)?;
         log::info!("the visualisers hear Soloist");
         shared.audible.store(true, Relaxed);
-        let mut samples: Vec<f64> = Vec::new();
+        let mut frames: Vec<[f32; 2]> = Vec::new();
         while !shared.closed.load(Relaxed) {
             if !shared.listen.load(Relaxed) {
                 std::thread::park();
@@ -217,17 +216,16 @@ mod windows {
             unsafe { capture.client.Start()? };
             while shared.listen.load(Relaxed) && !shared.closed.load(Relaxed) {
                 unsafe { WaitForSingleObject(capture.ready.0, 100) };
-                let gain = gain(shared.percent.load(Relaxed));
+                let gain = gain(shared.percent.load(Relaxed)) as f32;
                 capture.empty(|heard| {
-                    samples.clear();
-                    samples.extend(heard.iter().map(|s| if gain > 0.0 && s.is_finite() { f64::from(*s) / gain } else { 0.0 }));
-                    shared.analyzer.push_live(&samples);
+                    frames.clear();
+                    frames.extend(heard.as_chunks::<2>().0.iter().map(|frame| frame.map(|s| if gain > 0.0 && s.is_finite() { s / gain } else { 0.0 })));
+                    shared.analyzer.push_live(&frames);
                 })?;
             }
             // Not reset: on some Windows it stays silent after that. What's left is old.
             unsafe { capture.client.Stop()? };
             capture.empty(|_| {})?;
-            shared.analyzer.ended();
         }
         Ok(())
     }
