@@ -4,10 +4,11 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
-## [0.8.0] - not out yet
+## [0.8.0] - 2026-12-27
 
-A sound engine of its own: everything you press is heard at once, and one song
-follows the next without a gap. And touch works in every corner. The Mac's
+A calmer new design, and a sound engine of its own: everything you press is
+heard at once, and one song follows the next without a gap. And touch works in
+every corner. The Mac's
 version joins a little later than the others.
 
 ### New
