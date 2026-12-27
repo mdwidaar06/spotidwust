@@ -46,6 +46,8 @@ Stuck? The [step-by-step guide](SETUP-WINDOWS.md) shows every step, and what to 
 
 <img src="docs/pictures/themes.webp" width="900" alt="Seven of the eighteen themes">
 
+<img src="docs/pictures/light.webp" width="900" alt="The same window, dark and light">
+
 <img src="docs/pictures/looks.webp" width="900" alt="The four looks: Liquid Glass, Acrylic, Material and Clean">
 
 **Visualisers that move with the music.** In the player bar, beside your songs, or over the whole window. MilkDrop presets
