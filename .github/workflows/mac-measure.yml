@@ -29,6 +29,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: measure
+          cache-on-failure: true
       - run: cargo build --release --locked -p spotidwid
       - name: Measure both
         run: |

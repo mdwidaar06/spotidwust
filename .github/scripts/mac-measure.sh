@@ -59,3 +59,4 @@ run first "{\"ui\":{\"native\":{$window}}}"
 run playing "{\"ui\":{\"native\":{$window}}}" SPOTIDWID_DEMO=1
 run plain "{\"ui\":{\"native\":{$window,\"look\":\"clean\",\"background\":\"solid\",\"visualiser\":\"off\",\"pulse\":false}}}" SPOTIDWID_DEMO=1
 run milkdrop "{\"ui\":{\"native\":{$window,\"milk\":{\"preset\":\"library:Ocean/martin - extreme heat\",\"behind\":true,\"strength\":1.0,\"every\":0}}}}" SPOTIDWID_DEMO=1
+exit 0
