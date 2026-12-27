@@ -14,6 +14,10 @@ pub enum Event {
     Queue(Snapshot),
     /// The song ended and playback paused there, as `pause_after_song` asked.
     PausedAfterSong,
+    /// The Jam joined, or that it was left.
+    Jam(Option<crate::jam::About>),
+    /// The Jam ended by itself, and why.
+    JamOver(&'static str),
     /// The built-in player plays on this device now, with that one's equalizer.
     PlaysOn(crate::speakers::Speakers),
     /// Something couldn't be played.

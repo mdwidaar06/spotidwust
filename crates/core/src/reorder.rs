@@ -61,7 +61,7 @@ async fn change(session: &Session, me: &str, player: &str, edit: Edit, uri: Opti
 
 /// Opens the line Spotify sends news over, once for each session: only who
 /// listens there may see the account's devices.
-async fn listen(session: &Session) -> Result<()> {
+pub(crate) async fn listen(session: &Session) -> Result<()> {
     if !session.connection_id().is_empty() {
         return Ok(());
     }
@@ -87,7 +87,7 @@ async fn listen(session: &Session) -> Result<()> {
 }
 
 /// Says that this app is there, as a remote control that nobody sees.
-fn hello(me: &str) -> PutStateRequest {
+pub(crate) fn hello(me: &str) -> PutStateRequest {
     let info = DeviceInfo {
         can_play: false,
         name: "Spotidwid".into(),

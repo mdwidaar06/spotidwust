@@ -624,7 +624,7 @@ impl App {
 
     /// Moves playback. From here to a device, what's playing goes along: the
     /// song, at the same moment, and what's queued after it.
-    fn use_device(&mut self, to: Output) -> Task<Message> {
+    pub(super) fn use_device(&mut self, to: Output) -> Task<Message> {
         let d = &self.ctl.devices;
         if d.switching.is_some() {
             return Task::none();
@@ -713,7 +713,8 @@ impl App {
                 let device = d.list.iter().find(|x| x.id == id).cloned();
                 let task = self.set_remote(device);
                 // The device takes a moment to report what it plays now.
-                Task::batch([task, self.poll_after(AFTER_SKIP)])
+                // What plays there isn't the Jam.
+                Task::batch([task, self.poll_after(AFTER_SKIP), self.leave_jam()])
             }
         }
     }
@@ -764,7 +765,7 @@ impl App {
         self.on_soloist() && self.engine.heard.as_ref().is_some_and(|h| h.active)
     }
 
-    /// The visualisers can hear what plays: the built-in player, or Soloist on Windows.
+    /// The visualisers can hear what plays: the built-in player, or Soloist on Windows and a Mac.
     pub fn music_heard(&self) -> bool {
         self.ctl.devices.remote.is_none() || self.on_soloist() && (self.demo || self.core.hears_soloist())
     }

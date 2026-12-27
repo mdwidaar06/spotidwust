@@ -81,6 +81,18 @@ view the background behind them can go soft, and the words can glow in the colou
 
 If they light up too late or too soon, move *Lyrics timing* there, up to three seconds either way.
 
+## Jams
+
+A friend has a Jam going? Open **Friends and Jams** (the two people at the top right), paste its link and press *Join*.
+Pasting the link into the search field works too. You hear what everyone hears, from Spotidwid's built-in player.
+
+- **Pause** is for you alone. Play joins in again where the Jam is by then.
+- **Next, previous and jumping** are for everyone, if the host lets guests do that. *Add to queue* adds to the Jam's.
+- Playing something else, or *Leave*, takes you out of it.
+
+You can't start a Jam here, and Spotify Soloist can't play one. Joining uses the service behind Spotify's own app. It
+isn't an official one, it hasn't been tried with a real Jam yet, and it can stop working any time.
+
 ## Small players
 
 <p>
@@ -130,7 +142,7 @@ On a Mac, Ctrl is ⌘ and Alt is ⌥.
 - **Change the queue of another device,** such as your phone. Songs can only be added to it. Soloist's can be changed.
 - **Show up in your phone's list of devices,** unless you play through
   [Spotify Soloist](../SETUP-WINDOWS.md#spotify-soloist-optional). With Soloist, the
-  equalizer doesn't work, and the visualisers move on Windows only.
+  equalizer doesn't work, and the visualisers move on Windows and on a Mac (macOS 14.2 or newer) only.
 
 ## If something isn't right
 

@@ -6,7 +6,8 @@ use crate::app::controls::{Device, Found};
 use crate::app::engine::{Eng, KeyDraft};
 use crate::app::settings::{Set, Tab};
 use crate::app::updates::{running, Card, Fetch};
-use crate::app::{App, Message, Mini, Page, Wgt};
+use crate::app::{App, Jm, Message, Mini, Page, Pnl, Wgt};
+use crate::prefs::Panel;
 use crate::covers::Loaded;
 use iced::widget::image;
 use iced::Task;
@@ -45,6 +46,9 @@ fn open_messages(wanted: &str) -> Vec<Message> {
             "soloist-key" => Some(Message::Engine(Eng::KeyInput(KeyDraft::new("demo-key".into())))),
             "soloist-go" => Some(Eng::SaveKey.into()),
             "refused" => Some(Message::Ext(crate::platform::Ext::Core(Box::new(spotidwid_core::Event::KeyRefused)))),
+            "jam" => Some(Jm::Link("https://open.spotify.com/socialsession/demo0000000000000000".into()).into()),
+            "jam-go" => Some(Jm::Join.into()),
+            "friends" => Some(Message::Panel(Pnl::Toggle(Panel::Friends))),
             "soloist-help" => Some(Eng::Help.into()),
             // Its parts by name: `settings` first.
             "settings" => Some(Message::Go(Page::Settings)),

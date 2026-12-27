@@ -29,7 +29,9 @@ version joins a little later than the others.
   seconds either way.
 - **Sound quality** of the built-in player (Settings → Sound): 96, 160 or
   320 kbps.
-
+- **Join a Spotify Jam.** Paste a friend's link into the search field, or under
+  *Friends and Jams* at the top right. You hear what everyone hears. It's
+  unofficial, and hasn't been tried with a real Jam yet: tell us how it goes.
 - **Dark, light, or as your system is** (Settings → Look). Every theme has both
   sides now, and with **Match system** the app changes over when your computer
   does. There's also a new theme, **Plain**: a regular app, nothing moving.
@@ -41,6 +43,14 @@ version joins a little later than the others.
 - Drag up or down on the pop-out player's volume to change it.
 - The colour picker and the equalizer's curve follow the finger instead of
   scrolling the page.
+
+### On a Mac
+- **The visualisers and MilkDrop move with Spotify Soloist.** Your Mac asks once
+  whether Spotidwid may listen to it (macOS 14.2 or newer).
+- **Nothing is drawn while other windows cover the app,** which it did all the
+  time before.
+- Quitting soon after the start no longer makes the next one slow: the app
+  took it for a crash, and went on without the graphics card.
 
 ### Fixed
 - The sound follows when you plug in headphones or choose another device.

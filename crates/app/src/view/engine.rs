@@ -23,6 +23,9 @@ const CARD: f32 = 480.0;
 
 // --- Settings ------------------------------------------------------------------
 
+/// A Mac asks once whether the app may hear another's sound.
+const HEARS_MAC: &str = "They move with what Soloist plays. If they stay still, allow Spotidwid under System Settings, Privacy & Security, Screen & System Audio Recording. Needs macOS 14.2.";
+
 /// The rows of the "Playback engine" section.
 pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
     let e = &app.engine;
@@ -75,9 +78,9 @@ pub fn soloist(app: &App) -> Option<Vec<Element<'_, Message>>> {
     let hears = if ready && (app.demo || app.core.hears_soloist()) {
         works("Working")
     } else {
-        waits(if cfg!(windows) { "Starts with the music" } else { "On Windows only" })
+        waits(if cfg!(any(windows, target_os = "macos")) { "Starts with the music" } else { "On Windows and Mac only" })
     };
-    rows.push(setting("Visualisers and waveform", "They move with what Soloist plays.", hears));
+    rows.push(setting("Visualisers and waveform", if cfg!(target_os = "macos") { HEARS_MAC } else { "They move with what Soloist plays." }, hears));
     let access = if app.auth.web || app.demo { works("Connected") } else { waits("Not signed in") };
     rows.push(setting("Spotify access", "Artists, search, playlists, lyrics and saving songs.", access));
 

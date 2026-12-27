@@ -11,6 +11,7 @@ pub mod eq;
 pub mod events;
 pub mod fullwave;
 pub mod friends;
+pub mod jam;
 pub mod listen;
 pub mod kept;
 pub mod lyrics;

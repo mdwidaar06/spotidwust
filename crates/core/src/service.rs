@@ -6,6 +6,7 @@ use crate::config::{self, Settings};
 use crate::engine::{self, Engine, PlayerState};
 use crate::eq::{EqSettings, Equalizer};
 use crate::events::Events;
+use crate::jam::Jam;
 use crate::lyrics::{self, Lyrics};
 use crate::kept::Kept;
 use crate::queue::{Item, List, Repeat, Snapshot};
@@ -130,6 +131,10 @@ pub struct Core {
     editing: tokio::sync::Mutex<()>,
     pub analyzer: Arc<Analyzer>,
     soloist: Soloist,
+    /// The Jam this app is in.
+    jam: Mutex<Option<Arc<Jam>>>,
+    /// Held while one is joined.
+    joining: tokio::sync::Mutex<()>,
     eq: Arc<Equalizer>,
     events: Events,
 }
@@ -185,6 +190,8 @@ impl Core {
             engine: tokio::sync::Mutex::new(None),
             asking: Arc::default(),
             editing: Default::default(),
+            jam: Default::default(),
+            joining: Default::default(),
             eq,
             events,
         }))
@@ -266,6 +273,7 @@ impl Core {
     }
 
     pub async fn sign_out(&self) -> Result<()> {
+        self.jam_leave().await;
         if let Some(engine) = self.engine.lock().await.take() {
             engine.shutdown();
         }
@@ -426,7 +434,12 @@ impl Core {
     }
 
     pub async fn play_context(&self, items: Vec<Item>, start: usize, name: Option<String>, uri: Option<String>, position_ms: u32) -> Result<()> {
-        self.engine().await?.play_context(items, start, name, uri, position_ms);
+        let engine = self.engine().await?;
+        // Something else than the Jam's songs: that's leaving it.
+        if let Some(jam) = self.jam() {
+            jam.quit();
+        }
+        engine.play_context(items, start, name, uri, position_ms);
         Ok(())
     }
 
@@ -438,6 +451,9 @@ impl Core {
     }
 
     pub async fn queue_add(&self, items: Vec<Item>, next: bool) -> Result<()> {
+        if let Some(jam) = self.jam() {
+            return jam.add(&items.into_iter().map(|item| item.uri).collect::<Vec<_>>()).await;
+        }
         let engine = self.started().await?;
         let start_now = engine.queue.lock().current().is_none();
         if start_now {
@@ -453,6 +469,7 @@ impl Core {
     }
 
     pub async fn queue_move(&self, from_list: List, from: usize, to_list: List, to: usize) -> Result<()> {
+        self.own_queue()?;
         let engine = self.player().await?;
         engine.queue.lock().move_item(from_list, from, to_list, to);
         engine.emit_queue();
@@ -460,6 +477,7 @@ impl Core {
     }
 
     pub async fn queue_remove(&self, list: List, index: usize) -> Result<()> {
+        self.own_queue()?;
         let engine = self.player().await?;
         engine.queue.lock().remove(list, index);
         engine.emit_queue();
@@ -467,6 +485,7 @@ impl Core {
     }
 
     pub async fn queue_clear(&self) -> Result<()> {
+        self.own_queue()?;
         let engine = self.player().await?;
         engine.queue.lock().clear_queue();
         engine.emit_queue();
@@ -474,6 +493,7 @@ impl Core {
     }
 
     pub async fn queue_jump(&self, list: List, index: usize) -> Result<()> {
+        self.own_queue()?;
         self.engine().await?.jump(list, index);
         Ok(())
     }
@@ -482,6 +502,11 @@ impl Core {
         if let Transport::Volume(v) = action {
             // Kept for the next start even if there's no player yet.
             self.update_settings_soon(|s| s.volume = v.clamp(0.0, 1.0));
+        }
+        if let Some(jam) = self.jam() {
+            if let Some(done) = self.jam_transport(&jam, action).await {
+                return done;
+            }
         }
         let engine = match (self.player().await, action) {
             (Err(_), Transport::Volume(_)) => return Ok(()),
@@ -510,6 +535,64 @@ impl Core {
             Transport::Repeat(r) => engine.set_repeat(r),
         }
         Ok(())
+    }
+
+    // --- Jams ----------------------------------------------------------------
+
+    fn jam(&self) -> Option<Arc<Jam>> {
+        self.jam.lock().clone().filter(|jam| jam.on())
+    }
+
+    fn own_queue(&self) -> Result<()> {
+        ensure!(self.jam().is_none(), "In a Jam, the songs to come are the host's to change");
+        Ok(())
+    }
+
+    /// Joins the Jam a link invites to. The built-in player plays along with
+    /// it from then on. `Event::Jam` says how it goes.
+    pub async fn jam_join(&self, link: &str) -> Result<crate::jam::About> {
+        ensure!(self.settings.lock().engine != "soloist", "Jams play through the built-in player. Choose it in Settings, under Player, then join again.");
+        let _turn = self.joining.lock().await;
+        self.jam_leave().await;
+        let jam = crate::jam::join(self.engine().await?, self.events.clone(), link).await?;
+        *self.jam.lock() = Some(jam.clone());
+        Ok(jam.about())
+    }
+
+    pub async fn jam_leave(&self) {
+        let jam = self.jam.lock().take();
+        if let Some(jam) = jam {
+            jam.leave().await;
+        }
+    }
+
+    /// What the buttons do in a Jam. `None`: what they always do.
+    async fn jam_transport(&self, jam: &Jam, action: Transport) -> Option<Result<()>> {
+        let playing = self.player().await.is_ok_and(|engine| engine.is_playing());
+        let done = match action {
+            Transport::Pause => {
+                jam.hear(false);
+                Ok(())
+            }
+            Transport::Toggle if playing => {
+                jam.hear(false);
+                Ok(())
+            }
+            Transport::Play | Transport::Toggle => {
+                jam.hear(true);
+                if jam.about().silent { Err(anyhow!("The Jam is paused. It goes on when the host plays again.")) } else { Ok(()) }
+            }
+            Transport::Next => jam.next().await,
+            Transport::Previous => jam.previous().await,
+            Transport::Seek(ms) => jam.seek(ms).await,
+            Transport::Shuffle(_) | Transport::Repeat(_) => Err(anyhow!("In a Jam, that's up to the host")),
+            Transport::Volume(_) => return None,
+        };
+        // The interface shows what it asked for: it's told how it really is.
+        if let Ok(engine) = self.player().await {
+            engine.emit_state();
+        }
+        Some(done)
     }
 
     /// Pauses the built-in player when the song playing has ended, or
@@ -713,6 +796,7 @@ impl Core {
 
     /// Starts Spotify Soloist, anew if it runs. What becomes of it comes as `Event::Soloist`.
     pub async fn soloist_start(&self, run: u64) {
+        self.jam_leave().await;
         let mut start = {
             let s = self.settings.lock();
             let speakers = s.speakers.as_ref().map(|s| s.id.clone()).filter(|_| soloist::chooses_speakers());
@@ -800,6 +884,9 @@ impl Core {
     /// Saves the waveform being recorded and stops Soloist. Call on exit.
     pub fn shutdown(&self) {
         self.save_now();
+        if let Some(jam) = self.jam() {
+            jam.close();
+        }
         self.analyzer.flush();
         self.soloist.close();
         if let Some(session) = self.asking.try_lock().ok().and_then(|mut slot| slot.take()) {

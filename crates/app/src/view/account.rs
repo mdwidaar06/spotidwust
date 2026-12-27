@@ -25,7 +25,7 @@ const BUTTON_AVATAR: f32 = 26.0;
 /// The friend activity button and the account button, side by side.
 pub fn top_bar(app: &App) -> Element<'_, Message> {
     let friends_open = app.prefs.panel == Some(Panel::Friends) && !app.panel.full;
-    let friends = icon_button(Icon::Users, "Friend activity", Message::Panel(Pnl::Toggle(Panel::Friends)), friends_open);
+    let friends = icon_button(Icon::Users, "Friends and Jams", Message::Panel(Pnl::Toggle(Panel::Friends)), friends_open);
     row![].push(super::updates::badge(app)).push(friends).push(account_button(app)).spacing(theme::S1).align_y(Alignment::Center).into()
 }
 
@@ -107,7 +107,7 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
             entries = entries.push(entry(Icon::User, "Profile", Some(Icon::ExternalLink), false, Acc::Profile));
         }
         let friends_open = app.prefs.panel == Some(Panel::Friends) && !app.panel.full;
-        entries = entries.push(entry(Icon::Users, "Friend activity", None, friends_open, Acc::FriendActivity));
+        entries = entries.push(entry(Icon::Users, "Friends and Jams", None, friends_open, Acc::FriendActivity));
     }
     entries = entries.push(entry(Icon::Settings, "Settings", None, false, Acc::Settings));
     let mut col = column![head, super::controls::divider(), trail(entries, app.motion_on())].spacing(theme::S1);

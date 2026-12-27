@@ -3,11 +3,11 @@
 use super::account::avatar;
 use super::{icon, icon_button, tip_for, SEMIBOLD};
 use crate::app::friends::{item_of, page_of, Fr};
-use crate::app::{App, Message};
+use crate::app::{App, Jm, Message};
 use crate::ui::icons::Icon;
 use crate::ui::line::one_line;
 use crate::ui::theme;
-use iced::widget::{button, column, container, row, scrollable, stack, text, Space};
+use iced::widget::{button, column, container, row, scrollable, stack, text, text_input, Space};
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding};
 use spotidwid_core::auth::Kind;
 use spotidwid_core::friends::{self, Friend, Link};
@@ -53,7 +53,38 @@ pub fn panel(app: &App) -> Element<'_, Message> {
         )
     };
     let note = container(text(NOTE).size(theme::T_CAPTION).color(theme::dim())).padding(Padding { top: theme::S1, right: theme::S2, bottom: 2.0, left: theme::S2 });
-    column![super::panel::header("Friend activity", refresh), container(body).height(Length::Fill), note].into()
+    column![super::panel::header("Friends and Jams", refresh)].push((ready || app.auth.playback).then(|| jam(app))).push(container(body).height(Length::Fill)).push(note).into()
+}
+
+/// The Jam joined, or a place for a link to one.
+fn jam(app: &App) -> Element<'_, Message> {
+    let j = &app.jam;
+    let small = |words: String, color: Color| text(words).size(theme::T_SMALL).color(color);
+    let body = if let Some(on) = &j.on {
+        let name = if on.host.is_empty() { "You're in a Jam".to_string() } else { format!("{}'s Jam", on.host) };
+        let how = match (on.silent, on.paused_here) {
+            (true, _) => "Nothing plays in it right now",
+            (_, true) => "Paused here. Press play to join in again.",
+            _ => "You hear what everyone hears",
+        };
+        let leave = button(text("Leave").size(theme::T_BODY)).padding([5.0, theme::S3]).style(theme::ghost).on_press(Jm::Leave.into());
+        let mut words = column![one_line(name).size(theme::T_LABEL).font(SEMIBOLD), small(how.into(), theme::dim())].spacing(2);
+        if on.members.len() > 1 {
+            words = words.push(small(on.members.join(", "), theme::faint()));
+        }
+        column![row![words.width(Length::Fill), leave].spacing(theme::S2).align_y(Alignment::Center)]
+    } else {
+        let field = text_input("Paste a Jam's link", &j.link).on_input(|link| Jm::Link(link).into()).on_submit(Jm::Join.into()).padding([6.0, theme::S2 + 2.0]).size(theme::T_BODY).width(Length::Fill).style(theme::input);
+        let may = !j.joining && !j.link.trim().is_empty();
+        let join = button(text(if j.joining { "Joining…" } else { "Join" }).size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::pill(theme::accent())).on_press_maybe(may.then(|| Jm::Join.into()));
+        let note = match &j.error {
+            Some(e) => small(short(e), theme::text()),
+            None => small("Listen along with a friend's Jam. It's unofficial, and new: not tried with a real Jam yet.".into(), theme::faint()),
+        };
+        column![text("Join a Jam").size(theme::T_LABEL).font(SEMIBOLD), row![field, join].spacing(theme::S2).align_y(Alignment::Center), note].spacing(theme::S2)
+    };
+    let card = container(body).padding(theme::S3).width(Length::Fill).style(theme::well_box);
+    container(card).padding(Padding { top: theme::S1, bottom: theme::S3, ..Padding::ZERO }).into()
 }
 
 /// An error, cut to a line or two.

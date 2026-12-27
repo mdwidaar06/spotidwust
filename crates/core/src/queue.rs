@@ -256,6 +256,15 @@ impl Queue {
         }
     }
 
+    /// These come after the song that plays, and nothing else does.
+    pub fn follow(&mut self, items: Vec<Item>) {
+        self.user.clear();
+        self.round = None;
+        self.context = self.current.iter().cloned().chain(items.into_iter().map(Item::fresh)).collect();
+        self.original = self.context.clone();
+        self.position = self.current.is_some().then_some(0);
+    }
+
     pub fn add(&mut self, items: Vec<Item>) {
         self.user.extend(items.into_iter().map(Item::fresh));
     }
@@ -439,6 +448,18 @@ mod tests {
 
     fn item(n: &str) -> Item {
         Item { uid: 0, uri: format!("spotify:track:{n}"), name: n.into(), artists: vec![], album: None, show: None, image: None, duration_ms: 1000, explicit: false }
+    }
+
+    #[test]
+    fn what_follows_can_be_replaced_while_a_song_plays() {
+        let song = |name: &str| Item { uri: name.into(), ..Item::default() };
+        let mut q = Queue::default();
+        q.play_context(vec![song("a"), song("b")], 0, None, None);
+        q.add(vec![song("mine")]);
+        q.follow(vec![song("c"), song("d")]);
+        assert_eq!(q.current().unwrap().uri, "a");
+        assert_eq!(q.peek_next().unwrap().uri, "c");
+        assert_eq!((q.next(true).unwrap().uri, q.next(true).unwrap().uri), ("c".into(), "d".into()));
     }
 
     #[test]

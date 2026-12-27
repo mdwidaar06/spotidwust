@@ -38,6 +38,10 @@ screenshot if you can, your Windows version and the display's scaling.
   equalizer. Unplug them: it goes on on what the computer uses. Plug them in again: a few seconds later it's back on them.
 - [ ] Volume levelling and the crossfade, on and off while a song plays. An album in order stays without a gap.
 
+- [ ] **A Jam**, with a friend who starts one: paste the link and join. The same song at the same place, a pause for you
+  alone, the next song, one added to the queue, and leaving. Then the host ends it while you're in.
+- [ ] On a Mac with Soloist: the first song asks whether Spotidwid may listen, and the visualisers move after that.
+
 ## Library and lists
 
 - [ ] Liked Songs, playlists, albums, artists, podcasts and episodes open and scroll smoothly, also with thousands of songs.
@@ -49,6 +53,7 @@ screenshot if you can, your Windows version and the display's scaling.
 
 ## Look
 
+- [ ] Dark, light, and Match system: change your computer's own setting while Spotidwid is open.
 - [ ] Every theme, and **Surprise me**. *Yours* brings your own mix back.
 - [ ] Colours from the cover, one of your own, and a palette. Make a palette, change it, delete it.
 - [ ] A font from your computer, and one from a file. Lighter and stronger text. 90 and 125 % size. **Reset** undoes it all.

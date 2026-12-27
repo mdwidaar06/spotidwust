@@ -1268,6 +1268,9 @@ impl App {
 
             // --- Search ---------------------------------------------------------
             Lib::Query(q) => {
+                if self.jam_from_search(&q) {
+                    return Task::none();
+                }
                 self.search.query = q;
                 self.search.seq += 1;
                 let seq = self.search.seq;

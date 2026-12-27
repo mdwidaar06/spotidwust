@@ -113,7 +113,8 @@ to the same buffer, which is why they show what can be heard at that moment.
 
 **Spotify Soloist** plays by itself, as a program of its own. Spotidwid talks to it over a line on this computer
 (`soloist/link.rs`): it says what plays, and takes play, pause, jumps and the volume. Starting a list goes through the Web
-API. Its sound stays with it: Spotify's
+API. Windows and macOS let Spotidwid hear what it plays, for the visualisers alone (`soloist/ears.rs`): nothing is
+kept. Spotify's
 [developer policy](https://developer.spotify.com/policy) doesn't allow analysing it or showing pictures in time with it.
 
 ## Other pieces worth knowing
@@ -131,6 +132,10 @@ API. Its sound stays with it: Spotify's
   graphics card, once. The log is `spotidwid.log` in the cache folder.
 - **Updating** (`update.rs`): it asks GitHub for the list of versions, at most once a day and only if you agreed. The
   file is checked against its SHA-256 before it runs.
+- **Jams** (`jam.rs`): the app says that it's there as one of the account's devices, joins with the link's token, and is
+  told what the host plays. The built-in player plays the same songs and is kept at the same place. The people behind
+  the projects Sonnuage, StarMusic and spotify-group-session wrote down how
+  Spotify's service works; the code here is our own.
 - **Friend activity** (`friends.rs`) uses the service behind Spotify's own app. It isn't an official one, and can stop
   working any time.
 

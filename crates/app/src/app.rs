@@ -32,6 +32,7 @@ pub mod controls;
 pub mod browse;
 pub mod engine;
 pub mod friends;
+pub mod jam;
 pub mod last;
 pub mod library;
 pub mod menu;
@@ -49,6 +50,7 @@ pub use controls::Ctl;
 pub use browse::Browse;
 pub use engine::Eng;
 pub use friends::Fr;
+pub use jam::Jm;
 pub use library::Lib;
 use library::{Collection, Drag, Edit, Library, Search};
 use menu::{Menu, Mnu};
@@ -307,6 +309,7 @@ pub struct App {
     pub account: account::Account,
     /// The friend activity panel.
     pub friends: friends::Friends,
+    pub jam: jam::Jam,
     pub covers: Covers,
     /// Artist, podcast, Your Episodes and top music pages.
     pub browse: browse::State,
@@ -479,6 +482,8 @@ pub enum Message {
     Account(Acc),
     /// The friend activity panel.
     Friends(Fr),
+    /// Joining and leaving a Jam.
+    Jam(Jm),
     /// Looking for new versions.
     Updates(Upd),
 }
@@ -559,6 +564,7 @@ impl App {
             user_name: None,
             account: account::Account::default(),
             friends: friends::Friends::default(),
+            jam: jam::Jam::default(),
             covers: Covers::default(),
             browse: browse::State::default(),
             scene,
@@ -1912,6 +1918,7 @@ impl App {
                 self.account = account::Account::default();
                 self.last = None;
                 self.friends_forget();
+                self.jam = jam::Jam::default();
                 // The music stops with it.
                 self.ctl.devices = controls::DeviceMenu::default();
                 self.queue = Snapshot::default();
@@ -1945,6 +1952,7 @@ impl App {
             Message::Engine(e) => return self.engine_update(e),
             Message::Account(a) => return self.account_update(a),
             Message::Friends(f) => return self.friends_update(f),
+            Message::Jam(j) => return self.jam_update(j),
             Message::Updates(u) => return self.updates_update(u),
             Message::Shortcuts(open) => self.shortcuts = open,
             Message::DismissToast => {
@@ -1995,6 +2003,11 @@ impl App {
                         Ok(eq) => self.ctl.eq.settings = eq,
                         Err(e) => self.toast(format!("Couldn't save the equalizer: {e}")),
                     }
+                }
+                CoreEvent::Jam(about) => self.jam.on = about,
+                CoreEvent::JamOver(why) => {
+                    self.jam.on = None;
+                    self.toast(why);
                 }
                 CoreEvent::PlayerError(e) => self.toast(e),
                 CoreEvent::KeyRefused => {

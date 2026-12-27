@@ -902,6 +902,23 @@ impl Engine {
         self.emit_state();
     }
 
+    /// Has the first of these songs, playing or not, and the others after it.
+    /// Nothing that was queued stays.
+    pub fn play_along(&self, items: Vec<Item>, name: String, play: bool, position_ms: u32) {
+        {
+            let mut flow = self.flow.lock();
+            let mut queue = self.queue.lock();
+            queue.clear_queue();
+            let first = queue.play_context(items, 0, Some(name), None);
+            drop(queue);
+            if let Some(item) = first {
+                self.start_song(&mut flow, &item, play, position_ms);
+            }
+        }
+        self.emit_queue();
+        self.emit_state();
+    }
+
     pub fn jump(&self, list: List, index: usize) {
         {
             let mut flow = self.flow.lock();
@@ -1180,6 +1197,24 @@ mod tests {
         bench.engine.play();
         bench.until_heard(3).await;
         assert!(bench.position() < 0.5);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn along_with_a_jam_songs_are_shown_paused_and_followed_by_others() {
+        let bench = Bench::new("along", 0.0);
+        bench.engine.queue.lock().add(vec![song(3, "c")]);
+        bench.engine.play_along(vec![song(3, "c"), song(1, "ab")], "A Jam".into(), false, 400);
+        let state = bench.engine.state();
+        assert!(!state.playing && state.position_ms == 400);
+        wait(0.3).await;
+        assert!(bench.speakers.heard().is_empty(), "it's only shown");
+        // The Jam's host changes what comes next, and it's what does.
+        bench.engine.queue.lock().follow(vec![song(2, "ab")]);
+        bench.engine.emit_queue();
+        bench.engine.play();
+        bench.until_heard(3).await;
+        bench.until_heard(2).await;
+        assert!(bench.engine.snapshot().upcoming.is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]
