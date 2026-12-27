@@ -1065,7 +1065,7 @@ fn uri_id(uri: &SpotifyUri) -> String {
 mod tests {
     use super::*;
     use crate::auth::Kind;
-    use crate::output::bench::{flac, frame, Speakers, BUSY};
+    use crate::output::bench::{flac, frame, Speakers};
     use crate::output::Frame;
     use crate::queue::Named;
 
@@ -1162,11 +1162,11 @@ mod tests {
         // Two songs of an album follow each other as they are, and the queue goes by the ear.
         let second = bench.until_heard(2).await;
         let off = (second - started).as_secs_f64() - frames(1) as f64 / 44_100.0;
-        assert!(off.abs() < BUSY, "{off}");
+        assert!(off.abs() < bench.speakers.busy(), "{off}");
         assert_eq!(bench.engine.snapshot().upcoming.len(), 1);
         let third = bench.until_heard(3).await;
         let off = (third - second).as_secs_f64() - (frames(2) as f64 / 44_100.0 - 0.5);
-        assert!(off.abs() < BUSY, "{off}");
+        assert!(off.abs() < bench.speakers.busy(), "{off}");
         bench.until("the end", |event| matches!(event, Event::PlayerState(s) if !s.playing && s.position_ms == 0)).await;
         let heard = bench.speakers.heard();
         let (one, two, three, blend) = (frames(1), frames(2), frames(3), 22_050);
@@ -1206,19 +1206,19 @@ mod tests {
         bench.engine.seek(800);
         assert_eq!(bench.engine.state().position_ms, 800);
         let there = bench.until_heard(3).await;
-        assert!((there - asked).as_secs_f64() < 0.1 + BUSY, "{:?}", there - asked);
+        assert!((there - asked).as_secs_f64() < 0.1 + bench.speakers.busy(), "{:?}", there - asked);
         wait(0.5).await;
         let at = bench.position() - 0.8 - there.elapsed().as_secs_f64();
-        assert!(at.abs() < BUSY, "{at}");
+        assert!(at.abs() < bench.speakers.busy(), "{at}");
         // Now it's done with it, and at the next one.
         wait(0.5).await;
         bench.engine.seek(1_500);
         let there = bench.until_heard(3).await;
         let at = bench.position() - 1.5 - there.elapsed().as_secs_f64();
-        assert!(at.abs() < BUSY, "{at}");
+        assert!(at.abs() < bench.speakers.busy(), "{at}");
         // Paused, it only goes there.
         bench.engine.pause();
-        wait(0.3).await;
+        wait(0.2 + bench.speakers.busy()).await;
         let paused = bench.engine.state();
         wait(0.1).await;
         assert_eq!(bench.engine.state(), PlayerState { lead_ms: paused.lead_ms, ..paused });
@@ -1294,7 +1294,7 @@ mod tests {
         bench.engine.set_options(Options { kbps: 160, levelling: true, crossfade: 0.0 });
         let there = bench.until_heard(3).await;
         let off = bench.position() - before - there.elapsed().as_secs_f64();
-        assert!(off.abs() < BUSY, "{off}");
+        assert!(off.abs() < bench.speakers.busy(), "{off}");
         assert_eq!(bench.engine.options.lock().kbps, 160);
     }
 

@@ -549,7 +549,7 @@ pub(crate) mod bench;
 
 #[cfg(test)]
 mod tests {
-    use super::bench::{frame, Speakers, BUSY};
+    use super::bench::{frame, Speakers};
     use super::*;
     use librespot_core::SpotifyUri;
     use librespot_playback::audio_backend::Sink;
@@ -669,8 +669,9 @@ mod tests {
         let now = bench.output.heard().unwrap();
         assert!(now.place == place(2, 0) && now.at < 3000 && now.lead == Some(Duration::ZERO), "{now:?}");
         let ended = bench.wait_for(Told::Ends(place(2, 0)));
+        let busy = bench.speakers.busy();
         let off = |a: Instant, b: Instant, frames: f64| ((b - a).as_secs_f64() - frames / 44_100.0).abs();
-        assert!(off(started, next, 20_000.0) < BUSY && off(next, ended, 15_000.0) < BUSY, "{:?} {:?}", next - started, ended - next);
+        assert!(off(started, next, 20_000.0) < busy && off(next, ended, 15_000.0) < busy, "{:?} {:?}", next - started, ended - next);
         std::thread::sleep(Duration::from_millis(30));
         let heard = bench.speakers.heard();
         assert_eq!(heard.len(), 35_000);
@@ -703,18 +704,18 @@ mod tests {
         player.seek(1, 60_000);
         player.decode(1, 2_646_000, 2_700_000);
         let there = bench.wait_for(Told::Starts(place(1, 1)));
-        assert!((there - sought).as_secs_f64() < 0.05 + BUSY, "{:?}", there - sought);
+        assert!((there - sought).as_secs_f64() < 0.05 + bench.speakers.busy(), "{:?}", there - sought);
         let at = bench.at();
         assert!((2_646_000..2_649_000).contains(&at), "{at}");
 
         bench.output.play(false);
-        std::thread::sleep(Duration::from_millis(220));
+        bench.speakers.pass(220);
         let (n, before) = (bench.speakers.played.lock().len(), bench.at());
-        std::thread::sleep(Duration::from_millis(100));
+        bench.speakers.pass(100);
         assert!(bench.speakers.played.lock()[n..].iter().all(|f| *f == [0.0; 2]));
         assert_eq!(bench.output.heard(), Some(Now { place: place(1, 1), at: before, lead: None }));
         bench.output.play(true);
-        std::thread::sleep(Duration::from_millis(150));
+        bench.speakers.pass(150);
         let after = bench.at();
         assert!((before + 2_000..before + 7_000).contains(&after), "{before} {after}");
         // Never a click: the wave itself moves by a thousandth from frame to frame.
@@ -748,7 +749,7 @@ mod tests {
             say(Word::Broken);
         };
         unplug();
-        std::thread::sleep(Duration::from_millis(400));
+        bench.speakers.pass(400);
         assert_eq!(bench.speakers.opened.load(Ordering::Relaxed), 2);
         assert_eq!(bench.told(), []);
         let at = bench.at();

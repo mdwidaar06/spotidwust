@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How late something may be on a busy computer, in seconds.
-pub const BUSY: f64 = 0.1;
+const BUSY: f64 = 0.1;
 
 /// Speakers that play 10 ms every 10 ms, 30 ms after they got them.
 #[derive(Clone, Default)]
@@ -17,8 +17,33 @@ pub struct Speakers {
     pub opened: Arc<AtomicUsize>,
     pub missing: Arc<AtomicUsize>,
     pub say: Arc<Mutex<Option<Say>>>,
+    /// For how long they were held up in all, in seconds: what they play is as
+    /// much later then, whoever plays it.
+    held: Arc<Mutex<f64>>,
     /// The device that isn't there now.
     pub unplugged: Arc<Mutex<Option<String>>>,
+}
+
+/// A Mac calls for sound on a thread that nothing but another such holds up.
+/// The pretended speakers do the same there.
+#[cfg_attr(target_os = "macos", allow(deprecated))] // libc has them all the same
+fn on_time() {
+    #[cfg(target_os = "macos")]
+    // SAFETY: both only read or fill in what is given to them, and change how
+    // the thread that calls them is scheduled.
+    unsafe {
+        let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
+        libc::mach_timebase_info(&mut base);
+        let ticks = |us: u64| (us * 1000 * u64::from(base.denom) / u64::from(base.numer)) as u32;
+        let mut policy = libc::thread_time_constraint_policy { period: ticks(10_000), computation: ticks(1000), constraint: ticks(5000), preemptible: 1 };
+        let done = libc::thread_policy_set(
+            libc::pthread_mach_thread_np(libc::pthread_self()),
+            libc::THREAD_TIME_CONSTRAINT_POLICY as _,
+            (&raw mut policy).cast(),
+            libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT,
+        );
+        assert_eq!(done, 0, "the speakers' thread is an ordinary one");
+    }
 }
 
 struct On(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
@@ -53,14 +78,16 @@ impl Speakers {
             *self.say.lock() = Some(say);
             let on = Arc::new(AtomicBool::new(true));
             let (alive, played, mut outlet) = (on.clone(), self.played.clone(), Outlet::new(ring.clone()));
+            let held = self.held.clone();
             let thread = std::thread::spawn(move || {
-                super::urgent();
+                on_time();
                 let mut next = Instant::now();
                 while alive.load(Ordering::Relaxed) {
                     // Real ones don't hurry after they were held up.
                     let late = next.elapsed();
                     if late > Duration::from_millis(20) {
                         println!("the speakers were held up for {late:?}");
+                        *held.lock() += late.as_secs_f64();
                         next = Instant::now();
                     }
                     let mut out = [[9.0; 2]; 441];
@@ -72,6 +99,19 @@ impl Speakers {
             });
             Ok((Box::new(On(on, Some(thread))), wanted.filter(|w| self.unplugged.lock().as_deref() != Some(*w)).map(named)))
         })
+    }
+
+    /// How late something may be by now, in seconds.
+    pub fn busy(&self) -> f64 {
+        BUSY + *self.held.lock()
+    }
+
+    /// Waits until they have played for this long, by their own clock.
+    pub fn pass(&self, ms: usize) {
+        let until = self.played.lock().len() + super::ms(ms);
+        while self.played.lock().len() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// What was played, without the silence around it.
