@@ -818,6 +818,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Layer<'_, Message
     ) {
         let now = Instant::now();
         match event {
+            // A field would write the comma of Ctrl , and keep Settings shut.
+            Event::Keyboard(keyboard::Event::KeyPressed { modifiers, text: Some(_), .. }) if shortcut(*modifiers) => {
+                let mut event = event.clone();
+                if let Event::Keyboard(keyboard::Event::KeyPressed { text, .. }) = &mut event {
+                    *text = None;
+                }
+                self.content.as_widget_mut().update(&mut tree.children[0], &event, layout, cursor, renderer, clipboard, shell, viewport);
+                return;
+            }
             Event::Touch(e) => {
                 self.finger(*e, now, tree, layout, renderer, clipboard, shell, viewport);
                 return;
@@ -1123,9 +1132,22 @@ impl<'a, Message: Clone + 'a> From<Swipe<'a, Message>> for Element<'a, Message> 
     }
 }
 
+/// Whether a key held with these is a shortcut and types nothing. Ctrl and
+/// Alt together are how many keyboards write @ or €.
+fn shortcut(held: keyboard::Modifiers) -> bool {
+    held.command() && !held.alt()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcuts_type_nothing_and_alt_gr_does() {
+        use keyboard::Modifiers;
+        assert!(shortcut(Modifiers::COMMAND) && shortcut(Modifiers::COMMAND | Modifiers::SHIFT));
+        assert!(!shortcut(Modifiers::CTRL | Modifiers::ALT) && !shortcut(Modifiers::SHIFT) && !shortcut(Modifiers::empty()));
+    }
 
     fn at(x: f32, y: f32) -> Point {
         Point::new(x, y)

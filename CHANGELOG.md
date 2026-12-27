@@ -65,6 +65,7 @@ version joins a little later than the others.
 - The sound no longer has short holes when the Mac is busy.
 
 ### Fixed
+- Ctrl , opens the settings while you type in the search field, too. It wrote a comma there.
 - The sound follows when you plug in headphones or choose another device.
 - **Fewer stutters.** While you scrolled or something else moved, the app could take
   your computer for a slow one, and showed half as many pictures for a minute or more.
