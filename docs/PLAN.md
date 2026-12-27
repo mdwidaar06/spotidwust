@@ -38,7 +38,6 @@ for the hard parts, with few helpers and short lists.
 ## After 0.7.9
 
 - Maybe: lists kept on disk, so that Liked Songs and playlists are there at once.
-- The lower parts of the long Settings page take more processor time than its top. Not found out why yet.
 
 ## After 0.8.0: Mix
 

@@ -24,28 +24,6 @@ pub struct Speakers {
     pub unplugged: Arc<Mutex<Option<String>>>,
 }
 
-/// A Mac calls for sound on a thread that nothing but another such holds up.
-/// The pretended speakers do the same there.
-#[cfg_attr(target_os = "macos", allow(deprecated))] // libc has them all the same
-fn on_time() {
-    #[cfg(target_os = "macos")]
-    // SAFETY: both only read or fill in what is given to them, and change how
-    // the thread that calls them is scheduled.
-    unsafe {
-        let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
-        libc::mach_timebase_info(&mut base);
-        let ticks = |us: u64| (us * 1000 * u64::from(base.denom) / u64::from(base.numer)) as u32;
-        let mut policy = libc::thread_time_constraint_policy { period: ticks(10_000), computation: ticks(1000), constraint: ticks(5000), preemptible: 1 };
-        let done = libc::thread_policy_set(
-            libc::pthread_mach_thread_np(libc::pthread_self()),
-            libc::THREAD_TIME_CONSTRAINT_POLICY as _,
-            (&raw mut policy).cast(),
-            libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT,
-        );
-        assert_eq!(done, 0, "the speakers' thread is an ordinary one");
-    }
-}
-
 struct On(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
 
 impl Drop for On {
@@ -80,7 +58,8 @@ impl Speakers {
             let (alive, played, mut outlet) = (on.clone(), self.played.clone(), Outlet::new(ring.clone()));
             let held = self.held.clone();
             let thread = std::thread::spawn(move || {
-                on_time();
+                // Real ones call for sound on such a thread too.
+                super::urgent();
                 let mut next = Instant::now();
                 while alive.load(Ordering::Relaxed) {
                     // Real ones don't hurry after they were held up.

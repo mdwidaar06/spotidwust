@@ -748,7 +748,12 @@ impl<Message> Layer<'_, Message> {
 }
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Layer<'_, Message> {
-    crate::ui::pass_on!(size, children, diff, layout, operate, overlay);
+    crate::ui::pass_on!(size, children, diff, operate, overlay);
+
+    fn layout(&mut self, tree: &mut Tree, renderer: &iced::Renderer, limits: &iced::advanced::layout::Limits) -> iced::advanced::layout::Node {
+        let _step = crate::slow::Step::new("laying out the window");
+        self.content.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+    }
 
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State>()

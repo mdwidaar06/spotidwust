@@ -35,6 +35,10 @@ version joins a little later than the others.
 - **Dark, light, or as your system is** (Settings → Look). Every theme has both
   sides now, and with **Match system** the app changes over when your computer
   does. There's also a new theme, **Plain**: a regular app, nothing moving.
+- **Settings are easier to go through.** Each tab is a short page of its own, with
+  what most people look for first and the finer choices folded away. *Next* at the
+  end leads on to the one after it, and *Find a setting* takes you to the setting
+  itself. The pop-out and the Winamp player are under *Player* now.
 
 ### Touch
 - The pop-out player and the Winamp player move when you drag them by an empty
@@ -51,9 +55,12 @@ version joins a little later than the others.
   time before.
 - Quitting soon after the start no longer makes the next one slow: the app
   took it for a crash, and went on without the graphics card.
+- The sound no longer has short holes when the Mac is busy.
 
 ### Fixed
 - The sound follows when you plug in headphones or choose another device.
+- **Fewer stutters.** While you scrolled or something else moved, the app could take
+  your computer for a slow one, and showed half as many pictures for a minute or more.
 
 ## [0.7.12] - 2026-12-25
 

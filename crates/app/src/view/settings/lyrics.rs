@@ -1,7 +1,7 @@
 //! The Lyrics tab, with lyrics of its own that show what the settings do.
 use super::rows::{one_of, remark, section, setting, switch};
 use crate::app::panel::{LyricsGeom, Surface};
-use crate::app::settings::{LyricsFrom, Set, Tab, MOST_LATER};
+use crate::app::settings::{LyricsFrom, Set, MOST_LATER};
 use crate::app::{App, Message};
 use crate::live::Playhead;
 use crate::prefs::{LyricsAlign, LyricsMotion, LyricsSize, Performance};
@@ -32,7 +32,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     let from = LyricsFrom::saved(&app.core.settings().lyrics_source);
     let source = vec![setting("Look for them on", "Auto asks Spotify, then LRCLIB, a free library of lyrics.", one_of(&LyricsFrom::ALL, from, LyricsFrom::label, Set::LyricsFrom))];
     let source = column![section("Source", source), remark("Words light up one by one only when the lyrics say when each is sung. Otherwise the whole line does.")].spacing(theme::S2);
-    column![column![preview, section("Style", style), section("In full screen", full), section("Timing", vec![timing(p.lyrics_later)])].spacing(theme::S4), source]
+    column![column![preview, section("Style", style), section("Timing", vec![timing(p.lyrics_later)]), section("In full screen", full)].spacing(theme::S4), source]
 }
 
 /// Moves the lyrics earlier or later. The middle is where they are by themselves.
@@ -81,10 +81,6 @@ static SAMPLE: LazyLock<Lyrics> = LazyLock::new(|| {
 
 /// A few lines that move as the settings say, over and over.
 fn sample(app: &App, width: f32) -> Element<'_, Message> {
-    // Scrolled away it's an empty place: nothing moves that isn't seen.
-    if !app.settings.sees(Tab::Lyrics) {
-        return iced::widget::Space::new().width(Length::Fill).height(SAMPLE_HEIGHT).into();
-    }
     let p = &app.prefs;
     let sung = SAMPLE.active(app.settings.sample.ms).unwrap_or(0);
     let next = (sung + 1) % (SAMPLE.lines.len() - 1);

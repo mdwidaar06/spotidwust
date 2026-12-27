@@ -1,9 +1,9 @@
 //! The Visualisers tab: everything that moves with the music, in one place.
-//! One section for each place a visualiser lives in.
-use super::rows::{action, one_of, section, setting, slider, switch, under};
+//! One section for each place a visualiser lives in, the finer choices folded away.
+use super::rows::{action, fold, one_of, section, setting, slider, switch, under};
 use super::ROW_SIDES;
 use crate::app::milk::{Mlk, EVERY};
-use crate::app::settings::Set;
+use crate::app::settings::{Fold, Set};
 use crate::app::{App, Message, Pnl};
 use crate::live;
 use crate::prefs::{BassAt, FrameRate, NowShows, Reaction, Sharpness, Visualiser, VisualiserStyle, VizStyle};
@@ -37,7 +37,6 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
                 bar.push(setting("Visibility", "Lower keeps text over it easy to read, higher makes it stand out.", slider(p.viz_seen / 2.0, percent(p.viz_seen), |v| Set::VizSeen(v * 2.0))));
             }
         }
-        bar.push(setting("Bass", "In the middle, or on the left with the treble on the right.", one_of(&BassAt::ALL, p.visualiser_bass, BassAt::label, Set::Bass)));
     }
 
     let spectra = VizStyle::ALL.into_iter().map(|style| Tile {
@@ -53,6 +52,9 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         setting("Go wild when it's loud", format!("Loud parts make the spectrum burst, in Now playing and full screen.{}", if app.motion_on() { "" } else { " Not while motion is off." }), switch(app, p.viz_wild, Set::Wild)),
     ];
     if p.viz_wild {
+        playing.push(fold(app, Fold::Bursts, "Fine-tune", "How easily it bursts, and how strong the colours get.", None));
+    }
+    if p.viz_wild && app.settings.open(Fold::Bursts) {
         let easily = slider(p.wild_sensitivity / 2.0, percent(p.wild_sensitivity), |v| Set::WildSensitivity(v * 2.0));
         playing.push(setting("How easily it bursts", "Low: only the very loudest parts. High: nearly every song.", easily));
         let colours = slider(p.wild_colours / 2.0, percent(p.wild_colours), |v| Set::WildColours(v * 2.0));
@@ -91,12 +93,17 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         FrameRate::Screen => "As many as your screen shows: the smoothest, and the most work.",
     };
     milk.extend([
+        setting("Your own presets", "Put .milk files in the folder that opens.", action("Open folder", Message::Milk(Mlk::Folder))),
+        fold(app, Fold::Milk, "Fine-tune", "How sharp and smooth it is, and when presets change.", None),
+    ]);
+    if app.settings.open(Fold::Milk) {
+        milk.extend([
         setting("MilkDrop resolution", sharp, one_of(&Sharpness::ALL, p.milk.sharpness, Sharpness::label, |s| Set::Milk(Mlk::Sharpness(s)))),
         setting("MilkDrop frames per second", rate, one_of(&FrameRate::ALL, p.milk.frame_rate, FrameRate::label, |rate| Set::Milk(Mlk::FrameRate(rate)))),
         setting("Change presets", "By themselves, while music plays.", one_of(&EVERY, p.milk.every, seconds, |every| Set::Milk(Mlk::Every(every)))),
         setting("Shuffle presets", "Otherwise one after the other, as in the library.", switch(app, p.milk.shuffle, |on| Set::Milk(Mlk::Shuffle(on)))),
-        setting("Your own presets", "Put .milk files in the folder that opens.", action("Open folder", Message::Milk(Mlk::Folder))),
-    ]);
+        ]);
+    }
 
     let pulse = if p.performance.visuals() { "The background swells and glows with the bass." } else { "Off for now: Performance is set to Low." };
     let reaction = match p.viz_reaction {
@@ -110,19 +117,23 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         setting("Sensitivity", "How high they rise for the same music.", slider(p.viz_sensitivity / 2.0, percent(p.viz_sensitivity), |v| Set::Sensitivity(v * 2.0))),
         setting("Light on the background", "How strongly the music colours the window behind the app.", slider(p.viz_light / 2.0, percent(p.viz_light), |v| Set::MusicLight(v * 2.0))),
         setting("Reaction", format!("{reaction}{still}"), one_of(&Reaction::ALL, p.viz_reaction, Reaction::label, Set::Reaction)),
+    ];
+    music.push(setting("Pulse with the bass", pulse, switch(app, p.pulse, Set::Pulse)));
+    if p.pulse {
+        music.push(setting("Bass pulse", "How hard it hits, from not at all to really wild.", slider(p.pulse_strength / 2.0, percent(p.pulse_strength), |v| Set::PulseStrength(v * 2.0))));
+    }
+    music.push(fold(app, Fold::Lights, "Fine-tune", "Where the bass is, how they light up, and colours that move.", None));
+    if app.settings.open(Fold::Lights) {
+        music.extend([
+            setting("Bass", "In the middle, or on the left with the treble on the right.", one_of(&BassAt::ALL, p.visualiser_bass, BassAt::label, Set::Bass)),
         setting("Light up with the beat", "Tips brighten and the glow widens, gently.", switch(app, p.viz_beat, Set::BeatLight)),
         setting("Light up when they're high", format!("The tall ones shine brighter.{still}"), switch(app, p.viz_light_high, Set::LightHigh)),
         setting("Light up with the bass", format!("They flare with every deep note, most where the bass is.{still}"), switch(app, p.viz_light_bass, Set::LightBass)),
-    ];
+        setting("Colours that move", "They drift a little with the bass, the treble and the time.", switch(app, p.viz_colours, Set::MovingColours)),
+        ]);
     if p.viz_light_high || p.viz_light_bass {
         music.push(setting("How bright", "How strongly they light up. Blurred behind the app it stays softer.", slider(p.viz_light_up / 2.0, percent(p.viz_light_up), |v| Set::LightUp(v * 2.0))));
     }
-    music.extend([
-        setting("Colours that move", "They drift a little with the bass, the treble and the time.", switch(app, p.viz_colours, Set::MovingColours)),
-        setting("Pulse with the bass", pulse, switch(app, p.pulse, Set::Pulse)),
-    ]);
-    if p.pulse {
-        music.push(setting("Bass pulse", "How hard it hits, from not at all to really wild.", slider(p.pulse_strength / 2.0, percent(p.pulse_strength), |v| Set::PulseStrength(v * 2.0))));
     }
     let rate = match p.frame_rate {
         FrameRate::Auto => "60, or 30 in the background and when the computer is busy.",
@@ -138,5 +149,5 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     };
     let now = live::rate().map(|rate| format!(" Right now: {rate:.0}.")).unwrap_or_default();
     let smooth = vec![setting("Frames per second", format!("{rate}{most}{now}"), one_of(&FrameRate::ALL, p.frame_rate, FrameRate::label, Set::FrameRate))];
-    column![section("In the player bar", bar), section("In Now Playing", playing), section("MilkDrop", milk), section("With the music", music), section("How smooth", smooth)]
+    column![section("In the player bar and behind the app", bar), section("With the music", music), section("In Now Playing", playing), section("MilkDrop", milk), section("How smooth", smooth)]
 }

@@ -11,7 +11,7 @@ use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Font, Length};
 
 pub fn heading<'a>(title: &'a str) -> Element<'a, Message> {
-    container(text(title).size(theme::T_SMALL).color(theme::dim()).font(SEMIBOLD)).padding([0.0, theme::S1]).into()
+    container(text(title).size(theme::T_SMALL).color(theme::dim()).font(SEMIBOLD)).id(title.to_string()).padding([0.0, theme::S1]).into()
 }
 
 /// A remark under a section.
@@ -40,14 +40,19 @@ pub fn title<'a>(label: &'a str, note: impl text::IntoFragment<'a>) -> iced::wid
 /// A setting: its name and what it does, with the control beside them.
 pub fn setting<'a>(label: &'a str, note: impl text::IntoFragment<'a>, control: Element<'a, Message>) -> Element<'a, Message> {
     if STACKED.with(|s| s.get()) {
-        return column![title(label, note), control].spacing(theme::S2).padding([theme::S2 + 2.0, theme::S3]).into();
+        return found_at(label, column![title(label, note), control].spacing(theme::S2).padding([theme::S2 + 2.0, theme::S3]));
     }
-    row![title(label, note), control].spacing(theme::S4).padding([theme::S2 + 2.0, theme::S3]).align_y(Alignment::Center).into()
+    found_at(label, row![title(label, note), control].spacing(theme::S4).padding([theme::S2 + 2.0, theme::S3]).align_y(Alignment::Center))
 }
 
 /// The same with a wide control, on lines of its own under them.
 pub fn under<'a>(label: &'a str, note: impl text::IntoFragment<'a>, control: Element<'a, Message>) -> Element<'a, Message> {
-    column![title(label, note), control].spacing(theme::S2 + 2.0).padding([theme::S2 + 2.0, theme::S3]).into()
+    found_at(label, column![title(label, note), control].spacing(theme::S2 + 2.0).padding([theme::S2 + 2.0, theme::S3]))
+}
+
+/// A row that "Find a setting" can scroll to, by its name.
+fn found_at<'a>(label: &str, row: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(row).id(label.to_string()).into()
 }
 
 /// A segmented control with all of `options`.
@@ -68,6 +73,7 @@ pub fn segments<'a, T: Copy + PartialEq>(options: &[T], chosen: T, name: impl Fn
 /// it is shut; `reset` is offered while it is open and something was changed.
 pub fn fold<'a>(app: &App, fold: Fold, label: &'a str, hint: &'a str, reset: Option<Message>) -> Element<'a, Message> {
     let open = app.settings.open(fold);
+    let name = label;
     let arrow = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::ICON_ROW, theme::dim());
     let label = row![arrow, title(label, if open { "" } else { hint })].spacing(theme::S2 + 2.0).align_y(Alignment::Center);
     let unfold = button(label).width(Length::Fill).padding([theme::S2 + 2.0, theme::S3]).style(theme::row_button(false)).on_press(Set::Fold(fold, !open).into());
@@ -75,7 +81,7 @@ pub fn fold<'a>(app: &App, fold: Fold, label: &'a str, hint: &'a str, reset: Opt
     if let Some(reset) = reset.filter(|_| open) {
         line = line.push(container(action("Reset", reset)).padding([0.0, theme::S3]));
     }
-    line.into()
+    found_at(name, line)
 }
 
 pub fn switch<'a, M: Into<Message> + 'a>(app: &App, on: bool, set: fn(bool) -> M) -> Element<'a, Message> {

@@ -1588,9 +1588,6 @@ impl App {
             Message::Scrolled(page, viewport) => {
                 let y = viewport.absolute_offset().y;
                 self.prefs.scroll.insert(page.key(), y);
-                if page == Page::Settings {
-                    return self.settings_scrolled(y, viewport.bounds().height, viewport.content_bounds().height);
-                }
                 if let Some(list) = self.list_mut(page) {
                     list.offset = y;
                     list.height = viewport.bounds().height;
@@ -2238,7 +2235,7 @@ impl App {
         }
         // Friend activity refreshes only while its panel is on screen.
         subs.extend(self.friends_subscription());
-        if self.page == Page::Settings && self.settings.sees(settings::Tab::App) && !mini {
+        if self.page == Page::Settings && self.settings.tab == settings::Tab::App && !mini {
             // A first look at once, to compare the next one with.
             subs.push(Subscription::run(|| {
                 futures::stream::unfold(Duration::ZERO, |wait| async move {

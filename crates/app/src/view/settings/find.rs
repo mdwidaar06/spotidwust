@@ -15,6 +15,19 @@ pub struct Entry {
     pub words: &'static str,
 }
 
+impl Entry {
+    /// What it's called where it is, to scroll to it.
+    fn place(&self) -> &'static str {
+        match self.name {
+            "Lyrics font" => "Lyrics",
+            "Lyrics size" => "Size",
+            "Buttons in the player bar" => "Buttons",
+            "Sign out" => "Account",
+            name => name,
+        }
+    }
+}
+
 const fn at(tab: Tab, name: &'static str, words: &'static str) -> Entry {
     Entry { tab, fold: None, name, words }
 }
@@ -41,42 +54,52 @@ pub const INDEX: &[Entry] = &[
     folded(Tab::Colours, Fold::Colours, "Gradient colours", "color mix two three"),
     at(Tab::Colours, "Follow the album's colours", "color cover song playing window background match"),
     at(Tab::Colours, "Buttons too", "album color colours accent cover highlights"),
+    at(Tab::Colours, "Pages take their cover's colour", "album playlist page color tint"),
     at(Tab::Text, "Font", "typeface text import ttf otf install own"),
     at(Tab::Text, "Weight", "bold light thin strong text"),
     at(Tab::Text, "Size", "scale zoom larger smaller text interface big"),
     at(Tab::Text, "Lyrics font", "typeface text"),
+    at(Tab::Sound, "Playback engine", "soloist audio api key device name"),
+    at(Tab::Sound, "Play on", "sound audio output device headphones speakers default choose"),
+    at(Tab::Sound, "Quality", "bitrate kbps stream data audio"),
+    at(Tab::Sound, "Volume levelling", "normalisation normalization normalise leveling loudness even same"),
+    at(Tab::Sound, "Crossfade", "gapless fade blend transition between songs seconds"),
+    at(Tab::Sound, "Spotify Soloist", "status version connected quality lossless normalize volume loudness turn off pair"),
+    at(Tab::Sound, "Equalizer", "eq equaliser preset bass treble bands"),
     at(Tab::Player, "Seek bar", "progress wave waveform line dots"),
     folded(Tab::Player, Fold::Player, "Buttons in the player bar", "hide show queue lyrics sleep devices pop-out full screen"),
     at(Tab::Player, "Album cover", "art tilted flat now playing"),
     at(Tab::Player, "Cover change", "art animation flip slide"),
+    at(Tab::Player, "Pop-out player", "widget mini small window"),
+    at(Tab::Player, "Winamp player", "classic skin mini wsz"),
+    at(Tab::Player, "Winamp skins", "skins themes winamp wsz import add remove library mini player"),
     at(Tab::Visualisers, "Visualiser", "viz bars liquid player bar music"),
     at(Tab::Visualisers, "Look behind the app", "viz visualiser blur blurred clear custom visibility visible see not soft sharp glow equalizer background bars"),
-    at(Tab::Visualisers, "Bass", "viz left middle treble"),
+    folded(Tab::Visualisers, Fold::Lights, "Bass", "viz left middle treble"),
     at(Tab::Visualisers, "Now playing shows", "lyrics visualiser visualizer both panel under cover"),
     at(Tab::Visualisers, "Spectrum", "viz bars now playing full screen"),
     at(Tab::Visualisers, "Go wild when it's loud", "viz visualiser spectrum full screen crazy burst loud noise energy"),
-    at(Tab::Visualisers, "Sharper colours", "viz visualiser spectrum full screen now playing wild loud vivid color"),
-    at(Tab::Visualisers, "How easily it bursts", "viz visualiser spectrum full screen wild loud sensitivity"),
+    folded(Tab::Visualisers, Fold::Bursts, "Sharper colours", "viz visualiser spectrum full screen now playing wild loud vivid color"),
+    folded(Tab::Visualisers, Fold::Bursts, "How easily it bursts", "viz visualiser spectrum full screen wild loud sensitivity"),
     at(Tab::Visualisers, "Colours from MilkDrop", "milkdrop colors accent buttons background"),
     at(Tab::Visualisers, "Behind the whole app", "milkdrop viz visualiser background backdrop wallpaper window"),
     at(Tab::Visualisers, "Strength", "milkdrop background behind app dim bright visible readable"),
-    at(Tab::Visualisers, "MilkDrop resolution", "sharp sharpness quality pixels 720p 1080p 1440p 4k blurry"),
-    at(Tab::Visualisers, "MilkDrop frames per second", "fps frame rate framerate smooth 30 60 120"),
-    at(Tab::Visualisers, "Change presets", "milkdrop viz visualiser full screen timer seconds"),
-    at(Tab::Visualisers, "Shuffle presets", "milkdrop random order"),
+    folded(Tab::Visualisers, Fold::Milk, "MilkDrop resolution", "sharp sharpness quality pixels 720p 1080p 1440p 4k blurry"),
+    folded(Tab::Visualisers, Fold::Milk, "MilkDrop frames per second", "fps frame rate framerate smooth 30 60 120"),
+    folded(Tab::Visualisers, Fold::Milk, "Change presets", "milkdrop viz visualiser full screen timer seconds"),
+    folded(Tab::Visualisers, Fold::Milk, "Shuffle presets", "milkdrop random order"),
     at(Tab::Visualisers, "Your own presets", "milkdrop milk files folder add import"),
     at(Tab::Visualisers, "Sensitivity", "viz visualiser equalizer height higher taller gain strength"),
     at(Tab::Visualisers, "Light on the background", "viz visualiser equalizer glow colour color strength amount visible blur"),
     at(Tab::Visualisers, "Reaction", "viz calm normal lively smooth jumpy strength fluid"),
-    at(Tab::Visualisers, "Light up with the beat", "viz flash glow bright pulse light"),
-    at(Tab::Visualisers, "Light up when they're high", "viz tall loud glow bright shine flash light"),
-    at(Tab::Visualisers, "Light up with the bass", "viz deep kick glow bright shine flash light"),
-    at(Tab::Visualisers, "How bright", "viz light up strength glow shine high bass"),
-    at(Tab::Visualisers, "Colours that move", "viz color colour change hue drift shift"),
+    folded(Tab::Visualisers, Fold::Lights, "Light up with the beat", "viz flash glow bright pulse light"),
+    folded(Tab::Visualisers, Fold::Lights, "Light up when they're high", "viz tall loud glow bright shine flash light"),
+    folded(Tab::Visualisers, Fold::Lights, "Light up with the bass", "viz deep kick glow bright shine flash light"),
+    folded(Tab::Visualisers, Fold::Lights, "How bright", "viz light up strength glow shine high bass"),
+    folded(Tab::Visualisers, Fold::Lights, "Colours that move", "viz color colour change hue drift shift"),
     at(Tab::Visualisers, "Pulse with the bass", "background beat glow swell"),
     at(Tab::Visualisers, "Bass pulse", "background beat strength amount wild crazy strong hard kick"),
     at(Tab::Visualisers, "Frames per second", "fps frame rate smooth performance 30 60 120 screen refresh hz"),
-    at(Tab::Colours, "Pages take their cover's colour", "album playlist page color tint"),
     at(Tab::Lyrics, "Movement", "lyrics animation pulse glide fade bounce stage"),
     at(Tab::Lyrics, "Lyrics size", "text large small"),
     at(Tab::Lyrics, "Alignment", "lyrics left centre center"),
@@ -85,13 +108,6 @@ pub const INDEX: &[Entry] = &[
     at(Tab::Lyrics, "Light on the words", "lyrics full screen fullscreen glow reflect reflection colour color"),
     at(Tab::Lyrics, "Lyrics timing", "sync offset delay early late earlier later nudge seconds"),
     at(Tab::Lyrics, "Look for them on", "lyrics source spotify lrclib"),
-    at(Tab::Sound, "Playback engine", "soloist audio api key device name"),
-    at(Tab::Sound, "Play on", "sound audio output device headphones speakers default choose"),
-    at(Tab::Sound, "Quality", "bitrate kbps stream data audio"),
-    at(Tab::Sound, "Volume levelling", "normalisation normalization normalise leveling loudness even same"),
-    at(Tab::Sound, "Crossfade", "gapless fade blend transition between songs seconds"),
-    at(Tab::Sound, "Spotify Soloist", "status version connected quality lossless normalize volume loudness turn off pair"),
-    at(Tab::Sound, "Equalizer", "eq equaliser preset bass treble bands"),
     at(Tab::App, "Account", "sign out in spotify client id redirect address uri register authorize premium setup guide"),
     at(Tab::App, "Close to the tray", "minimise hide window background"),
     at(Tab::App, "Song notifications", "toast alert"),
@@ -99,9 +115,6 @@ pub const INDEX: &[Entry] = &[
     at(Tab::App, "Motion", "animation reduce spring"),
     at(Tab::App, "Performance", "fps frame rate low rich battery cpu smooth"),
     at(Tab::App, "In use now", "cpu processor ram memory resources"),
-    at(Tab::App, "Pop-out player", "widget mini small window"),
-    at(Tab::App, "Winamp player", "classic skin mini wsz"),
-    at(Tab::App, "Winamp skins", "skins themes winamp wsz import add remove library mini player"),
     at(Tab::App, "Sign out", "account spotify log out"),
     at(Tab::App, "Keyboard shortcuts", "keys hotkeys"),
     at(Tab::App, "Updates", "version new check download"),
@@ -131,7 +144,7 @@ pub fn results<'a>(find: &str) -> iced::widget::Column<'a, Message> {
             ]
             .spacing(theme::S2 + 2.0)
             .align_y(Alignment::Center);
-            button(container(line).center_y(Length::Fill)).width(Length::Fill).height(40).padding([0.0, theme::S3]).style(theme::row_button(false)).on_press(Set::Found(e.tab, e.fold).into()).into()
+            button(container(line).center_y(Length::Fill)).width(Length::Fill).height(40).padding([0.0, theme::S3]).style(theme::row_button(false)).on_press(Set::Found(e.tab, e.fold, e.place()).into()).into()
         })
         .collect();
     if rows.is_empty() {

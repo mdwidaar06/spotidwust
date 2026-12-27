@@ -29,7 +29,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     let themes = column![
         row![heading("Themes"), space::horizontal(), surprise].align_y(Alignment::Center),
         gallery(app, width),
-        remark("A theme sets everything at once, all of it yours to change after. How the visualisers move and light up, corners, blur and more come with it. Your colours, sizes and sound stay as they are, and a mix of your own is kept under Yours."),
+        remark("A theme sets everything at once, and you can change any of it after. Your colours, sizes and sound stay as they are."),
     ]
     .spacing(theme::S3);
 

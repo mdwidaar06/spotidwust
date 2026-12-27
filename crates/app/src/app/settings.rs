@@ -19,23 +19,54 @@ pub enum Tab {
     Look,
     Colours,
     Text,
+    Sound,
     Player,
     Visualisers,
     Lyrics,
-    Sound,
     App,
 }
 
-/// Rows that stay folded away until asked for, one fold to a tab.
+/// Rows that stay folded away until asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fold {
     Look,
     Colours,
     Player,
+    /// How the spectrum bursts in loud parts.
+    Bursts,
+    /// How the visualisers light up and move.
+    Lights,
+    Milk,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 8] = [Tab::Look, Tab::Colours, Tab::Text, Tab::Player, Tab::Visualisers, Tab::Lyrics, Tab::Sound, Tab::App];
+    /// How it looks, then the music, then the app itself.
+    pub const ALL: [Tab; 8] = [Tab::Look, Tab::Colours, Tab::Text, Tab::Sound, Tab::Player, Tab::Visualisers, Tab::Lyrics, Tab::App];
+
+    /// Whether another kind of tab begins here: the list has a gap before it.
+    pub fn begins(self) -> bool {
+        matches!(self, Tab::Sound | Tab::App)
+    }
+
+    /// The one after this, to go through them all.
+    pub fn next(self) -> Option<Tab> {
+        Tab::ALL.into_iter().skip_while(|t| *t != self).nth(1)
+    }
+
+    /// What is in there, in a few words.
+    pub fn about(self) -> &'static str {
+        match self {
+            Tab::Look => "Light or dark, themes, and the app's logo.",
+            Tab::Colours => "Colours from the cover, or your own.",
+            Tab::Text => "How large the text is, and its font.",
+            Tab::Sound => "Where the music plays, how good it is, and the equalizer.",
+            Tab::Player => "The player bar, the big cover, and the small players.",
+            Tab::Visualisers => "Everything that moves with the music.",
+            Tab::Lyrics => "How the words move, and their timing.",
+            Tab::App => "The window, how light it runs, updates, and your account.",
+        }
+    }
+
     pub fn icon(self) -> crate::ui::icons::Icon {
         use crate::ui::icons::Icon;
         match self {
@@ -139,58 +170,11 @@ impl Fonts {
     }
 }
 
-/// Where each part of the page is, from the top, and what of it is in view.
-#[derive(Debug, Default)]
-pub struct Parts {
-    /// Where each begins, in the order of `Tab::ALL`. Empty until it's laid out.
-    tops: Vec<f32>,
-    /// How tall all of it is.
-    height: f32,
-    /// How far it is scrolled, and how much shows at once.
-    offset: f32,
-    shown: f32,
-    /// The part asked for last, and where it was scrolled to for it. A short
-    /// one near the end can't be brought to the top.
-    asked: Option<(Tab, f32)>,
-}
-
-impl Parts {
-    /// Whether some of this part is on screen.
-    fn sees(&self, tab: Tab) -> Option<bool> {
-        let i = Tab::ALL.iter().position(|t| *t == tab)?;
-        let top = *self.tops.get(i)?;
-        let end = self.tops.get(i + 1).copied().unwrap_or(self.height);
-        Some(top < self.offset + self.shown && end > self.offset)
-    }
-
-    /// The part that is being read.
-    fn read(&self) -> Option<Tab> {
-        let last = (self.height - self.shown).max(0.0);
-        if let Some((tab, _)) = self.asked.filter(|(_, y)| (y.min(last) - self.offset).abs() < 2.0) {
-            return Some(tab);
-        }
-        if self.tops.is_empty() {
-            return None;
-        }
-        if self.offset >= last - 1.0 {
-            return Tab::ALL.last().copied();
-        }
-        let line = self.offset + self.shown * 0.3;
-        Tab::ALL.into_iter().zip(&self.tops).take_while(|(_, top)| **top <= line).last().map(|(tab, _)| tab)
-    }
-}
-
-/// A part of the page, for scrolling to it.
-pub fn part_id(tab: Tab) -> iced::widget::Id {
-    iced::widget::Id::new(tab.label())
-}
-
 /// The page's own state.
 #[derive(Debug, Default)]
 pub struct State {
-    /// The part of the page that is being read, or was asked for.
+    /// The tab that is open.
     pub tab: Tab,
-    pub parts: Parts,
     /// The folds that are open.
     pub folds: Vec<Fold>,
     /// What is typed in the field that finds a setting.
@@ -206,11 +190,6 @@ pub struct State {
 }
 
 impl State {
-    /// Whether some of this part is on screen.
-    pub fn sees(&self, tab: Tab) -> bool {
-        self.parts.sees(tab).unwrap_or(tab == self.tab)
-    }
-
     /// Whether a tab's finer rows are unfolded.
     pub fn open(&self, fold: Fold) -> bool {
         self.folds.contains(&fold)
@@ -222,13 +201,12 @@ pub enum Set {
     Tab(Tab),
     /// Unfold or fold a tab's finer rows.
     Fold(Fold, bool),
-    /// What is typed to find a setting; then the one chosen: its tab, and its fold opened.
+    /// What is typed to find a setting; then the one chosen: its tab, its
+    /// fold opened, and its name there.
     Find(String),
-    Found(Tab, Option<Fold>),
-    /// Where that part of the page is: it's scrolled there.
+    Found(Tab, Option<Fold>, &'static str),
+    /// Where that setting is: it's scrolled there.
     GoTo(Option<f32>),
-    /// Where all parts of the page are.
-    Places(Vec<f32>),
     Corners(Corners),
     Logo(Logo),
     PanelTint(f32),
@@ -356,17 +334,10 @@ fn later(ms: f32) -> i32 {
 }
 
 impl App {
-    /// The page was scrolled, or is as tall as this now.
-    pub(super) fn settings_scrolled(&mut self, offset: f32, shown: f32, height: f32) -> Task<Message> {
-        let parts = &mut self.settings.parts;
-        let moved = parts.height != height || parts.tops.is_empty();
-        (parts.offset, parts.shown, parts.height) = (offset, shown, height);
-        if moved {
-            let all = Tab::ALL.map(part_id).to_vec();
-            return crate::ui::probe::places(Page::Settings.scroll_id(), all).map(|tops| Set::Places(tops).into());
-        }
-        self.settings.tab = parts.read().unwrap_or(self.settings.tab);
-        Task::none()
+    fn open_tab(&mut self, tab: Tab) {
+        self.settings.find.clear();
+        self.settings.tab = tab;
+        self.settings.sample = Sample::default();
     }
 
     pub(super) fn settings_update(&mut self, set: Set) -> Task<Message> {
@@ -375,7 +346,10 @@ impl App {
         let before = laid_out(&self.prefs);
         let scale = self.interface_scale();
         match set {
-            Set::Tab(tab) => return self.settings_update(Set::Found(tab, None)),
+            Set::Tab(tab) => {
+                self.open_tab(tab);
+                return op::scroll_to(Page::Settings.scroll_id(), AbsoluteOffset { x: 0.0, y: 0.0 });
+            }
             Set::Fold(fold, open) => {
                 self.settings.folds.retain(|f| *f != fold);
                 if open {
@@ -387,25 +361,18 @@ impl App {
                 self.settings.find = find.chars().take(40).collect();
                 return op::scroll_to(Page::Settings.scroll_id(), AbsoluteOffset { x: 0.0, y: 0.0 });
             }
-            Set::Found(tab, fold) => {
-                self.settings.find.clear();
-                self.settings.tab = tab;
-                self.settings.sample = Sample::default();
+            Set::Found(tab, fold, name) => {
+                self.open_tab(tab);
                 if let Some(fold) = fold.filter(|f| !self.settings.folds.contains(f)) {
                     self.settings.folds.push(fold);
                 }
-                return crate::ui::probe::place(Page::Settings.scroll_id(), part_id(tab)).map(|y| Set::GoTo(y).into());
+                let list = Page::Settings.scroll_id();
+                let top = op::scroll_to(list.clone(), AbsoluteOffset { x: 0.0, y: 0.0 });
+                return top.chain(crate::ui::probe::place(list, name.into()).map(|y| Set::GoTo(y).into()));
             }
             Set::GoTo(None) => return Task::none(),
-            Set::GoTo(Some(y)) => {
-                self.settings.parts.asked = Some((self.settings.tab, y));
-                return op::scroll_to(Page::Settings.scroll_id(), AbsoluteOffset { x: 0.0, y });
-            }
-            Set::Places(tops) => {
-                self.settings.parts.tops = if tops.len() == Tab::ALL.len() { tops } else { Vec::new() };
-                self.settings.tab = self.settings.parts.read().unwrap_or(self.settings.tab);
-                return Task::none();
-            }
+            // With what is above it still in sight.
+            Set::GoTo(Some(y)) => return op::scroll_to(Page::Settings.scroll_id(), AbsoluteOffset { x: 0.0, y: (y - 60.0).max(0.0) }),
             Set::Corners(corners) => self.prefs.corners = corners,
             Set::Logo(logo) => {
                 self.prefs.logo = logo;
@@ -779,18 +746,8 @@ mod tests {
     }
 
     #[test]
-    fn the_part_being_read_follows_the_page() {
-        let mut parts = Parts { tops: (0..8).map(|i| i as f32 * 1000.0).collect(), height: 7300.0, shown: 600.0, ..Default::default() };
-        assert_eq!((parts.read(), parts.sees(Tab::Look), parts.sees(Tab::Colours)), (Some(Tab::Look), Some(true), Some(false)));
-        parts.offset = 900.0;
-        assert_eq!((parts.read(), parts.sees(Tab::Look), parts.sees(Tab::Colours)), (Some(Tab::Colours), Some(true), Some(true)));
-        // At the very end it's the last, unless one was asked for that can't come higher up.
-        parts.offset = 6700.0;
-        assert_eq!(parts.read(), Some(Tab::App));
-        parts.asked = Some((Tab::Sound, 6900.0));
-        assert_eq!(parts.read(), Some(Tab::Sound));
-        parts.offset = 5100.0;
-        assert_eq!(parts.read(), Some(Tab::Lyrics));
-        assert_eq!(Parts::default().sees(Tab::Look), None, "not laid out yet");
+    fn next_goes_through_all_tabs() {
+        let all: Vec<Tab> = std::iter::successors(Some(Tab::ALL[0]), |t| t.next()).collect();
+        assert_eq!(all, Tab::ALL);
     }
 }

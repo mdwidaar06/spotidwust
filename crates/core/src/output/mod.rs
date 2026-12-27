@@ -149,13 +149,29 @@ struct Shared {
     eq: Arc<Equalizer>,
 }
 
-/// Asks for this thread to be woken on time: a Mac may let others sleep a
-/// little longer to save power, and a late one leaves a hole in the sound.
+/// Asks for this thread to be woken on time. A Mac lets all others sleep
+/// longer to save power, even by a tenth of a second, and a late one leaves a
+/// hole in the sound. So this one is of the kind that makes sound there.
+#[cfg_attr(target_os = "macos", allow(deprecated))] // libc has them all the same
 fn urgent() {
     #[cfg(target_os = "macos")]
-    // SAFETY: it only changes how the thread that calls it is scheduled.
+    // SAFETY: both only read or fill in what is given to them, and change how
+    // the thread that calls them is scheduled.
     unsafe {
-        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
+        let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
+        libc::mach_timebase_info(&mut base);
+        let ticks = |us: u64| (us * 1000 * u64::from(base.denom) / u64::from(base.numer)) as u32;
+        // For at most 2 ms of work, done within 10.
+        let mut policy = libc::thread_time_constraint_policy { period: 0, computation: ticks(2_000), constraint: ticks(10_000), preemptible: 1 };
+        let done = libc::thread_policy_set(
+            libc::pthread_mach_thread_np(libc::pthread_self()),
+            libc::THREAD_TIME_CONSTRAINT_POLICY as _,
+            (&raw mut policy).cast(),
+            libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT,
+        );
+        if done != 0 {
+            log::warn!("the sound may have holes: its thread is an ordinary one ({done})");
+        }
     }
 }
 

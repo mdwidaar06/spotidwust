@@ -27,19 +27,22 @@ inside the app: right-click almost anything, press **?** for the shortcuts, or t
 
 ## Making it yours
 
-Everything is in Settings, in tabs. The settings that most people never need are folded away under **Fine-tune**.
+Everything is in Settings, in tabs. The settings that most people never need are folded away under **Fine-tune**, and
+**Find a setting** takes you to any of them.
 
 - **Look:** dark, light or the same as your system, and eighteen themes that set everything at once, down to how the visualisers blur and light up, a **Surprise me** button, and a place for your own mix. Four kinds
   of surface: *Liquid Glass* bends and blurs what is under it, *Acrylic* is frosted like Windows' own, *Material* is
   round and takes its shades from the cover, and *Clean* is flat. The app's logo is chosen here, too.
 - **Colours:** those of the cover, one colour of your own, or a palette of several. Make as many palettes as you like.
 - **Text:** the font (also your own font files), its weight, and the size of everything.
-- **Player:** the seek bar's style, which buttons the player bar has, and how the cover looks and changes.
+- **Sound:** what it plays on, how good it is, crossfade, and the equalizer.
+- **Player:** the seek bar's style, which buttons the player bar has, how the cover looks and changes, and the small
+  players with their skins.
 - **Visualisers:** where they are and how they look, how strongly they react, whether they light up with
   the beat, with the bass or where they stand high, and how many pictures a second they draw.
 - **Lyrics:** how they move, their size, and where they come from.
-- **App:** what the close button does, notifications, motion, performance, and how much of the processor and the memory
-  Spotidwid uses right now.
+- **App:** what the close button does, notifications, motion, performance, how much of the processor and the memory
+  Spotidwid uses right now, updates, and your account.
 
 <img src="pictures/settings-look.webp" width="800" alt="Settings: the themes">
 
@@ -101,7 +104,7 @@ isn't an official one, it hasn't been tried with a real Jam yet, and it can stop
 </p>
 
 - **Pop-out player** (Ctrl Shift P): stays on top of your other windows. The queue and the lyrics pull down from it.
-- **Winamp player** (Ctrl M): the classic, with `.wsz` skins. Its text uses the skin's own letters. Add several skins at once in Settings, App, or drop them on the window, and press K in the player for the next one.
+- **Winamp player** (Ctrl M): the classic, with `.wsz` skins. Its text uses the skin's own letters. Add several skins at once in Settings, Player, or drop them on the window, and press K in the player for the next one.
 
 ## Updates
 

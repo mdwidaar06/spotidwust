@@ -36,13 +36,15 @@ pub fn tab(app: &App) -> iced::widget::Column<'_, Message> {
         (false, _) => "This font has nothing heavier than its regular.",
         _ => "Lighter or stronger, where the font has the faces for it.",
     };
-    let mut rows = vec![setting("Font", font_note, faces(p, listing.is_some()))];
+    let mut rows = vec![
+        setting("Size", "Everything in the window, larger or smaller.", one_of(&InterfaceSize::ALL, p.interface_size, InterfaceSize::label, Set::InterfaceSize)),
+        setting("Font", font_note, faces(p, listing.is_some())),
+    ];
     if let Some(fonts) = listing {
         rows.push(list(p, fonts));
     }
     rows.extend([
         setting("Weight", weight_note, one_of(&TextWeight::ALL, p.text_weight, TextWeight::label, Set::TextWeight)),
-        setting("Size", "Everything in the window, larger or smaller.", one_of(&InterfaceSize::ALL, p.interface_size, InterfaceSize::label, Set::InterfaceSize)),
         setting("Lyrics", "A typeface for the lyrics alone.", lyrics_faces(p.lyrics_typeface)),
     ]);
     column![column![top, sample()].spacing(theme::S2), section("", rows)]

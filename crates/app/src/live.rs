@@ -360,7 +360,7 @@ struct State {
     /// When it was last drawn, and when the next picture is due.
     drawn: Option<Instant>,
     due: Option<Instant>,
-    /// When the last picture came that was due.
+    /// When the last picture came in which the music had moved on.
     kept: Option<Instant>,
 }
 
@@ -401,12 +401,13 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Pacer {
             let moving = if early { pace.visuals && live.meters.active } else { live.step(now, pace, || if crate::demo::enabled() { crate::demo::hear(&self.core, playhead) } else { self.core.hear() }) };
             if !again && !early && pace.visuals {
                 live.count.one_more(now);
-                if state.due.is_none_or(|due| now >= due) {
-                    if let Some(before) = state.kept.replace(now).filter(|_| moving) {
-                        crate::slow::frame(now.saturating_duration_since(before));
-                        if pace.eased.is_some() {
-                            live.strain.note(now - before, frame, now);
-                        }
+                // Each that moved counts, due or drawn for something else: leaving
+                // some out would make a computer that keeps up look slow.
+                if let Some(before) = state.kept.replace(now).filter(|_| moving) {
+                    let took = now.saturating_duration_since(before);
+                    crate::slow::frame(took);
+                    if pace.eased.is_some() {
+                        live.strain.note(took, frame, now);
                     }
                 }
             }
