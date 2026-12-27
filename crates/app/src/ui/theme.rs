@@ -86,6 +86,8 @@ type Sources = (Color, Option<[Color; 2]>, bool);
 thread_local! {
     /// The window is light, and what is written on it dark.
     static LIGHT: Cell<bool> = const { Cell::new(false) };
+    /// The new design rather than the classic one.
+    static FRESH: Cell<bool> = const { Cell::new(false) };
     static LOOK: Cell<Look> = const { Cell::new(Look::Glass) };
     static ACCENT: Cell<Color> = const { Cell::new(ROSE) };
     static TINT: Cell<Option<Color>> = const { Cell::new(None) };
@@ -134,6 +136,21 @@ pub fn light() -> bool {
     LIGHT.with(Cell::get)
 }
 
+/// Whether the app has the new design: quieter colours, fewer lines, and
+/// movement that stops where it's going. It goes over any look and theme.
+pub fn set_fresh(fresh: bool) {
+    FRESH.with(|f| f.set(fresh));
+}
+
+pub fn fresh() -> bool {
+    FRESH.with(Cell::get)
+}
+
+/// One of two values by the design.
+pub fn if_fresh<T>(new: T, classic: T) -> T {
+    if fresh() { new } else { classic }
+}
+
 fn by_light<T>(dark: T, on_light: T) -> T {
     if light() { on_light } else { dark }
 }
@@ -161,7 +178,9 @@ pub fn set_corners(scale: f32) {
 
 /// A corner of the look's own, as the Corners setting has it, in whole pixels.
 fn corner(values: [f32; 4]) -> f32 {
-    (by_look(values) * CORNERS.with(Cell::get)).round()
+    // Glass and Clean are round enough with a little less in the new design.
+    let less = if matches!(look(), Look::Glass | Look::Clean) { if_fresh(0.75, 1.0) } else { 1.0 };
+    (by_look(values) * less * CORNERS.with(Cell::get)).round()
 }
 
 /// Fixed corners, and anything round: `r`, unless the Corners setting is square.
@@ -369,7 +388,7 @@ pub fn set_accent(from: Source) {
     let c = match (from.accent, from.others) {
         (Some(c), Some(_)) => lifted(rgb(c)),
         (Some(c), None) => vivid(c),
-        (None, _) => by_light(ROSE, lifted(ROSE)),
+        (None, _) => house(),
     };
     ACCENT.with(|a| a.set(c));
     TINT.with(|t| t.set(from.accent.map(|_| c)));
@@ -423,7 +442,10 @@ pub fn key(album: [f32; 3]) -> Color {
         // A palette has a colour of its own for this; `album` is its backdrop's.
         ACCENT.with(|a| a.get())
     } else {
-        by_light(rgb(album), lifted(rgb(album)))
+        let c = rgb(album);
+        // On quiet panels a dark cover's colour has to be lifted to be seen.
+        let c = if fresh() { lifted(quieter(c, 0.25)) } else { c };
+        by_light(c, lifted(c))
     }
 }
 
@@ -435,10 +457,22 @@ pub fn vivid(c: [f32; 3]) -> Color {
     let (max, min) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
     if max - min < 0.04 {
         // Near grey: fall back to the house rose rather than a dull accent.
-        return by_light(ROSE, lifted(ROSE));
+        return house();
     }
     let l = (max + min) / 2.0;
     by_light(hsl(hue, saturation.max(0.6), l.clamp(0.56, 0.66)), lifted(hsl(hue, saturation.max(0.6), l.clamp(0.34, 0.5))))
+}
+
+/// The app's own accent, a little softer in the new design.
+fn house() -> Color {
+    let rose = if_fresh(Color::from_rgb(0.94, 0.31, 0.39), ROSE);
+    by_light(rose, lifted(rose))
+}
+
+/// A colour with a part of its colourfulness taken away, as bright as before.
+fn quieter(c: Color, by: f32) -> Color {
+    let grey = c.r * 0.3 + c.g * 0.59 + c.b * 0.11;
+    mix(c, Color { r: grey, g: grey, b: grey, a: c.a }, by)
 }
 
 /// How much of the accent colour the panels take: 1 is the standard tint,
@@ -449,7 +483,7 @@ pub fn set_panel_tint(k: f32) {
 
 fn tinted(base: Color, amount: f32) -> Color {
     match TINT.with(|t| t.get()) {
-        Some(t) => Color { a: base.a, ..mix(base, t, amount * PANEL_TINT.with(Cell::get)) },
+        Some(t) => Color { a: base.a, ..mix(base, t, amount * PANEL_TINT.with(Cell::get) * if_fresh(0.4, 1.0)) },
         None => base,
     }
 }
@@ -475,10 +509,12 @@ pub fn surface() -> Color {
     let alpha = PANEL_ALPHA.with(|p| p.get());
     // Without blurred glass over them, panels are more solid; light ones are
     // too, as what is behind them has more to say on a light window.
-    let solid = 0.5 + alpha * 0.5;
+    let solid = if_fresh(0.72 + alpha * 0.28, 0.5 + alpha * 0.5);
+    // The new design's are nearly solid on a dark window too.
+    let dark = |alpha: f32| if_fresh(solid, alpha);
     match look() {
-        Look::Glass => tinted(with_alpha(by_light(Color::from_rgb(0.11, 0.11, 0.125), Color::from_rgb(0.99, 0.99, 1.0)), by_light(alpha, solid)), 0.06),
-        Look::Acrylic => tinted(with_alpha(by_light(Color::from_rgb(0.17, 0.17, 0.175), Color::from_rgb(0.98, 0.98, 0.985)), by_light((alpha + 0.1).min(0.95), solid)), 0.05),
+        Look::Glass => tinted(with_alpha(by_light(Color::from_rgb(0.11, 0.11, 0.125), Color::from_rgb(0.99, 0.99, 1.0)), by_light(dark(alpha), solid)), 0.06),
+        Look::Acrylic => tinted(with_alpha(by_light(Color::from_rgb(0.17, 0.17, 0.175), Color::from_rgb(0.98, 0.98, 0.985)), by_light(dark((alpha + 0.1).min(0.95)), solid)), 0.05),
         Look::Material => with_alpha(tones().low, solid),
         Look::Clean => tinted(with_alpha(clean_panel(), solid), 0.04),
     }
@@ -501,6 +537,7 @@ fn outline() -> Color {
 /// Dividers and the lines round fields and wells.
 pub fn border() -> Color {
     match look() {
+        Look::Glass | Look::Acrylic if fresh() => wash(0.045),
         Look::Glass => wash(0.05),
         Look::Acrylic => wash(0.07),
         Look::Material => with_alpha(tones().outline, 0.5),
@@ -650,6 +687,7 @@ pub fn panel(_: &Theme) -> container::Style {
 pub fn page(theme: &Theme, colour: [f32; 4]) -> container::Style {
     let plain = panel(theme);
     let [r, g, b, much] = colour;
+    let much = much * if_fresh(0.45, 1.0);
     if much < 0.005 {
         return plain;
     }
@@ -682,9 +720,15 @@ pub fn rounded(radius: f32, color: Color) -> impl Fn(&Theme) -> container::Style
     }
 }
 
+/// How thick the line round boxes on a panel is. In the new design their
+/// fill is enough.
+fn boxed() -> f32 {
+    if_fresh(0.0, by_look([0.0, 1.0, 0.0, 1.0]))
+}
+
 /// A box of related things on a panel: grouped settings, tiles, placeholders.
 pub fn well_box(_: &Theme) -> container::Style {
-    let line = by_look([0.0, 1.0, 0.0, 1.0]);
+    let line = boxed();
     container::Style {
         background: Some(Background::Color(well())),
         border: Border { radius: radius_sm().into(), width: line, color: border() },
@@ -697,7 +741,7 @@ pub fn well_button(_: &Theme, status: button::Status) -> button::Style {
     let lit = matches!(status, button::Status::Hovered | button::Status::Pressed);
     button::Style {
         background: Some(Background::Color(if !lit { well() } else if look() == Look::Material { over(tones().mid, active()) } else { active() })),
-        border: Border { radius: radius_sm().into(), width: by_look([0.0, 1.0, 0.0, 1.0]), color: border() },
+        border: Border { radius: radius_sm().into(), width: boxed(), color: border() },
         text_color: text(),
         ..button::Style::default()
     }
@@ -721,6 +765,7 @@ pub fn tile(main: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
         };
         // Glass beads have a lit rim; Windows draws a line; the rest have none.
         let rim = match look() {
+            _ if fresh() => Color::TRANSPARENT,
             Look::Glass => wash(if main { 0.0 } else { 0.1 }),
             Look::Acrylic => wash(0.08),
             _ => Color::TRANSPARENT,
@@ -755,6 +800,7 @@ pub fn option(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
         let over = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let (width, color) = match (on, over) {
             (true, _) => (2.0, accent()),
+            (false, _) if fresh() => (0.0, Color::TRANSPARENT),
             (false, true) => (1.0, wash(0.16)),
             (false, false) => (1.0, by_look([wash(0.06), wash(0.07), Color::TRANSPARENT, border()])),
         };
@@ -777,7 +823,7 @@ pub fn segment_well(_: &Theme) -> container::Style {
     let radius = if material { round(999.0) } else { radius_segment() + round(2.0) };
     container::Style {
         background: Some(Background::Color(if material { tones().high } else { well() })),
-        border: Border { radius: radius.into(), width: by_look([0.0, 1.0, 0.0, 1.0]), color: border() },
+        border: Border { radius: radius.into(), width: boxed(), color: border() },
         ..container::Style::default()
     }
 }
@@ -788,6 +834,7 @@ pub fn segment_pill(_: &Theme) -> container::Style {
     let (fill, rim, shadow) = match look() {
         // On a light window the chosen one is a white key on a grey well.
         Look::Glass | Look::Acrylic | Look::Clean if light() => (Color::WHITE, wash(0.09), 0.25),
+        Look::Glass | Look::Acrylic if fresh() => (wash(0.12), Color::TRANSPARENT, 0.0),
         Look::Glass => (wash(0.15), wash(0.2), 0.22),
         Look::Acrylic => (wash(0.09), wash(0.08), 0.0),
         Look::Material => (tones().container, Color::TRANSPARENT, 0.0),
@@ -837,7 +884,7 @@ pub fn switch_paint(x: f32, hovered: bool) -> SwitchPaint {
     let x = x.clamp(0.0, 1.0);
     let off = wash(if hovered { 0.22 } else { 0.16 });
     match look() {
-        Look::Glass => SwitchPaint { track: mix(off, accent(), x), line: wash(0.14), line_width: 1.0, knob: Color::WHITE, knob_scale: 1.0, shade: 0.28 },
+        Look::Glass if !fresh() => SwitchPaint { track: mix(off, accent(), x), line: wash(0.14), line_width: 1.0, knob: Color::WHITE, knob_scale: 1.0, shade: 0.28 },
         Look::Acrylic => SwitchPaint {
             track: mix(wash(if hovered { 0.08 } else { 0.03 }), accent(), x),
             line: fade(wash(0.62), 1.0 - x),
@@ -850,7 +897,7 @@ pub fn switch_paint(x: f32, hovered: bool) -> SwitchPaint {
             let t = tones();
             SwitchPaint { track: mix(t.high, t.primary, x), line: fade(t.outline_strong(), 1.0 - x), line_width: 1.5, knob: mix(t.outline_strong(), t.on_primary, x), knob_scale: 0.6 + 0.4 * x, shade: 0.0 }
         }
-        Look::Clean => SwitchPaint { track: mix(off, accent(), x), line: Color::TRANSPARENT, line_width: 0.0, knob: Color::WHITE, knob_scale: 1.0, shade: 0.0 },
+        Look::Glass | Look::Clean => SwitchPaint { track: mix(off, accent(), x), line: Color::TRANSPARENT, line_width: 0.0, knob: Color::WHITE, knob_scale: 1.0, shade: 0.0 },
     }
 }
 
@@ -866,6 +913,7 @@ pub fn bead(radius: f32, tint: Color, amount: f32, opacity: f32) -> container::S
     let on = amount > 0.0;
     let bare = by_light(Color::WHITE, Color::BLACK);
     let (fill, rim, radius) = match look() {
+        Look::Glass if fresh() => (with_alpha(mix(bare, tint, (amount * 2.0).min(0.5)), 0.08 + amount * 0.3), Color::TRANSPARENT, radius),
         Look::Glass => (with_alpha(mix(bare, tint, (amount * 2.5).min(0.6)), 0.11 + amount * 0.45), wash(0.15), radius),
         Look::Acrylic => (with_alpha(mix(bare, tint, (amount * 2.0).min(0.5)), 0.08 + amount * 0.3), wash(0.05), radius.min(5.0)),
         // On, a button turns from round to square, as Google's do.
@@ -903,13 +951,19 @@ pub fn raised(radius: f32, tint: Color, amount: f32, see_through: bool, reach: f
     }
 }
 
+/// The play button's colour: the cover's, `album`, or in the new design as
+/// what is written, so that nothing else on screen competes with it.
+pub fn ball(album: Color) -> Color {
+    if look() == Look::Material { album } else { if_fresh(text(), album) }
+}
+
 /// The play button, `d` px across, in `color`. In Material it turns from a
 /// circle into a rounded square as the music starts (`playing` 0 to 1).
 pub fn play_ball(color: Color, d: f32, playing: f32) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(color)),
         border: Border { radius: round((d * by_look([0.5, 0.5, 0.5 - 0.2 * playing.clamp(-0.2, 1.4), 0.5])).max(0.0)).into(), ..Border::default() },
-        shadow: if look().floats() { shadow(with_alpha(color, 0.4), 3.0, 12.0) } else { Shadow::default() },
+        shadow: if look().floats() { if_fresh(shadow(Color { a: 0.25, ..Color::BLACK }, 1.0, 6.0), shadow(with_alpha(color, 0.4), 3.0, 12.0)) } else { Shadow::default() },
         ..container::Style::default()
     }
 }
@@ -951,7 +1005,7 @@ pub fn pill(color: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
             background: Some(Background::Color(c)),
             text_color: text,
             border: Border { radius: if pressed { round(12.0) } else { radius_button() }.into(), ..Border::default() },
-            shadow: if look() == Look::Glass { shadow(with_alpha(color, 0.35), 6.0, 18.0) } else { Shadow::default() },
+            shadow: if look() == Look::Glass && !fresh() { shadow(with_alpha(color, 0.35), 6.0, 18.0) } else { Shadow::default() },
             ..button::Style::default()
         }
     }
@@ -969,7 +1023,7 @@ pub fn ghost(_: &Theme, status: button::Status) -> button::Style {
     button::Style {
         background: Some(Background::Color(if material { over(tones().secondary, if matches!(status, button::Status::Active) { wash(0.0) } else { layer }) } else { layer })),
         text_color: text(),
-        border: Border { color: outline(), width: 1.0, radius: if pressed { round(12.0) } else { radius_button() }.into() },
+        border: Border { color: outline(), width: if_fresh(0.0, 1.0), radius: if pressed { round(12.0) } else { radius_button() }.into() },
         ..button::Style::default()
     }
 }
@@ -1036,7 +1090,7 @@ pub fn chip(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
         button::Style {
             background: Some(Background::Color(if on { chosen } else if hovered { active() } else { well() })),
             text_color: if on { ink } else { text() },
-            border: Border { radius: radius.into(), width: if on { 0.0 } else { by_look([0.0, 1.0, 0.0, 1.0]) }, color: border() },
+            border: Border { radius: radius.into(), width: if on { 0.0 } else { boxed() }, color: border() },
             ..button::Style::default()
         }
     }

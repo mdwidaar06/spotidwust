@@ -90,6 +90,11 @@ pub fn spring(t: f32, damping: f32) -> f32 {
     if t >= 1.0 {
         return 1.0;
     }
+    if crate::ui::theme::fresh() {
+        // Straight there.
+        let x = 9.0 * t;
+        return 1.0 - (1.0 + x) * (-x).exp();
+    }
     // The envelope falls to e^-6.2 (0.2 %) at t = 1.
     let decay = 6.2;
     let omega = decay / damping;

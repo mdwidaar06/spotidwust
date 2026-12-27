@@ -38,6 +38,7 @@ const fn folded(tab: Tab, fold: Fold, name: &'static str, words: &'static str) -
 
 /// Every setting, in the order of the tabs.
 pub const INDEX: &[Entry] = &[
+    at(Tab::Look, "Design", "new old classic look clean calm quiet modern animation"),
     at(Tab::Look, "Light or dark", "mode theme white black night day system bright shade"),
     at(Tab::Look, "Themes", "theme preset style skin surprise"),
     at(Tab::Look, "Surfaces", "glass acrylic material clean look frosted"),
@@ -117,6 +118,7 @@ pub const INDEX: &[Entry] = &[
     at(Tab::App, "In use now", "cpu processor ram memory resources"),
     at(Tab::App, "Sign out", "account spotify log out"),
     at(Tab::App, "Keyboard shortcuts", "keys hotkeys"),
+    at(Tab::App, "Report a bug", "problem issue help broken crash feedback contact github"),
     at(Tab::App, "Updates", "version new check download"),
 ];
 

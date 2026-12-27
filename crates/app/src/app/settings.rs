@@ -3,7 +3,7 @@ use super::milk::Mlk;
 use super::panel::LyricsView;
 use super::{App, Message, Page};
 use crate::prefs::{
-    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, BarButton, Corners, FrameRate, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, Reaction, SeekStyle, Shade, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle,
+    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, BarButton, Corners, Design, FrameRate, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, Reaction, SeekStyle, Shade, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle,
 };
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{window, Task};
@@ -56,7 +56,7 @@ impl Tab {
     /// What is in there, in a few words.
     pub fn about(self) -> &'static str {
         match self {
-            Tab::Look => "Light or dark, themes, and the app's logo.",
+            Tab::Look => "The design, light or dark, themes, and the app's logo.",
             Tab::Colours => "Colours from the cover, or your own.",
             Tab::Text => "How large the text is, and its font.",
             Tab::Sound => "Where the music plays, how good it is, and the equalizer.",
@@ -218,6 +218,7 @@ pub enum Set {
     Styles(Styles),
     Surprise,
     Shade(Shade),
+    Design(Design),
     Look(Look),
     Typeface(Typeface),
     /// A font of your own in place of the typeface.
@@ -417,6 +418,10 @@ impl App {
                 self.prefs.shade = shade;
                 let asked = if shade == Shade::System { crate::platform::shade::now().map(Message::SystemShade) } else { Task::none() };
                 return Task::batch([asked, self.restyle(), self.reshade()]);
+            }
+            Set::Design(design) => {
+                self.prefs.design = design;
+                return Task::batch([self.restyle(), self.reshade()]);
             }
             Set::Look(look) => self.prefs.look = look,
             Set::Typeface(face) => {

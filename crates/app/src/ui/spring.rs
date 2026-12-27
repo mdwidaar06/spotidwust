@@ -60,10 +60,17 @@ impl Spring {
             self.velocity = 0.0;
             return;
         }
+        // The new design's springs are quicker and stop where they go to.
+        let (stiffness, damping) = if super::theme::fresh() {
+            let stiffness = self.stiffness * 1.35;
+            (stiffness, (self.damping * 1.16).max(2.0 * stiffness.sqrt()))
+        } else {
+            (self.stiffness, self.damping)
+        };
         let steps = (dt / 0.004).ceil().clamp(1.0, 16.0) as usize;
         let h = dt.min(0.064) / steps as f32;
         for _ in 0..steps {
-            let force = -self.stiffness * (self.value - self.target) - self.damping * self.velocity;
+            let force = -stiffness * (self.value - self.target) - damping * self.velocity;
             self.velocity += force * h;
             self.value += self.velocity * h;
         }
@@ -91,6 +98,24 @@ impl Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_new_design_never_goes_too_far() {
+        let far = |fresh| {
+            crate::ui::theme::set_fresh(fresh);
+            [Spring::new(0.0), Spring::bouncy(0.0), Spring::with(0.0, 900.0, 56.0)].map(|mut s| {
+                s.set(1.0);
+                (0..90).fold(0.0f32, |most, _| {
+                    s.step(1.0 / 60.0);
+                    most.max(s.value)
+                })
+            })
+        };
+        assert!(far(false)[1] > 1.1);
+        let new = far(true);
+        crate::ui::theme::set_fresh(false);
+        assert!(new.iter().all(|most| (0.99..1.005).contains(most)), "{new:?}");
+    }
 
     #[test]
     fn settles_on_target() {

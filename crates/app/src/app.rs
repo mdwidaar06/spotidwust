@@ -39,6 +39,7 @@ pub mod menu;
 pub mod milk;
 pub mod mini;
 pub mod panel;
+pub mod report;
 pub mod saving;
 pub mod settings;
 pub mod skins;
@@ -1284,6 +1285,7 @@ impl App {
         let light = self.light();
         self.scene.light = light;
         crate::ui::theme::set_light(light);
+        crate::ui::theme::set_fresh(self.prefs.design == crate::prefs::Design::New);
         crate::ui::theme::set_look(look);
         crate::ui::theme::set_accent(self.accent_source());
         let base = crate::ui::theme::ground();
@@ -1307,7 +1309,7 @@ impl App {
         self.scene.viz_light = self.prefs.viz_light.clamp(0.0, 2.0);
         live::set_sensitivity(self.prefs.viz_sensitivity.clamp(0.2, 2.0).powf(1.6));
         live::set_eager(self.prefs.wild_sensitivity);
-        self.scene.pulse = if self.pulse_on() { self.prefs.pulse_strength.clamp(0.0, 2.0) } else { 0.0 };
+        self.scene.pulse = if self.pulse_on() { self.prefs.pulse_strength.clamp(0.0, 2.0) * crate::ui::theme::if_fresh(0.5, 1.0) } else { 0.0 };
         self.scene.bass_left = self.prefs.visualiser_bass == crate::prefs::BassAt::Left;
         // With motion off they are as calm as they get.
         let moving = self.motion_on();

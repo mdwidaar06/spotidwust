@@ -30,7 +30,7 @@ inside the app: right-click almost anything, press **?** for the shortcuts, or t
 Everything is in Settings, in tabs. The settings that most people never need are folded away under **Fine-tune**, and
 **Find a setting** takes you to any of them.
 
-- **Look:** dark, light or the same as your system, and eighteen themes that set everything at once, down to how the visualisers blur and light up, a **Surprise me** button, and a place for your own mix. Four kinds
+- **Look:** the new design or the classic one, dark, light or the same as your system, and eighteen themes that set everything at once, down to how the visualisers blur and light up, a **Surprise me** button, and a place for your own mix. Four kinds
   of surface: *Liquid Glass* bends and blurs what is under it, *Acrylic* is frosted like Windows' own, *Material* is
   round and takes its shades from the cover, and *Clean* is flat. The app's logo is chosen here, too.
 - **Colours:** those of the cover, one colour of your own, or a palette of several. Make as many palettes as you like.
@@ -150,6 +150,7 @@ On a Mac, Ctrl is ⌘ and Alt is ⌥.
 ## If something isn't right
 
 [Troubleshooting](../SETUP-WINDOWS.md#if-something-goes-wrong) has the usual causes. If yours isn't there,
-[tell us about it](https://github.com/mdwidaar06/spotidwust/issues), and add the log: `spotidwid.log` in
+press **Report a bug** in *Settings → App*: it opens a page on GitHub with your version and system filled in, where you
+write the rest. You need a free account there, and everyone can read what you send. The log can help too: `spotidwid.log` in
 `%LOCALAPPDATA%\com.dwidar.spotidwid` on Windows, `~/Library/Caches/com.dwidar.spotidwid` on a Mac,
 `~/.cache/com.dwidar.spotidwid` on Linux. It never holds passwords or keys.

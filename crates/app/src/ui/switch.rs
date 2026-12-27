@@ -70,7 +70,7 @@ impl Knob {
         let steps = (dt / 0.004).ceil().clamp(1.0, 16.0) as usize;
         let h = dt.min(0.05) / steps as f32;
         for _ in 0..steps {
-            let force = -STIFFNESS * (self.x - target) - DAMPING * self.velocity;
+            let force = -STIFFNESS * (self.x - target) - crate::ui::theme::if_fresh(46.0, DAMPING) * self.velocity;
             self.velocity += force * h;
             self.x += self.velocity * h;
         }
@@ -85,7 +85,7 @@ impl Knob {
     fn shape(&self, held: bool) -> (Point, Size) {
         let at = self.x.clamp(0.0, 1.0);
         let past = (self.x - at).abs() * TRAVEL;
-        let stretch = (self.velocity.abs() / FAST).min(1.0) * STRETCH;
+        let stretch = (self.velocity.abs() / FAST).min(1.0) * STRETCH * crate::ui::theme::if_fresh(0.4, 1.0);
         let w = KNOB + stretch + if held { HELD } else { 0.0 } - past * 1.2;
         let h = KNOB - stretch * 0.12 + past * 0.6;
         let centre = PAD + KNOB / 2.0 + at * TRAVEL;

@@ -73,7 +73,8 @@ impl<Message> Sheet<'_, Message> {
         if self.open() {
             return None;
         }
-        let s = START_SCALE + (1.0 - START_SCALE) * self.progress.clamp(0.0, 1.0);
+        let start = crate::ui::theme::if_fresh(0.97, START_SCALE);
+        let s = start + (1.0 - start) * self.progress.clamp(0.0, 1.0);
         let (c, end) = (self.shown(origin).center(), (self.to + origin).center());
         Some(Transformation::translate(c.x, c.y) * Transformation::scale(s) * Transformation::translate(-end.x, -end.y))
     }

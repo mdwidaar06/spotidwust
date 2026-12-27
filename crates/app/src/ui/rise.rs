@@ -22,8 +22,10 @@ pub fn lift(t: f32) -> f32 {
     if t >= SETTLE {
         return 0.0;
     }
-    let x = OMEGA * t.max(0.0);
-    RISE * (1.0 + x) * (-x).exp()
+    // A short way and quickly in the new design.
+    let (rise, omega) = crate::ui::theme::if_fresh((8.0, 30.0), (RISE, OMEGA));
+    let x = omega * t.max(0.0);
+    rise * (1.0 + x) * (-x).exp()
 }
 
 pub struct Rise<'a, Message> {

@@ -5,7 +5,7 @@ use crate::app::settings::{Fold, Set};
 use crate::app::{App, Message};
 use crate::logo::Logo;
 use crate::gfx::glass::{self, Mode, Scene};
-use crate::prefs::{Background, Corners, Look, Prefs, Shade, Styles, PRESETS};
+use crate::prefs::{Background, Corners, Design, Look, Prefs, Shade, Styles, PRESETS};
 use crate::ui::line::one_line;
 use crate::ui::icons::Icon;
 use crate::ui::{theme, typeface};
@@ -25,7 +25,8 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         .padding([6.0, theme::S3])
         .style(theme::ghost)
         .on_press(Set::Surprise.into());
-    let shade = section("Light or dark", vec![setting("Mode", "Every theme below has both. With MilkDrop behind the app it stays dark.", one_of(&Shade::ALL, p.shade, Shade::label, Set::Shade))]);
+    let design = setting("Design", "New is quieter, and moves without a bounce. Classic is how it was. Both go with every theme.", one_of(&Design::ALL, p.design, Design::label, Set::Design));
+    let shade = section("Overall", vec![design, setting("Light or dark", "Every theme below has both. With MilkDrop behind the app it stays dark.", one_of(&Shade::ALL, p.shade, Shade::label, Set::Shade))]);
     let themes = column![
         row![heading("Themes"), space::horizontal(), surprise].align_y(Alignment::Center),
         gallery(app, width),

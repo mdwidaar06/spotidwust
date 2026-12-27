@@ -151,6 +151,7 @@ fn on_entry<'a>(e: impl std::borrow::Borrow<Entry> + 'a) -> impl Fn(Point) -> Me
 pub fn floating<'a>(key: &str, radius: f32, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     let mode = match theme::look() {
         Look::Acrylic => Mode::Glass { radius, tint: theme::glass_tint(), tint_amount: 0.76, refraction: 0.0, blur: 24.0 },
+        _ if theme::fresh() => Mode::Glass { radius, tint: theme::glass_tint().map(|c| c + if theme::light() { 0.0 } else { 0.035 }), tint_amount: 0.84, refraction: 6.0, blur: 24.0 },
         _ => Mode::Glass { radius, tint: theme::glass_tint(), tint_amount: 0.58, refraction: 22.0, blur: 14.0 },
     };
     glass::glass(key_of(key), mode, scene(), content).into()

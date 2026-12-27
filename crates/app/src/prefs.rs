@@ -149,6 +149,27 @@ impl Shade {
     }
 }
 
+/// How the whole app is drawn and moves, whichever theme it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Design {
+    /// Quiet colours, few lines, and movement without a bounce.
+    #[default]
+    New,
+    /// As it was up to 0.7.
+    Classic,
+}
+
+impl Design {
+    pub const ALL: [Design; 2] = [Design::New, Design::Classic];
+    pub fn label(self) -> &'static str {
+        match self {
+            Design::New => "New",
+            Design::Classic => "Classic",
+        }
+    }
+}
+
 /// How the backdrop of the window moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -1460,6 +1481,8 @@ pub struct Prefs {
     pub lyrics_later: i32,
     #[serde(deserialize_with = "known_or_default")]
     pub shade: Shade,
+    #[serde(deserialize_with = "known_or_default")]
+    pub design: Design,
     /// The system was light when it was last asked, so the first picture is right.
     pub system_light: bool,
     /// How the backdrop moves.
@@ -1619,6 +1642,7 @@ impl Default for Prefs {
             lyrics_shine: false,
             lyrics_later: 0,
             shade: Shade::Dark,
+            design: Design::New,
             system_light: false,
             background: Background::Flow,
             performance: Performance::Balanced,

@@ -19,6 +19,11 @@ pub fn scale(t: f32) -> f32 {
     if t >= SETTLE {
         return 1.0;
     }
+    if crate::ui::theme::fresh() {
+        // From nearly its size, without going past it.
+        let x = 34.0 * t.max(0.0);
+        return 1.0 - 0.04 * (1.0 + x) * (-x).exp();
+    }
     1.0 - 0.2 * (-t / 0.055).exp() * (t * 19.0).cos()
 }
 

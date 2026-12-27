@@ -26,13 +26,14 @@ pub const DONE: f32 = SETTLE + STEP * MAX_STEPS as f32;
 /// How much of its height row `index` is still below its slot, `t` seconds
 /// after the column appeared: 1 hidden, 0 in place.
 pub fn below(t: f32, index: usize) -> f32 {
-    let t = t - STEP * index.min(MAX_STEPS) as f32;
+    let (step, omega) = crate::ui::theme::if_fresh((0.012, 30.0), (STEP, OMEGA));
+    let t = t - step * index.min(MAX_STEPS) as f32;
     if t <= 0.0 {
         1.0
     } else if t >= SETTLE {
         0.0
     } else {
-        let x = OMEGA * t;
+        let x = omega * t;
         (1.0 + x) * (-x).exp()
     }
 }

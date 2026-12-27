@@ -300,7 +300,7 @@ impl GlassPrimitive {
                 // The shader knows them by their number.
                 s.background as u8 as f32,
                 if s.look == Look::Acrylic { 1.0 } else { 0.0 },
-                0.0,
+                theme::if_fresh(1.0, 0.0),
             ],
             region,
             capture,

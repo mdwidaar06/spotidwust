@@ -11,6 +11,13 @@ follows the next without a gap. And touch works in every corner. The Mac's
 version joins a little later than the others.
 
 ### New
+- **A new design.** Quieter colours, fewer lines and less glow, and movement
+  that is quick and stops where it's going instead of bouncing. Everything is
+  where it was, and your theme and colours stay. Prefer the old one? Settings →
+  Look → Design → *Classic*.
+- **Report a bug** (Settings → App) opens a page on GitHub with your version and
+  system filled in. You write what happened and send it there; Spotidwid sends
+  nothing by itself. It takes a free GitHub account, and everyone can read it.
 - **Pause, jumping in a song and the volume work at once.** Before, you heard
   what was already on its way to the speakers first.
 - **The music comes and goes softly:** a short fade when you pause, go on, skip

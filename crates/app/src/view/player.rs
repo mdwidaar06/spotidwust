@@ -75,14 +75,15 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     const BALL: f32 = 36.0;
     let d = (BALL * scale).round();
     let glyph_size = theme::ICON_PLAYER * scale;
-    let glyph = if app.player.playing { icon_filled(Icon::Pause, glyph_size, theme::on(album)) } else { icon_filled(Icon::Play, glyph_size, theme::on(album)) };
+    let color = theme::ball(album);
+    let glyph = if app.player.playing { icon_filled(Icon::Pause, glyph_size, theme::on(color)) } else { icon_filled(Icon::Play, glyph_size, theme::on(color)) };
     // While the audio is on its way, a ring turns inside the button's rim.
     let face: Element<'_, Message> = if app.player.playing && app.player.buffering {
-        stack![container(glyph).center(d), crate::ui::progress::waiting(theme::on(album), app.motion_on(), d)].into()
+        stack![container(glyph).center(d), crate::ui::progress::waiting(theme::on(color), app.motion_on(), d)].into()
     } else {
         container(glyph).center(d).into()
     };
-    let ball = container(face).center(d).style(theme::play_ball(album, d, app.motion.play_shape.value));
+    let ball = container(face).center(d).style(theme::play_ball(color, d, app.motion.play_shape.value));
     // Whole-pixel offsets keep the glyph crisp while it leans.
     let (ox, oy) = (app.motion.play_x.value.round(), app.motion.play_y.value.round());
     let grow = ((d - BALL) / 2.0).round();
@@ -217,6 +218,8 @@ pub fn bar(app: &App) -> Element<'_, Message> {
 pub fn bar_mode(app: &App, radius: f32) -> Mode {
     let [r, g, b] = app.scene.album;
     match theme::look() {
+        // Frosted evenly in the new design: nothing under it draws the eye.
+        Look::Glass if theme::fresh() => Mode::Glass { radius, tint: theme::glass_tint().map(|c| c + if theme::light() { 0.0 } else { 0.05 }), tint_amount: 0.72, refraction: 6.0, blur: 24.0 },
         // Grey, with a breath of the cover's colour.
         // On a light window, pale with a breath of it.
         look if theme::light() => {
@@ -224,7 +227,7 @@ pub fn bar_mode(app: &App, radius: f32) -> Mode {
             let tint = [r, g, b].map(|c| 0.9 + c * 0.1);
             Mode::Glass { radius, tint, tint_amount: if acrylic { 0.6 } else { 0.42 }, refraction: if acrylic { 0.0 } else { 26.0 }, blur: if acrylic { 30.0 } else { 11.0 } }
         }
-        Look::Acrylic => Mode::Glass { radius, tint: [0.15 + r * 0.05, 0.15 + g * 0.05, 0.155 + b * 0.05], tint_amount: 0.56, refraction: 0.0, blur: 30.0 },
+        Look::Acrylic => Mode::Glass { radius, tint: [0.15 + r * 0.05, 0.15 + g * 0.05, 0.155 + b * 0.05], tint_amount: theme::if_fresh(0.8, 0.56), refraction: 0.0, blur: 30.0 },
         _ => Mode::Glass { radius, tint: [r * 0.5 + 0.5, g * 0.5 + 0.5, b * 0.5 + 0.5], tint_amount: 0.08, refraction: 26.0, blur: 11.0 },
     }
 }

@@ -162,6 +162,10 @@ fn ground(p: vec2<f32>) -> vec3<f32> {
         } else {
             g = flow(p, size, t);
         }
+        if u.style.w > 0.5 {
+            // The new design: the same colours, far quieter.
+            g = vec4<f32>(mix(vec3<f32>(luminance(g.rgb)), g.rgb, 0.6) * select(0.72, 1.0, u.style.x > 0.5), g.a * select(1.0, 0.7, u.style.x > 0.5));
+        }
         let bass = u.palette_b.w;
         if u.style.x > 0.5 {
             // Pale on a light window; a kick lets a little more colour in.
@@ -190,7 +194,7 @@ fn dither(p: vec2<f32>) -> vec3<f32> {
 
 // Its light laid over what is `below`.
 fn visualiser(below: vec3<f32>, p: vec2<f32>) -> vec3<f32> {
-    let light = viz_light(p);
+    let light = viz_light(p) * select(1.0, 0.6, u.style.w > 0.5);
     if u.style.x > 0.5 {
         // On a light window its bodies are pale too, for the dark words over them.
         return mix(below, paled(light.rgb / max(light.a, 1e-3), 0.66), clamp(light.a, 0.0, 1.0));
@@ -232,7 +236,9 @@ fn rim_light(n: vec2<f32>, d: f32) -> f32 {
     let sheen = exp(-d / 6.0);
     let front = pow(max(facing, 0.0), 1.5);
     let back = pow(max(-facing, 0.0), 2.2);
-    return rim * (0.12 + 0.62 * front + 0.34 * back) + sheen * (0.09 * front + 0.05 * back);
+    let lit = rim * (0.12 + 0.62 * front + 0.34 * back) + sheen * (0.09 * front + 0.05 * back);
+    // A plain hairline in the new design.
+    return select(lit, rim * 0.09, u.style.w > 0.5);
 }
 
 // The hairline round an acrylic surface, `d` px inside its edge.
@@ -374,7 +380,7 @@ fn fs_lens(in: VsOut) -> @location(0) vec4<f32> {
     // the very rim, where the stretch would show every pixel.
     let clear = smoothstep(0.05, 0.55, t) * (1.0 - 0.85 * smoothstep(0.55, 1.0, t));
     var col = mix(soft, sharp, clear * 0.75);
-    col = max(mix(vec3<f32>(luminance(col)), col, 1.25), vec3<f32>(0.0));
+    col = max(mix(vec3<f32>(luminance(col)), col, select(1.25, 0.9, u.style.w > 0.5)), vec3<f32>(0.0));
     let music = viz_light(at / scale + shift / scale * 0.5);
     if u.style.x > 0.5 {
         // A light glass holds back what is dark under it instead, the

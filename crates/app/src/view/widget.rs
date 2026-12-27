@@ -161,8 +161,9 @@ fn play_button(app: &App, album: Color) -> Element<'_, Message> {
     let scale = app.widget.press.value.clamp(0.7, 1.3);
     let d = (PLAY * scale).round();
     let glyph_size = theme::ICON_PLAYER * scale;
-    let glyph = if app.player.playing { icon_filled(Icon::Pause, glyph_size, theme::on(album)) } else { icon_filled(Icon::Play, glyph_size, theme::on(album)) };
-    let ball = container(glyph).center(d).style(theme::play_ball(album, d, app.motion.play_shape.value));
+    let color = theme::ball(album);
+    let glyph = if app.player.playing { icon_filled(Icon::Pause, glyph_size, theme::on(color)) } else { icon_filled(Icon::Play, glyph_size, theme::on(color)) };
+    let ball = container(glyph).center(d).style(theme::play_ball(color, d, app.motion.play_shape.value));
     // A fixed slot, so the squash doesn't move its neighbours.
     let slot = container(ball).center(PLAY + 6.0);
     tip_for(
