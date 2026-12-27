@@ -9,7 +9,7 @@ use crate::ui::icons::Icon;
 use crate::ui::slider::slider;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, rich_text, row, span, stack, text, Space};
-use iced::{Alignment, Color, Element, Length};
+use iced::{Alignment, Element, Length};
 use spotidwid_core::queue::Repeat;
 use spotidwid_core::Transport;
 
@@ -20,7 +20,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     // --- Left: cover, title, artist, heart -----------------------------------
     let cover: Element<'_, Message> = match item.and_then(|i| i.image.as_deref()).and_then(|u| app.covers.card(u)).cloned() {
         Some(handle) => image(handle).width(48).height(48).border_radius(theme::radius_cover()).into(),
-        None => container(icon(Icon::Music, theme::ICON_PLAYER, theme::FAINT))
+        None => container(icon(Icon::Music, theme::ICON_PLAYER, theme::faint()))
             .center(48)
             .style(theme::rounded(theme::radius_cover(), theme::well()))
             .into(),
@@ -125,7 +125,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     // Click the length to see the time left instead, as in Spotify.
     let left_time = app.prefs.remaining_time && duration > 0;
     // Brighter than other secondary text: the album's colour and the visualiser move behind it.
-    let time_color = theme::with_alpha(theme::TEXT, 0.86);
+    let time_color = theme::with_alpha(theme::text(), 0.86);
     let end = if left_time { time_left(pos, duration) } else { time(duration) };
     let end = tip_for(
         mouse_area(text(end).size(theme::T_CAPTION).color(time_color).width(40))
@@ -146,7 +146,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     let volume = app.volume();
     let vol_icon = if volume < 0.001 { Icon::VolumeX } else if volume < 0.5 { Icon::Volume1 } else { Icon::Volume2 };
     let fit = Fit::of(super::bar_rect(app.window_size).width);
-    let mute = mouse_area(super::bead("mute", 16.0, false, super::plain_button(icon(vol_icon, theme::ICON_PLAYER, theme::DIM), 32).on_press(Message::ToggleMute)))
+    let mute = mouse_area(super::bead("mute", 16.0, false, super::plain_button(icon(vol_icon, theme::ICON_PLAYER, theme::dim()), 32).on_press(Message::ToggleMute)))
         .on_middle_press(Message::ToggleMute);
     let mute = match fit.slider {
         Some(_) => tip_for(mute, "Mute (Ctrl Shift M, or middle-click)"),
@@ -174,7 +174,7 @@ pub fn bar(app: &App) -> Element<'_, Message> {
     }
     right = right.push(mute);
     if let Some(width) = fit.slider {
-        right = right.push(slider(volume, Message::VolumePreview).on_release(Message::VolumeCommit).step(0.05).width(width).color(Color::WHITE));
+        right = right.push(slider(volume, Message::VolumePreview).on_release(Message::VolumeCommit).step(0.05).width(width).color(theme::text()));
     }
     // As in Spotify, after the volume: the compact player in a window of its own.
     if shows(BarButton::PopOut) {
@@ -218,6 +218,12 @@ pub fn bar_mode(app: &App, radius: f32) -> Mode {
     let [r, g, b] = app.scene.album;
     match theme::look() {
         // Grey, with a breath of the cover's colour.
+        // On a light window, pale with a breath of it.
+        look if theme::light() => {
+            let acrylic = look == Look::Acrylic;
+            let tint = [r, g, b].map(|c| 0.9 + c * 0.1);
+            Mode::Glass { radius, tint, tint_amount: if acrylic { 0.6 } else { 0.42 }, refraction: if acrylic { 0.0 } else { 26.0 }, blur: if acrylic { 30.0 } else { 11.0 } }
+        }
         Look::Acrylic => Mode::Glass { radius, tint: [0.15 + r * 0.05, 0.15 + g * 0.05, 0.155 + b * 0.05], tint_amount: 0.56, refraction: 0.0, blur: 30.0 },
         _ => Mode::Glass { radius, tint: [r * 0.5 + 0.5, g * 0.5 + 0.5, b * 0.5 + 0.5], tint_amount: 0.08, refraction: 26.0, blur: 11.0 },
     }
@@ -280,7 +286,7 @@ fn artist_links(app: &App) -> Element<'_, Message> {
     }
     rich_text(parts)
         .size(theme::T_SMALL)
-        .color(theme::DIM)
+        .color(theme::dim())
         .wrapping(text::Wrapping::None)
         .on_link_click(Message::Go)
         .into()
@@ -299,8 +305,8 @@ pub fn idle_line(app: &App) -> String {
 /// Skip back or ahead in an episode: the arrow with "15" inside it.
 fn skip_button(glyph: Icon, tip: &'static str, ms: i64) -> Element<'static, Message> {
     let face = iced::widget::stack![
-        container(icon(glyph, theme::ICON_PLAYER + 4.0, theme::DIM)).center(Length::Fill),
-        container(text("15").size(8).font(super::SEMIBOLD).color(theme::DIM)).center(Length::Fill),
+        container(icon(glyph, theme::ICON_PLAYER + 4.0, theme::dim())).center(Length::Fill),
+        container(text("15").size(8).font(super::SEMIBOLD).color(theme::dim())).center(Length::Fill),
     ];
     let b = button(face)
         .width(32)
@@ -312,7 +318,7 @@ fn skip_button(glyph: Icon, tip: &'static str, ms: i64) -> Element<'static, Mess
 }
 
 pub(super) fn transport_button<'a>(i: Icon, tip: &'a str, message: Message) -> Element<'a, Message> {
-    let b = super::plain_button(icon_filled(i, theme::ICON_PLAYER, theme::TEXT), 32).on_press(message);
+    let b = super::plain_button(icon_filled(i, theme::ICON_PLAYER, theme::text()), 32).on_press(message);
     tip_for(super::bead(tip, 16.0, false, b), tip)
 }
 

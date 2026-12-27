@@ -45,7 +45,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     let smooth = vec![
         setting("Motion", motion_note, one_of(&Motion::ALL, p.motion, Motion::label, Set::Motion)),
         setting("Performance", "Low stops blur and moving colour. Rich is the smoothest.", one_of(&Performance::ALL, p.performance, Performance::label, Set::Performance)),
-        setting("In use now", "By Spotidwid, of all this computer has.", text(app.usage.words()).size(theme::T_BODY).color(theme::DIM).into()),
+        setting("In use now", "By Spotidwid, of all this computer has.", text(app.usage.words()).size(theme::T_BODY).color(theme::dim()).into()),
     ];
     let about = vec![
         setting("Keyboard shortcuts", "Press ? anywhere to see them all.", action("Show", Message::Shortcuts(true))),

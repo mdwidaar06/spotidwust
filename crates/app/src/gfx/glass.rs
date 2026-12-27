@@ -37,6 +37,8 @@ pub struct Scene {
     /// How strongly the cover's colours show (0..1).
     pub hue: f32,
     pub base: [f32; 4],
+    /// The window is light: the colours behind it are pale, and what is written dark.
+    pub light: bool,
     /// How the backdrop moves.
     pub background: Background,
     /// 0 hides the visualiser behind the player bar.
@@ -72,6 +74,7 @@ impl Default for Scene {
             album: [0.98, 0.18, 0.28],
             hue: 0.35,
             base: [0.055, 0.055, 0.07, 1.0],
+            light: false,
             background: Background::Flow,
             viz: 0.0,
             viz_style: VisualiserStyle::Liquid,
@@ -293,7 +296,7 @@ impl GlassPrimitive {
             palette_a: [s.palette[0][0], s.palette[0][1], s.palette[0][2], size_pulse],
             palette_b: [s.palette[1][0], s.palette[1][1], s.palette[1][2], light_pulse],
             style: [
-                0.0,
+                if s.light { 1.0 } else { 0.0 },
                 // The shader knows them by their number.
                 s.background as u8 as f32,
                 if s.look == Look::Acrylic { 1.0 } else { 0.0 },
@@ -792,7 +795,9 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
             self.content.as_widget().draw(&tree.children[0], renderer, theme, style, child, cursor, viewport);
         };
         let adds = matches!(self.mode, Mode::Haze { .. } | Mode::Shine { .. });
-        if opacity < 0.01 || adds && (theme::software() || !self.scene.blur) {
+        // Words on a light window have no light of their own to spill.
+        let dull = self.scene.light && matches!(self.mode, Mode::Shine { .. });
+        if opacity < 0.01 || dull || adds && (theme::software() || !self.scene.blur) {
             content(renderer);
             return;
         }

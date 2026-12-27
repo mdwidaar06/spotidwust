@@ -62,7 +62,7 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
         .align_y(Alignment::Center)
         .into()
     } else {
-        text(current.to_string()).size(theme::T_BODY).color(theme::FAINT).into()
+        text(current.to_string()).size(theme::T_BODY).color(theme::faint()).into()
     };
 
     let graph = gated(
@@ -75,7 +75,7 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
         stage = stage.push(hint(app));
     }
 
-    let value = text(format!("{} dB", fmt_db(eq.preamp))).size(theme::T_SMALL).color(if live { theme::DIM } else { theme::FAINT }).width(56).align_x(Horizontal::Right);
+    let value = text(format!("{} dB", fmt_db(eq.preamp))).size(theme::T_SMALL).color(if live { theme::dim() } else { theme::faint() }).width(56).align_x(Horizontal::Right);
     let control: Element<'_, Message> = if live {
         let preamp = slider(((eq.preamp + 12.0) / 24.0) as f32, |v| Message::Ctl(Ctl::EqPreamp { db: v as f64 * 24.0 - 12.0, done: false }))
             .on_release(|v| Message::Ctl(Ctl::EqPreamp { db: v as f64 * 24.0 - 12.0, done: true }))
@@ -85,7 +85,7 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
             .color(theme::accent());
         // A mark at 0 dB, under the track, so the middle reads at a glance.
         let mark = container(Space::new().width(2).height(10)).style(|_| container::Style {
-            background: Some(Background::Color(theme::FAINT)),
+            background: Some(Background::Color(theme::faint())),
             border: Border { radius: 1.0.into(), ..Border::default() },
             ..container::Style::default()
         });
@@ -116,7 +116,7 @@ fn hint<'a>(app: &App) -> Element<'a, Message> {
     if warn {
         r = r.push(icon(Icon::CircleAlert, 14.0, theme::accent()));
     }
-    r.push(text(line).size(theme::T_SMALL).color(theme::DIM)).into()
+    r.push(text(line).size(theme::T_SMALL).color(theme::dim())).into()
 }
 
 /// The loudest the curve gets, while the equalizer is on.
@@ -274,11 +274,11 @@ impl Graph {
         let plot = Plot::new(frame.size());
         let accent = self.accent;
         let right = plot.left + plot.width;
-        let rule = theme::with_alpha(theme::TEXT, 0.07);
+        let rule = theme::with_alpha(theme::text(), 0.07);
         // Each band's track, where its point moves.
         for i in 0..10 {
             let x = plot.x(i);
-            let color = if active == Some(i) { theme::with_alpha(theme::TEXT, 0.16) } else { rule };
+            let color = if active == Some(i) { theme::with_alpha(theme::text(), 0.16) } else { rule };
             frame.stroke(&Path::line(Point::new(x, plot.y(12.0)), Point::new(x, plot.y(-12.0))), Stroke::default().with_color(color).with_width(2.0).with_line_cap(LineCap::Round));
         }
         // ±6 and ±12 dB, and 0 dB dashed.
@@ -287,7 +287,7 @@ impl Graph {
             frame.stroke(&Path::line(Point::new(plot.left, y), Point::new(right, y)), Stroke::default().with_color(rule).with_width(1.0));
         }
         let zero = crisp(plot.y(0.0));
-        let dashed = Stroke { line_dash: LineDash { segments: &[4.0, 4.0], offset: 0 }, ..Stroke::default().with_color(theme::FAINT).with_width(1.0) };
+        let dashed = Stroke { line_dash: LineDash { segments: &[4.0, 4.0], offset: 0 }, ..Stroke::default().with_color(theme::faint()).with_width(1.0) };
         frame.stroke(&Path::line(Point::new(plot.left, zero), Point::new(right, zero)), dashed);
 
         // The curve, flat while the equalizer is off.
@@ -338,11 +338,11 @@ impl Graph {
             }
             let dot = Path::circle(centre, if hot { 7.0 } else { 5.5 });
             frame.fill(&dot, theme::with_alpha(accent, alpha));
-            frame.stroke(&dot, Stroke::default().with_color(theme::with_alpha(Color::WHITE, 0.92 * alpha)).with_width(2.0));
+            frame.stroke(&dot, Stroke::default().with_color(theme::with_alpha(theme::text(), 0.92 * alpha)).with_width(2.0));
             frame.fill_text(canvas::Text {
                 content: fmt_db(gain),
                 position: Point::new(centre.x, plot.top - 8.0),
-                color: if hot { theme::TEXT } else { theme::DIM },
+                color: if hot { theme::text() } else { theme::dim() },
                 size: Pixels(theme::T_CAPTION),
                 font: if hot { SEMIBOLD } else { Font::DEFAULT },
                 align_x: TextAlign::Center,
@@ -352,7 +352,7 @@ impl Graph {
             frame.fill_text(canvas::Text {
                 content: freq_label(hz),
                 position: Point::new(centre.x, plot.top + plot.height + 8.0),
-                color: theme::FAINT,
+                color: theme::faint(),
                 size: Pixels(theme::T_CAPTION),
                 align_x: TextAlign::Center,
                 align_y: Vertical::Top,

@@ -5403,6 +5403,7 @@ name = "spotidwid"
 version = "0.7.12"
 dependencies = [
  "anyhow",
+ "ashpd",
  "base64 0.22.1",
  "block2 0.6.2",
  "bytemuck",

@@ -36,7 +36,7 @@ pub fn panel(app: &App) -> Element<'_, Message> {
         state(
             Icon::CircleAlert,
             "Couldn't load friend activity",
-            column![text(short(e)).size(theme::T_BODY).color(theme::DIM).align_x(Alignment::Center), text(SERVICE_NOTE).size(theme::T_SMALL).color(theme::FAINT).align_x(Alignment::Center)]
+            column![text(short(e)).size(theme::T_BODY).color(theme::dim()).align_x(Alignment::Center), text(SERVICE_NOTE).size(theme::T_SMALL).color(theme::faint()).align_x(Alignment::Center)]
                 .spacing(theme::S2)
                 .align_x(Alignment::Center)
                 .into(),
@@ -48,11 +48,11 @@ pub fn panel(app: &App) -> Element<'_, Message> {
         state(
             Icon::Users,
             "No friend activity yet",
-            text("When people you follow listen to music, it shows here. Spotify's own Friend Activity setting has to be on for them.").size(theme::T_BODY).color(theme::DIM).align_x(Alignment::Center).into(),
+            text("When people you follow listen to music, it shows here. Spotify's own Friend Activity setting has to be on for them.").size(theme::T_BODY).color(theme::dim()).align_x(Alignment::Center).into(),
             None,
         )
     };
-    let note = container(text(NOTE).size(theme::T_CAPTION).color(theme::DIM)).padding(Padding { top: theme::S1, right: theme::S2, bottom: 2.0, left: theme::S2 });
+    let note = container(text(NOTE).size(theme::T_CAPTION).color(theme::dim())).padding(Padding { top: theme::S1, right: theme::S2, bottom: 2.0, left: theme::S2 });
     column![super::panel::header("Friend activity", refresh), container(body).height(Length::Fill), note].into()
 }
 
@@ -67,7 +67,7 @@ fn short(e: &str) -> String {
 
 /// A centred message: icon, heading, text and an optional button.
 fn state<'a>(i: Icon, title: &'a str, body: Element<'a, Message>, action: Option<Element<'a, Message>>) -> Element<'a, Message> {
-    let mut col = column![icon(i, 28.0, theme::FAINT), text(title).size(theme::T_LABEL).font(SEMIBOLD).align_x(Alignment::Center), body].spacing(theme::S2).align_x(Alignment::Center);
+    let mut col = column![icon(i, 28.0, theme::faint()), text(title).size(theme::T_LABEL).font(SEMIBOLD).align_x(Alignment::Center), body].spacing(theme::S2).align_x(Alignment::Center);
     if let Some(a) = action {
         col = col.push(Space::new().height(theme::S1)).push(a);
     }
@@ -77,7 +77,7 @@ fn state<'a>(i: Icon, title: &'a str, body: Element<'a, Message>, action: Option
 /// Playback isn't set up: the friend feed needs its session.
 fn set_up(app: &App) -> Element<'_, Message> {
     let a = &app.auth;
-    let body = text("Set up playback to see what your friends are listening to.").size(theme::T_BODY).color(theme::DIM).align_x(Alignment::Center);
+    let body = text("Set up playback to see what your friends are listening to.").size(theme::T_BODY).color(theme::dim()).align_x(Alignment::Center);
     let action: Element<'_, Message> = if !a.playback {
         button(text("Set up playback here").size(theme::T_BODY))
             .padding([theme::S2, theme::S4])
@@ -99,7 +99,7 @@ fn list(app: &App) -> Element<'_, Message> {
     let mut col = column![].spacing(2);
     if let Some(e) = &app.friends.error {
         // What was there stays; say it may be out of date.
-        col = col.push(container(text(format!("Couldn't refresh: {}", short(e))).size(theme::T_SMALL).color(theme::DIM)).padding([theme::S1, theme::S2]));
+        col = col.push(container(text(format!("Couldn't refresh: {}", short(e))).size(theme::T_SMALL).color(theme::dim())).padding([theme::S1, theme::S2]));
     }
     for (i, f) in app.friends.list.iter().enumerate() {
         col = col.push(friend_row(app, i, f, now));
@@ -115,7 +115,7 @@ fn link<'a>(label: &'a str, size: f32, font: Font, color: Color, on_press: Optio
             button(t)
                 .padding(0)
                 .style(move |_, status| button::Style {
-                    text_color: if matches!(status, button::Status::Hovered | button::Status::Pressed) { theme::TEXT } else { color },
+                    text_color: if matches!(status, button::Status::Hovered | button::Status::Pressed) { theme::text() } else { color },
                     ..button::Style::default()
                 })
                 .on_press(msg),
@@ -165,21 +165,21 @@ fn friend_row<'a>(app: &'a App, index: usize, f: &'a Friend, now: u64) -> Elemen
         pic
     };
 
-    let name = link(f.name.as_str(), theme::T_LABEL, SEMIBOLD, theme::TEXT, f.profile_url().map(Message::OpenUrl), "Open profile in the browser");
-    let when: Element<'a, Message> = if live { text("now").size(theme::T_SMALL).color(LIVE).into() } else { text(friends::ago(f.timestamp, now)).size(theme::T_SMALL).color(theme::FAINT).into() };
+    let name = link(f.name.as_str(), theme::T_LABEL, SEMIBOLD, theme::text(), f.profile_url().map(Message::OpenUrl), "Open profile in the browser");
+    let when: Element<'a, Message> = if live { text("now").size(theme::T_SMALL).color(LIVE).into() } else { text(friends::ago(f.timestamp, now)).size(theme::T_SMALL).color(theme::faint()).into() };
     let top = row![container(name).width(Length::Fill).clip(true), when].spacing(theme::S2).align_y(Alignment::Center);
 
     let mut col = column![top].spacing(2).width(Length::Fill);
     let mut song = row![].align_y(Alignment::Center);
     if !f.track.name.is_empty() {
         let play = item_of(f).map(|_| m(Fr::Play(index)));
-        song = song.push(link(f.track.name.as_str(), theme::T_SMALL, Font::DEFAULT, theme::DIM, play, "Play"));
+        song = song.push(link(f.track.name.as_str(), theme::T_SMALL, Font::DEFAULT, theme::dim(), play, "Play"));
     }
     if !f.artist.name.is_empty() {
         if !f.track.name.is_empty() {
-            song = song.push(text(" · ").size(theme::T_SMALL).color(theme::DIM));
+            song = song.push(text(" · ").size(theme::T_SMALL).color(theme::dim()));
         }
-        song = song.push(link(f.artist.name.as_str(), theme::T_SMALL, Font::DEFAULT, theme::DIM, page_of(&f.artist).map(Message::Go), "Go to artist"));
+        song = song.push(link(f.artist.name.as_str(), theme::T_SMALL, Font::DEFAULT, theme::dim(), page_of(&f.artist).map(Message::Go), "Go to artist"));
     }
     if !f.track.name.is_empty() || !f.artist.name.is_empty() {
         col = col.push(container(song).width(Length::Fill).clip(true));
@@ -187,7 +187,7 @@ fn friend_row<'a>(app: &'a App, index: usize, f: &'a Friend, now: u64) -> Elemen
     // Where it was played from; the album when Spotify doesn't say.
     let from = if f.context.name.is_empty() { &f.album } else { &f.context };
     if !from.name.is_empty() {
-        let place = row![icon(context_icon(from), 12.0, theme::FAINT), link(from.name.as_str(), theme::T_SMALL, Font::DEFAULT, theme::FAINT, page_of(from).map(Message::Go), open_tip(from))]
+        let place = row![icon(context_icon(from), 12.0, theme::faint()), link(from.name.as_str(), theme::T_SMALL, Font::DEFAULT, theme::faint(), page_of(from).map(Message::Go), open_tip(from))]
             .spacing(theme::S1 + 2.0)
             .align_y(Alignment::Center);
         col = col.push(container(place).width(Length::Fill).clip(true));

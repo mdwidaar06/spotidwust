@@ -13,6 +13,7 @@ pub mod media;
 pub mod motion;
 pub mod notify;
 pub mod screen;
+pub mod shade;
 pub mod single;
 pub mod taskbar;
 pub mod tray;

@@ -709,8 +709,8 @@ impl<Message> Lines<'_, Message> {
             .collect();
 
         let worded = !line.words.is_empty();
-        let rest = if active.is_some_and(|a| i < a) { theme::DIM } else { theme::FAINT };
-        let lit = if worded { fade(theme::TEXT, UNSUNG) } else { theme::TEXT };
+        let rest = if active.is_some_and(|a| i < a) { theme::dim() } else { theme::faint() };
+        let lit = if worded { fade(theme::text(), UNSUNG) } else { theme::text() };
         let color = fade(mix(rest, lit, pose.focus), pose.alpha);
         let shows = pose.focus * pose.alpha;
         if self.rich && shows > 0.005 {
@@ -762,7 +762,7 @@ impl<Message> Lines<'_, Message> {
     /// being sung.
     fn light_words(&self, brush: &mut Brush<'_>, now: Instant, print: &Print<'_>, row: &Row, shows: f32, clip: Rectangle) {
         let ms = self.clock.ms(now);
-        let lit = fade(theme::TEXT, shows);
+        let lit = fade(theme::text(), shows);
         for (from, to) in stretches(&row.words, |p| self.sung(p, ms) >= 1.0) {
             let (first, last) = (&row.words[from], &row.words[to - 1]);
             let sung = self.sung(first, ms);
@@ -785,7 +785,8 @@ impl<Message> Lines<'_, Message> {
 
 /// The colour of the glow.
 fn shine() -> Color {
-    mix(theme::accent(), theme::TEXT, 0.3)
+    // Round dark words a strong one would only smudge them.
+    if theme::light() { fade(theme::accent(), 0.4) } else { mix(theme::accent(), theme::text(), 0.3) }
 }
 
 /// Text to draw: where the top left of its layout goes, and how large.

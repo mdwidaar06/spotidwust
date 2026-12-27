@@ -127,6 +127,28 @@ impl Look {
     }
 }
 
+/// Whether the windows are light or dark. Every theme has both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Shade {
+    #[default]
+    Dark,
+    Light,
+    /// As the system is, also when that changes.
+    System,
+}
+
+impl Shade {
+    pub const ALL: [Shade; 3] = [Shade::Dark, Shade::Light, Shade::System];
+    pub fn label(self) -> &'static str {
+        match self {
+            Shade::Dark => "Dark",
+            Shade::Light => "Light",
+            Shade::System => "Match system",
+        }
+    }
+}
+
 /// How the backdrop of the window moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -956,7 +978,7 @@ pub struct Preset {
     pub styles: Styles,
 }
 
-pub const PRESETS: [Preset; 17] = [
+pub const PRESETS: [Preset; 18] = [
     Preset { name: "Liquid Glass", note: "Lenses that bend light", styles: USUAL },
     Preset {
         name: "Acrylic",
@@ -1284,6 +1306,27 @@ pub const PRESETS: [Preset; 17] = [
         },
     },
     Preset {
+        name: "Plain",
+        note: "Regular dark or light",
+        styles: Styles {
+            look: Look::Clean,
+            background: Background::Solid,
+            visualiser: Visualiser::Off,
+            seek_style: SeekStyle::Line,
+            viz_style: VizStyle::Flat,
+            lyrics_motion: LyricsMotion::Glide,
+            panel_opacity: 0.95,
+            panel_tint: 0.0,
+            flow_speed: 0.0,
+            color_strength: 0.0,
+            pulse: false,
+            viz_reaction: Reaction::Calm,
+            viz_beat: false,
+            lyrics_blur: false,
+            ..USUAL
+        },
+    },
+    Preset {
         name: "Still",
         note: "No visualiser, little motion",
         styles: Styles {
@@ -1415,6 +1458,10 @@ pub struct Prefs {
     /// How much later than they say the lyrics light up, in ms (below 0: earlier).
     #[serde(deserialize_with = "known_or_default")]
     pub lyrics_later: i32,
+    #[serde(deserialize_with = "known_or_default")]
+    pub shade: Shade,
+    /// The system was light when it was last asked, so the first picture is right.
+    pub system_light: bool,
     /// How the backdrop moves.
     #[serde(deserialize_with = "known_or_default")]
     pub background: Background,
@@ -1571,6 +1618,8 @@ impl Default for Prefs {
             lyrics_haze: false,
             lyrics_shine: false,
             lyrics_later: 0,
+            shade: Shade::Dark,
+            system_light: false,
             background: Background::Flow,
             performance: Performance::Balanced,
             frame_rate: FrameRate::Auto,

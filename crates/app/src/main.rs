@@ -73,8 +73,10 @@ fn main() -> iced::Result {
         view::window,
     )
     .title(App::title)
-    .theme(|_: &App, _| ui::theme::theme())
-    .style(|_, _| iced::theme::Style { background_color: iced::Color::TRANSPARENT, text_color: ui::theme::TEXT })
+    // Nothing here goes by iced's own theme. Without one it leaves the windows
+    // to the system, which then says when it turns light or dark.
+    .theme(|_: &App, _| None::<iced::Theme>)
+    .style(|_, _| iced::theme::Style { background_color: iced::Color::TRANSPARENT, text_color: ui::theme::text() })
     .subscription(App::subscription)
     .scale_factor(App::scale_factor)
     .antialiasing(true)

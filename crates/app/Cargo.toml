@@ -41,6 +41,8 @@ winresource = "0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+# Whether the desktop is light or dark: the one the file dialogs already use.
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
 
 [target.'cfg(windows)'.dependencies]
 window-vibrancy = "0.6"

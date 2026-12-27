@@ -793,7 +793,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Layer<'_, Message
                 let (border, fill) = if mark.ring {
                     (Border { radius: r.into(), width: 2.0, color: Color { a: 0.55 * fade, ..crate::ui::theme::accent() } }, Color::TRANSPARENT)
                 } else {
-                    (Border { radius: r.into(), ..Border::default() }, Color { a: 0.16 * fade, ..crate::ui::theme::TEXT })
+                    (Border { radius: r.into(), ..Border::default() }, Color { a: 0.16 * fade, ..crate::ui::theme::text() })
                 };
                 renderer.fill_quad(renderer::Quad { bounds, border, ..renderer::Quad::default() }, Background::Color(fill));
             }

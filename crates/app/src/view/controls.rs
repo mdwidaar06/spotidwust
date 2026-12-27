@@ -64,7 +64,7 @@ pub fn devices_button(app: &App) -> Element<'_, Message> {
 /// anchor, so the popover knows where to open.
 pub(super) fn bar_button<'a>(app: &App, kind: PopoverKind, i: Icon, key: &str, tip: String, lit: bool) -> Element<'a, Message> {
     let open = app.ctl.popover.is_some_and(|p| p.kind == kind);
-    let color = if lit { theme::accent() } else if open { theme::TEXT } else { theme::DIM };
+    let color = if lit { theme::accent() } else if open { theme::text() } else { theme::dim() };
     let b = super::plain_button(icon(i, theme::ICON_PLAYER, color), 32);
     let held = lit || open;
     let anchored = anchor(super::bead(key, 16.0, held, b), held, move |bounds, window| Message::Ctl(Ctl::Open(Popover::above(kind, bounds, window))));
@@ -155,7 +155,7 @@ fn devices_card(app: &App) -> Element<'_, Message> {
     let remote = d.elsewhere();
     let pick = |to: Output| d.switching.is_none().then_some(Message::Ctl(Ctl::UseDevice(to)));
     let refresh = tip_owned(
-        button(container(icon(Icon::RefreshCw, 14.0, if d.loading { theme::FAINT } else { theme::DIM })).center(Length::Fill))
+        button(container(icon(Icon::RefreshCw, 14.0, if d.loading { theme::faint() } else { theme::dim() })).center(Length::Fill))
             .width(28)
             .height(28)
             .padding(0)
@@ -199,7 +199,7 @@ fn devices_card(app: &App) -> Element<'_, Message> {
         note = Some(
             column![
                 row![icon(Icon::CircleAlert, theme::ICON_ROW, theme::accent()), text("Couldn't load your devices").size(theme::T_BODY)].spacing(theme::S2).align_y(Alignment::Center),
-                text(e.as_str()).size(theme::T_SMALL).color(theme::DIM),
+                text(e.as_str()).size(theme::T_SMALL).color(theme::dim()),
                 button(text("Try again").size(theme::T_BODY)).padding([5.0, theme::S3]).style(theme::ghost).on_press(Message::Ctl(Ctl::RefreshDevices)),
             ]
             .spacing(theme::S2)
@@ -208,7 +208,7 @@ fn devices_card(app: &App) -> Element<'_, Message> {
         );
     } else if others().next().is_none() {
         let line = if d.loading { "Looking for devices…" } else { "Open Spotify on another device to see it here" };
-        note = Some(container(text(line).size(theme::T_SMALL).color(theme::DIM)).padding([theme::S2, theme::S2]).into());
+        note = Some(container(text(line).size(theme::T_SMALL).color(theme::dim())).padding([theme::S2, theme::S2]).into());
     } else {
         for dev in others() {
             let active = remote.is_some_and(|r| r.id == dev.id);
@@ -252,11 +252,11 @@ fn audio_output(app: &App, open: bool) -> Element<'_, Message> {
     let mut label = column![text("Audio output").size(theme::T_BODY)].spacing(1).width(Length::Fill).clip(true);
     let can = speakers_can_be_chosen(app);
     let (name, missing) = if can { output_line(app.core.settings().speakers, &app.ctl.devices.speakers) } else { ("Soloist uses the system default".to_string(), false) };
-    label = label.push(one_line(name).size(theme::T_SMALL).color(theme::DIM));
+    label = label.push(one_line(name).size(theme::T_SMALL).color(theme::dim()));
     if missing {
-        label = label.push(one_line("Not connected: using the system default").size(theme::T_SMALL).color(theme::DIM));
+        label = label.push(one_line("Not connected: using the system default").size(theme::T_SMALL).color(theme::dim()));
     }
-    let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::ICON_ROW, theme::DIM);
+    let chevron = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::ICON_ROW, theme::dim());
     let line = row![tile(Icon::Speaker, false), label].push(can.then(|| at_end(chevron))).spacing(theme::S3).align_y(Alignment::Center);
     let row = button(line).width(Length::Fill).padding([ROW_PAD, theme::S2]).style(theme::bare);
     row.on_press_maybe(can.then_some(Message::Ctl(Ctl::ShowSpeakers))).into()
@@ -278,7 +278,7 @@ fn output_line(chosen: Option<Speakers>, list: &[Speakers]) -> (String, bool) {
 pub(super) fn output_row(app: &App) -> Element<'_, Message> {
     const LABEL: &str = "Play on";
     if !speakers_can_be_chosen(app) {
-        return setting(LABEL, "Soloist plays on what your computer uses.", text(SYSTEM_DEFAULT).size(theme::T_BODY).color(theme::FAINT).into());
+        return setting(LABEL, "Soloist plays on what your computer uses.", text(SYSTEM_DEFAULT).size(theme::T_BODY).color(theme::faint()).into());
     }
     let (chosen, list) = (app.core.settings().speakers, &app.ctl.devices.speakers);
     let missing = output_line(chosen.clone(), list).1;
@@ -320,7 +320,7 @@ fn speakers_list(app: &App) -> iced::widget::Column<'_, Message> {
     let chosen = app.core.settings().speakers.map(|s| s.id);
     let option = |name: String, to: Option<Speakers>| -> Element<'_, Message> {
         let on = chosen == to.as_ref().map(|s| s.id.clone());
-        let color = if on { theme::accent() } else { theme::TEXT };
+        let color = if on { theme::accent() } else { theme::text() };
         let name = one_line(name).size(theme::T_BODY).color(color).font(if on { SEMIBOLD } else { Font::DEFAULT });
         let line = row![container(name).width(Length::Fill).clip(true)].push(on.then(|| at_end(icon(Icon::Check, 14.0, color)))).spacing(theme::S2).height(Length::Fill).align_y(Alignment::Center);
         // The names line up with the ones above.
@@ -341,7 +341,7 @@ fn device_sub(d: &Device) -> String {
 
 /// An icon on a soft rounded tile, tinted for the one in use.
 fn tile<'a>(i: Icon, active: bool) -> Element<'a, Message> {
-    let (color, ground) = if active { (theme::accent(), theme::with_alpha(theme::accent(), 0.16)) } else { (theme::DIM, theme::hover()) };
+    let (color, ground) = if active { (theme::accent(), theme::with_alpha(theme::accent(), 0.16)) } else { (theme::dim(), theme::hover()) };
     container(icon(i, theme::ICON_PLAYER, color)).center(TILE).style(theme::rounded(theme::radius_row(), ground)).into()
 }
 
@@ -353,8 +353,8 @@ fn at_end<'a>(mark: Element<'a, Message>) -> Element<'a, Message> {
 fn device_row<'a>(i: Icon, name: String, sub: String, active: bool, on_press: Option<Message>) -> Element<'a, Message> {
     let accent = theme::accent();
     let label = column![
-        one_line(name).size(theme::T_BODY).font(if active { SEMIBOLD } else { Font::DEFAULT }).color(if active { accent } else { theme::TEXT }),
-        one_line(sub).size(theme::T_SMALL).color(if active { accent } else { theme::DIM }),
+        one_line(name).size(theme::T_BODY).font(if active { SEMIBOLD } else { Font::DEFAULT }).color(if active { accent } else { theme::text() }),
+        one_line(sub).size(theme::T_SMALL).color(if active { accent } else { theme::dim() }),
     ]
     .spacing(1)
     .width(Length::Fill)
@@ -373,7 +373,7 @@ fn sleep_card(app: &App) -> Element<'_, Message> {
     col = col.push(container(divider()).padding([theme::S1, 0.0]));
     let option = |label: String, choice: SleepChoice, enabled: bool| -> Element<'_, Message> {
         let on = chosen == choice;
-        let color = if on { theme::accent() } else if enabled { theme::TEXT } else { theme::FAINT };
+        let color = if on { theme::accent() } else if enabled { theme::text() } else { theme::faint() };
         let mut line = row![text(label).size(theme::T_BODY).color(color).font(if on { SEMIBOLD } else { Font::DEFAULT }), space::horizontal()].align_y(Alignment::Center);
         if on {
             line = line.push(icon(Icon::Check, 14.0, theme::accent()));

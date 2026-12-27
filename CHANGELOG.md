@@ -30,6 +30,10 @@ version joins a little later than the others.
 - **Sound quality** of the built-in player (Settings → Sound): 96, 160 or
   320 kbps.
 
+- **Dark, light, or as your system is** (Settings → Look). Every theme has both
+  sides now, and with **Match system** the app changes over when your computer
+  does. There's also a new theme, **Plain**: a regular app, nothing moving.
+
 ### Touch
 - The pop-out player and the Winamp player move when you drag them by an empty
   spot, and the title bar of the big window too.

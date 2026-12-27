@@ -149,7 +149,7 @@ impl<'a> Card<'a> {
     fn view(self, motion: bool) -> Element<'a, Message> {
         let names = column![
             one_line(self.name).size(theme::T_LABEL).font(BOLD),
-            one_line(self.sub).size(theme::T_SMALL).color(theme::DIM),
+            one_line(self.sub).size(theme::T_SMALL).color(theme::dim()),
         ]
         .spacing(2)
         .width(Length::Fill)
@@ -161,9 +161,9 @@ impl<'a> Card<'a> {
         }
         let lines = column(self.lines.into_iter().map(|l| match l {
             Line::Row { icon: i, label, act, opens } => {
-                let mut content = row![icon(i, theme::ICON_ROW, theme::DIM), one_line(label).size(theme::T_BODY).width(Length::Fill)].spacing(theme::S3).align_y(Alignment::Center);
+                let mut content = row![icon(i, theme::ICON_ROW, theme::dim()), one_line(label).size(theme::T_BODY).width(Length::Fill)].spacing(theme::S3).align_y(Alignment::Center);
                 if opens {
-                    content = content.push(icon(Icon::ChevronRight, 14.0, theme::FAINT));
+                    content = content.push(icon(Icon::ChevronRight, 14.0, theme::faint()));
                 }
                 button(container(content).height(Length::Fill).align_y(Alignment::Center).clip(true)).width(Length::Fill).height(ROW).padding([0.0, theme::S2 + 2.0]).style(theme::bare).on_press(m(Mnu::Act(act))).into()
             }

@@ -29,11 +29,11 @@ pub fn progress_button(glyph: Icon, label: &str, phase: Progress, on_press: Opti
     let idle = phase == Progress::Idle;
     let enabled = on_press.is_some();
     // SVG tints ignore alpha, so a hidden icon is an empty space of its size.
-    let glyph: Element<'_, Message> = if idle { icon(glyph, 14.0, if enabled { theme::DIM } else { theme::FAINT }) } else { iced::widget::Space::new().width(14).height(14).into() };
+    let glyph: Element<'_, Message> = if idle { icon(glyph, 14.0, if enabled { theme::dim() } else { theme::faint() }) } else { iced::widget::Space::new().width(14).height(14).into() };
     let label_color = match (idle, enabled) {
         (false, _) => Color::TRANSPARENT,
-        (true, true) => theme::TEXT,
-        (true, false) => theme::FAINT,
+        (true, true) => theme::text(),
+        (true, false) => theme::faint(),
     };
     let content = row![glyph, text(label).size(theme::T_SMALL).font(crate::view::SEMIBOLD).color(label_color)]
         .spacing(theme::S1 + 2.0)
@@ -142,7 +142,7 @@ impl canvas::Program<Message> for Spinner {
         let a = turns * std::f32::consts::TAU;
         let r = bounds.width.min(bounds.height) / 2.0 - 1.5;
         let arc = Path::new(|p| p.arc(canvas::path::Arc { center: Point::new(bounds.width / 2.0, bounds.height / 2.0), radius: r, start_angle: Radians(a), end_angle: Radians(a + 4.2) }));
-        frame.stroke(&arc, Stroke::default().with_color(theme::TEXT).with_width(2.2).with_line_cap(LineCap::Round));
+        frame.stroke(&arc, Stroke::default().with_color(theme::text()).with_width(2.2).with_line_cap(LineCap::Round));
         vec![frame.into_geometry()]
     }
 }

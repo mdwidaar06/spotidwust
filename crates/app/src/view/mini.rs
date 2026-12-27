@@ -1422,7 +1422,7 @@ fn playlist(app: &App, s: f32) -> Element<'_, Message> {
             selected: rgb(k.pledit.selected_bg),
             font: skin_font(k.pledit.font.as_deref()),
         },
-        None => PlColors { normal: theme::TEXT, current: theme::accent(), selected: alpha(Color::WHITE, 0.12), font: SANS },
+        None => PlColors { normal: theme::PALE, current: theme::accent(), selected: alpha(Color::WHITE, 0.12), font: SANS },
     };
     let bg: Background = match skin {
         Some(k) => Background::Color(rgb(k.pledit.normal_bg)),

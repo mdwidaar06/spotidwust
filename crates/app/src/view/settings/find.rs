@@ -25,6 +25,7 @@ const fn folded(tab: Tab, fold: Fold, name: &'static str, words: &'static str) -
 
 /// Every setting, in the order of the tabs.
 pub const INDEX: &[Entry] = &[
+    at(Tab::Look, "Light or dark", "mode theme white black night day system bright shade"),
     at(Tab::Look, "Themes", "theme preset style skin surprise"),
     at(Tab::Look, "Surfaces", "glass acrylic material clean look frosted"),
     at(Tab::Look, "Background", "backdrop gradient flow still solid"),
@@ -122,11 +123,11 @@ pub fn results<'a>(find: &str) -> iced::widget::Column<'a, Message> {
     let rows: Vec<Element<'a, Message>> = found(find)
         .map(|e| {
             let line = row![
-                icon(e.tab.icon(), theme::ICON_ROW, theme::DIM),
+                icon(e.tab.icon(), theme::ICON_ROW, theme::dim()),
                 text(e.name).size(theme::T_LABEL),
                 space::horizontal(),
-                text(e.tab.label()).size(theme::T_SMALL).color(theme::DIM),
-                icon(Icon::ChevronRight, 14.0, theme::DIM),
+                text(e.tab.label()).size(theme::T_SMALL).color(theme::dim()),
+                icon(Icon::ChevronRight, 14.0, theme::dim()),
             ]
             .spacing(theme::S2 + 2.0)
             .align_y(Alignment::Center);
@@ -134,7 +135,7 @@ pub fn results<'a>(find: &str) -> iced::widget::Column<'a, Message> {
         })
         .collect();
     if rows.is_empty() {
-        return column![container(text("No setting of that name. Try another word for it.").size(theme::T_BODY).color(theme::DIM)).padding([theme::S3, theme::S1])];
+        return column![container(text("No setting of that name. Try another word for it.").size(theme::T_BODY).color(theme::dim())).padding([theme::S3, theme::S1])];
     }
     column![super::section("", rows)]
 }

@@ -54,7 +54,7 @@ fn sample<'a>() -> Element<'a, Message> {
         text("Glasshouse").size(theme::T_TITLE).font(BOLD),
         text("Next in queue").size(theme::T_HEADING).font(SEMIBOLD),
         text("Paper Satellites by The Quiet Arcade, 2:33. Then Small Hours, 3:37.").size(theme::T_BODY),
-        text("Playlist with 40 songs, 2 hr 18 min").size(theme::T_SMALL).color(theme::DIM),
+        text("Playlist with 40 songs, 2 hr 18 min").size(theme::T_SMALL).color(theme::dim()),
     ]
     .spacing(theme::S1 + 2.0);
     container(lines).padding([theme::S4, theme::S4 + 2.0]).width(Length::Fill).style(theme::well_box).into()
@@ -85,7 +85,7 @@ const FONT_ROWS: f32 = 6.5;
 /// The fonts to choose your own from: those brought in, then those installed.
 fn list<'a>(p: &'a Prefs, fonts: &'a Fonts) -> Element<'a, Message> {
     let find = text_input("Find a font", &fonts.find).on_input(|s| Set::FontFind(s).into()).padding([6.0, theme::S2 + 2.0]).size(theme::T_BODY).width(Length::Fill).style(theme::input);
-    let bring = button(row![icon(Icon::Plus, 14.0, theme::DIM), text("Bring in a font file").size(theme::T_BODY)].spacing(theme::S1 + 2.0).align_y(Alignment::Center))
+    let bring = button(row![icon(Icon::Plus, 14.0, theme::dim()), text("Bring in a font file").size(theme::T_BODY)].spacing(theme::S1 + 2.0).align_y(Alignment::Center))
         .padding([6.0, theme::S3])
         .style(theme::ghost)
         .on_press(Set::FontImport.into());
@@ -95,7 +95,7 @@ fn list<'a>(p: &'a Prefs, fonts: &'a Fonts) -> Element<'a, Message> {
     let brought = fonts.imported.iter().map(|file| {
         let own = OwnFont::Imported(file.clone());
         let on = p.font.as_ref() == Some(&own);
-        let remove = button(container(icon(Icon::Trash2, 14.0, theme::DIM)).center(Length::Fill)).width(28).height(28).padding(0).style(theme::row_button(false)).on_press(Set::FontRemove(file.clone()).into());
+        let remove = button(container(icon(Icon::Trash2, 14.0, theme::dim())).center(Length::Fill)).width(28).height(28).padding(0).style(theme::row_button(false)).on_press(Set::FontRemove(file.clone()).into());
         let remove = crate::view::tip_for(remove, "Delete this font file");
         row![font_row(own.name().to_string(), "Brought in", on, own), remove].spacing(theme::S1).align_y(Alignment::Center).into()
     });
@@ -111,7 +111,7 @@ fn list<'a>(p: &'a Prefs, fonts: &'a Fonts) -> Element<'a, Message> {
         font_row((*name).clone(), "", on, own)
     });
     let installed: Element<'a, Message> = if found.is_empty() {
-        container(text(if fonts.installed.is_empty() { "No fonts were found on this computer." } else { "No font of that name. Check the spelling, or bring in its file." }).size(theme::T_SMALL).color(theme::DIM))
+        container(text(if fonts.installed.is_empty() { "No fonts were found on this computer." } else { "No font of that name. Check the spelling, or bring in its file." }).size(theme::T_SMALL).color(theme::dim()))
             .padding([theme::S3, theme::S2])
             .into()
     } else {
@@ -132,7 +132,7 @@ fn font_row<'a>(name: String, note: &'a str, on: bool, own: OwnFont) -> Element<
     let mark: Element<'a, Message> = if on { icon(Icon::Check, 14.0, theme::accent()) } else { Space::new().width(14).into() };
     let mut line = row![mark, one_line(name).size(theme::T_BODY).font(if on { SEMIBOLD } else { Font::DEFAULT })].spacing(theme::S2).align_y(Alignment::Center);
     if !note.is_empty() {
-        line = line.push(space::horizontal()).push(text(note).size(theme::T_SMALL).color(theme::DIM));
+        line = line.push(space::horizontal()).push(text(note).size(theme::T_SMALL).color(theme::dim()));
     }
     button(container(line).center_y(Length::Fill).clip(true)).width(Length::Fill).height(FONT_ROW).padding([0.0, theme::S2]).style(theme::row_button(on)).on_press(Set::Font(own).into()).into()
 }

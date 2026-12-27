@@ -46,7 +46,7 @@ fn signed_in(app: &App) -> bool {
 fn account_button(app: &App) -> Element<'_, Message> {
     let open = app.account.menu.is_some();
     let name = display_name(app);
-    let pic: Element<'_, Message> = if signed_in(app) { avatar(app, app.account.image.as_deref(), name, BUTTON_AVATAR) } else { icon(Icon::CircleUserRound, theme::ICON_PLAYER + 2.0, theme::DIM) };
+    let pic: Element<'_, Message> = if signed_in(app) { avatar(app, app.account.image.as_deref(), name, BUTTON_AVATAR) } else { icon(Icon::CircleUserRound, theme::ICON_PLAYER + 2.0, theme::dim()) };
     let content = container(pic).center(32);
     let anchored = anchor(super::bead("account", 16.0, open, content), open, |bounds, _| Message::Account(Acc::Open(bounds)));
     tip_for(anchored, name)
@@ -93,10 +93,10 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
     } else {
         Some("Sign in from the start page".to_string())
     };
-    let pic: Element<'_, Message> = if signed_in(app) { avatar(app, app.account.image.as_deref(), name, 40.0) } else { container(icon(Icon::CircleUserRound, 28.0, theme::DIM)).center(40).into() };
+    let pic: Element<'_, Message> = if signed_in(app) { avatar(app, app.account.image.as_deref(), name, 40.0) } else { container(icon(Icon::CircleUserRound, 28.0, theme::dim())).center(40).into() };
     let mut who = column![one_line(name).size(theme::T_LABEL).font(SEMIBOLD)].spacing(1).width(Length::Fill).clip(true);
     if let Some(d) = detail {
-        who = who.push(one_line(d).size(theme::T_SMALL).color(theme::DIM));
+        who = who.push(one_line(d).size(theme::T_SMALL).color(theme::dim()));
     }
     let head = row![pic, who].spacing(theme::S3).align_y(Alignment::Center).padding(Padding { top: theme::S1, right: theme::S2, bottom: theme::S2, left: theme::S2 });
 
@@ -114,7 +114,7 @@ pub fn menu(app: &App) -> Option<Element<'_, Message>> {
     if signed_in(app) {
         col = col.push(container(super::controls::divider()).padding([theme::S1, 0.0]));
         // Hold to confirm, as on the Settings page.
-        let sign_out = row![icon(Icon::LogOut, theme::ICON_ROW, theme::DIM), crate::ui::hold::hold("Sign out", Message::SignOut).danger(true)].spacing(theme::S3).align_y(Alignment::Center);
+        let sign_out = row![icon(Icon::LogOut, theme::ICON_ROW, theme::dim()), crate::ui::hold::hold("Sign out", Message::SignOut).danger(true)].spacing(theme::S3).align_y(Alignment::Center);
         col = col.push(container(sign_out).padding(Padding { top: 2.0, right: theme::S1, bottom: 2.0, left: theme::S2 }));
     }
 
@@ -138,16 +138,16 @@ pub fn settings(app: &App) -> Vec<Element<'_, Message>> {
     let a = &app.auth;
     let inside = signed_in(app);
     let name = display_name(app);
-    let pic: Element<'_, Message> = if inside { avatar(app, app.account.image.as_deref(), name, 52.0) } else { container(icon(Icon::CircleUserRound, 36.0, theme::DIM)).center(52).into() };
+    let pic: Element<'_, Message> = if inside { avatar(app, app.account.image.as_deref(), name, 52.0) } else { container(icon(Icon::CircleUserRound, 36.0, theme::dim())).center(52).into() };
     let mut who = column![one_line(name).size(theme::T_HEADING).font(BOLD)].spacing(2).width(Length::Fill).clip(true);
     if inside {
         let plan = if app.demo { "Spotify Premium".to_string() } else { app.account.plan.as_ref().map(|plan| format!("Spotify {plan}")).unwrap_or_else(|| "Spotify".into()) };
-        who = who.push(text(plan).size(theme::T_BODY).color(theme::DIM));
+        who = who.push(text(plan).size(theme::T_BODY).color(theme::dim()));
         if let Some(id) = &app.me_id {
-            who = who.push(one_line(format!("Connected as {id}")).size(theme::T_SMALL).color(theme::FAINT));
+            who = who.push(one_line(format!("Connected as {id}")).size(theme::T_SMALL).color(theme::faint()));
         }
     } else {
-        who = who.push(text("Authorize your Client ID below to sign in.").size(theme::T_BODY).color(theme::DIM));
+        who = who.push(text("Authorize your Client ID below to sign in.").size(theme::T_BODY).color(theme::dim()));
     }
     let mut head = row![pic, who].spacing(theme::S4).align_y(Alignment::Center).padding([theme::S3, theme::S3]);
     if inside {
@@ -177,11 +177,11 @@ pub fn settings(app: &App) -> Vec<Element<'_, Message>> {
 /// or a tick while that panel is open).
 fn entry<'a>(i: Icon, label: &'a str, trailing: Option<Icon>, on: bool, msg: Acc) -> Element<'a, Message> {
     let accent = theme::accent();
-    let mut line = row![icon(i, theme::ICON_ROW, if on { accent } else { theme::DIM }), text(label).size(theme::T_BODY).color(if on { accent } else { theme::TEXT }), space::horizontal()]
+    let mut line = row![icon(i, theme::ICON_ROW, if on { accent } else { theme::dim() }), text(label).size(theme::T_BODY).color(if on { accent } else { theme::text() }), space::horizontal()]
         .spacing(theme::S3)
         .align_y(Alignment::Center);
     if let Some(t) = trailing {
-        line = line.push(icon(t, 14.0, theme::FAINT));
+        line = line.push(icon(t, 14.0, theme::faint()));
     }
     if on {
         line = line.push(icon(Icon::Check, 14.0, accent));

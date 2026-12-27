@@ -172,7 +172,7 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Picker<'_,
         let across = Linear::new(Radians(FRAC_PI_2)).add_stop(0.0, Color::WHITE).add_stop(1.0, hue);
         let down = Linear::new(Radians(PI)).add_stop(0.0, Color::TRANSPARENT).add_stop(1.0, Color::BLACK);
         renderer.fill_quad(Quad { bounds: field, border: round(CORNER), ..Quad::default() }, Background::Gradient(across.into()));
-        renderer.fill_quad(Quad { bounds: field, border: Border { color: Color::from_rgba(1.0, 1.0, 1.0, 0.1), width: 1.0, radius: CORNER.into() }, ..Quad::default() }, Background::Gradient(down.into()));
+        renderer.fill_quad(Quad { bounds: field, border: Border { color: super::theme::wash(0.1), width: 1.0, radius: CORNER.into() }, ..Quad::default() }, Background::Gradient(down.into()));
         // The hues, once round the wheel.
         let mut wheel = Linear::new(Radians(FRAC_PI_2));
         for i in 0..=6 {

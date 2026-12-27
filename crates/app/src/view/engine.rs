@@ -69,7 +69,7 @@ pub fn soloist(app: &App) -> Option<Vec<Element<'_, Message>>> {
     }
 
     // What works right now, from what Soloist and Spotify have really answered.
-    let waits = |what| -> Element<'_, Message> { text(what).size(theme::T_BODY).color(theme::DIM).into() };
+    let waits = |what| -> Element<'_, Message> { text(what).size(theme::T_BODY).color(theme::dim()).into() };
     let answers = ready && (e.heard.is_some() || app.demo);
     rows.push(setting("Controls", "Volume, seeking, skipping, shuffle, repeat and the queue.", if answers { works("Working") } else { waits("Waiting for Soloist") }));
     let hears = if ready && (app.demo || app.core.hears_soloist()) {
@@ -115,7 +115,7 @@ const FINE: iced::Color = iced::Color::from_rgb(0.24, 0.74, 0.43);
 
 /// Something that has been seen to work, with a tick.
 pub(super) fn works<'a>(label: &'a str) -> Element<'a, Message> {
-    row![icon(Icon::CircleCheck, theme::ICON_ROW, FINE), text(label).size(theme::T_BODY).font(SEMIBOLD).color(FINE)].spacing(6.0).align_y(Alignment::Center).into()
+    row![icon(Icon::CircleCheck, theme::ICON_ROW, theme::lifted(FINE)), text(label).size(theme::T_BODY).font(SEMIBOLD).color(theme::lifted(FINE))].spacing(6.0).align_y(Alignment::Center).into()
 }
 
 /// "4 February 2027", of seconds since 1970.
@@ -139,7 +139,7 @@ fn ghost<'a>(label: &'a str, on_press: Option<Message>) -> Element<'a, Message> 
         .style(move |t: &Theme, status| {
             let mut style = theme::ghost(t, status);
             if !enabled {
-                style.text_color = theme::FAINT;
+                style.text_color = theme::faint();
             }
             style
         })
@@ -154,19 +154,19 @@ fn main_button<'a>(label: &'a str, on_press: Option<Message>) -> Element<'a, Mes
 }
 
 fn link<'a>(label: &'a str, on_press: Message, main: bool) -> Element<'a, Message> {
-    let color = if main { theme::accent() } else { theme::DIM };
+    let color = if main { theme::accent() } else { theme::dim() };
     button(text(label).size(theme::T_BODY)).padding(0).style(move |_, _| button::Style { text_color: color, ..button::Style::default() }).on_press(on_press).into()
 }
 
 fn heading<'a>(title: &'a str, line: impl text::IntoFragment<'a>) -> Element<'a, Message> {
-    column![text(title).size(24).font(BOLD).align_x(Alignment::Center), text(line).size(theme::T_LABEL).color(theme::DIM).align_x(Alignment::Center)]
+    column![text(title).size(24).font(BOLD).align_x(Alignment::Center), text(line).size(theme::T_LABEL).color(theme::dim()).align_x(Alignment::Center)]
         .spacing(theme::S2)
         .align_x(Alignment::Center)
         .into()
 }
 
 fn note<'a>(line: impl text::IntoFragment<'a>) -> Element<'a, Message> {
-    text(line).size(theme::T_SMALL).color(theme::DIM).align_x(Alignment::Center).into()
+    text(line).size(theme::T_SMALL).color(theme::dim()).align_x(Alignment::Center).into()
 }
 
 /// One of the numbered things to do.
@@ -217,7 +217,7 @@ fn steps(app: &App) -> Element<'_, Message> {
     let bars = row((1..=STEPS).map(|n| container(Space::new()).width(40).height(4).style(theme::rounded(2.0, if n <= at { theme::accent() } else { theme::active() })).into())).spacing(6);
     let mut head = column![bars].spacing(theme::S2).align_x(Alignment::Center);
     if at <= STEPS {
-        head = head.push(text(format!("Step {at} of {STEPS}")).size(theme::T_SMALL).color(theme::DIM));
+        head = head.push(text(format!("Step {at} of {STEPS}")).size(theme::T_SMALL).color(theme::dim()));
     }
     let body: Vec<Element<'_, Message>> = match stage {
         Stage::Key(wrong) => key(app, wrong),
@@ -231,7 +231,7 @@ fn steps(app: &App) -> Element<'_, Message> {
         }
         Stage::Downloading(done) => {
             let line = done.map_or("Downloading…".to_string(), |done| format!("{} %", (done * 100.0) as u32));
-            vec![heading("Downloading Soloist", "Straight from Spotify, to this computer."), bar(done.unwrap_or(0.0)), text(line).size(theme::T_BODY).color(theme::DIM).into()]
+            vec![heading("Downloading Soloist", "Straight from Spotify, to this computer."), bar(done.unwrap_or(0.0)), text(line).size(theme::T_BODY).color(theme::dim()).into()]
         }
         Stage::Pairing(name) => pairing(app, name),
         Stage::Verifying(name) => {
@@ -306,7 +306,7 @@ fn pairing(app: &App, name: String) -> Vec<Element<'_, Message>> {
             lines.push("A firewall can keep other devices from reaching it. The Spotify app on this computer isn't stopped by it.");
         }
         for line in lines {
-            tips = tips.push(text(line).size(theme::T_BODY).color(theme::DIM));
+            tips = tips.push(text(line).size(theme::T_BODY).color(theme::dim()));
         }
         if cfg!(windows) || app.demo {
             tips = tips.push(ghost("Allow in the firewall", Some(Eng::Allow.into())));
@@ -350,7 +350,7 @@ pub fn banner(app: &App) -> Option<Element<'_, Message>> {
     };
     let banner = app.engine.banner().or_else(refused)?;
     let sign = if banner.busy { waiting(theme::accent(), app.motion_on() && app.focused, 20.0) } else { icon(Icon::CircleAlert, 20.0, theme::accent()) };
-    let words = column![one_line(banner.title).size(theme::T_LABEL).font(SEMIBOLD), text(banner.text).size(theme::T_BODY).color(theme::DIM)].spacing(2).width(Length::Fill);
+    let words = column![one_line(banner.title).size(theme::T_LABEL).font(SEMIBOLD), text(banner.text).size(theme::T_BODY).color(theme::dim())].spacing(2).width(Length::Fill);
     let mut line = row![sign, words].spacing(theme::S3).align_y(Alignment::Center);
     for (label, press) in banner.buttons {
         line = line.push(ghost(label, Some(press.into())));

@@ -74,7 +74,7 @@ fn page(app: &App, width: f32, names: bool) -> Element<'_, Message> {
         find::results(&app.settings.find)
     } else {
         column(Tab::ALL.map(|t| {
-            let name = row![icon(t.icon(), theme::ICON_ROW, theme::DIM), text(t.label()).size(theme::T_HEADING).font(BOLD)].spacing(theme::S2 + 2.0).align_y(Alignment::Center);
+            let name = row![icon(t.icon(), theme::ICON_ROW, theme::dim()), text(t.label()).size(theme::T_HEADING).font(BOLD)].spacing(theme::S2 + 2.0).align_y(Alignment::Center);
             let part = column![container(name).padding([0.0, theme::S1]), part(app, t, width).spacing(theme::S5)].spacing(theme::S4);
             container(part).id(part_id(t)).padding(Padding { bottom: theme::S5, ..Padding::ZERO }).into()
         }))
@@ -91,9 +91,9 @@ fn page(app: &App, width: f32, names: bool) -> Element<'_, Message> {
 
     let tabs = Tab::ALL.into_iter().map(|t| {
         let on = t == tab && !finding;
-        let mark = icon(t.icon(), theme::ICON_ROW, if on { theme::TEXT } else { theme::DIM });
+        let mark = icon(t.icon(), theme::ICON_ROW, if on { theme::text() } else { theme::dim() });
         if names {
-            let label = text(t.label()).size(theme::T_LABEL).font(if on { SEMIBOLD } else { iced::Font::DEFAULT }).color(if on { theme::TEXT } else { theme::DIM });
+            let label = text(t.label()).size(theme::T_LABEL).font(if on { SEMIBOLD } else { iced::Font::DEFAULT }).color(if on { theme::text() } else { theme::dim() });
             button(row![mark, label].spacing(theme::S3).align_y(Alignment::Center).height(Length::Fill)).width(Length::Fill).height(36).padding([0.0, theme::S3]).style(theme::row_button(on)).on_press(Set::Tab(t).into()).into()
         } else {
             super::tip_for(button(container(mark).center(Length::Fill)).width(NAV_ICONS).height(36).padding(0).style(theme::row_button(on)).on_press(Set::Tab(t).into()), t.label())

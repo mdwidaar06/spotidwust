@@ -87,7 +87,7 @@ fn text_button<'a>(label: &'a str, message: Message) -> Element<'a, Message> {
     button(text(label).size(theme::T_BODY).font(SEMIBOLD))
         .padding([theme::S1, 0.0])
         .style(|_, st| button::Style {
-            text_color: if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::TEXT } else { theme::DIM },
+            text_color: if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::text() } else { theme::dim() },
             ..button::Style::default()
         })
         .on_press(message)
@@ -105,9 +105,9 @@ fn round<'a>(app: &'a App, url: Option<String>, size: f32) -> Element<'a, Messag
 /// An explanation in the middle of the page, with an optional action.
 fn notice<'a>(i: Icon, heading: &'a str, body: String, action: Option<Element<'a, Message>>) -> Element<'a, Message> {
     let mut col = column![
-        icon(i, 36.0, theme::FAINT),
+        icon(i, 36.0, theme::faint()),
         text(heading).size(theme::T_HEADING).font(SEMIBOLD),
-        text(body).size(theme::T_BODY).color(theme::DIM).align_x(Alignment::Center)
+        text(body).size(theme::T_BODY).color(theme::dim()).align_x(Alignment::Center)
     ]
     .spacing(theme::S2)
     .align_x(Alignment::Center)
@@ -169,7 +169,7 @@ fn card<'a>(app: &'a App, entry: impl Borrow<Entry> + 'a, name: String) -> Eleme
     let body = column![
         art,
         one_line(name).size(theme::T_LABEL).font(SEMIBOLD),
-        one_line(e.sub.clone()).size(theme::T_SMALL).color(theme::DIM),
+        one_line(e.sub.clone()).size(theme::T_SMALL).color(theme::dim()),
     ]
     .spacing(theme::S1 + 2.0)
     .width(CARD - 16.0)
@@ -222,9 +222,9 @@ fn artist_body<'a>(app: &'a App, page: Page, a: &'a ArtistPage, width: f32) -> E
     if !a.genres.is_empty() {
         meta.push(a.genres.join(", "));
     }
-    let mut info = column![text("ARTIST").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD), text(a.name.as_str()).size(ARTIST_NAME).font(BOLD)].spacing(theme::S1);
+    let mut info = column![text("ARTIST").size(theme::T_CAPTION).color(theme::dim()).font(SEMIBOLD), text(a.name.as_str()).size(ARTIST_NAME).font(BOLD)].spacing(theme::S1);
     if !meta.is_empty() {
-        info = info.push(text(meta.join(" · ")).size(theme::T_BODY).color(theme::DIM));
+        info = info.push(text(meta.join(" · ")).size(theme::T_BODY).color(theme::dim()));
     }
     let head = row![round(app, a.image.clone(), ARTIST_ART), info.width(Length::Fill)].spacing(theme::S5).align_y(Alignment::End);
     let playing = app.player.playing && app.context_is(page);
@@ -275,7 +275,7 @@ fn popular<'a>(app: &'a App, page: Page, a: &'a ArtistPage, wide_rows: bool) -> 
     }
     if list.items.is_empty() {
         let note = if list.error.is_some() { "Popular songs didn't load." } else { "Spotify has no popular songs for this artist yet." };
-        return container(text(note).size(theme::T_BODY).color(theme::DIM)).padding([theme::S2, theme::S2]).into();
+        return container(text(note).size(theme::T_BODY).color(theme::dim())).padding([theme::S2, theme::S2]).into();
     }
     column(list.items.iter().enumerate().map(|(i, song)| tracklist::row(app, page, i, song, wide_rows))).into()
 }
@@ -284,8 +284,8 @@ fn latest_card<'a>(app: &'a App, r: &'a Release) -> Element<'a, Message> {
     let kind = if r.tracks > 0 { format!("{} · {}", r.label, state::songs(r.tracks)) } else { r.label.to_string() };
     let info = column![
         text(r.name.as_str()).size(theme::T_HEADING).font(SEMIBOLD),
-        text(state::release_date(&r.date)).size(theme::T_SMALL).color(theme::DIM),
-        text(kind).size(theme::T_SMALL).color(theme::DIM),
+        text(state::release_date(&r.date)).size(theme::T_SMALL).color(theme::dim()),
+        text(kind).size(theme::T_SMALL).color(theme::dim()),
     ]
     .spacing(2)
     .width(Length::Fill);
@@ -310,10 +310,10 @@ fn discography<'a>(app: &'a App, page: Page, a: &'a ArtistPage, width: f32) -> E
         let note = a.releases_error.as_ref().map_or("Spotify has no albums or singles for this artist.".to_string(), |e| format!("The albums didn't load: {e}"));
         let again = button(text("Try again").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::ghost).on_press(m(Browse::Retry(page)));
         let mut buttons = row![again].spacing(theme::S3).align_y(Alignment::Center);
-        let mut body = column![section_title("Discography"), text(note).size(theme::T_BODY).color(theme::DIM)].spacing(theme::S3);
+        let mut body = column![section_title("Discography"), text(note).size(theme::T_BODY).color(theme::dim())].spacing(theme::S3);
         // With Soloist, the connection that answers best has to be allowed once.
         if a.releases_error.is_some() && !app.auth.playback && !app.demo {
-            body = body.push(text("Spotidwid's own connection to Spotify gets them more reliably. It has to be allowed once, in your browser.").size(theme::T_BODY).color(theme::DIM));
+            body = body.push(text("Spotidwid's own connection to Spotify gets them more reliably. It has to be allowed once, in your browser.").size(theme::T_BODY).color(theme::dim()));
             let allow = button(text("Allow").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::ghost);
             buttons = buttons.push(allow.on_press_maybe(app.may_sign_in(Kind::Playback).then_some(Message::SignIn(Kind::Playback))));
         }
@@ -345,12 +345,12 @@ pub fn show(app: &App, page: Page) -> Element<'_, Message> {
 }
 
 fn show_head<'a>(app: &'a App, page: Page, s: &'a ShowPage, width: f32) -> Element<'a, Message> {
-    let mut info = column![text("PODCAST").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD), text(s.name.as_str()).size(theme::T_TITLE).font(BOLD)].spacing(theme::S1);
+    let mut info = column![text("PODCAST").size(theme::T_CAPTION).color(theme::dim()).font(SEMIBOLD), text(s.name.as_str()).size(theme::T_TITLE).font(BOLD)].spacing(theme::S1);
     if !s.description.is_empty() {
         // Roughly how many lines the description takes at this width.
         let per_line = ((width - SHOW_ART - theme::S5) / (theme::T_BODY * 0.52)).max(20.0);
         let long = s.description.chars().count() as f32 / per_line > ABOUT_LINES;
-        let about = text(s.description.as_str()).size(theme::T_BODY).color(theme::DIM).line_height(LineHeight::Relative(1.4));
+        let about = text(s.description.as_str()).size(theme::T_BODY).color(theme::dim()).line_height(LineHeight::Relative(1.4));
         info = info.push(if long && !s.about { Element::from(container(about).max_height(LINE * ABOUT_LINES).clip(true)) } else { about.into() });
         if long {
             info = info.push(text_button(if s.about { "Show less" } else { "Show more" }, m(Browse::About(page))));
@@ -360,7 +360,7 @@ fn show_head<'a>(app: &'a App, page: Page, s: &'a ShowPage, width: f32) -> Eleme
     if s.total > 0 {
         meta.push(state::episode_count(s.total));
     }
-    info = info.push(text(meta.join(" · ")).size(theme::T_SMALL).color(theme::DIM));
+    info = info.push(text(meta.join(" · ")).size(theme::T_SMALL).color(theme::dim()));
     let header = row![cover(app, s.image.clone(), SHOW_ART, false, Icon::Podcast), info.width(Length::Fill)].spacing(theme::S5).align_y(Alignment::End);
     let playing = app.player.playing && app.context_is(page);
     let actions = row![
@@ -389,9 +389,9 @@ pub fn episodes(app: &App) -> Element<'_, Message> {
     let playing = app.player.playing && app.context_is(Page::Episodes);
     let info = column![
         column![
-            text("PLAYLIST").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD),
+            text("PLAYLIST").size(theme::T_CAPTION).color(theme::dim()).font(SEMIBOLD),
             text("Your Episodes").size(theme::T_TITLE).font(BOLD),
-            text(sub).size(theme::T_BODY).color(theme::DIM)
+            text(sub).size(theme::T_BODY).color(theme::dim())
         ]
         .spacing(2),
         super::pages::play_pill(playing, (count > 0).then_some(m(Browse::Play(Page::Episodes, false)))),
@@ -458,7 +458,7 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
     let current = app.player.item.as_ref().is_some_and(|i| i.uri == item.uri);
     let playing = current && app.player.playing;
 
-    let mut body = column![one_line(item.name.as_str()).size(theme::T_LABEL + 1.0).font(SEMIBOLD).color(if current { theme::accent() } else { theme::TEXT })]
+    let mut body = column![one_line(item.name.as_str()).size(theme::T_LABEL + 1.0).font(SEMIBOLD).color(if current { theme::accent() } else { theme::text() })]
         .spacing(theme::S1)
         .width(Length::Fill)
         .clip(true);
@@ -468,12 +468,12 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
         lines = 1.0;
     }
     if !info.description.is_empty() {
-        let about = text(info.description.as_str()).size(theme::T_BODY).color(theme::DIM).line_height(LineHeight::Relative(1.4));
+        let about = text(info.description.as_str()).size(theme::T_BODY).color(theme::dim()).line_height(LineHeight::Relative(1.4));
         body = body.push(container(about).height(LINE * lines + 1.0).clip(true));
     }
 
     // The accent colour, which Clean keeps for what is playing.
-    let fill = if current || theme::look() != crate::prefs::Look::Clean { theme::accent() } else { theme::TEXT };
+    let fill = if current || theme::look() != crate::prefs::Look::Clean { theme::accent() } else { theme::text() };
     let play = button(container(icon_filled(if playing { Icon::Pause } else { Icon::Play }, 12.0, theme::on(fill))).center(28))
         .padding(0)
         .style(move |_, st| {
@@ -489,12 +489,12 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
     }
     let when = state::episode_date(&info.date, this_year);
     let length = long_duration(item.duration_ms as u64);
-    foot = foot.push(one_line(if when.is_empty() { length } else { format!("{when} · {length}") }).size(theme::T_SMALL).color(theme::DIM));
+    foot = foot.push(one_line(if when.is_empty() { length } else { format!("{when} · {length}") }).size(theme::T_SMALL).color(theme::dim()));
     if info.played {
         foot = foot.push(row![icon(Icon::CircleCheck, 14.0, theme::accent()), text("Played").size(theme::T_SMALL).color(theme::accent()).font(SEMIBOLD)].spacing(theme::S1).align_y(Alignment::Center));
     } else if let Some(p) = info.progress(item.duration_ms) {
         foot = foot.push(progress(p));
-        foot = foot.push(one_line(state::time_left(item.duration_ms, info.resume_ms)).size(theme::T_SMALL).color(theme::DIM));
+        foot = foot.push(one_line(state::time_left(item.duration_ms, info.resume_ms)).size(theme::T_SMALL).color(theme::dim()));
     }
     foot = foot.push(Space::new().width(Length::Fill));
     let saved = info.saved.unwrap_or(page == Page::Episodes);
@@ -523,14 +523,14 @@ fn episode_row<'a>(app: &'a App, page: Page, index: usize, item: &'a Item, info:
 /// Clean (like the play buttons).
 fn progress<'a>(p: f32) -> Element<'a, Message> {
     const W: f32 = 64.0;
-    let fill = if theme::look() == crate::prefs::Look::Clean { theme::TEXT } else { theme::accent() };
+    let fill = if theme::look() == crate::prefs::Look::Clean { theme::text() } else { theme::accent() };
     let done = container(Space::new()).width(W * p).height(4).style(theme::rounded(2.0, fill));
     container(done).width(W).height(4).style(theme::rounded(2.0, theme::active())).into()
 }
 
 /// Save to (or remove from) Your Episodes.
 fn save_button<'a>(page: Page, index: usize, saved: bool) -> Element<'a, Message> {
-    let (i, color, tip) = if saved { (Icon::CircleCheck, theme::accent(), "Remove from Your Episodes") } else { (Icon::Plus, theme::DIM, "Save to Your Episodes") };
+    let (i, color, tip) = if saved { (Icon::CircleCheck, theme::accent(), "Remove from Your Episodes") } else { (Icon::Plus, theme::dim(), "Save to Your Episodes") };
     let b = super::plain_button(icon(i, theme::ICON_PLAYER, color), 32).on_press(m(Browse::SaveEpisode(page, index)));
     // Each row's hover bead needs its own key.
     tip_for(bead(&format!("episode-save-{}-{index}", page.key()), 16.0, false, b), tip)
@@ -598,7 +598,7 @@ pub fn home<'a>(app: &'a App, head: Element<'a, Message>) -> Element<'a, Message
     if list.loading && list.items.is_empty() {
         col = col.push(container(skeleton_rows(6)).padding(rows_pad()));
     } else if let Some(e) = &list.error {
-        col = col.push(container(text(format!("What you played didn't load: {e}")).size(theme::T_BODY).color(theme::DIM)).padding(sides(PAGE.left, PAGE.right)));
+        col = col.push(container(text(format!("What you played didn't load: {e}")).size(theme::T_BODY).color(theme::dim())).padding(sides(PAGE.left, PAGE.right)));
     } else {
         let range = list.window();
         let mut rows: Vec<Element<'_, Message>> = Vec::with_capacity(range.len() + 2);
@@ -620,12 +620,12 @@ fn home_shelves(app: &App, width: f32) -> Element<'_, Message> {
             col = col.push(shelf(section_title("Made for you"), None, (0..n).map(|_| card_skeleton()).collect(), false));
         } else if !app.auth.playback && !app.demo {
             let allow = button(text("Allow").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::ghost);
-            let words = text("Your mixes and what Spotify makes for you come over Spotidwid's own connection. It has to be allowed once, in your browser.").size(theme::T_BODY).color(theme::DIM);
+            let words = text("Your mixes and what Spotify makes for you come over Spotidwid's own connection. It has to be allowed once, in your browser.").size(theme::T_BODY).color(theme::dim());
             let allow = allow.on_press_maybe(app.may_sign_in(Kind::Playback).then_some(Message::SignIn(Kind::Playback)));
             col = col.push(container(column![section_title("Made for you"), words, allow].spacing(theme::S3)).padding(sides(theme::S2, 0.0)));
         } else if let Some(e) = &s.error {
             let again = button(text("Try again").size(theme::T_BODY).font(SEMIBOLD)).padding([6.0, theme::S4]).style(theme::ghost).on_press(m(Browse::Retry(Page::Home)));
-            let words = text(format!("Your mixes didn't load: {e}")).size(theme::T_BODY).color(theme::DIM);
+            let words = text(format!("Your mixes didn't load: {e}")).size(theme::T_BODY).color(theme::dim());
             col = col.push(container(column![section_title("Made for you"), words, again].spacing(theme::S3)).padding(sides(theme::S2, 0.0)));
         }
     }
@@ -702,7 +702,7 @@ pub fn episodes_row(app: &App) -> Element<'_, Message> {
     } else {
         "Playlist · Saved episodes".into()
     };
-    let content = row![episodes_art(40.0), column![text("Your Episodes").size(theme::T_LABEL).font(SEMIBOLD), text(sub).size(theme::T_SMALL).color(theme::DIM)].spacing(1)]
+    let content = row![episodes_art(40.0), column![text("Your Episodes").size(theme::T_LABEL).font(SEMIBOLD), text(sub).size(theme::T_SMALL).color(theme::dim())].spacing(1)]
         .spacing(theme::S3)
         .align_y(Alignment::Center);
     button(container(content).height(ENTRY_HEIGHT).align_y(Alignment::Center))

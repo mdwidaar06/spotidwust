@@ -234,7 +234,7 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Hold<Messa
         }
 
         let lit = matches!(state.phase, Phase::Holding(_) | Phase::Done(_)) || fill > 0.5;
-        let colour = if lit { Color::WHITE } else if self.danger { danger_red } else { theme::TEXT };
+        let colour = if lit { Color::WHITE } else if self.danger { danger_red } else { theme::text() };
         let cy = b.center_y();
         let label_w = width_of(&self.label, LABEL);
         renderer.fill_text(line(&self.label, LABEL), Point::new(b.x + PAD_X, cy), colour, *viewport);

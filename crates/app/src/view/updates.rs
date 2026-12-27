@@ -67,7 +67,7 @@ fn fetch_row<'a>(app: &'a App, found: &'a Found) -> Element<'a, Message> {
         Fetch::Running { done, total } => {
             let part = if *total > 0 { *done as f32 / *total as f32 } else { 0.0 };
             let amount = if *total > 0 { format!("{:.0}%", part * 100.0) } else { megabytes(*done) };
-            let control = row![bar(part, 160.0.into()), text(amount).size(theme::T_SMALL).color(theme::DIM).width(48)].spacing(theme::S2).align_y(Alignment::Center);
+            let control = row![bar(part, 160.0.into()), text(amount).size(theme::T_SMALL).color(theme::dim()).width(48)].spacing(theme::S2).align_y(Alignment::Center);
             setting(title, if app.updates.by_itself { "Downloading…" } else { "Downloading to your Downloads folder…" }, control.into())
         }
         Fetch::Done(_) if app.updates.by_itself => setting(title, "Ready. It's also installed when you quit Spotidwid.", main_action("Restart to update", Upd::Restart.into())),
@@ -121,7 +121,7 @@ fn notes(found: &Found) -> Element<'_, Message> {
             list = list.push(match block {
                 Block::Heading(spans) => container(words(spans, theme::T_LABEL, Some(SEMIBOLD))).padding(Padding { top: theme::S1, ..Padding::ZERO }).into(),
                 Block::Paragraph(spans) => words(spans, theme::T_BODY, None),
-                Block::Bullet { level, spans } => row![text("•").size(theme::T_BODY).color(theme::DIM), words(spans, theme::T_BODY, None)]
+                Block::Bullet { level, spans } => row![text("•").size(theme::T_BODY).color(theme::dim()), words(spans, theme::T_BODY, None)]
                     .spacing(theme::S2)
                     .padding(Padding { left: theme::S1 + f32::from(*level) * theme::S4, ..Padding::ZERO })
                     .into(),
@@ -182,7 +182,7 @@ fn own(app: &App) -> Option<iced::widget::Column<'_, Message>> {
             let amount = if *total > 0 { format!("{:.1} of {:.1} MB", *done as f64 / 1e6, *total as f64 / 1e6) } else { megabytes(*done) };
             head("Downloading update…".into())
                 .push(bar(part, Length::Fill))
-                .push(text(format!("{amount}. You can go on listening.")).size(theme::T_SMALL).color(theme::DIM))
+                .push(text(format!("{amount}. You can go on listening.")).size(theme::T_SMALL).color(theme::dim()))
                 .push(row![news()])
         }
         Fetch::Done(_) => layout(
@@ -203,7 +203,7 @@ fn own(app: &App) -> Option<iced::widget::Column<'_, Message>> {
 
 /// The card's title and its cross.
 fn head<'a>(title: String) -> iced::widget::Column<'a, Message> {
-    let close = button(container(icon(Icon::X, 14.0, theme::DIM)).center(Length::Fill)).width(28).height(28).padding(0).style(theme::row_button(false)).on_press(Upd::CloseCard.into());
+    let close = button(container(icon(Icon::X, 14.0, theme::dim())).center(Length::Fill)).width(28).height(28).padding(0).style(theme::row_button(false)).on_press(Upd::CloseCard.into());
     let head = row![icon(Icon::RefreshCw, theme::ICON_ROW, theme::accent()), text(title).size(theme::T_LABEL).font(SEMIBOLD), space::horizontal(), close]
         .spacing(theme::S2)
         .align_y(Alignment::Center);
@@ -213,7 +213,7 @@ fn head<'a>(title: String) -> iced::widget::Column<'a, Message> {
 fn layout<'a>(title: String, body: &'a str, small: Option<&'a str>, buttons: iced::widget::Row<'a, Message>) -> iced::widget::Column<'a, Message> {
     let mut all = head(title).push(text(body).size(theme::T_BODY));
     if let Some(small) = small {
-        all = all.push(text(small).size(theme::T_SMALL).color(theme::DIM));
+        all = all.push(text(small).size(theme::T_SMALL).color(theme::dim()));
     }
     all.push(Space::new().height(theme::S1)).push(buttons.spacing(theme::S2).align_y(Alignment::Center))
 }

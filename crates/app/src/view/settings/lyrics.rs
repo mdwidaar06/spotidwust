@@ -45,7 +45,7 @@ fn timing<'a>(later: i32) -> Element<'a, Message> {
         .width(180)
         .height(16.0)
         .color(theme::accent());
-    let reading = text(timing_reading(later)).size(theme::T_SMALL).color(theme::DIM).width(84).align_x(Horizontal::Right);
+    let reading = text(timing_reading(later)).size(theme::T_SMALL).color(theme::dim()).width(84).align_x(Horizontal::Right);
     let control = row![track, reading].spacing(theme::S2).align_y(Alignment::Center);
     setting("Lyrics timing", "To the left if they light up too late, to the right if too soon.", control.into())
 }

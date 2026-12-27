@@ -84,7 +84,7 @@ fn keys(spec: &str, words: bool) -> Element<'_, Message> {
     let parts: Vec<&str> = if words { spec.split(" / ").flat_map(|p| ["/", p]).skip(1).collect() } else { spec.split(' ').collect() };
     for part in parts {
         caps = if part == "or" || part == "/" {
-            caps.push(text(part).size(theme::T_SMALL).color(theme::DIM))
+            caps.push(text(part).size(theme::T_SMALL).color(theme::dim()))
         } else {
             caps.push(container(text(platform_key(part)).size(theme::T_SMALL).font(Font { weight: iced::font::Weight::Semibold, ..Font::MONOSPACE })).padding([3.0, theme::S2]).style(|_| container::Style {
                 background: Some(Background::Color(theme::well())),
@@ -100,7 +100,7 @@ fn group<'a>(title: &'a str, rows: &'a [(&'a str, &'a str)]) -> Element<'a, Mess
     let words = title == "Mouse";
     let mut col = column![text(title.to_uppercase()).size(theme::T_SMALL).font(BOLD).color(theme::accent())].spacing(theme::S2);
     for (k, what) in rows {
-        let line = row![text(*what).size(theme::T_BODY).color(theme::DIM).width(Length::Fill), keys(k, words)].spacing(theme::S3).align_y(Alignment::Center);
+        let line = row![text(*what).size(theme::T_BODY).color(theme::dim()).width(Length::Fill), keys(k, words)].spacing(theme::S3).align_y(Alignment::Center);
         col = col.push(column![container(line).padding([5.0, 0.0]), super::rule()]);
     }
     col.width(Length::Fill).into()
@@ -127,7 +127,7 @@ pub fn shortcuts(app: &App) -> Option<Element<'_, Message>> {
         button(text("Close").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Shortcuts(false)),
     ]
     .align_y(Alignment::Center);
-    let foot = text("Media keys and headset buttons work even when Spotidwid is in the background.").size(theme::T_SMALL).color(theme::DIM);
+    let foot = text("Media keys and headset buttons work even when Spotidwid is in the background.").size(theme::T_SMALL).color(theme::dim());
     let body = column![head, grid, foot].spacing(theme::S4);
     let sheet = container(scrollable(container(body).padding(theme::S5)).style(theme::scroll).auto_scroll(true)).width(width).max_height(app.window_size.height * 0.86);
     let sheet = super::floating("shortcuts", theme::radius(), sheet);

@@ -5,7 +5,7 @@ use crate::app::settings::{Fold, Set};
 use crate::app::{App, Message};
 use crate::logo::Logo;
 use crate::gfx::glass::{self, Mode, Scene};
-use crate::prefs::{Background, Corners, Look, Prefs, Styles, PRESETS};
+use crate::prefs::{Background, Corners, Look, Prefs, Shade, Styles, PRESETS};
 use crate::ui::line::one_line;
 use crate::ui::icons::Icon;
 use crate::ui::{theme, typeface};
@@ -21,10 +21,11 @@ const CARD_GAP: f32 = theme::S3;
 
 pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     let p = &app.prefs;
-    let surprise = button(row![icon(Icon::Sparkles, 14.0, theme::DIM), text("Surprise me").size(theme::T_SMALL)].spacing(theme::S1 + 2.0).align_y(Alignment::Center))
+    let surprise = button(row![icon(Icon::Sparkles, 14.0, theme::dim()), text("Surprise me").size(theme::T_SMALL)].spacing(theme::S1 + 2.0).align_y(Alignment::Center))
         .padding([6.0, theme::S3])
         .style(theme::ghost)
         .on_press(Set::Surprise.into());
+    let shade = section("Light or dark", vec![setting("Mode", "Every theme below has both. With MilkDrop behind the app it stays dark.", one_of(&Shade::ALL, p.shade, Shade::label, Set::Shade))]);
     let themes = column![
         row![heading("Themes"), space::horizontal(), surprise].align_y(Alignment::Center),
         gallery(app, width),
@@ -49,7 +50,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         message: Set::Logo(logo).into(),
     });
     let logo = under("Logo", "In the title bar, the taskbar and the tray. A shortcut on the desktop keeps the usual one.", tiles(width - ROW_SIDES, logos.collect()));
-    column![themes, section("Make it yours", own), section("The app's logo", vec![logo])]
+    column![shade, themes, section("Make it yours", own), section("The app's logo", vec![logo])]
 }
 
 /// The rows most people never need.
@@ -96,13 +97,13 @@ fn card<'a>(app: &'a App, styles: Option<Styles>, name: &'a str, note: &'a str, 
     let height = (inner * 0.6).round();
     let picture: Element<'a, Message> = match &styles {
         Some(styles) => picture(app, styles, height),
-        None => container(icon(Icon::Palette, 22.0, theme::FAINT)).center_x(Length::Fill).center_y(height).style(theme::rounded(PICTURE_RADIUS, theme::well())).into(),
+        None => container(icon(Icon::Palette, 22.0, theme::faint())).center_x(Length::Fill).center_y(height).style(theme::rounded(PICTURE_RADIUS, theme::well())).into(),
     };
     // A theme goes by its own typeface.
     let named = styles.map_or(SEMIBOLD, |s| typeface::sample(s.typeface, Weight::Semibold));
     let names = column![
         one_line(name).size(theme::T_BODY).font(named),
-        one_line(note).size(theme::T_CAPTION).color(theme::DIM),
+        one_line(note).size(theme::T_CAPTION).color(theme::dim()),
     ]
     .spacing(1)
     .width(Length::Fill)
@@ -125,7 +126,7 @@ fn picture<'a>(app: &App, styles: &Styles, height: f32) -> Element<'a, Message> 
         let edged = |fill: Color, radius: f32, rim: Color| {
             move |t: &iced::Theme| container::Style { border: Border { radius: radius.into(), width: if rim.a > 0.0 { 1.0 } else { 0.0 }, color: rim }, ..theme::rounded(radius, fill)(t) }
         };
-        let line = |length: f32, alpha: f32| container(Space::new().width(length).height(3)).style(theme::rounded(1.5, theme::with_alpha(theme::TEXT, alpha)));
+        let line = |length: f32, alpha: f32| container(Space::new().width(length).height(3)).style(theme::rounded(1.5, theme::with_alpha(theme::text(), alpha)));
 
         // A corner of the page: a cover, a name, and a button in the look's shape.
         let cover = container(Space::new().width(30).height(30)).style(theme::rounded(theme::radius_cover() * 0.75, album));
@@ -143,8 +144,8 @@ fn picture<'a>(app: &App, styles: &Styles, height: f32) -> Element<'a, Message> 
         let ball = container(Space::new().width(12).height(12)).style(theme::rounded(if look == Look::Material { 4.0 } else { 6.0 }, album));
         let seek = crate::ui::slider::slider(0.42, |_| Message::Set(Set::Save)).wave(&WAVE, WAVE.len()).wave_style(styles.seek_style, true, false).height(styles.seek_style.height(true).min(14.0)).color(album);
         let (fill, rim, radius) = match look {
-            Look::Glass => (Color::from_rgba(1.0, 1.0, 1.0, 0.16), Color::from_rgba(1.0, 1.0, 1.0, 0.5), 12.0f32),
-            Look::Acrylic => (theme::with_alpha(theme::surface_strong(), 0.86), Color::from_rgba(1.0, 1.0, 1.0, 0.12), 3.0),
+            Look::Glass => (Color { a: if theme::light() { 0.55 } else { 0.16 }, ..Color::WHITE }, Color { a: if theme::light() { 0.9 } else { 0.5 }, ..Color::WHITE }, 12.0f32),
+            Look::Acrylic => (theme::with_alpha(theme::surface_strong(), 0.86), theme::wash(0.12), 3.0),
             Look::Material => (theme::tones().container, Color::TRANSPARENT, 12.0),
             Look::Clean => (theme::surface_strong(), theme::border(), 5.0),
         };

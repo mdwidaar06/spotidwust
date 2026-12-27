@@ -11,12 +11,12 @@ use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Font, Length};
 
 pub fn heading<'a>(title: &'a str) -> Element<'a, Message> {
-    container(text(title).size(theme::T_SMALL).color(theme::DIM).font(SEMIBOLD)).padding([0.0, theme::S1]).into()
+    container(text(title).size(theme::T_SMALL).color(theme::dim()).font(SEMIBOLD)).padding([0.0, theme::S1]).into()
 }
 
 /// A remark under a section.
 pub fn remark<'a>(words: &'a str) -> Element<'a, Message> {
-    container(text(words).size(theme::T_SMALL).color(theme::DIM)).padding([0.0, theme::S1]).into()
+    container(text(words).size(theme::T_SMALL).color(theme::dim())).padding([0.0, theme::S1]).into()
 }
 
 pub fn section<'a>(title: &'a str, rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
@@ -32,7 +32,7 @@ pub fn title<'a>(label: &'a str, note: impl text::IntoFragment<'a>) -> iced::wid
     let note = note.into_fragment();
     let mut title = column![text(label).size(theme::T_LABEL)].spacing(2).width(Length::Fill);
     if !note.is_empty() {
-        title = title.push(text(note).size(theme::T_SMALL).color(theme::DIM));
+        title = title.push(text(note).size(theme::T_SMALL).color(theme::dim()));
     }
     title
 }
@@ -68,7 +68,7 @@ pub fn segments<'a, T: Copy + PartialEq>(options: &[T], chosen: T, name: impl Fn
 /// it is shut; `reset` is offered while it is open and something was changed.
 pub fn fold<'a>(app: &App, fold: Fold, label: &'a str, hint: &'a str, reset: Option<Message>) -> Element<'a, Message> {
     let open = app.settings.open(fold);
-    let arrow = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::ICON_ROW, theme::DIM);
+    let arrow = icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::ICON_ROW, theme::dim());
     let label = row![arrow, title(label, if open { "" } else { hint })].spacing(theme::S2 + 2.0).align_y(Alignment::Center);
     let unfold = button(label).width(Length::Fill).padding([theme::S2 + 2.0, theme::S3]).style(theme::row_button(false)).on_press(Set::Fold(fold, !open).into());
     let mut line = row![unfold].align_y(Alignment::Center);
@@ -90,7 +90,7 @@ pub fn slider<'a>(value: f32, label: String, set: fn(f32) -> Set) -> Element<'a,
 /// The same for any message, with `done` for when it's let go.
 pub fn slider_to<'a>(value: f32, label: String, set: impl Fn(f32) -> Message + 'a, done: Message) -> Element<'a, Message> {
     let track = crate::ui::slider::slider(value.clamp(0.0, 1.0), set).on_release(move |_| done.clone()).width(180).height(16.0).color(theme::accent());
-    row![track, text(label).size(theme::T_SMALL).color(theme::DIM).width(44).align_x(iced::alignment::Horizontal::Right)]
+    row![track, text(label).size(theme::T_SMALL).color(theme::dim()).width(44).align_x(iced::alignment::Horizontal::Right)]
         .spacing(theme::S2)
         .align_y(Alignment::Center)
         .into()

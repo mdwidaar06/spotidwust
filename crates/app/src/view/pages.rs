@@ -14,9 +14,9 @@ const HEADER: iced::Padding = iced::Padding { top: 20.0, right: 24.0, bottom: 16
 /// `short` is what the title comes down to where there is no room for all of it.
 fn header<'a>(eyebrow: &'a str, title: String, short: &'a str, subtitle: String) -> Element<'a, Message> {
     column![
-        text(eyebrow).size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD),
+        text(eyebrow).size(theme::T_CAPTION).color(theme::dim()).font(SEMIBOLD),
         one_line(title).size(theme::T_TITLE).font(BOLD).or(short),
-        one_line(subtitle).size(theme::T_BODY).color(theme::DIM)
+        one_line(subtitle).size(theme::T_BODY).color(theme::dim())
     ]
     .spacing(2)
     // In a narrow page the words are cut short, not the button beside them.
@@ -59,7 +59,7 @@ fn step<'a>(n: u32, done: bool, title: &'a str, body: Element<'a, Message>) -> E
         .style(move |_| container::Style {
             background: Some(Background::Color(if done { theme::accent() } else { theme::active() })),
             border: Border { radius: theme::round(14.0).into(), ..Border::default() },
-            text_color: Some(theme::TEXT),
+            text_color: Some(theme::text()),
             ..container::Style::default()
         });
     row![badge, column![text(title).size(theme::T_HEADING).font(SEMIBOLD), body].spacing(theme::S2).width(Length::Fill)].spacing(16).into()
@@ -68,7 +68,7 @@ fn step<'a>(n: u32, done: bool, title: &'a str, body: Element<'a, Message>) -> E
 pub fn onboarding(app: &App) -> Element<'_, Message> {
     let a = &app.auth;
     let client = column![
-        text(format!("Create an app in the Spotify developer dashboard, add the redirect URI {} and paste its Client ID here.", a.redirect_uri)).size(13).color(theme::DIM),
+        text(format!("Create an app in the Spotify developer dashboard, add the redirect URI {} and paste its Client ID here.", a.redirect_uri)).size(13).color(theme::dim()),
         row![
             text_input("32-character Client ID", &app.client_id_input).on_input(Message::ClientId).on_submit(Message::SaveClientId).padding(10).style(theme::input),
             button(text("Save").size(14)).padding([10, 18]).style(theme::ghost).on_press(Message::SaveClientId),
@@ -78,17 +78,17 @@ pub fn onboarding(app: &App) -> Element<'_, Message> {
     ]
     .spacing(10);
     let sign_in = column![
-        text("Your library, playlists and search use your own Client ID.").size(13).color(theme::DIM),
+        text("Your library, playlists and search use your own Client ID.").size(13).color(theme::dim()),
         button(text("Sign in to Spotify").size(14)).padding([10, 18]).style(theme::pill(theme::accent())).on_press_maybe((a.client_id_valid && !a.web && app.may_sign_in(Kind::Web)).then_some(Message::SignIn(Kind::Web))),
     ]
     .spacing(10);
     let playback = column![
-        text("Spotidwid plays Spotify's own streams on this computer (Premium needed).").size(13).color(theme::DIM),
+        text("Spotidwid plays Spotify's own streams on this computer (Premium needed).").size(13).color(theme::dim()),
         button(text("Set up playback here").size(14)).padding([10, 18]).style(theme::pill(theme::accent())).on_press_maybe((!a.playback && app.may_sign_in(Kind::Playback)).then_some(Message::SignIn(Kind::Playback))),
     ]
     .spacing(10);
     let mut card = column![
-        row![iced::widget::svg(crate::ui::icons::logo(crate::logo::chosen(), 88.0).0).width(44).height(44), column![text("Welcome to Spotidwid").size(26).font(BOLD), text("Three steps and the music starts.").size(14).color(theme::DIM)].spacing(2)].spacing(16).align_y(Alignment::Center),
+        row![iced::widget::svg(crate::ui::icons::logo(crate::logo::chosen(), 88.0).0).width(44).height(44), column![text("Welcome to Spotidwid").size(26).font(BOLD), text("Three steps and the music starts.").size(14).color(theme::dim())].spacing(2)].spacing(16).align_y(Alignment::Center),
         step(1, a.client_id_valid, "Your Spotify app", client.into()),
         step(2, a.web, "Sign in", sign_in.into()),
         step(3, a.playback, "Playback", playback.into()),

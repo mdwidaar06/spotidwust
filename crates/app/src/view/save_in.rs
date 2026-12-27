@@ -45,7 +45,7 @@ pub fn row_button<'a>(app: &App, item: &'a Item, hovered: bool) -> Element<'a, M
     if !saved && !hovered {
         return Space::new().width(SLOT).into();
     }
-    let glyph = if saved { tick(16.0, theme::accent()) } else { icon(Icon::CirclePlus, 16.0, theme::DIM) };
+    let glyph = if saved { tick(16.0, theme::accent()) } else { icon(Icon::CirclePlus, 16.0, theme::dim()) };
     let tap = grab(container(glyph).center(SLOT)).on_tap(move |at| m(Save::Button(item.clone(), at)));
     // No tooltip while the picker is open: it would sit on top of the card.
     if app.saving.picker.is_some() {
@@ -59,7 +59,7 @@ pub fn current_button(app: &App, size: f32, color: Color) -> Element<'_, Message
     let Some(item) = app.player.item.as_ref() else { return Space::new().width(32).into() };
     let saved = app.liked_now();
     let s = (size * app.motion.heart.value.clamp(0.3, 1.6)).round();
-    let glyph = if saved { tick(s, color) } else { icon(Icon::CirclePlus, s, theme::DIM) };
+    let glyph = if saved { tick(s, color) } else { icon(Icon::CirclePlus, s, theme::dim()) };
     let tap = grab(container(glyph).center(32)).on_tap(|at| m(Save::Current(at)));
     let tip = if saved || !item.uri.starts_with("spotify:track:") { "Add to playlist" } else { "Save to Liked Songs" };
     let button = super::bead("save", 16.0, false, tap);
@@ -72,18 +72,18 @@ pub fn current_button(app: &App, size: f32, color: Color) -> Element<'_, Message
 /// A tick box in the picker: a spinner while the playlist's songs are read.
 fn tick_box<'a>(on: bool, reading: bool) -> Element<'a, Message> {
     if reading {
-        icon(Icon::LoaderCircle, 18.0, theme::FAINT)
+        icon(Icon::LoaderCircle, 18.0, theme::faint())
     } else if on {
         tick(18.0, theme::accent())
     } else {
-        icon(Icon::Circle, 18.0, theme::DIM)
+        icon(Icon::Circle, 18.0, theme::dim())
     }
 }
 
 fn picker_row<'a>(art: Element<'a, Message>, name: &'a str, sub: Option<String>, tick: Element<'a, Message>, on_press: Option<Message>) -> Element<'a, Message> {
     let mut label = column![one_line(name).size(theme::T_BODY)].spacing(1).width(Length::Fill).clip(true);
     if let Some(sub) = sub {
-        label = label.push(one_line(sub).size(theme::T_CAPTION).color(theme::DIM));
+        label = label.push(one_line(sub).size(theme::T_CAPTION).color(theme::dim()));
     }
     button(row![art, label, tick].spacing(theme::S3).align_y(Alignment::Center).height(PICKER_ROW))
         .width(Length::Fill)
@@ -100,13 +100,13 @@ pub fn picker(app: &App) -> Option<Element<'_, Message>> {
     let filter = p.filter.trim().to_lowercase();
     let wanted = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
 
-    let close = button(container(icon(Icon::X, 14.0, theme::DIM)).center(24)).padding(0).style(theme::row_button(false)).on_press(m(Save::Close));
+    let close = button(container(icon(Icon::X, 14.0, theme::dim())).center(24)).padding(0).style(theme::row_button(false)).on_press(m(Save::Close));
     let what = match p.items.as_slice() {
         [one] => one.name.clone(),
         many => format!("{} songs", many.len()),
     };
     let head = row![
-        column![text("Save in").size(theme::T_LABEL).font(SEMIBOLD), one_line(what).size(theme::T_SMALL).color(theme::DIM)]
+        column![text("Save in").size(theme::T_LABEL).font(SEMIBOLD), one_line(what).size(theme::T_SMALL).color(theme::dim())]
             .spacing(1)
             .width(Length::Fill)
             .clip(true),
@@ -121,7 +121,7 @@ pub fn picker(app: &App) -> Option<Element<'_, Message>> {
         .style(theme::input);
     let new = button(
         row![
-            container(icon(Icon::Plus, theme::ICON_ROW, theme::TEXT)).center(32).style(theme::rounded(4.0, theme::well())),
+            container(icon(Icon::Plus, theme::ICON_ROW, theme::text())).center(32).style(theme::rounded(4.0, theme::well())),
             text(if p.creating { "Creating…" } else { "New playlist" }).size(theme::T_BODY)
         ]
         .spacing(theme::S3)
@@ -141,7 +141,7 @@ pub fn picker(app: &App) -> Option<Element<'_, Message>> {
     for e in app.editable_playlists().filter(|e| wanted(&e.name)) {
         let art: Element<'_, Message> = match e.thumb().and_then(|u| app.covers.get(&u).cloned()) {
             Some(h) => iced::widget::image(h).width(32).height(32).border_radius(theme::round(4.0)).into(),
-            None => container(icon(Icon::ListMusic, 14.0, theme::FAINT)).center(32).style(theme::rounded(4.0, theme::well())).into(),
+            None => container(icon(Icon::ListMusic, 14.0, theme::faint())).center(32).style(theme::rounded(4.0, theme::well())).into(),
         };
         let reading = p.reading.contains(&e.id);
         let on = p.chosen.contains(&e.id);
@@ -149,7 +149,7 @@ pub fn picker(app: &App) -> Option<Element<'_, Message>> {
     }
     let shown = rows.len();
     let list: Element<'_, Message> = if rows.is_empty() {
-        container(text(format!("No playlists match “{}”.", p.filter.trim())).size(theme::T_SMALL).color(theme::DIM)).padding([theme::S3, theme::S2]).into()
+        container(text(format!("No playlists match “{}”.", p.filter.trim())).size(theme::T_SMALL).color(theme::dim())).padding([theme::S3, theme::S2]).into()
     } else {
         let height = PICKER_ROW * shown.min(PICKER_ROWS) as f32 + if shown > PICKER_ROWS { PICKER_ROW / 2.0 } else { 0.0 };
         // The ticks keep clear of the scrollbar.

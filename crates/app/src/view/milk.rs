@@ -19,9 +19,9 @@ fn m(message: Mlk) -> Message {
     Message::Milk(message)
 }
 
-/// Dark enough behind the controls to read them on any picture, even a white one.
+/// Dark (or light) enough behind the controls to read them on any picture.
 fn shaded<'a>(content: impl Into<Element<'a, Message>>, radius: f32) -> Element<'a, Message> {
-    container(content).style(theme::rounded(radius, Color::from_rgba(0.0, 0.0, 0.0, 0.55))).into()
+    container(content).style(theme::rounded(radius, if theme::light() { Color::from_rgba(1.0, 1.0, 1.0, 0.72) } else { Color::from_rgba(0.0, 0.0, 0.0, 0.55) })).into()
 }
 
 /// The picture, in that spot of the window.
@@ -73,7 +73,7 @@ fn bar(app: &App) -> Element<'_, Message> {
         0 => (None, "Stays on this preset".to_string()),
         seconds => (Some(text(format!("{seconds} s")).size(theme::T_SMALL)), format!("Changes every {seconds} seconds")),
     };
-    let color = if every.is_some() { theme::TEXT } else { theme::DIM };
+    let color = if every.is_some() { theme::text() } else { theme::dim() };
     let next = EVERY.iter().position(|every| *every == prefs.every).map_or(0, |i| (i + 1) % EVERY.len());
     let timer = button(row![icon(Icon::Timer, theme::ICON_PLAYER, color)].push(every).spacing(theme::S1).height(Length::Fill).align_y(Alignment::Center)).height(32).padding([0.0, theme::S2]).style(theme::bare).on_press(m(Mlk::Every(EVERY[next])));
     let timer = super::tip_at(super::bead("milk-every", 16.0, false, timer), tip, tooltip::Position::Top);
@@ -86,7 +86,7 @@ fn bar(app: &App) -> Element<'_, Message> {
 /// Makes a preset a favourite, and shows whether it is one.
 fn heart<'a>(milk: &Milk, preset: usize) -> Element<'a, Message> {
     let on = milk.hearts.binary_search(&preset).is_ok();
-    let look = if on { super::icon_filled(Icon::Heart, theme::ICON_ROW, theme::accent()) } else { icon(Icon::Heart, theme::ICON_ROW, theme::DIM) };
+    let look = if on { super::icon_filled(Icon::Heart, theme::ICON_ROW, theme::accent()) } else { icon(Icon::Heart, theme::ICON_ROW, theme::dim()) };
     let press = button(container(look).center(Length::Fill)).width(32).height(32).padding(0).style(theme::row_button(false)).on_press(m(Mlk::Favourite(preset)));
     super::tip_for(press, if on { "No longer a favourite" } else { "Add to favourites" })
 }
@@ -99,7 +99,7 @@ pub fn card(app: &App) -> Element<'_, Message> {
         n if n > 999 => format!("{},{:03} presets", n / 1000, n % 1000),
         n => format!("{n} presets"),
     };
-    let head = row![text("Presets").size(theme::T_LABEL).font(SEMIBOLD).width(Length::Fill), text(count).size(theme::T_SMALL).color(theme::DIM)].align_y(Alignment::Center);
+    let head = row![text("Presets").size(theme::T_LABEL).font(SEMIBOLD).width(Length::Fill), text(count).size(theme::T_SMALL).color(theme::dim())].align_y(Alignment::Center);
     let find = text_input("Find a preset or who made it", &milk.find).on_input(|words| m(Mlk::Find(words))).padding([6.0, theme::S3]).size(theme::T_BODY).style(theme::input);
 
     // Thousands: only the rows on screen are built.
@@ -114,19 +114,19 @@ pub fn card(app: &App) -> Element<'_, Message> {
     let list = scrollable(list.push(gap(milk.list.len() - to))).id(list_id()).on_scroll(|view| m(Mlk::Scrolled(view.absolute_offset().y))).style(theme::scroll).auto_scroll(true).height(Length::Fill);
     let nothing = milk.list.is_empty().then(|| {
         let words = if milk.find.trim().is_empty() { "No favourites yet. The heart beside a preset adds it here." } else { "Nothing found here. Look under All, or try other words." };
-        container(text(words).size(theme::T_BODY).color(theme::DIM)).padding(theme::S3)
+        container(text(words).size(theme::T_BODY).color(theme::dim())).padding(theme::S3)
     });
     let list = stack![bounce(list, app.motion_on())].push(nothing).width(Length::Fill).height(height);
 
     let chosen = &app.prefs.milk.shelf;
     let shelves = milk.library.shelves().into_iter().map(|shelf| {
         let on = shelf == *chosen;
-        let name = text(shelf.label().to_string()).size(theme::T_BODY).font(if on { SEMIBOLD } else { Font::DEFAULT }).color(if on { theme::accent() } else { theme::TEXT });
+        let name = text(shelf.label().to_string()).size(theme::T_BODY).font(if on { SEMIBOLD } else { Font::DEFAULT }).color(if on { theme::accent() } else { theme::text() });
         button(name).width(Length::Fill).padding([5.0, theme::S2]).style(theme::row_button(on)).on_press(m(Mlk::Shelf(shelf))).into()
     });
     let shelves = scrollable(column(shelves).spacing(1).padding(Padding { right: theme::S2, ..Padding::ZERO })).direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(4).scroller_width(4))).style(theme::scroll).auto_scroll(true);
 
-    let add = row![icon(Icon::Plus, theme::ICON_ROW, theme::DIM), column![text("Add your own…").size(theme::T_BODY), text("Put .milk files in the folder that opens").size(theme::T_SMALL).color(theme::DIM)].spacing(1)];
+    let add = row![icon(Icon::Plus, theme::ICON_ROW, theme::dim()), column![text("Add your own…").size(theme::T_BODY), text("Put .milk files in the folder that opens").size(theme::T_SMALL).color(theme::dim())].spacing(1)];
     column![
         container(head).padding([theme::S1, theme::S2]),
         find,
@@ -140,11 +140,11 @@ pub fn card(app: &App) -> Element<'_, Message> {
 
 fn entry(milk: &Milk, preset: usize) -> Element<'_, Message> {
     let on = preset == milk.now;
-    let (font, color) = if on { (SEMIBOLD, theme::accent()) } else { (Font::DEFAULT, theme::TEXT) };
+    let (font, color) = if on { (SEMIBOLD, theme::accent()) } else { (Font::DEFAULT, theme::text()) };
     let (title, by) = milk.library.title(preset);
     let about = by.into_iter().chain(milk.library.folder(preset).split(['/', '\\'])).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-    let name = column![one_line(title).size(theme::T_BODY).font(font).color(color), one_line(about).size(theme::T_SMALL).color(theme::DIM)].spacing(1).width(Length::Fill).clip(true);
-    let note = milk.library.simplified(preset).then(|| super::tip_for(text("simplified").size(theme::T_CAPTION).color(theme::FAINT), "Looks simpler here than in MilkDrop"));
+    let name = column![one_line(title).size(theme::T_BODY).font(font).color(color), one_line(about).size(theme::T_SMALL).color(theme::dim())].spacing(1).width(Length::Fill).clip(true);
+    let note = milk.library.simplified(preset).then(|| super::tip_for(text("simplified").size(theme::T_CAPTION).color(theme::faint()), "Looks simpler here than in MilkDrop"));
     let line = row![name].push(note).push(heart(milk, preset)).spacing(theme::S2).height(Length::Fill).align_y(Alignment::Center);
     // The right side is wider, for the scrollbar.
     let padding = Padding { left: theme::S2, right: theme::S3, ..Padding::ZERO };

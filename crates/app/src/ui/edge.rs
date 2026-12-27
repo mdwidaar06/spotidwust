@@ -83,7 +83,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Edge<'_, Message>
         let at = layout.bounds();
         let (wide, high) = (3.0, 48.0_f32.min(at.height));
         let bounds = Rectangle { x: at.center_x() - wide / 2.0, y: at.center_y() - high / 2.0, width: wide, height: high };
-        let color = if state.from.is_some() { super::theme::accent() } else { super::theme::DIM };
+        let color = if state.from.is_some() { super::theme::accent() } else { super::theme::dim() };
         renderer.fill_quad(renderer::Quad { bounds, border: Border { radius: 1.5.into(), ..Border::default() }, ..renderer::Quad::default() }, color);
     }
 

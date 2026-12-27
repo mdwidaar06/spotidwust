@@ -11,7 +11,7 @@ use crate::app::saving::Save;
 use crate::app::widget::{self as w, Phase};
 use crate::app::{App, Message, Set, Wgt};
 use crate::gfx::glass::{self, Mode, Scene};
-use crate::prefs::{DrawerTab, Look};
+use crate::prefs::DrawerTab;
 use crate::ui::icons::Icon;
 use crate::ui::pull::pull;
 use crate::ui::slide::slide;
@@ -72,7 +72,7 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
         .cloned();
     let cover: Element<'_, Message> = match handle {
         Some(h) => image(h).width(COVER).height(COVER).border_radius(theme::radius_cover()).into(),
-        None => container(icon(Icon::Music, 24.0, theme::FAINT)).center(COVER).style(theme::rounded(theme::radius_cover(), theme::well())).into(),
+        None => container(icon(Icon::Music, 24.0, theme::faint())).center(COVER).style(theme::rounded(theme::radius_cover(), theme::well())).into(),
     };
 
     let title = item.map(|i| i.name.as_str()).unwrap_or("Nothing playing");
@@ -81,7 +81,7 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
         .unwrap_or_else(|| super::player::idle_line(app));
     let names = column![
         one_line(title).size(theme::T_LABEL).font(SEMIBOLD),
-        one_line(subtitle).size(theme::T_SMALL).color(theme::DIM),
+        one_line(subtitle).size(theme::T_SMALL).color(theme::dim()),
     ]
     .spacing(2)
     .width(Length::Fill)
@@ -141,9 +141,9 @@ fn card(app: &App, scene: Scene) -> Element<'_, Message> {
     let seek = mouse_area(seek).on_right_press(Set::SeekStyle(app.prefs.seek_style.next()).into());
     let remaining = if duration > 0 { time_left(pos, duration) } else { time(0) };
     let seek_row = row![
-        text(time(pos)).size(theme::T_CAPTION).color(theme::DIM).width(36).align_x(iced::alignment::Horizontal::Right),
+        text(time(pos)).size(theme::T_CAPTION).color(theme::dim()).width(36).align_x(iced::alignment::Horizontal::Right),
         seek,
-        text(remaining).size(theme::T_CAPTION).color(theme::DIM).width(36),
+        text(remaining).size(theme::T_CAPTION).color(theme::dim()).width(36),
     ]
     .spacing(theme::S2)
     .align_y(Alignment::Center);
@@ -173,14 +173,14 @@ fn play_button(app: &App, album: Color) -> Element<'_, Message> {
 
 /// Shuffle and repeat: a little smaller than in the bar, lit while on.
 fn toggle_button<'a>(i: Icon, tip: &'a str, message: Message, on: bool) -> Element<'a, Message> {
-    let color = if on { theme::TEXT } else { theme::DIM };
+    let color = if on { theme::text() } else { theme::dim() };
     let b = super::plain_button(icon(i, 16.0, color), 30).on_press(message);
     tip_for(bead(tip, 15.0, on, b), tip)
 }
 
 /// Open the main window, keep on top, close: small, at the top right.
 fn chrome_button<'a>(i: Icon, tip: &'a str, message: Message, on: bool) -> Element<'a, Message> {
-    let color = if on { theme::TEXT } else { theme::DIM };
+    let color = if on { theme::text() } else { theme::dim() };
     let b = super::plain_button(icon(i, 14.0, color), 28).on_press(message);
     // Below: above the top of the window there is no room.
     super::tip_at(bead(tip, 12.0, on, b), super::keyed(tip), tooltip::Position::Bottom)
@@ -193,9 +193,9 @@ fn volume(app: &App) -> Element<'_, Message> {
     let v = app.volume().clamp(0.0, 1.0);
     let i = if v < 0.001 { Icon::VolumeX } else if v < 0.5 { Icon::Volume1 } else { Icon::Volume2 };
     const LINE: f32 = 16.0;
-    let fill = container(Space::new().width(LINE * v).height(2)).style(theme::rounded(1.0, theme::DIM));
-    let line = container(fill).width(LINE).height(2).style(theme::rounded(1.0, theme::with_alpha(theme::FAINT, 0.25)));
-    let glyph = column![icon(i, 16.0, theme::DIM), line].spacing(3).align_x(Alignment::Center);
+    let fill = container(Space::new().width(LINE * v).height(2)).style(theme::rounded(1.0, theme::dim()));
+    let line = container(fill).width(LINE).height(2).style(theme::rounded(1.0, theme::with_alpha(theme::faint(), 0.25)));
+    let glyph = column![icon(i, 16.0, theme::dim()), line].spacing(3).align_x(Alignment::Center);
     let b = super::plain_button(glyph, 32).on_press(Message::ToggleMute);
     let area = mouse_area(bead("widget-volume", 16.0, false, b)).on_middle_press(Message::ToggleMute).on_scroll(|delta| m(Wgt::Volume(delta)));
     super::controls::tip_owned(zone(area, Zone::Dial), super::player::volume_tip(v))
@@ -204,7 +204,7 @@ fn volume(app: &App) -> Element<'_, Message> {
 /// Under the card: the drawer's two tabs and the handle between them.
 fn strip(app: &App) -> Element<'_, Message> {
     let open = app.widget.drawer.is_open();
-    let grip = container(Space::new().width(32).height(4)).style(theme::rounded(2.0, if open { theme::DIM } else { theme::FAINT }));
+    let grip = container(Space::new().width(32).height(4)).style(theme::rounded(2.0, if open { theme::dim() } else { theme::faint() }));
     let handle = pull(container(grip).center_x(64).center_y(20)).on_click(m(Wgt::Handle)).on_pull(|down| m(Wgt::Pull(down)));
     let handle = tip_for(handle, if open { "Pull up or click to close" } else { "Pull down for the queue and lyrics" });
     row![tab(app, DrawerTab::Queue), Space::new().width(Length::Fill), handle, Space::new().width(Length::Fill), tab(app, DrawerTab::Lyrics)]
@@ -220,7 +220,7 @@ fn tab(app: &App, tab: DrawerTab) -> Element<'_, Message> {
         DrawerTab::Queue => (Icon::ListMusic, "Queue", "Queue (Ctrl Shift Q)"),
         DrawerTab::Lyrics => (Icon::MicVocal, "Lyrics", "Lyrics (Ctrl Shift L)"),
     };
-    let color = if on { theme::TEXT } else { theme::DIM };
+    let color = if on { theme::text() } else { theme::dim() };
     let b = button(row![icon(i, 13.0, color), text(label).size(theme::T_SMALL).color(color)].spacing(5).align_y(Alignment::Center))
         .padding([3.0, theme::S2])
         .style(move |_, status| button::Style {
@@ -248,8 +248,8 @@ fn drawer(app: &App, scene: Scene) -> Element<'_, Message> {
         }
     };
     let content = container(body).padding(w::DRAWER_PAD).width(Length::Fill).height(w::DRAWER);
-    // Darker than the card, so many lines of text read easily over the gradient.
-    let tint = if theme::look() == Look::Acrylic { [0.165, 0.165, 0.17] } else { [0.06, 0.06, 0.075] };
+    // Plainer than the card, so many lines of text read easily over the gradient.
+    let tint = theme::glass_tint();
     let mode = Mode::Glass { radius: theme::radius(), tint, tint_amount: 0.45, refraction: 0.0, blur: 0.0 };
     glass::glass(key_of("widget-drawer"), mode, scene, content).shadow(w::MARGIN).painted().into()
 }

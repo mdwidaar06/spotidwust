@@ -27,7 +27,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     ];
     all.extend(PALETTES.iter().map(|s| Tile { picture: palette(s.colours), label: s.name, on: in_use.is_some() && own.is_none() && p.palette == s.key, message: Set::Palette(s.key.to_string()).into() }));
     all.extend(p.palettes.iter().enumerate().map(|(i, mine)| Tile { picture: palette(mine.colours()), label: &mine.name, on: own == Some(i), message: Set::Palette(mine.key()).into() }));
-    let plus = container(icon(Icon::Plus, 18.0, theme::DIM)).center(Length::Fill).style(theme::rounded(SWATCH_RADIUS, theme::well()));
+    let plus = container(icon(Icon::Plus, 18.0, theme::dim())).center(Length::Fill).style(theme::rounded(SWATCH_RADIUS, theme::well()));
     all.push(Tile { picture: plus.into(), label: "New palette", on: false, message: Set::PaletteNew.into() });
 
     // What the chosen one lets you change.
@@ -120,7 +120,7 @@ fn editor<'a>(app: &'a App, index: usize, colours: Colours) -> Element<'a, Messa
     let hex = colours[slot].hex();
     let typed = editing.code.clone().unwrap_or(hex);
     let code = text_input("#rrggbb", &typed).on_input(|s| Set::PaletteCode(s).into()).padding([6.0, theme::S2 + 2.0]).size(theme::T_BODY).width(104).style(theme::input);
-    let about = column![text(SLOTS[slot].0).size(theme::T_LABEL).font(SEMIBOLD), text(SLOTS[slot].1).size(theme::T_SMALL).color(theme::DIM), code].spacing(theme::S2);
+    let about = column![text(SLOTS[slot].0).size(theme::T_LABEL).font(SEMIBOLD), text(SLOTS[slot].1).size(theme::T_SMALL).color(theme::dim()), code].spacing(theme::S2);
     let pick: Element<'a, Message> = if stacked {
         column![wheel, about].spacing(theme::S3).into()
     } else {
@@ -135,10 +135,10 @@ fn chip<'a>(slot: usize, c: Rgb, on: bool) -> Element<'a, Message> {
     let fill = color(c);
     let disc = container(Space::new().width(26).height(26)).style(move |_| container::Style {
         background: Some(fill.into()),
-        border: Border { radius: 999.0.into(), width: 1.0, color: Color::from_rgba(1.0, 1.0, 1.0, 0.18) },
+        border: Border { radius: 999.0.into(), width: 1.0, color: theme::wash(0.18) },
         ..container::Style::default()
     });
-    let label = text(SLOTS[slot].0).size(theme::T_SMALL).font(if on { SEMIBOLD } else { Font::DEFAULT }).color(if on { theme::TEXT } else { theme::DIM });
+    let label = text(SLOTS[slot].0).size(theme::T_SMALL).font(if on { SEMIBOLD } else { Font::DEFAULT }).color(if on { theme::text() } else { theme::dim() });
     button(row![disc, label].spacing(theme::S2).align_y(Alignment::Center))
         .padding([theme::S1 + 2.0, theme::S2 + 2.0])
         .width(Length::Fill)
@@ -161,7 +161,7 @@ fn swatches(app: &App) -> Element<'_, Message> {
                 border: Border {
                     radius: 999.0.into(),
                     width: if on { 2.0 } else if matches!(status, button::Status::Hovered) { 1.5 } else { 0.0 },
-                    color: if on { theme::TEXT } else { theme::with_alpha(theme::TEXT, 0.5) },
+                    color: if on { theme::text() } else { theme::with_alpha(theme::text(), 0.5) },
                 },
                 ..button::Style::default()
             })

@@ -3,7 +3,7 @@ use super::milk::Mlk;
 use super::panel::LyricsView;
 use super::{App, Message, Page};
 use crate::prefs::{
-    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, BarButton, Corners, FrameRate, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, Reaction, SeekStyle, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle,
+    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, BarButton, Corners, FrameRate, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, Reaction, SeekStyle, Shade, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle,
 };
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{window, Task};
@@ -239,6 +239,7 @@ pub enum Set {
     /// A theme, or your own mix again.
     Styles(Styles),
     Surprise,
+    Shade(Shade),
     Look(Look),
     Typeface(Typeface),
     /// A font of your own in place of the typeface.
@@ -444,6 +445,11 @@ impl App {
                 let styles = Styles::random(seed);
                 self.prefs.surprise = Some(styles);
                 self.prefs.set_styles(styles);
+            }
+            Set::Shade(shade) => {
+                self.prefs.shade = shade;
+                let asked = if shade == Shade::System { crate::platform::shade::now().map(Message::SystemShade) } else { Task::none() };
+                return Task::batch([asked, self.restyle(), self.reshade()]);
             }
             Set::Look(look) => self.prefs.look = look,
             Set::Typeface(face) => {

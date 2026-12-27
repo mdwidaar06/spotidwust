@@ -60,7 +60,9 @@ const WAVE_SPEED: f32 = 3.2;
 const WAVE_FRAME: Duration = Duration::from_millis(33);
 
 /// The part not played.
-const TRACK: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.18);
+fn unplayed() -> Color {
+    super::theme::wash(0.18)
+}
 
 pub fn slider<'a, Message>(value: f32, on_change: impl Fn(f32) -> Message + 'a) -> Slider<'a, Message> {
     Slider {
@@ -72,7 +74,7 @@ pub fn slider<'a, Message>(value: f32, on_change: impl Fn(f32) -> Message + 'a) 
         width: Length::Fill,
         height: 18.0,
         vertical: false,
-        color: Color::WHITE,
+        color: super::theme::text(),
         ramp: None,
         wave: None,
         wave_len: 0,
@@ -102,7 +104,7 @@ impl<Message> Slider<'_, Message> {
         let rest = Rectangle::new(Point::new(b.x + at + CLEAR, b.y + middle - LINE / 2.0), Size::new((b.width - at - CLEAR).max(0.0), LINE));
         let round = Border { radius: (LINE / 2.0).into(), ..Border::default() };
         if rest.width > 0.0 {
-            renderer.fill_quad(Quad { bounds: rest, border: round, ..Quad::default() }, Background::Color(TRACK));
+            renderer.fill_quad(Quad { bounds: rest, border: round, ..Quad::default() }, Background::Color(unplayed()));
         }
         let end = at - CLEAR - LINE / 2.0;
         if end > LINE / 2.0 {
@@ -370,7 +372,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
                 let h = (peak * max_h).max(2.0);
                 let x = b.x + i as f32 * (bar_w + gap);
                 let played = (i as f32 + 0.5) / n as f32 <= v;
-                let color = if played { self.at((i as f32 + 0.5) / n as f32) } else { Color::from_rgba(1.0, 1.0, 1.0, if active { 0.34 } else { 0.24 }) };
+                let color = if played { self.at((i as f32 + 0.5) / n as f32) } else { super::theme::wash(if active { 0.34 } else { 0.24 }) };
                 if style == SeekStyle::Blocks {
                     // Whole blocks, stacked from the bottom.
                     let rows = ((b.height + 1.5) / BLOCK).floor().max(1.0);
@@ -401,7 +403,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
                         border: Border { radius: 1.0.into(), ..Border::default() },
                         ..Quad::default()
                     },
-                    Background::Color(Color::WHITE),
+                    Background::Color(super::theme::text()),
                 );
             }
             return;
@@ -424,7 +426,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Slider<'_, Messag
             (track, fill, Point::new(b.x + v * b.width, b.center_y()))
         };
         let round = Border { radius: super::theme::round(thickness / 2.0).into(), ..Border::default() };
-        renderer.fill_quad(Quad { bounds: track, border: round, ..Quad::default() }, Background::Color(TRACK));
+        renderer.fill_quad(Quad { bounds: track, border: round, ..Quad::default() }, Background::Color(unplayed()));
         let paint = match self.ramp {
             // The colours of the whole bar, as far as the part played goes.
             Some(_) if !self.vertical && fill.width > 0.0 => {

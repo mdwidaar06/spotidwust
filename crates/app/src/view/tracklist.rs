@@ -10,7 +10,7 @@ use crate::ui::icons::Icon;
 use crate::ui::line::one_line;
 use crate::ui::theme;
 use iced::widget::{button, column, container, image, mouse_area, scrollable, stack, text, Space};
-use iced::{Alignment, Background, Border, Color, Element, Length};
+use iced::{Alignment, Background, Border, Element, Length};
 
 /// Cover thumbnails in rows (Spotify-like density).
 const THUMB: f32 = 36.0;
@@ -22,7 +22,7 @@ pub fn list<'a>(app: &'a App, page: Page, list: &'a TrackList) -> Element<'a, Me
         return skeleton();
     }
     if let Some(e) = &list.error {
-        return container(text(format!("Couldn't load this: {e}")).color(theme::DIM)).padding(24).into();
+        return container(text(format!("Couldn't load this: {e}")).color(theme::dim())).padding(24).into();
     }
     let range = list.window();
     let mut rows = Vec::with_capacity(range.len() + 2);
@@ -48,7 +48,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     let hovered = list.is_some_and(|l| l.hovered == Some(index));
     let playing = app.player.item.as_ref().is_some_and(|i| i.uri == item.uri);
     let show_album = wide && !matches!(page, Page::Album(_));
-    let accent = if playing { theme::accent() } else { theme::TEXT };
+    let accent = if playing { theme::accent() } else { theme::text() };
     let number: Element<'a, Message> = if hovered {
         // One click plays the song (or pauses and resumes the one playing), as in Spotify.
         let (glyph, press) = if playing {
@@ -56,7 +56,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
         } else {
             (Icon::Play, Message::PlayRow(page, index))
         };
-        button(super::icon_filled(glyph, theme::ICON_ROW - 2.0, if playing { theme::accent() } else { theme::TEXT }))
+        button(super::icon_filled(glyph, theme::ICON_ROW - 2.0, if playing { theme::accent() } else { theme::text() }))
             .padding(4)
             .style(|_, st| button::Style {
                 background: matches!(st, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(theme::hover())),
@@ -68,7 +68,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     } else if playing && app.player.playing {
         icon(Icon::AudioLines, theme::ICON_ROW, theme::accent())
     } else {
-        text(index + 1).size(theme::T_BODY).color(if playing { theme::accent() } else { theme::FAINT }).into()
+        text(index + 1).size(theme::T_BODY).color(if playing { theme::accent() } else { theme::faint() }).into()
     };
     let thumb: Element<'a, Message> = match app.covers.thumb(item.image.as_deref()) {
         Some(h) => image(h).width(THUMB).height(THUMB).border_radius(theme::round(4.0)).into(),
@@ -81,7 +81,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
         None => {
             for (i, a) in item.artists.iter().enumerate() {
                 if i > 0 {
-                    artists = artists.push(one_line(", ").size(theme::T_SMALL).color(theme::DIM));
+                    artists = artists.push(one_line(", ").size(theme::T_SMALL).color(theme::dim()));
                 }
                 artists = artists.push(link(a.name.as_str(), Sid::new(&a.id).map(Page::Artist)));
             }
@@ -108,7 +108,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
     }
     // Spotify's add button: a plus on the hovered row, a tick on saved songs.
     content = content.push(super::save_in::row_button(app, item, hovered || selected));
-    content = content.push(text(time(item.duration_ms)).size(theme::T_BODY).color(theme::DIM).width(44));
+    content = content.push(text(time(item.duration_ms)).size(theme::T_BODY).color(theme::dim()).width(44));
     let bg = if selected { Some(theme::active()) } else if hovered { Some(theme::hover()) } else { None };
     let body = container(content).padding([0.0, theme::S2]).height(ROW_HEIGHT).width(Length::Fill).align_y(Alignment::Center).style(move |_| container::Style {
         background: bg.map(Background::Color),
@@ -143,7 +143,7 @@ pub fn row<'a>(app: &'a App, page: Page, index: usize, item: &'a spotidwid_core:
 
 /// The "E" of an explicit song or episode.
 pub fn explicit<'a>() -> Element<'a, Message> {
-    container(text("E").size(9).color(Color::BLACK)).padding([1, 4]).style(theme::rounded(3.0, theme::DIM)).into()
+    container(text("E").size(9).color(theme::on(theme::text()))).padding([1, 4]).style(theme::rounded(3.0, theme::dim())).into()
 }
 
 /// A name that opens its page (an artist or a podcast): dim, brighter on hover.
@@ -158,18 +158,18 @@ pub fn link_sized<'a>(name: &'a str, page: Option<Page>, size: f32) -> Element<'
         Some(p) => button(label)
             .padding(0)
             .style(|_, st| button::Style {
-                text_color: if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::TEXT } else { theme::DIM },
+                text_color: if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::text() } else { theme::dim() },
                 ..button::Style::default()
             })
             .on_press(Message::Go(p))
             .into(),
-        None => label.color(theme::DIM).into(),
+        None => label.color(theme::dim()).into(),
     }
 }
 
 /// Grey placeholders while a list loads.
 pub fn skeleton<'a>() -> Element<'a, Message> {
-    let bar = |w: f32| container(Space::new()).width(w).height(10).style(theme::rounded(5.0, Color::from_rgba(1.0, 1.0, 1.0, 0.07)));
+    let bar = |w: f32| container(Space::new()).width(w).height(10).style(theme::rounded(5.0, theme::wash(0.07)));
     column((0..8).map(|i| {
         iced::widget::row![
             container(Space::new()).width(THUMB).height(THUMB).style(theme::rounded(4.0, theme::well())),

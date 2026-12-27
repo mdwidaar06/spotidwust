@@ -149,10 +149,9 @@ fn on_entry<'a>(e: impl std::borrow::Borrow<Entry> + 'a) -> impl Fn(Point) -> Me
 /// what is under it, or on a raised card in the looks without glass.
 /// `key` must be unique among the glass on screen at once.
 pub fn floating<'a>(key: &str, radius: f32, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    // Dark enough that rows of text read easily over whatever is under them.
     let mode = match theme::look() {
-        Look::Acrylic => Mode::Glass { radius, tint: [0.165, 0.165, 0.17], tint_amount: 0.76, refraction: 0.0, blur: 24.0 },
-        _ => Mode::Glass { radius, tint: [0.055, 0.055, 0.07], tint_amount: 0.58, refraction: 22.0, blur: 14.0 },
+        Look::Acrylic => Mode::Glass { radius, tint: theme::glass_tint(), tint_amount: 0.76, refraction: 0.0, blur: 24.0 },
+        _ => Mode::Glass { radius, tint: theme::glass_tint(), tint_amount: 0.58, refraction: 22.0, blur: 14.0 },
     };
     glass::glass(key_of(key), mode, scene(), content).into()
 }
@@ -173,7 +172,7 @@ fn plain_button<'a>(content: impl Into<Element<'a, Message>>, size: u32) -> butt
 
 /// A round icon button with a bead on hover and a hover tooltip.
 pub fn icon_button<'a>(i: Icon, tip: &'a str, message: Message, active: bool) -> Element<'a, Message> {
-    let color = if active { theme::TEXT } else { theme::DIM };
+    let color = if active { theme::text() } else { theme::dim() };
     let b = plain_button(icon(i, theme::ICON_PLAYER, color), 32).on_press(message);
     tip_for(bead(tip, 16.0, active, b), tip)
 }
@@ -334,7 +333,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     // title bar.
     let free = || Space::new().width(Length::Fill);
     let home = tip_for(
-        button(container(icon(Icon::House, theme::ICON_PLAYER, if app.page == Page::Home { theme::TEXT } else { theme::DIM })).center(Length::Fill))
+        button(container(icon(Icon::House, theme::ICON_PLAYER, if app.page == Page::Home { theme::text() } else { theme::dim() })).center(Length::Fill))
             .width(32)
             .height(32)
             .padding(0)
@@ -353,7 +352,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
             style.border.radius = theme::round(999.0).into();
             style
         });
-    let glass_icon = container(icon(Icon::Search, theme::ICON_ROW, theme::DIM)).padding(Padding { left: 12.0, ..Padding::ZERO }).center_y(Length::Fill);
+    let glass_icon = container(icon(Icon::Search, theme::ICON_ROW, theme::dim())).padding(Padding { left: 12.0, ..Padding::ZERO }).center_y(Length::Fill);
     // A small pill until it's clicked (or Ctrl K), then it springs open from
     // the middle; clicking away from an empty field folds it again.
     let open = app.search_open || !app.search.query.is_empty();
@@ -362,14 +361,14 @@ fn title_bar(app: &App) -> Element<'_, Message> {
     let search: Element<'_, Message> = if open {
         let mut search = stack![field, glass_icon];
         if !app.search.query.is_empty() {
-            let clear = plain_button(icon(Icon::X, 14.0, theme::DIM), 28).on_press(Message::SearchClear);
+            let clear = plain_button(icon(Icon::X, 14.0, theme::dim()), 28).on_press(Message::SearchClear);
             search = search.push(container(clear).align_right(Length::Fill).center_y(Length::Fill).padding(Padding { right: 4.0, ..Padding::ZERO }));
         }
         container(search).width(width).height(32).clip(true).into()
     } else {
         let pill = button(
             container(
-                row![icon(Icon::Search, theme::ICON_ROW, theme::DIM), one_line("Search").size(theme::T_BODY).color(theme::DIM)]
+                row![icon(Icon::Search, theme::ICON_ROW, theme::dim()), one_line("Search").size(theme::T_BODY).color(theme::dim())]
                     .spacing(theme::S2)
                     .align_y(Alignment::Center),
             )
@@ -437,7 +436,7 @@ const BUTTON_GAP: f32 = 2.0;
 pub const MAXIMIZE_BUTTON: crate::platform::frame::Button = crate::platform::frame::Button { from_right: BUTTON_WIDTH + BUTTON_GAP, width: BUTTON_WIDTH, height: TITLE_BAR };
 
 fn window_button(i: Icon, message: Message, close: bool) -> Element<'static, Message> {
-    button(container(icon(i, theme::ICON_ROW, theme::DIM)).center(Length::Fill))
+    button(container(icon(i, theme::ICON_ROW, theme::dim())).center(Length::Fill))
         .width(BUTTON_WIDTH)
         .height(TITLE_BAR)
         .padding(0)
@@ -455,7 +454,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     let items: [(Page, Icon, &str); 3] = [(Page::Home, Icon::House, "Home"), (Page::Search, Icon::Search, "Search"), (Page::Library, Icon::LibraryBig, "Your Library")];
     let nav_button = |page: Page, i: Icon, label: &'static str| -> Element<'_, Message> {
         let selected = app.page == page;
-        let color = if selected { theme::TEXT } else { theme::DIM };
+        let color = if selected { theme::text() } else { theme::dim() };
         let accent = if selected && theme::look() != Look::Clean { theme::accent() } else { color };
         let content: Element<'_, Message> = if narrow {
             container(icon(i, 18.0, accent)).center(Length::Fill).into()
@@ -523,7 +522,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
 
     let collapse = !app.sidebar_collapsed();
     let hint = if collapse { "Collapse to covers (Ctrl B)" } else { "Expand Your Library (Ctrl B)" };
-    let toggle = button(container(icon(if narrow { Icon::PanelLeftOpen } else { Icon::PanelLeftClose }, theme::ICON_ROW, theme::DIM)).center(Length::Fill))
+    let toggle = button(container(icon(if narrow { Icon::PanelLeftOpen } else { Icon::PanelLeftClose }, theme::ICON_ROW, theme::dim())).center(Length::Fill))
         .width(26)
         .height(26)
         .padding(0)
@@ -532,7 +531,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     let head: Element<'_, Message> = if narrow {
         container(tip_side(toggle, hint)).center_x(Length::Fill).into()
     } else {
-        row![one_line("Browse").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD), space::horizontal(), tip_for(toggle, hint)]
+        row![one_line("Browse").size(theme::T_CAPTION).color(theme::dim()).font(SEMIBOLD), space::horizontal(), tip_for(toggle, hint)]
             .align_y(Alignment::Center)
             .padding(Padding { top: 0.0, right: theme::S1, bottom: 0.0, left: theme::S3 })
             .into()
@@ -566,11 +565,11 @@ fn drop_style(target: bool) -> iced::widget::container::Style {
 /// or playlists on one to add them. Virtualised like every long list.
 /// Collapsed, each playlist is just its cover, named in a tooltip.
 fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
-    let new = button(container(icon(Icon::Plus, theme::ICON_ROW, theme::DIM)).center(Length::Fill)).width(28).height(28).padding(0).style(theme::row_button(false)).on_press(Message::Lib(Lib::NewPlaylist));
+    let new = button(container(icon(Icon::Plus, theme::ICON_ROW, theme::dim())).center(Length::Fill)).width(28).height(28).padding(0).style(theme::row_button(false)).on_press(Message::Lib(Lib::NewPlaylist));
     let head: Element<'_, Message> = if narrow {
         container(tip_side(new, "New playlist")).center_x(Length::Fill).into()
     } else {
-        row![one_line("Your playlists").size(theme::T_CAPTION).color(theme::DIM).font(SEMIBOLD), space::horizontal(), tip_for(new, "New playlist")]
+        row![one_line("Your playlists").size(theme::T_CAPTION).color(theme::dim()).font(SEMIBOLD), space::horizontal(), tip_for(new, "New playlist")]
             .align_y(Alignment::Center)
             .padding(Padding { top: 0.0, right: theme::S1, bottom: 0.0, left: theme::S3 })
             .into()
@@ -590,7 +589,7 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
         let (size, radius) = if narrow { (48.0, 6.0) } else { (32.0, 4.0) };
         let thumb: Element<'_, Message> = match p.thumb().and_then(|u| app.covers.get(&u).cloned()) {
             Some(h) => iced::widget::image(h).width(size).height(size).border_radius(theme::round(radius)).into(),
-            None => container(icon(Icon::ListMusic, if narrow { 18.0 } else { 14.0 }, theme::FAINT)).center(size).style(theme::rounded(radius, theme::well())).into(),
+            None => container(icon(Icon::ListMusic, if narrow { 18.0 } else { 14.0 }, theme::faint())).center(size).style(theme::rounded(radius, theme::well())).into(),
         };
         let open = open(p);
         let b: Element<'_, Message> = if narrow {
@@ -598,8 +597,8 @@ fn sidebar_playlists(app: &App, narrow: bool) -> Element<'_, Message> {
             tip_side(b, p.name.as_str())
         } else {
             let label = column![
-                one_line(p.name.as_str()).size(theme::T_BODY).color(if active { theme::accent() } else { theme::TEXT }),
-                one_line(p.creator.as_str()).size(theme::T_CAPTION).color(theme::DIM),
+                one_line(p.name.as_str()).size(theme::T_BODY).color(if active { theme::accent() } else { theme::text() }),
+                one_line(p.creator.as_str()).size(theme::T_CAPTION).color(theme::dim()),
             ]
             .width(Length::Fill)
             .clip(true);
@@ -643,8 +642,8 @@ fn sidebar_liked(app: &App, narrow: bool, row_h: f32) -> Element<'_, Message> {
         let count = app.liked_count();
         let sub = if count == 1 { "Playlist · 1 song".to_string() } else { format!("Playlist · {count} songs") };
         let label = column![
-            one_line("Liked Songs").size(theme::T_BODY).color(if active { theme::accent() } else { theme::TEXT }),
-            row![icon_filled(Icon::Pin, 10.0, theme::accent()), one_line(sub).size(theme::T_CAPTION).color(theme::DIM)].spacing(theme::S1).align_y(Alignment::Center),
+            one_line("Liked Songs").size(theme::T_BODY).color(if active { theme::accent() } else { theme::text() }),
+            row![icon_filled(Icon::Pin, 10.0, theme::accent()), one_line(sub).size(theme::T_CAPTION).color(theme::dim())].spacing(theme::S1).align_y(Alignment::Center),
         ]
         .width(Length::Fill)
         .clip(true);

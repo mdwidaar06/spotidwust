@@ -165,7 +165,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Sheet<'_, Message
         if depth > 0.0 {
             renderer.with_layer(clip, |renderer| {
                 let line = Rectangle { height: 1.0, ..shown };
-                renderer.fill_quad(renderer::Quad { bounds: line, ..Default::default() }, Color::from_rgba(1.0, 1.0, 1.0, 0.14 * depth));
+                renderer.fill_quad(renderer::Quad { bounds: line, ..Default::default() }, super::theme::wash(0.14 * depth));
             });
         }
     }

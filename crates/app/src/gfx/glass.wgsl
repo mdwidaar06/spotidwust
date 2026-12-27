@@ -37,7 +37,7 @@ struct Uniforms {
     palette_a: vec4<f32>,
     // Third gradient colour (rgb) and how much brighter the bass makes them (a).
     palette_b: vec4<f32>,
-    // Nothing, background style, surface style (0 lens, 1 acrylic), nothing.
+    // Whether the window is light, background style, surface style (0 lens, 1 acrylic), nothing.
     style: vec4<f32>,
     // The copied part of the frame, in pixels: x, y, width, height.
     region: vec4<f32>,
@@ -139,6 +139,12 @@ fn spotlight(q: vec2<f32>, size: vec2<f32>, t: f32) -> vec4<f32> {
     return vec4<f32>(colour, clamp(core + ring, 0.0, 1.0));
 }
 
+// A colour with as much white in it as dark text over it needs.
+fn paled(c: vec3<f32>, least: f32) -> vec3<f32> {
+    let light = luminance(c);
+    return mix(c, vec3<f32>(1.0), clamp((least - light) / max(1.0 - light, 1e-3), 0.0, 1.0));
+}
+
 // The window's background at p, without the visualiser or the dithering.
 fn ground(p: vec2<f32>) -> vec3<f32> {
     let size = u.viewport.xy;
@@ -157,10 +163,18 @@ fn ground(p: vec2<f32>) -> vec3<f32> {
             g = flow(p, size, t);
         }
         let bass = u.palette_b.w;
+        if u.style.x > 0.5 {
+            // Pale on a light window; a kick lets a little more colour in.
+            col = mix(col, paled(g.rgb, 0.8 - 0.08 * bass), g.a * u.album.a * 0.9);
+            return col;
+        }
         // Kept deep so text on the panels stays readable; brighter on a kick.
         col = mix(col, g.rgb * (0.52 + 0.24 * bass), g.a * u.album.a);
         // A soft glow that breathes with the bass.
         col += g.rgb * g.a * bass * 0.07 * u.album.a;
+    }
+    if u.style.x > 0.5 {
+        return col;
     }
     // A soft vignette keeps the edges calm.
     let v = q - 0.5;
@@ -177,6 +191,10 @@ fn dither(p: vec2<f32>) -> vec3<f32> {
 // Its light laid over what is `below`.
 fn visualiser(below: vec3<f32>, p: vec2<f32>) -> vec3<f32> {
     let light = viz_light(p);
+    if u.style.x > 0.5 {
+        // On a light window its bodies are pale too, for the dark words over them.
+        return mix(below, paled(light.rgb / max(light.a, 1e-3), 0.66), clamp(light.a, 0.0, 1.0));
+    }
     return below * (1.0 - light.a) + light.rgb;
 }
 
@@ -202,7 +220,7 @@ fn outward(p: vec2<f32>, half_size: vec2<f32>, r: f32) -> vec2<f32> {
 fn shadow(local: vec2<f32>, half_size: vec2<f32>, r: f32) -> f32 {
     let reach = max(u.extra.x, 1.0);
     let sd = sd_round_rect(local - vec2<f32>(0.0, reach * 0.22), half_size, r);
-    return ((1.0 - smoothstep(-reach * 0.15, reach * 0.85, sd)) * 0.32 + (1.0 - smoothstep(-2.0, reach * 0.4, sd)) * 0.08) * u.extra.y;
+    return ((1.0 - smoothstep(-reach * 0.15, reach * 0.85, sd)) * 0.32 + (1.0 - smoothstep(-2.0, reach * 0.4, sd)) * 0.08) * u.extra.y * select(1.0, 0.45, u.style.x > 0.5);
 }
 
 // Light along the rim: from the top left, with a weaker echo from the
@@ -219,7 +237,7 @@ fn rim_light(n: vec2<f32>, d: f32) -> f32 {
 
 // The hairline round an acrylic surface, `d` px inside its edge.
 fn hairline(d: f32) -> f32 {
-    return (1.0 - smoothstep(0.5, 1.5, d)) * 0.085;
+    return (1.0 - smoothstep(0.5, 1.5, d)) * select(0.085, -0.11, u.style.x > 0.5);
 }
 
 fn luminance(c: vec3<f32>) -> f32 {
@@ -262,6 +280,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         col += grain * 0.028 + hairline(-sd);
     } else {
         col += rim_light(outward(local, half_size, u.params.x), -sd) * 0.6;
+        col += min(hairline(-sd), 0.0);
     }
     return vec4<f32>(col * cover, cover + dark);
 }
@@ -356,6 +375,15 @@ fn fs_lens(in: VsOut) -> @location(0) vec4<f32> {
     let clear = smoothstep(0.05, 0.55, t) * (1.0 - 0.85 * smoothstep(0.55, 1.0, t));
     var col = mix(soft, sharp, clear * 0.75);
     col = max(mix(vec3<f32>(luminance(col)), col, 1.25), vec3<f32>(0.0));
+    let music = viz_light(at / scale + shift / scale * 0.5);
+    if u.style.x > 0.5 {
+        // A light glass holds back what is dark under it instead, the
+        // visualiser's bodies too, and has a thin dark line round it.
+        col = mix(paled(col, 0.72), u.tint.rgb, u.params.w);
+        col = mix(col, paled(music.rgb / max(music.a, 1e-3), 0.62), clamp(music.a, 0.0, 1.0) * 0.8);
+        col *= 1.0 - 0.07 * (smoothstep(0.6, 2.2, d) - smoothstep(2.2, 6.0, d));
+        return laid(on, col + rim_light(n, d) * 0.5 + hairline(d));
+    }
     // Bright things under it are held back, so text on it stays readable:
     // nothing comes through lighter than a mid grey, whatever the cover.
     let light = luminance(col);
@@ -365,7 +393,6 @@ fn fs_lens(in: VsOut) -> @location(0) vec4<f32> {
     // own: its bodies stay dark enough for the text over them, in their full
     // colour, and only the line along a surface and the tips of bars, a few
     // pixels wide, are let through as light.
-    let music = viz_light(at / scale + shift / scale * 0.5);
     let allowed = 0.29 * music.a + 0.42 * vz_spark.a;
     let held = min(1.0, allowed / max(luminance(music.rgb), 1e-3));
     col = col * (1.0 - music.a * 0.8) + music.rgb * held;
@@ -384,14 +411,19 @@ fn into(at: vec2<f32>) -> f32 {
     return way.x * way.y;
 }
 
-// Behind words: what is there goes soft, and only what is bright gets a little darker.
+// Behind words: what is there goes soft, and only what is bright gets a little darker
+// (on a light window, what is dark a little lighter).
 @fragment
 fn fs_haze(in: VsOut) -> @location(0) vec4<f32> {
     let at = copied(in.position.xy);
     let sharp = textureSampleLevel(source, smooth_sampler, at, 0.0);
     var soft = textureSampleLevel(blurred, smooth_sampler, at, 0.0).rgb;
     let light = luminance(soft);
-    soft *= min(1.0, (0.2 + 0.45 * light) / max(light, 1e-3));
+    if u.style.x > 0.5 {
+        soft = paled(soft, 0.7);
+    } else {
+        soft *= min(1.0, (0.2 + 0.45 * light) / max(light, 1e-3));
+    }
     return vec4<f32>(mix(sharp.rgb, soft + dither(in.position.xy), into(in.position.xy)), sharp.a);
 }
 

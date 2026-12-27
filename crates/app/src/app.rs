@@ -11,7 +11,7 @@ use crate::covers::{self, Covers};
 use crate::gfx::glass::Scene;
 use crate::live::{self, Pace, Playhead};
 use crate::platform::{self, media, usage::Usage, Ext};
-use crate::prefs::{FrameRate, Geometry, Look, Prefs, Styles};
+use crate::prefs::{Shade, FrameRate, Geometry, Look, Prefs, Styles};
 use crate::ui::spring::{Clock, Spring};
 use iced::keyboard::{self, key::Named, Key, Modifiers};
 use iced::widget::operation::{self as op, AbsoluteOffset};
@@ -364,6 +364,8 @@ pub enum Message {
     Minimized(Option<bool>),
     /// Nothing of the window can be seen, or some of it again.
     Covered(bool),
+    /// The system is light (or dark), if it says.
+    SystemShade(Option<bool>),
     PlatformReady { see_through: bool, hwnd: Option<usize> },
     /// The app has been up long enough to say that it started.
     Started,
@@ -637,7 +639,8 @@ impl App {
             return (app, Task::batch([open, bus, page, panel]));
         }
         let look = app.plan_look();
-        (app, Task::batch([open, auth, bus, look]))
+        let shade = if app.prefs.shade == Shade::System { platform::shade::now().map(Message::SystemShade) } else { Task::none() };
+        (app, Task::batch([open, auth, bus, look, shade]))
     }
 
     fn quit(&self) -> Task<Message> {
@@ -1243,6 +1246,26 @@ impl App {
         drawn
     }
 
+    /// Whether the windows are light now. With MilkDrop behind the app they
+    /// are dark: its pictures are, and dark words couldn't be read over them.
+    pub fn light(&self) -> bool {
+        let wanted = match self.prefs.shade {
+            Shade::Dark => false,
+            Shade::Light => true,
+            Shade::System => self.prefs.system_light,
+        };
+        wanted && !self.milk_behind()
+    }
+
+    /// The windows turned light or dark: the colours behind them follow, and
+    /// Windows' own material does.
+    pub(crate) fn reshade(&mut self) -> Task<Message> {
+        self.apply_colors();
+        let Some(id) = self.window.filter(|_| self.see_through) else { return Task::none() };
+        let (effect, light) = (self.core.settings().window_effect, self.light());
+        window::run(id, move |w| platform::vibrancy::apply(w, &effect, light)).discard()
+    }
+
     /// Copies animated values into the scene the shaders read.
     fn sync_scene(&mut self) {
         self.scene.album = [self.motion.album[0].value, self.motion.album[1].value, self.motion.album[2].value];
@@ -1252,6 +1275,9 @@ impl App {
         self.scene.look = look;
         self.scene.background = self.prefs.background;
         self.scene.motion = self.motion_on();
+        let light = self.light();
+        self.scene.light = light;
+        crate::ui::theme::set_light(light);
         crate::ui::theme::set_look(look);
         crate::ui::theme::set_accent(self.accent_source());
         let base = crate::ui::theme::ground();
@@ -1330,9 +1356,9 @@ impl App {
             Message::Widget(w) => return self.widget_update(w),
             Message::WindowOpened(id) => {
                 self.window = Some(id);
-                let effect = self.core.settings().window_effect;
+                let (effect, light) = (self.core.settings().window_effect, self.light());
                 let platform = window::run(id, move |w| {
-                    let see_through = platform::vibrancy::apply(w, &effect);
+                    let see_through = platform::vibrancy::apply(w, &effect, light);
                     let hwnd = hwnd_of(w);
                     (see_through, hwnd)
                 })
@@ -1449,6 +1475,15 @@ impl App {
                 // closing to the tray takes the focus away and asks this.
                 if let Some(m) = m {
                     self.visible = !m && !self.in_tray && !self.covered;
+                }
+            }
+            Message::SystemShade(light) => {
+                let light = light.unwrap_or(false);
+                if light != self.prefs.system_light {
+                    self.prefs.system_light = light;
+                    self.save_prefs();
+                    self.sync_scene();
+                    return self.reshade();
                 }
             }
             Message::Covered(covered) => {
@@ -2164,6 +2199,9 @@ impl App {
             );
         }
         subs.push(Subscription::run(crate::gfx::programs::ready).map(|()| Message::DrawAgain));
+        if self.prefs.shade == Shade::System {
+            subs.push(platform::shade::changes().map(Message::SystemShade));
+        }
         subs.extend(self.widget_subscription());
         subs.extend(self.engine_subscription());
         if self.ctl.devices.remote.is_some() && !self.soloist_plays() && !self.demo {
