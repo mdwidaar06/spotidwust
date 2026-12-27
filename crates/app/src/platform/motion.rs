@@ -16,11 +16,7 @@ fn imp() -> bool {
 
 #[cfg(target_os = "macos")]
 fn imp() -> bool {
-    std::process::Command::new("defaults")
-        .args(["read", "com.apple.universalaccess", "reduceMotion"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
-        .unwrap_or(false)
+    super::mac::reduces_motion()
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]

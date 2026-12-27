@@ -62,6 +62,14 @@ cpal = { version = "0.18", features = ["realtime"] }
 # Which speakers and headphones there are, and playing on a chosen one.
 cpal = { version = "0.18", features = ["pulseaudio"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Hears what Soloist plays. The versions cpal uses.
+objc2 = "0.6"
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware", "objc2", "objc2-core-audio-types", "objc2-foundation"] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFDictionary"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSObject", "NSString", "NSUUID", "NSValue"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

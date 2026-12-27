@@ -39,7 +39,8 @@
     ]
   },
   "macos": {
-    "minimumSystemVersion": "11.0"
+    "minimumSystemVersion": "11.0",
+    "infoPlistPath": "../packaging/mac-info.plist"
   },
   "deb": {
     "section": "sound",

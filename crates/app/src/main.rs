@@ -21,6 +21,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 fn main() -> iced::Result {
+    slow::started("nothing");
     platform::firewall::run_if_asked();
     spotidwid_core::service::load_env_files(None);
 
@@ -54,6 +55,7 @@ fn main() -> iced::Result {
         }
     };
 
+    slow::started("the player");
     let start = RefCell::new(Some((core, bus)));
 
     // A daemon rather than a one-window application: besides the main window
@@ -62,7 +64,10 @@ fn main() -> iced::Result {
     let ended = iced::daemon(
         move || {
             let (core, bus) = start.borrow_mut().take().expect("the app boots once");
-            App::boot(core, bus, died)
+            slow::started("the event loop");
+            let booted = App::boot(core, bus, died);
+            slow::started("the app");
+            booted
         },
         App::update,
         view::window,

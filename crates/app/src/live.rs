@@ -430,7 +430,10 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Pacer {
         }
     }
 
-    fn draw(&self, _: &Tree, _: &mut iced::Renderer, _: &iced::Theme, _: &renderer::Style, _: Layout<'_>, _: mouse::Cursor, _: &Rectangle) {}
+    fn draw(&self, _: &Tree, _: &mut iced::Renderer, _: &iced::Theme, _: &renderer::Style, _: Layout<'_>, _: mouse::Cursor, _: &Rectangle) {
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| crate::slow::started("the first picture"));
+    }
 }
 
 impl From<Pacer> for Element<'_, Message> {

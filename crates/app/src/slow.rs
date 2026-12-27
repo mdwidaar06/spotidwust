@@ -2,6 +2,7 @@
 //! by one thread: whatever takes it long is seen as a stutter.
 use std::fmt::{self, Debug, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// A few frames: what takes longer is noticed.
@@ -54,6 +55,19 @@ impl Drop for Step {
 pub fn frame(gap: Duration) {
     if (GAP..REST).contains(&gap) && room() {
         log::info!("slow: {} ms between two pictures", gap.as_millis());
+    }
+}
+
+/// Notes how far the start has got, each part once: that's what the time
+/// from the click to the window is made of.
+pub fn started(what: &'static str) {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    static SAID: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let after = START.elapsed().as_millis();
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.contains(&what) {
+        said.push(what);
+        log::info!("start: {what} after {after} ms");
     }
 }
 

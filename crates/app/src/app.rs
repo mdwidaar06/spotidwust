@@ -324,6 +324,8 @@ pub struct App {
     /// anything changes, and with the pop-out player open, its clock changes
     /// things four times a second.)
     pub in_tray: bool,
+    /// Nothing of the window can be seen, says the system.
+    covered: bool,
     /// The main window was closed to the tray where windows can't hide
     /// (Wayland) while the mini player was open: it comes back as the mini player.
     reopen_mini: bool,
@@ -360,6 +362,8 @@ pub enum Message {
     WindowOpened(window::Id),
     WindowEvent(window::Event),
     Minimized(Option<bool>),
+    /// Nothing of the window can be seen, or some of it again.
+    Covered(bool),
     PlatformReady { see_through: bool, hwnd: Option<usize> },
     /// The app has been up long enough to say that it started.
     Started,
@@ -580,6 +584,7 @@ impl App {
                 panel: Spring::with(if prefs.panel.is_some() { 1.0 } else { 0.0 }, 340.0, 36.0),
             },
             visible: true,
+            covered: false,
             in_tray: false,
             reopen_mini: false,
             focused: true,
@@ -1360,6 +1365,8 @@ impl App {
                 // The tray and the media overlay need the event loop running
                 // (and the HWND on Windows), so they start here.
                 self.tray = Some(platform::tray::start(self.prefs.logo));
+                #[cfg(target_os = "macos")]
+                platform::mac::attach(self.core.clone());
                 if !media::init(hwnd.map(|h| h as *mut std::ffi::c_void)) {
                     self._keys = platform::hotkeys::register();
                 }
@@ -1380,7 +1387,7 @@ impl App {
                 }
                 window::Event::Resized(size) => {
                     // A zero size is how Windows reports minimising.
-                    self.visible = !self.in_tray && size.width > 1.0 && size.height > 1.0;
+                    self.visible = !self.in_tray && !self.covered && size.width > 1.0 && size.height > 1.0;
                     self.window_size = size;
                     // Up to the bottom of the window: lists may run on under the player bar.
                     self.set_list_heights((size.height - 100.0).max(300.0));
@@ -1396,7 +1403,7 @@ impl App {
                     self.look_at_screen();
                     self.focused = true;
                     self.visible = true;
-                    self.in_tray = false;
+                    (self.in_tray, self.covered) = (false, false);
                     self.motion.clock.reset();
                 }
                 window::Event::Unfocused => {
@@ -1441,7 +1448,14 @@ impl App {
                 // Hidden in the tray isn't minimised, but it isn't on screen either:
                 // closing to the tray takes the focus away and asks this.
                 if let Some(m) = m {
-                    self.visible = !m && !self.in_tray;
+                    self.visible = !m && !self.in_tray && !self.covered;
+                }
+            }
+            Message::Covered(covered) => {
+                if covered != self.covered {
+                    self.covered = covered;
+                    self.visible = !covered && !self.in_tray;
+                    self.motion.clock.reset();
                 }
             }
             Message::Drag => {
@@ -1971,6 +1985,11 @@ impl App {
                     return Task::batch([window::set_mode(id, window::Mode::Windowed), window::minimize(id, false), window::gain_focus(id)]);
                 }
                 return self.reopen_main();
+            }
+            Ext::Covered => {
+                if let Some(id) = self.window {
+                    return window::run(id, platform::screen::covered).map(Message::Covered);
+                }
             }
             Ext::Quit => {
                 self.save_prefs();

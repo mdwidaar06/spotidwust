@@ -22,6 +22,9 @@ codesign --verify --strict "$app" 2>&1 && say PASS "the signature holds" || say 
 bin="$app/Contents/MacOS/spotidwid"
 lipo -archs "$bin" | tee -a "$out/os.txt"
 plutil -p "$app/Contents/Info.plist" > "$out/Info.txt"
+grep -q NSAudioCaptureUsageDescription "$out/Info.txt" && say PASS "it says why it wants to hear Soloist" || say FAIL "it doesn't say why it wants to hear Soloist"
+# Only macOS 14.2 and later have it: an app that names it wouldn't open on older ones.
+nm -arch all -u "$bin" 2> /dev/null | grep -q AudioHardwareCreateProcessTap && say FAIL "it wouldn't open before macOS 14.2" || say PASS "nothing in it needs macOS 14.2"
 otool -L "$bin" > "$out/libraries.txt"
 grep -E '^\s+/(opt|usr/local)/' "$out/libraries.txt" && say FAIL "it needs libraries other Macs don't have" || say PASS "it needs only what every Mac has"
 

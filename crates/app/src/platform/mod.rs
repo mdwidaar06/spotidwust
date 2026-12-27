@@ -7,6 +7,8 @@ pub mod firewall;
 pub mod frame;
 pub mod hotkeys;
 pub mod icon;
+#[cfg(target_os = "macos")]
+pub mod mac;
 pub mod media;
 pub mod motion;
 pub mod notify;
@@ -27,6 +29,9 @@ pub enum Ext {
     /// Bring the window forward (second launch, tray click, media overlay).
     Show,
     Quit,
+    /// Other windows cover one of ours by now, or don't any more. Only Macs tell.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Covered,
     Toggle,
     Play,
     Pause,

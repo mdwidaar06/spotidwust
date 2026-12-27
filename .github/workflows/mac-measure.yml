@@ -1,0 +1,46 @@
+name: Mac measure
+
+# Native measure's counterpart: this commit on an Apple Silicon Mac next to
+# the version published last, and what this one is busy with. Runs when its own
+# files change, or by hand.
+on:
+  push:
+    branches: [native-iced]
+    paths: ['.github/workflows/mac-measure.yml', '.github/scripts/mac-measure.sh']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-measure-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      # With names, to see what takes the time.
+      CARGO_PROFILE_RELEASE_STRIP: none
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: measure
+      - run: cargo build --release --locked -p spotidwid
+      - name: Measure both
+        run: |
+          curl -fsSLo published.dmg "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/Spotidwid-macOS.dmg"
+          mkdir -p mount old new
+          hdiutil attach published.dmg -nobrowse -readonly -mountpoint mount > /dev/null
+          cp -R mount/Spotidwid.app old/; cp -R mount/Spotidwid.app new/
+          hdiutil detach mount > /dev/null
+          cp target/release/spotidwid new/Spotidwid.app/Contents/MacOS/spotidwid
+          plutil -insert NSAudioCaptureUsageDescription -string "For the visualisers." new/Spotidwid.app/Contents/Info.plist
+          codesign --force --sign - new/Spotidwid.app
+          bash .github/scripts/mac-measure.sh published "$PWD/old/Spotidwid.app"
+          bash .github/scripts/mac-measure.sh new "$PWD/new/Spotidwid.app" profile
+      - name: Hear another program
+        run: cargo test -p spotidwid-core --locked a_program_is_heard -- --ignored --nocapture

@@ -1,7 +1,8 @@
 //! Lets the visualisers and the waveform hear what Soloist plays.
 //!
 //! Soloist gives no sound to anybody, but Windows can hand on what one program
-//! plays ("process loopback", from Windows 10 2004 on). Only Soloist's own
+//! plays ("process loopback", from Windows 10 2004 on), and so can a Mac
+//! ([`mac`]). Only Soloist's own
 //! sound is taken, only while it plays, and none of it is kept. It changes
 //! nothing about what is heard: if it doesn't work, the music goes on, and the
 //! visualisers rest. How it's done follows Spotifast (MIT, see THIRD_PARTY.md).
@@ -9,13 +10,16 @@ use crate::analysis::Analyzer;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::Arc;
 
+#[cfg(target_os = "macos")]
+mod mac;
+
 pub struct Ears {
     shared: Arc<Shared>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     thread: Option<std::thread::Thread>,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 struct Shared {
     analyzer: Arc<Analyzer>,
     /// It listens, or could at once.
@@ -27,7 +31,7 @@ struct Shared {
 
 /// How much Soloist turns its sound down at a volume: half a dB for each
 /// percent, and the last ten straight to nothing.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 fn gain(percent: u32) -> f64 {
     let percent = f64::from(percent.min(100));
     if percent >= 10.0 {
@@ -40,11 +44,15 @@ fn gain(percent: u32) -> f64 {
 impl Ears {
     pub fn open(program: u32, analyzer: Arc<Analyzer>, audible: Arc<AtomicBool>) -> Self {
         let shared = Arc::new(Shared { analyzer, audible, listen: AtomicBool::new(false), closed: AtomicBool::new(false), percent: AtomicU32::new(100) });
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             let of = shared.clone();
             let work = move || {
-                if let Err(e) = windows::listen(program, &of) {
+                #[cfg(windows)]
+                let ended = windows::listen(program, &of);
+                #[cfg(target_os = "macos")]
+                let ended = mac::listen(program, &of);
+                if let Err(e) = ended {
                     log::warn!("can't hear Soloist, so the visualisers rest: {e}");
                 }
                 of.audible.store(false, Relaxed);
@@ -52,7 +60,7 @@ impl Ears {
             let thread = std::thread::Builder::new().name("soloist-ears".into()).spawn(work).ok().map(|t| t.thread().clone());
             Self { shared, thread }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = program;
             Self { shared }
@@ -71,7 +79,7 @@ impl Ears {
     }
 
     fn wake(&self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let Some(thread) = &self.thread {
             thread.unpark();
         }

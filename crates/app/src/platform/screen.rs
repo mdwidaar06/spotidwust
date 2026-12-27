@@ -62,20 +62,33 @@ pub fn refresh_rate(_: Option<usize>) -> Option<f32> {
     (hz > 1.0).then_some(hz as f32)
 }
 
+#[cfg(target_os = "macos")]
+fn native(window: &dyn iced::window::Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    use raw_window_handle::RawWindowHandle;
+    let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else { return None };
+    // SAFETY: the view lives as long as its window, and iced calls this on the main thread.
+    let view: &objc2_app_kit::NSView = unsafe { handle.ns_view.cast().as_ref() };
+    view.window()
+}
+
 /// Whether a window fills its screen, but for the menu bar and the Dock.
 #[cfg(target_os = "macos")]
 pub fn filled_by(window: &dyn iced::window::Window) -> bool {
-    use objc2_app_kit::NSView;
-    use raw_window_handle::RawWindowHandle;
-    let Ok(handle) = window.window_handle() else { return false };
-    let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return false };
-    // SAFETY: the view lives as long as its window, and iced calls this on the main thread.
-    let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
-    let Some(window) = view.window() else { return false };
+    let Some(window) = native(window) else { return false };
     let Some(screen) = window.screen() else { return false };
     let (window, free) = (window.frame(), screen.visibleFrame());
     let near = |a: f64, b: f64| (a - b).abs() < 2.0;
     near(window.origin.x, free.origin.x) && near(window.origin.y, free.origin.y) && near(window.size.width, free.size.width) && near(window.size.height, free.size.height)
+}
+
+/// Whether nothing of a window can be seen: others cover it, the app is
+/// hidden, or it's on another desktop. Only Macs say so.
+#[allow(unused_variables)]
+pub fn covered(window: &dyn iced::window::Window) -> bool {
+    #[cfg(target_os = "macos")]
+    return native(window).is_some_and(|w| !w.occlusionState().contains(objc2_app_kit::NSWindowOcclusionState::Visible));
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
