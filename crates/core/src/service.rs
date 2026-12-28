@@ -5,8 +5,8 @@ use crate::auth::{self, Grant, Kind};
 use crate::config::{self, Settings};
 use crate::engine::{self, Engine, PlayerState};
 use crate::eq::{EqSettings, Equalizer};
-use crate::events::Events;
-use crate::jam::Jam;
+use crate::events::{Event, Events};
+use crate::jam::{Dial, Host, Jam};
 use crate::lyrics::{self, Lyrics};
 use crate::kept::Kept;
 use crate::queue::{Item, List, Repeat, Snapshot};
@@ -14,7 +14,7 @@ use crate::secrets::{self, Secret};
 use crate::soloist::{self, Soloist};
 use crate::speakers::{self, Speakers};
 use crate::web::WebApi;
-use anyhow::{anyhow, bail, Result, ensure};
+use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use librespot_core::Session;
 use parking_lot::Mutex;
 use std::future::Future;
@@ -133,6 +133,10 @@ pub struct Core {
     soloist: Soloist,
     /// The Jam this app is in.
     jam: Mutex<Option<Arc<Jam>>>,
+    /// The Jam started here.
+    host: Mutex<Option<Arc<Host>>>,
+    /// The built-in player does something else now.
+    changed: Arc<tokio::sync::Notify>,
     /// Held while one is joined.
     joining: tokio::sync::Mutex<()>,
     eq: Arc<Equalizer>,
@@ -191,6 +195,8 @@ impl Core {
             asking: Arc::default(),
             editing: Default::default(),
             jam: Default::default(),
+            host: Default::default(),
+            changed: Default::default(),
             joining: Default::default(),
             eq,
             events,
@@ -302,7 +308,14 @@ impl Core {
         let s = self.settings();
         let kept = self.kept.lock().clone();
         log::info!("starting the built-in player");
-        let (events, grant, analyzer) = (self.events.clone(), self.playback_grant.clone(), self.analyzer.clone());
+        let (tell, changed) = (self.events.clone(), self.changed.clone());
+        let events: Events = Arc::new(move |event| {
+            if matches!(event, Event::PlayerState(_) | Event::Queue(_)) {
+                changed.notify_one();
+            }
+            tell(event);
+        });
+        let (grant, analyzer) = (self.playback_grant.clone(), self.analyzer.clone());
         let engine = Engine::start(events, grant, analyzer, self.eq.clone(), self.cache_dir.clone(), options(&s), s.volume)
             .await
             .inspect_err(|e| log::warn!("the built-in player didn't start: {e:#}"))?;
@@ -551,19 +564,64 @@ impl Core {
     /// Joins the Jam a link invites to. The built-in player plays along with
     /// it from then on. `Event::Jam` says how it goes.
     pub async fn jam_join(&self, link: &str) -> Result<crate::jam::About> {
-        ensure!(self.settings.lock().engine != "soloist", "Jams play through the built-in player. Choose it in Settings, under Player, then join again.");
         let _turn = self.joining.lock().await;
         self.jam_leave().await;
-        let jam = crate::jam::join(self.engine().await?, self.events.clone(), link).await?;
+        let jam = crate::jam::join(self.jams_player().await?, self.events.clone(), link).await?;
         *self.jam.lock() = Some(jam.clone());
         Ok(jam.about())
     }
 
+    /// The built-in player plays along with somebody else's Jam even while
+    /// Spotify Soloist is chosen: Soloist can't be kept at another's place.
+    /// It has been paused by then, and takes over again after the Jam.
+    async fn jams_player(&self) -> Result<Arc<Engine>> {
+        if self.settings.lock().engine != "soloist" {
+            return self.engine().await;
+        }
+        ensure!(self.playback_grant.has_refresh_token(), "Joining a Jam uses the built-in player. Set up playback first, under Settings, Player.");
+        self.engine_start().await?;
+        let engine = self.player().await?;
+        engine.ensure_session().await?;
+        Ok(engine)
+    }
+
+    /// Starts a Jam that others can join with a link. `here`: the built-in
+    /// player plays for it. Otherwise the account's device that plays now
+    /// does, such as Spotify Soloist. `Event::Jam` says how it goes.
+    pub async fn jam_start(self: &Arc<Self>, here: bool) -> Result<crate::jam::About> {
+        let _turn = self.joining.lock().await;
+        self.jam_leave().await;
+        let engine = if here { Some(self.engine().await?) } else { None };
+        let core = Arc::downgrade(self);
+        let dial: Dial = Arc::new(move || {
+            let core = core.clone();
+            Box::pin(async move { core.upgrade().context("the app is closing")?.connection().await })
+        });
+        let host = Host::start(engine, self.changed.clone(), dial, self.events.clone()).await?;
+        *self.host.lock() = Some(host.clone());
+        Ok(host.about())
+    }
+
+    /// Leaves the Jam, or ends the one started here.
     pub async fn jam_leave(&self) {
         let jam = self.jam.lock().take();
         if let Some(jam) = jam {
             jam.leave().await;
         }
+        self.jam_end().await;
+    }
+
+    async fn jam_end(&self) {
+        let host = self.host.lock().take();
+        if let Some(host) = host {
+            host.end().await;
+        }
+    }
+
+    /// How the account's devices list calls the built-in player while it
+    /// plays for a Jam.
+    pub fn own_device(&self) -> String {
+        engine::device_id(&self.cache_dir)
     }
 
     /// What the buttons do in a Jam. `None`: what they always do.
@@ -796,7 +854,8 @@ impl Core {
 
     /// Starts Spotify Soloist, anew if it runs. What becomes of it comes as `Event::Soloist`.
     pub async fn soloist_start(&self, run: u64) {
-        self.jam_leave().await;
+        // Whoever played for it stops. One that's only joined goes on.
+        self.jam_end().await;
         let mut start = {
             let s = self.settings.lock();
             let speakers = s.speakers.as_ref().map(|s| s.id.clone()).filter(|_| soloist::chooses_speakers());
@@ -886,6 +945,9 @@ impl Core {
         self.save_now();
         if let Some(jam) = self.jam() {
             jam.close();
+        }
+        if let Some(host) = self.host.lock().take() {
+            host.close();
         }
         self.analyzer.flush();
         self.soloist.close();

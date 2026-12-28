@@ -265,6 +265,22 @@ impl Queue {
         self.position = self.current.is_some().then_some(0);
     }
 
+    /// Somebody else, who was told of the first `told` songs to come, has put
+    /// them in this order. `rest`: those of the list; `None` leaves them.
+    pub fn arrange(&mut self, queue: Vec<Item>, rest: Option<Vec<Item>>, told: usize) {
+        let told = told.saturating_sub(self.user.len()).min(self.upcoming().len());
+        self.user = queue.into_iter().map(Item::fresh).collect();
+        let Some(rest) = rest else { return };
+        let uris = |items: &[Item]| items.iter().map(|i| i.uri.clone()).collect::<Vec<_>>();
+        if uris(&self.upcoming()[..told]) == uris(&rest) {
+            return;
+        }
+        let start = self.upcoming_start();
+        self.context.splice(start..start + told, rest.into_iter().map(Item::fresh));
+        self.original = self.context.clone();
+        self.round = None;
+    }
+
     pub fn add(&mut self, items: Vec<Item>) {
         self.user.extend(items.into_iter().map(Item::fresh));
     }
@@ -448,6 +464,23 @@ mod tests {
 
     fn item(n: &str) -> Item {
         Item { uid: 0, uri: format!("spotify:track:{n}"), name: n.into(), artists: vec![], album: None, show: None, image: None, duration_ms: 1000, explicit: false }
+    }
+
+    #[test]
+    fn others_put_the_songs_to_come_in_another_order() {
+        let names = |items: &[Item]| items.iter().map(|i| i.uri.clone()).collect::<Vec<_>>().join(" ");
+        let song = |uri: &str| Item { uri: uri.into(), ..Item::default() };
+        let songs = |uris: &str| uris.split_whitespace().map(song).collect::<Vec<_>>();
+        let mut q = Queue::default();
+        q.play_context(songs("a b c d e"), 0, None, Some("list".into()));
+        q.add(songs("q"));
+        // They were told of three: q, b and c. What follows after them stays.
+        q.arrange(songs("r q"), Some(songs("c b")), 3);
+        assert_eq!((names(&q.user), names(q.upcoming()), q.context_uri()), ("r q".into(), "c b d e".into(), Some("list")));
+        q.arrange(Vec::new(), None, 3);
+        assert_eq!((names(&q.user), names(q.upcoming())), (String::new(), "c b d e".into()));
+        q.arrange(Vec::new(), Some(Vec::new()), 9);
+        assert_eq!((q.current().unwrap().uri.as_str(), names(q.upcoming())), ("a", String::new()));
     }
 
     #[test]

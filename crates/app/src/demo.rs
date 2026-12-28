@@ -47,6 +47,7 @@ fn open_messages(wanted: &str) -> Vec<Message> {
             "soloist-go" => Some(Eng::SaveKey.into()),
             "refused" => Some(Message::Ext(crate::platform::Ext::Core(Box::new(spotidwid_core::Event::KeyRefused)))),
             "jam" => Some(Jm::Link("https://open.spotify.com/socialsession/demo0000000000000000".into()).into()),
+            "jam-start" => Some(Jm::Start.into()),
             "jam-go" => Some(Jm::Join.into()),
             "full" => Some(Message::Panel(Pnl::Full(true))),
             "friends" => Some(Message::Panel(Pnl::Toggle(Panel::Friends))),

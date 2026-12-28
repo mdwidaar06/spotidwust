@@ -1137,9 +1137,13 @@ impl App {
 
     /// Where the maximise button is, in the screen's pixels: for the snap
     /// menu Windows shows over it.
-    fn maximize_button(&self) -> platform::frame::Button {
+    /// None: a Mac's buttons have no such menu.
+    pub(crate) fn maximize_button(&self) -> Option<platform::frame::Button> {
+        if self.prefs.window_buttons.mac() {
+            return None;
+        }
         let (b, scale) = (crate::view::MAXIMIZE_BUTTON, self.interface_scale());
-        platform::frame::Button { from_right: b.from_right * scale, width: b.width * scale, height: b.height * scale }
+        Some(platform::frame::Button { from_right: b.from_right * scale, width: b.width * scale, height: b.height * scale })
     }
 
     /// The interface size changed from `before`: the windows keep their size
@@ -1155,7 +1159,7 @@ impl App {
         let Some(id) = self.window.filter(|_| !self.mini.open) else { return Task::none() };
         self.window_size = Size::new(self.window_size.width * k, self.window_size.height * k);
         self.set_list_heights((self.window_size.height - 100.0).max(300.0));
-        platform::frame::set_maximize_button(Some(self.maximize_button()));
+        platform::frame::set_maximize_button(self.maximize_button());
         // The smallest it may be is counted in its own pixels too.
         self.lyrics_relayout();
         Task::batch([window::set_min_size(id, Some(MIN_SIZE)), self.widget_rescaled()])
@@ -1388,7 +1392,7 @@ impl App {
                 // Every main window gets the taskbar's play buttons and the
                 // snap menu on its maximise button (Windows).
                 platform::taskbar::attach(hwnd, self.player.playing);
-                platform::frame::set_maximize_button(Some(self.maximize_button()));
+                platform::frame::set_maximize_button(self.maximize_button());
                 platform::frame::attach(hwnd);
                 platform::icon::sharpen(hwnd);
                 // Once only: a main window opened again after closing to the
@@ -2003,10 +2007,10 @@ impl App {
                         Err(e) => self.toast(format!("Couldn't save the equalizer: {e}")),
                     }
                 }
-                CoreEvent::Jam(about) => self.jam.on = about,
+                CoreEvent::Jam(about) => return self.jam_is(about),
                 CoreEvent::JamOver(why) => {
-                    self.jam.on = None;
                     self.toast(why);
+                    return self.jam_is(None);
                 }
                 CoreEvent::PlayerError(e) => self.toast(e),
                 CoreEvent::KeyRefused => {

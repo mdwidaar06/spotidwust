@@ -90,6 +90,8 @@ pub enum Icon {
     WindowMaximize,
     WindowRestore,
     WindowClose,
+    /// The sign on a Mac's green button.
+    WindowZoom,
 }
 
 impl Icon {
@@ -176,6 +178,7 @@ impl Icon {
             Icon::WindowMaximize => include_str!("../../assets/icons/window-maximize.svg"),
             Icon::WindowRestore => include_str!("../../assets/icons/window-restore.svg"),
             Icon::WindowClose => include_str!("../../assets/icons/window-close.svg"),
+            Icon::WindowZoom => include_str!("../../assets/icons/window-zoom.svg"),
         }
     }
 }

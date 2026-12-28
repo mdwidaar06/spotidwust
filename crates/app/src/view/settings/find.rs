@@ -110,6 +110,7 @@ pub const INDEX: &[Entry] = &[
     at(Tab::Lyrics, "Lyrics timing", "sync offset delay early late earlier later nudge seconds"),
     at(Tab::Lyrics, "Look for them on", "lyrics source spotify lrclib"),
     at(Tab::App, "Account", "sign out in spotify client id redirect address uri register authorize premium setup guide"),
+    at(Tab::App, "Window buttons", "close minimise maximise mac windows traffic lights left right title bar"),
     at(Tab::App, "Close to the tray", "minimise hide window background"),
     at(Tab::App, "Song notifications", "toast alert"),
     at(Tab::App, "Collapse Your Library", "sidebar narrow icons"),

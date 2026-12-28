@@ -6,6 +6,7 @@ pub mod grab;
 pub mod grow;
 pub mod hold;
 pub mod icons;
+pub mod lights;
 pub mod line;
 pub mod lyric;
 pub mod probe;

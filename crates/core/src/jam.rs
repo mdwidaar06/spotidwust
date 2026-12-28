@@ -1,4 +1,5 @@
-//! Joins a Spotify Jam someone else started, and plays along with it.
+//! Joins a Spotify Jam someone else started, and plays along with it. How one
+//! is started here is in [`host`].
 //!
 //! Spotify has no public way in. Its own apps ask an internal service, over
 //! the connection the built-in player has anyway: this app says that it's
@@ -8,6 +9,11 @@
 //! only kept at the same place. How that service works was found out by others
 //! (see README), and it can change any day: it hasn't been tried with a real
 //! Jam yet.
+mod host;
+mod speaker;
+
+pub use host::{Dial, Host};
+
 use crate::engine::{Engine, PlayerState};
 use crate::events::{Event, Events};
 use crate::queue::{Item, Named, Repeat};
@@ -117,6 +123,14 @@ pub struct About {
     pub paused_here: bool,
     /// Nothing plays in it right now.
     pub silent: bool,
+    /// This account started it, here.
+    pub own: bool,
+    /// What others join it with. Empty: Spotify didn't say.
+    pub link: String,
+}
+
+fn link_to(token: &str) -> String {
+    if token.is_empty() { String::new() } else { format!("https://open.spotify.com/socialsession/{token}") }
 }
 
 /// Its id, and who is in it.
@@ -128,7 +142,8 @@ fn info(v: &Value) -> (Option<String>, About) {
     let owner = v["session_owner_id"].as_str().filter(|id| !id.is_empty());
     let host = members.iter().find(|m| owner.is_some() && m["id"].as_str() == owner).map(named).unwrap_or_default();
     let members = members.iter().map(named).filter(|n| !n.is_empty()).collect();
-    (v["session_id"].as_str().map(Into::into), About { host, members, ..About::default() })
+    let link = v["join_session_token"].as_str().map(link_to).unwrap_or_default();
+    (v["session_id"].as_str().filter(|id| !id.is_empty()).map(Into::into), About { host, members, link, ..About::default() })
 }
 
 /// What a word about the Jam means.
@@ -312,8 +327,9 @@ pub async fn join(engine: Arc<Engine>, events: Events, text: &str) -> Result<Arc
     engine.ensure_session().await?;
     let session = engine.session();
     let answer = session.spclient().request_as_json(&Method::GET, &format!("/social-connect/v2/sessions/info/{token}"), None, None).await.map_err(refused)?;
-    let (id, about) = info(&serde_json::from_slice(&answer).unwrap_or_default());
+    let (id, mut about) = info(&serde_json::from_slice(&answer).unwrap_or_default());
     let id = id.context("That Jam has ended, or its link doesn't work any more")?;
+    about.link = link_to(&token);
     let me = format!("hobs_{}", session.device_id());
     let (lines, first) = enter(&session, &me, &token).await?;
     let before = {

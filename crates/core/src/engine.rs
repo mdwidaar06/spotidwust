@@ -229,7 +229,7 @@ fn look(left: Duration, connected: bool, backing_off: bool) -> Look {
     }
 }
 
-fn device_id(dir: &Path) -> String {
+pub(crate) fn device_id(dir: &Path) -> String {
     let path = dir.join("device-id");
     if let Ok(id) = std::fs::read_to_string(&path) {
         if !id.trim().is_empty() {
@@ -917,6 +917,12 @@ impl Engine {
         }
         self.emit_queue();
         self.emit_state();
+    }
+
+    /// Others have changed what comes next (see `Queue::arrange`).
+    pub fn arrange(&self, queue: Vec<Item>, rest: Option<Vec<Item>>, told: usize) {
+        self.queue.lock().arrange(queue, rest, told);
+        self.emit_queue();
     }
 
     pub fn jump(&self, list: List, index: usize) {

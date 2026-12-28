@@ -86,15 +86,20 @@ If they light up too late or too soon, move *Lyrics timing* there, up to three s
 
 ## Jams
 
-A friend has a Jam going? Open **Friends and Jams** (the two people at the top right), paste its link and press *Join*.
+**Start one:** play something, open **Friends and Jams** (the two people at the top right), and press *Start a Jam*. Then
+press *Copy the link* and send it to your friends. They hear what you play, and may pause, skip and add songs. It
+works with the built-in player and with Spotify Soloist. *End* closes the Jam for everyone; your music goes on.
+
+**Join one:** a friend has a Jam going? Open **Friends and Jams**, paste its link and press *Join*.
 Pasting the link into the search field works too. You hear what everyone hears, from Spotidwid's built-in player.
+If you use Spotify Soloist, that pauses for the Jam and takes over again after it.
 
 - **Pause** is for you alone. Play joins in again where the Jam is by then.
 - **Next, previous and jumping** are for everyone, if the host lets guests do that. *Add to queue* adds to the Jam's.
 - Playing something else, or *Leave*, takes you out of it.
 
-You can't start a Jam here, and Spotify Soloist can't play one. Joining uses the service behind Spotify's own app. It
-isn't an official one, it hasn't been tried with a real Jam yet, and it can stop working any time.
+Jams use the service behind Spotify's own app. It isn't an official one, neither starting nor joining has been tried
+with a real Jam yet, and it can stop working any time. You need Premium.
 
 ## Small players
 

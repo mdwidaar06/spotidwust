@@ -170,6 +170,38 @@ impl Design {
     }
 }
 
+/// Which buttons close, minimise and enlarge the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowButtons {
+    /// Those of the computer it runs on.
+    #[default]
+    Auto,
+    /// Three round ones on the left.
+    Mac,
+    /// Three flat ones on the right.
+    Windows,
+}
+
+impl WindowButtons {
+    pub const ALL: [WindowButtons; 3] = [WindowButtons::Auto, WindowButtons::Mac, WindowButtons::Windows];
+    pub fn label(self) -> &'static str {
+        match self {
+            WindowButtons::Auto => "Automatic",
+            WindowButtons::Mac => "Mac",
+            WindowButtons::Windows => "Windows",
+        }
+    }
+    /// Whether they are a Mac's.
+    pub fn mac(self) -> bool {
+        match self {
+            WindowButtons::Auto => cfg!(target_os = "macos"),
+            WindowButtons::Mac => true,
+            WindowButtons::Windows => false,
+        }
+    }
+}
+
 /// How the backdrop of the window moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -1483,6 +1515,7 @@ pub struct Prefs {
     pub shade: Shade,
     #[serde(deserialize_with = "known_or_default")]
     pub design: Design,
+    pub window_buttons: WindowButtons,
     /// The system was light when it was last asked, so the first picture is right.
     pub system_light: bool,
     /// How the backdrop moves.
@@ -1643,6 +1676,7 @@ impl Default for Prefs {
             lyrics_later: 0,
             shade: Shade::Dark,
             design: Design::New,
+            window_buttons: WindowButtons::Auto,
             system_light: false,
             background: Background::Flow,
             performance: Performance::Balanced,

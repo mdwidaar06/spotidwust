@@ -1,8 +1,12 @@
-//! Joining a Spotify Jam with its link, from the friends' panel. A link
-//! pasted into the search field lands there too.
-use super::controls::Output;
+//! Starting a Spotify Jam, or joining one with its link, from the friends'
+//! panel. A link pasted into the search field lands there too.
+//!
+//! What plays now plays for a Jam started here: the built-in player, Spotify
+//! Soloist, or another device. In somebody else's it's always the built-in
+//! player, which hands back to Soloist after it.
 use super::{err, App, Message};
 use crate::prefs::Panel;
+use spotidwid_core::Transport;
 use iced::Task;
 use spotidwid_core::jam::About;
 
@@ -13,8 +17,21 @@ pub struct Jam {
     /// What's pasted into its field.
     pub link: String,
     pub joining: bool,
-    /// Why joining failed.
+    pub starting: bool,
+    /// Why starting or joining failed.
     pub error: Option<String>,
+}
+
+impl Jam {
+    /// It's somebody else's: they say what plays.
+    pub fn guest(&self) -> bool {
+        self.on.as_ref().is_some_and(|on| !on.own)
+    }
+
+    /// Something is under way.
+    pub fn busy(&self) -> bool {
+        self.joining || self.starting
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -22,6 +39,9 @@ pub enum Jm {
     Link(String),
     Join,
     Joined(Result<About, String>),
+    Start,
+    Started(Result<About, String>),
+    CopyLink,
     Leave,
 }
 
@@ -36,7 +56,7 @@ impl App {
         match msg {
             Jm::Link(link) => (self.jam.link, self.jam.error) = (link, None),
             Jm::Join => {
-                if self.jam.joining || self.jam.link.trim().is_empty() {
+                if self.jam.busy() || self.jam.link.trim().is_empty() {
                     return Task::none();
                 }
                 if spotidwid_core::jam::invite(&self.jam.link).is_none() {
@@ -48,27 +68,82 @@ impl App {
                     let members = ["Maya", "Jonas", "Priya"].map(Into::into).to_vec();
                     return Task::done(Jm::Joined(Ok(About { host: "Maya".into(), members, ..About::default() })).into());
                 }
+                // It's heard here, so what plays elsewhere falls silent. That comes
+                // first: once in the Jam, a pause could be meant for everybody.
                 let (core, link) = (self.core.clone(), self.jam.link.clone());
-                return Task::perform(async move { core.jam_join(&link).await.map_err(err) }, |r| Jm::Joined(r).into());
+                let (soloist, playing) = (self.on_soloist(), self.ctl.devices.remote_playing);
+                let device = self.ctl.devices.remote.as_ref().filter(|_| playing).map(|d| d.id.clone());
+                let join = async move {
+                    match device {
+                        Some(_) if soloist => core.soloist_transport(Transport::Pause, true).await.map_err(err)?,
+                        Some(id) => core.web.remote(reqwest::Method::PUT, "pause", &[("device_id", id)]).await.map_err(err)?,
+                        None => {}
+                    }
+                    core.jam_join(&link).await.map_err(err)
+                };
+                return Task::perform(join, |r| Jm::Joined(r).into());
             }
             Jm::Joined(Ok(about)) => {
-                (self.jam.joining, self.jam.on) = (false, Some(about));
+                self.jam.joining = false;
                 self.jam.link.clear();
-                // It's heard here: another device of the account falls silent.
-                if self.ctl.devices.remote.is_some() {
-                    return self.use_device(Output::Here);
-                }
+                return self.jam_is(Some(about));
             }
             Jm::Joined(Err(e)) => (self.jam.joining, self.jam.error) = (false, Some(e)),
+            Jm::Start => {
+                if self.jam.busy() || self.jam.on.is_some() {
+                    return Task::none();
+                }
+                // Spotify opens it for the device that plays.
+                let idle = self.on_soloist() && !self.soloist_plays() || self.ctl.devices.remote.is_none() && self.engine.waiting();
+                if self.player.item.is_none() || self.last.is_some() || idle {
+                    self.jam.error = Some("Play something first, then start the Jam.".into());
+                    return Task::none();
+                }
+                (self.jam.starting, self.jam.error) = (true, None);
+                if self.demo {
+                    let link = "https://open.spotify.com/socialsession/demo0000000000000000".into();
+                    return Task::done(Jm::Started(Ok(About { host: "Demo".into(), members: vec!["Demo".into(), "Maya".into()], own: true, link, ..About::default() })).into());
+                }
+                let (core, here) = (self.core.clone(), self.ctl.devices.remote.is_none());
+                return Task::perform(async move { core.jam_start(here).await.map_err(err) }, |r| Jm::Started(r).into());
+            }
+            Jm::Started(Ok(about)) => {
+                self.jam.starting = false;
+                return self.jam_is(Some(about));
+            }
+            Jm::Started(Err(e)) => (self.jam.starting, self.jam.error) = (false, Some(e)),
+            Jm::CopyLink => {
+                if let Some(link) = self.jam.on.as_ref().map(|on| on.link.clone()).filter(|link| !link.is_empty()) {
+                    return self.copy(link);
+                }
+            }
             Jm::Leave => {
-                self.jam.on = None;
-                return self.leave_jam();
+                let shown = self.jam_is(None);
+                return Task::batch([shown, self.leave_jam()]);
             }
         }
         Task::none()
     }
 
-    /// Leaves it, if there's one.
+    /// What there is to know of the Jam now. In somebody else's the built-in
+    /// player is the one shown, and Soloist again after it.
+    pub(super) fn jam_is(&mut self, about: Option<About>) -> Task<Message> {
+        let was = self.jam.guest();
+        self.jam.on = about;
+        match (was, self.jam.guest()) {
+            (false, true) if self.ctl.devices.remote.is_some() => self.set_remote(None),
+            (true, false) if self.ctl.devices.remote.is_none() => match self.engine.bound.clone() {
+                Some(bound) => {
+                    self.ctl.devices.remote_playing = false;
+                    self.set_remote(Some(bound))
+                }
+                None => Task::none(),
+            },
+            _ => Task::none(),
+        }
+    }
+
+    /// Leaves or ends it, if there's one.
     pub(super) fn leave_jam(&self) -> Task<Message> {
         if self.demo {
             return Task::none();
@@ -130,5 +205,47 @@ mod tests {
         assert!(app.jam.on.is_some() && app.jam.link.is_empty() && !app.queue_editable(), "the queue is the host's");
         let _ = app.update(Jm::Leave.into());
         assert!(app.jam.on.is_none() && app.queue_editable());
+    }
+
+    #[tokio::test]
+    async fn a_jam_of_ones_own_leaves_the_queue_to_its_host() {
+        let mut app = app("start");
+        let _ = app.update(Jm::Start.into());
+        assert!(!app.jam.starting && app.jam.error.is_some(), "nothing plays");
+        app.player.item = Some(spotidwid_core::queue::Item::default());
+        let _ = app.update(Jm::Start.into());
+        assert!(app.jam.starting && app.jam.error.is_none());
+        let _ = app.update(Jm::Join.into());
+        assert!(!app.jam.joining, "one thing at a time");
+        app.auth.engine_ready = true;
+        let own = About { own: true, link: "https://open.spotify.com/socialsession/abcdefgh12".into(), ..About::default() };
+        let _ = app.update(Jm::Started(Ok(own.clone())).into());
+        assert!(!app.jam.starting && !app.jam.guest() && app.queue_editable());
+        let _ = app.update(Jm::CopyLink.into());
+        assert_eq!(app.copied.as_ref(), Some(&own.link));
+    }
+
+    #[test]
+    fn soloist_steps_back_during_somebody_elses_jam() {
+        use crate::app::controls::{Ctl, Device, Found};
+        let mut app = app("soloist");
+        let soloist = Device { id: "s".into(), name: "Spotidwid".into(), kind: "Computer".into(), volume: None, active: true };
+        app.engine.engine = crate::app::engine::Engine::Soloist;
+        app.engine.bound = Some(soloist.clone());
+        app.ctl.devices.remote = Some(soloist.clone());
+        app.ctl.devices.remote_playing = true;
+        assert!(app.on_soloist());
+        app.player.item = Some(spotidwid_core::queue::Item::default());
+        let _ = app.update(Jm::Start.into());
+        assert!(!app.jam.starting && app.jam.error.is_some(), "it has played nothing yet, so there's no Jam to open for it");
+        let _ = app.update(Jm::Joined(Ok(About::default())).into());
+        assert!(app.jam.guest() && app.ctl.devices.remote.is_none());
+        assert!(app.remote_transport(Transport::Toggle).is_none(), "the buttons are the Jam's");
+        // A look at the devices doesn't bring it back, nor does news from it.
+        let _ = app.update(Ctl::Devices(0, Ok(Found { list: vec![soloist], playing: true })).into());
+        let _ = app.soloist_heard(app.engine.run, spotidwid_core::soloist::Heard { active: true, ..Default::default() });
+        assert!(app.ctl.devices.remote.is_none());
+        let _ = app.update(Jm::Leave.into());
+        assert!(app.on_soloist() && !app.ctl.devices.remote_playing, "it's back, and waits");
     }
 }

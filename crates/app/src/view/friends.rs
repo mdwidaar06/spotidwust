@@ -56,32 +56,48 @@ pub fn panel(app: &App) -> Element<'_, Message> {
     column![super::panel::header("Friends and Jams", refresh)].push((ready || app.auth.playback).then(|| jam(app))).push(container(body).height(Length::Fill)).push(note).into()
 }
 
-/// The Jam joined, or a place for a link to one.
+/// The Jam that's on, or a way to start one and a place for a link to another.
 fn jam(app: &App) -> Element<'_, Message> {
     let j = &app.jam;
     let small = |words: String, color: Color| text(words).size(theme::T_SMALL).color(color);
     let body = if let Some(on) = &j.on {
-        let name = if on.host.is_empty() { "You're in a Jam".to_string() } else { format!("{}'s Jam", on.host) };
-        let how = match (on.silent, on.paused_here) {
-            (true, _) => "Nothing plays in it right now",
-            (_, true) => "Paused here. Press play to join in again.",
+        let name = match (on.own, on.host.is_empty()) {
+            (true, _) => "Your Jam".to_string(),
+            (false, true) => "You're in a Jam".to_string(),
+            (false, false) => format!("{}'s Jam", on.host),
+        };
+        let how = match (on.own, on.silent, on.paused_here) {
+            (true, ..) if on.members.len() < 2 => "Send the link to those who should hear it too.",
+            (true, ..) => "They hear what you play.",
+            (_, true, _) => "Nothing plays in it right now",
+            (_, _, true) => "Paused here. Press play to join in again.",
             _ => "You hear what everyone hears",
         };
-        let leave = button(text("Leave").size(theme::T_BODY)).padding([5.0, theme::S3]).style(theme::ghost).on_press(Jm::Leave.into());
+        let leave = button(text(if on.own { "End" } else { "Leave" }).size(theme::T_BODY)).padding([5.0, theme::S3]).style(theme::ghost).on_press(Jm::Leave.into());
         let mut words = column![one_line(name).size(theme::T_LABEL).font(SEMIBOLD), small(how.into(), theme::dim())].spacing(2);
         if on.members.len() > 1 {
             words = words.push(small(on.members.join(", "), theme::faint()));
         }
-        column![row![words.width(Length::Fill), leave].spacing(theme::S2).align_y(Alignment::Center)]
+        let link = (!on.link.is_empty()).then(|| {
+            let label = if app.copied.as_ref() == Some(&on.link) { "Link copied ✓" } else { "Copy the link" };
+            let look = if on.own { theme::pill(theme::accent()) } else { theme::pill(theme::well()) };
+            button(text(label).size(theme::T_BODY).width(Length::Fill).align_x(Alignment::Center)).width(Length::Fill).padding([6.0, theme::S3]).style(look).on_press(Jm::CopyLink.into())
+        });
+        column![row![words.width(Length::Fill), leave].spacing(theme::S2).align_y(Alignment::Center), link].spacing(theme::S3)
     } else {
-        let field = text_input("Paste a Jam's link", &j.link).on_input(|link| Jm::Link(link).into()).on_submit(Jm::Join.into()).padding([6.0, theme::S2 + 2.0]).size(theme::T_BODY).width(Length::Fill).style(theme::input);
-        let may = !j.joining && !j.link.trim().is_empty();
-        let join = button(text(if j.joining { "Joining…" } else { "Join" }).size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::pill(theme::accent())).on_press_maybe(may.then(|| Jm::Join.into()));
+        let start = button(text(if j.starting { "Starting…" } else { "Start a Jam" }).size(theme::T_BODY).width(Length::Fill).align_x(Alignment::Center))
+            .width(Length::Fill)
+            .padding([6.0, theme::S3])
+            .style(theme::pill(theme::accent()))
+            .on_press_maybe((!j.busy()).then(|| Jm::Start.into()));
+        let field = text_input("Or paste a friend's link", &j.link).on_input(|link| Jm::Link(link).into()).on_submit(Jm::Join.into()).padding([6.0, theme::S2 + 2.0]).size(theme::T_BODY).width(Length::Fill).style(theme::input);
+        let may = !j.busy() && !j.link.trim().is_empty();
+        let join = button(text(if j.joining { "Joining…" } else { "Join" }).size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press_maybe(may.then(|| Jm::Join.into()));
         let note = match &j.error {
             Some(e) => small(short(e), theme::text()),
-            None => small("Listen along with a friend's Jam. It's unofficial, and new: not tried with a real Jam yet.".into(), theme::faint()),
+            None => small("Listen to the same music together. It's unofficial, and new: tell us how it goes.".into(), theme::faint()),
         };
-        column![text("Join a Jam").size(theme::T_LABEL).font(SEMIBOLD), row![field, join].spacing(theme::S2).align_y(Alignment::Center), note].spacing(theme::S2)
+        column![text("Jam").size(theme::T_LABEL).font(SEMIBOLD), start, row![field, join].spacing(theme::S2).align_y(Alignment::Center), note].spacing(theme::S2)
     };
     let card = container(body).padding(theme::S3).width(Length::Fill).style(theme::well_box);
     container(card).padding(Padding { top: theme::S1, bottom: theme::S3, ..Padding::ZERO }).into()

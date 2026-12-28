@@ -21,6 +21,8 @@ fork the app Spotifast uses: [crmne/librespot](https://github.com/crmne/librespo
 - **An account without Premium doesn't end the program** (`check_catalogue` in `core/src/session.rs`). Spotidwid says so itself.
 - **An account that gets no keys hears so sooner**: after four refusals in a row, each key is asked for only once more. And an
   answer may take 5 seconds, not 1.5 (`core/src/audio_key.rs`).
+- **Requests over the dealer can be taken over** (`add_handle_for` in `core/src/dealer/manager.rs`): the second Jam somebody
+  starts here is handled anew, where 0.8.0 only takes the first handler.
 - **The log has no user name and no download addresses** (`core/src/session.rs`, `audio/src/fetch/mod.rs`).
 
 ## Tests

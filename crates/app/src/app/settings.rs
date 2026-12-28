@@ -3,7 +3,7 @@ use super::milk::Mlk;
 use super::panel::LyricsView;
 use super::{App, Message, Page};
 use crate::prefs::{
-    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, BarButton, Corners, Design, FrameRate, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, Reaction, SeekStyle, Shade, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle,
+    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, BarButton, Corners, Design, FrameRate, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, Reaction, SeekStyle, Shade, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle, WindowButtons,
 };
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{window, Task};
@@ -219,6 +219,7 @@ pub enum Set {
     Surprise,
     Shade(Shade),
     Design(Design),
+    WindowButtons(WindowButtons),
     Look(Look),
     Typeface(Typeface),
     /// A font of your own in place of the typeface.
@@ -422,6 +423,10 @@ impl App {
             Set::Design(design) => {
                 self.prefs.design = design;
                 return Task::batch([self.restyle(), self.reshade()]);
+            }
+            Set::WindowButtons(buttons) => {
+                self.prefs.window_buttons = buttons;
+                crate::platform::frame::set_maximize_button(self.maximize_button());
             }
             Set::Look(look) => self.prefs.look = look,
             Set::Typeface(face) => {

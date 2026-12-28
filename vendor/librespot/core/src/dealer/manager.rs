@@ -117,6 +117,8 @@ impl DealerManager {
         let (handler, receiver) = DealerRequestHandler::new();
         self.lock(|inner| {
             if let Some(dealer) = inner.dealer.get() {
+                // Whoever handled it before is gone, or wouldn't ask again.
+                dealer.remove_handler(&url);
                 dealer.add_handler(&url, handler).map(|_| receiver)
             } else if let Some(builder) = inner.builder.get_mut() {
                 builder.add_handler(&url, handler).map(|_| receiver)

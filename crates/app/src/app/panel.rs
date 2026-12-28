@@ -445,7 +445,7 @@ impl App {
     /// The queue can be edited: playback runs on this computer.
     pub fn queue_editable(&self) -> bool {
         // In a Jam it's the host's.
-        self.jam.on.is_none() && (self.demo || self.auth.engine_ready && self.ctl.devices.remote.is_none() || self.soloist_plays() && self.auth.playback)
+        !self.jam.guest() && (self.demo || self.auth.engine_ready && self.ctl.devices.remote.is_none() || self.soloist_plays() && self.auth.playback)
     }
 
     /// Changes what Soloist has next (None: it isn't Soloist that plays). It

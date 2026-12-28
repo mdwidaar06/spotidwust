@@ -2,7 +2,7 @@
 use super::rows::{action, one_of, section, setting, switch};
 use crate::app::settings::Set;
 use crate::app::{App, Message};
-use crate::prefs::{Motion, Performance};
+use crate::prefs::{Motion, Performance, WindowButtons};
 use crate::ui::theme;
 use crate::view::{account, keyed, updates};
 use iced::widget::{column, text};
@@ -11,6 +11,7 @@ pub fn tab(app: &App) -> iced::widget::Column<'_, Message> {
     let s = app.core.settings();
     let shortcuts = setting("Keyboard shortcuts", "Press ? anywhere to see them all.", action("Show", Message::Shortcuts(true)));
     let window = vec![
+        setting("Window buttons", "To close, minimise and enlarge the window. Automatic has those of your computer.", one_of(&WindowButtons::ALL, app.prefs.window_buttons, WindowButtons::label, Set::WindowButtons)),
         setting("Close to the tray", "The close button hides Spotidwid and the music keeps playing.", switch(app, s.close_to_tray, Set::CloseToTray)),
         setting("Song notifications", "When the song changes while Spotidwid is in the background.", switch(app, s.notifications, Set::Notifications)),
         setting(

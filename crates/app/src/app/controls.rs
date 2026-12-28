@@ -152,6 +152,16 @@ pub struct Found {
     pub playing: bool,
 }
 
+impl Found {
+    /// During a Jam the built-in player is a device as well. Here it's
+    /// "this computer", and not one among the others.
+    fn without(mut self, own: &str) -> Self {
+        self.playing &= !self.list.iter().any(|d| d.active && d.id == own);
+        self.list.retain(|d| d.id != own);
+        self
+    }
+}
+
 /// The devices menu, and which device plays.
 #[derive(Debug, Default)]
 pub struct DeviceMenu {
@@ -448,9 +458,10 @@ impl App {
                         d.error = None;
                         // The built-in player isn't a Spotify Connect device, so
                         // Spotify can't tell when it plays: then it's in use.
-                        let active = if playing_here { None } else { found.list.iter().find(|x| x.active).cloned() };
+                        let guest = self.jam.guest();
+                        let active = if playing_here || guest { None } else { found.list.iter().find(|x| x.active).cloned() };
                         // Soloist is this computer's player, active or not.
-                        let active = active.or_else(|| self.engine.bound.clone());
+                        let active = active.or_else(|| self.engine.bound.clone().filter(|_| !guest));
                         d.remote_playing = active.is_some() && found.playing;
                         d.list = found.list;
                         return self.set_remote(active);
@@ -471,7 +482,7 @@ impl App {
                     Err(e) => {
                         self.toast(format!("Couldn't switch devices: {e}"));
                         // Soloist is this computer's player all the same.
-                        if let (None, Some(bound)) = (&self.ctl.devices.remote, &self.engine.bound) {
+                        if let (None, Some(bound), false) = (&self.ctl.devices.remote, &self.engine.bound, self.jam.guest()) {
                             return self.set_remote(Some(bound.clone()));
                         }
                     }
@@ -616,7 +627,7 @@ impl App {
         Task::perform(
             async move {
                 let (devices, playback) = tokio::join!(core.web.devices(), core.web.playback());
-                Ok(parse_devices(&devices.map_err(err)?, &playback.unwrap_or(Value::Null)))
+                Ok(parse_devices(&devices.map_err(err)?, &playback.unwrap_or(Value::Null)).without(&core.own_device()))
             },
             move |r| Ctl::Devices(seq, r).into(),
         )
@@ -890,11 +901,15 @@ impl App {
             Transport::Toggle => self.player.playing,
             _ => false,
         };
-        self.engine.waiting() && self.ctl.devices.remote.is_none() && !still
+        self.engine.waiting() && self.ctl.devices.remote.is_none() && !self.jam.guest() && !still
     }
 
     /// Sends a transport action to the device in use (None: none is).
     pub(super) fn remote_transport(&self, action: Transport) -> Option<Task<Message>> {
+        if self.jam.guest() {
+            // Soloist isn't the one that plays there.
+            return None;
+        }
         // `Message::Transport` has already flipped `playing` to what's wanted.
         let stop = action == Transport::Pause || action == Transport::Toggle && !self.player.playing && self.player.item.is_some();
         let id = match (&self.ctl.devices.remote, &self.engine.bound) {
@@ -971,11 +986,13 @@ impl App {
         if at > 0 {
             body["position_ms"] = json!(at);
         }
-        Some(match device {
+        let play = match device {
             Some(device) => self.play_there(device.id.clone(), body),
             // It starts once Soloist is there.
             None => Task::done(Eng::Hold(body).into()),
-        })
+        };
+        // Something of one's own: that's leaving somebody else's Jam, and first.
+        Some(if self.jam.guest() { self.leave_jam().chain(play) } else { play })
     }
 
     /// Plays that on a device.

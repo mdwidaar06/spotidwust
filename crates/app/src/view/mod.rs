@@ -383,14 +383,18 @@ fn title_bar(app: &App) -> Element<'_, Message> {
         tip_for(container(pill).clip(true), "Search (Ctrl K)")
     };
     let middle = container(row![home, search].spacing(theme::S2).align_y(Alignment::Center)).center_x(Length::FillPortion(3)).max_width(470);
-    let controls = row![
+    let mac = app.prefs.window_buttons.mac();
+    // On the left they come before the logo, on the right after everything.
+    let lights = mac.then(|| crate::ui::lights::lights([Message::Close, Message::Minimize, Message::ToggleMaximize], app.focused, TITLE_BAR));
+    let controls = (!mac).then(|| row![
         window_button(Icon::WindowMinimize, Message::Minimize, false),
         window_button(if app.maximized { Icon::WindowRestore } else { Icon::WindowMaximize }, Message::ToggleMaximize, false),
         window_button(Icon::WindowClose, Message::Close, true),
     ]
-    .spacing(BUTTON_GAP);
+    .spacing(BUTTON_GAP));
     let bar = container(
         row![
+            lights,
             row![logo, text("Spotidwid").size(theme::T_BODY).font(SEMIBOLD)].spacing(theme::S2).align_y(Alignment::Center),
             nav,
             free(),
@@ -402,7 +406,7 @@ fn title_bar(app: &App) -> Element<'_, Message> {
         .spacing(theme::S3)
         .align_y(Alignment::Center),
     )
-    .padding(Padding { top: 0.0, right: 0.0, bottom: 0.0, left: theme::S4 })
+    .padding(Padding { top: 0.0, right: if mac { theme::S4 } else { 0.0 }, bottom: 0.0, left: if mac { theme::S3 } else { theme::S4 } })
     .height(TITLE_BAR);
     // All of it that isn't a button or the field moves the window, down to the
     // last pixel between them.
