@@ -61,7 +61,7 @@ impl Default for Settings {
             client_id: String::new(),
             bitrate: 320,
             normalisation: false,
-            soloist_quality: 0,
+            soloist_quality: crate::soloist::BEST,
             soloist_normalisation: true,
             crossfade: 0.0,
             layout: "glass".into(),
@@ -101,6 +101,10 @@ impl Settings {
             }),
             Err(_) => Self::default(),
         };
+        if settings.soloist_quality == 0 {
+            // "Automatic", as it once was: what Spotify picked wasn't the best.
+            settings.soloist_quality = crate::soloist::BEST;
+        }
         if let Ok(id) = std::env::var("SPOTIDWID_CLIENT_ID") {
             if settings.client_id.trim().is_empty() && !id.trim().is_empty() {
                 settings.client_id = id.trim().to_string();
@@ -150,6 +154,17 @@ mod tests {
         assert_eq!(s.ui["native"]["look"], "clean");
         // Half a file: nothing to go by.
         assert_eq!(Settings::salvage(r#"{"client_id":"01"#).client_id, "");
+    }
+
+    #[test]
+    fn soloist_is_asked_for_the_best_unless_less_was_chosen() {
+        let dir = std::env::temp_dir().join(format!("spotidwid-config-best-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (saved, now) in [("{}", 5), (r#"{"soloist_quality":0}"#, 5), (r#"{"soloist_quality":3}"#, 3)] {
+            std::fs::write(Settings::path(&dir), saved).unwrap();
+            assert_eq!(Settings::load(&dir).soloist_quality, now);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

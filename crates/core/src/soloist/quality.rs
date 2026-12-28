@@ -13,6 +13,19 @@ pub enum Quality {
     Lossless(Option<u8>),
 }
 
+impl Quality {
+    /// The number `LEVELS` has for it.
+    pub fn level(self) -> u8 {
+        match self {
+            Quality::Low => 1,
+            Quality::Normal => 2,
+            Quality::High => 3,
+            Quality::VeryHigh => 4,
+            Quality::Lossless(_) => 5,
+        }
+    }
+}
+
 /// From a `playback_state`'s `audio_quality`.
 pub fn of(said: &Value) -> Option<Quality> {
     match said["tier"].as_str()? {

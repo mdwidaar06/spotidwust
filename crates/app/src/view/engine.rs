@@ -86,8 +86,10 @@ pub fn soloist(app: &App) -> Option<Vec<Element<'_, Message>>> {
 
     let now = e.quality.map(|q| format!("Now: {}. ", quality_line(true, Some(q), "", 0).trim_start_matches("Soloist · "))).unwrap_or_default();
     let levels = LEVELS.iter().map(|(level, name)| (*name, Eng::Quality(*level).into())).collect();
-    let chosen = LEVELS.iter().position(|(level, _)| *level == settings.soloist_quality).unwrap_or(0);
-    rows.push(under("Audio quality", format!("{now}Soloist starts again to change it."), segmented(levels, chosen)));
+    let chosen = LEVELS.iter().position(|(level, _)| *level == settings.soloist_quality).unwrap_or(LEVELS.len() - 1);
+    // What's asked for isn't always what comes, and that isn't this app's doing.
+    let less = e.quality.filter(|q| q.level() < settings.soloist_quality).map(|_| "That's all Spotify sends for this song right now. ").unwrap_or_default();
+    rows.push(under("Audio quality", format!("{now}{less}Soloist starts again to change it."), segmented(levels, chosen)));
     let on = settings.soloist_normalisation;
     rows.push(setting("Normalize volume", "Keeps songs at a similar loudness. Off: each one as it was made.", switch(app, on, Eng::Normalise)));
 

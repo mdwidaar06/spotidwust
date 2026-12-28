@@ -20,7 +20,7 @@ mod wishes;
 
 pub use line::Heard;
 pub use quality::Quality;
-pub use wishes::{Wishes, LEVELS};
+pub use wishes::{Wishes, BEST, LEVELS};
 
 use crate::analysis::Analyzer;
 use crate::Transport;

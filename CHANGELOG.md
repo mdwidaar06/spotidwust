@@ -4,6 +4,14 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [Next]
+
+### Improved
+- **Spotify Soloist is asked for the best quality from the start.** *Audio quality* was on "Automatic", which left it to
+  Spotify. Now it's Lossless unless you choose less. Lossless needs more data, so choose *High* if yours is limited.
+- **Settings say so when Spotify sends less than you chose.** Since the middle of December many people get at most 160
+  kbps from Soloist, in every app that uses it. Only Spotify can change that.
+
 ## [0.9.0] - 2026-12-28
 
 Listen together: start a Jam, or join a friend's, with Spotify Soloist too. The Mac's version joins a little later than
