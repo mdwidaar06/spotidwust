@@ -1,0 +1,23 @@
+name: Mac keychain
+
+# How a Mac's keychain treats an updated app. Runs when it changes, or by hand.
+on:
+  push:
+    branches: [native-iced]
+    paths: ['.github/workflows/mac-keychain.yml', '.github/scripts/mac-keychain.sh']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/scripts/mac-keychain.sh
