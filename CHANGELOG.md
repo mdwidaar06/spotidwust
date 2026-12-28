@@ -4,7 +4,13 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
-## [Next]
+## [0.9.0] - 2026-12-28
+
+Listen together: start a Jam, or join a friend's, with Spotify Soloist too. The Mac's version joins a little later than
+the others.
+
+**Jams are new and still a test.** They use a part of Spotify that isn't official, and haven't been tried with a real
+Jam before this version. You need Premium. Tell us how it goes: Settings → App → *Report a bug*.
 
 ### New
 - **Start a Jam.** Open *Friends and Jams*, press *Start a Jam* while something plays, and send the link to your friends.
