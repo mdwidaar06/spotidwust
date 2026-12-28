@@ -4,7 +4,14 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
-## [Next]
+## [0.9.1] - 2026-12-28
+
+Comes right after 0.9.0, with all that's new there: **start a Jam or join a friend's**, with Spotify Soloist too, window
+buttons as on a Mac, and smooth scrolling. On top of that, Soloist is now asked for its best quality. The Mac's version
+joins a little later than the others.
+
+**Jams are new and still a test.** They use a part of Spotify that isn't official, and haven't been tried with a real
+Jam yet. You need Premium. Tell us how it goes: Settings → App → *Report a bug*.
 
 ### Improved
 - **Spotify Soloist is asked for the best quality from the start.** *Audio quality* was on "Automatic", which left it to
