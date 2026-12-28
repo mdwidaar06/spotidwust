@@ -15,6 +15,8 @@ pub struct Settings {
     pub normalisation: bool,
     /// For how many seconds one song runs into the next, 0 for not at all.
     pub crossfade: f32,
+    /// Similar songs play on when a list has ended.
+    pub autoplay: bool,
     /// "glass" (Liquid Glass) or "classic" (Spotify-style layout).
     pub layout: String,
     /// "dark", "light" or "system".
@@ -46,6 +48,9 @@ pub struct Settings {
     pub last_route: Option<String>,
     /// "auto" (Spotify, then LRCLIB), "spotify", "lrclib" or "off".
     pub lyrics_source: String,
+    /// Lyrics light up word by word where the times of the words are known.
+    /// LRCLIB is asked for them, unless `lyrics_source` is "spotify".
+    pub lyrics_words: bool,
     pub equalizer: crate::eq::EqSettings,
     /// The same for every output device it has played on, by the device's id.
     pub equalizers: std::collections::BTreeMap<String, crate::eq::EqSettings>,
@@ -64,6 +69,7 @@ impl Default for Settings {
             soloist_quality: crate::soloist::BEST,
             soloist_normalisation: true,
             crossfade: 0.0,
+            autoplay: true,
             layout: "glass".into(),
             appearance: "dark".into(),
             accent: "#fa2d48".into(),
@@ -79,6 +85,7 @@ impl Default for Settings {
             start_page: "home".into(),
             last_route: None,
             lyrics_source: "auto".into(),
+            lyrics_words: true,
             equalizer: crate::eq::EqSettings::default(),
             equalizers: Default::default(),
             ui: serde_json::Value::Object(Default::default()),

@@ -208,6 +208,12 @@ fn marked_words(line: &str, start: u32) -> (String, Vec<Word>) {
     (text, words)
 }
 
+/// LRCLIB asks apps to say who they are.
+#[cfg(not(test))]
+pub const AGENT: &str = "Spotidwid (https://github.com/mdwidaar06/Spotidwust)";
+#[cfg(test)]
+pub const AGENT: &str = "lyrics-check";
+
 /// LRCLIB's best match for a song (synced when it has them, else plain).
 pub async fn lrclib(http: &reqwest::Client, item: &Item) -> anyhow::Result<Vec<Line>> {
     let q = [
@@ -219,7 +225,7 @@ pub async fn lrclib(http: &reqwest::Client, item: &Item) -> anyhow::Result<Vec<L
     let response = http
         .get("https://lrclib.net/api/get")
         .query(&q)
-        .header("User-Agent", "Spotidwid (https://github.com/mdwidaar06/Spotidwust)")
+        .header("User-Agent", AGENT)
         .send()
         .await?;
     if !response.status().is_success() {

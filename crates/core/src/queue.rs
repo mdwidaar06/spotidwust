@@ -3,6 +3,7 @@
 //! rest of the playlist or album. Mirrors how Spotify's own queue behaves.
 use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_UID: AtomicU64 = AtomicU64::new(1);
@@ -76,6 +77,8 @@ pub struct Snapshot {
     pub history: Vec<Item>,
     pub context_name: Option<String>,
     pub context_uri: Option<String>,
+    /// From this one of `upcoming` on, they are similar songs after the list's end.
+    pub similar: Option<usize>,
     pub shuffle: bool,
     pub repeat: Repeat,
 }
@@ -101,6 +104,22 @@ pub struct Queue {
     pub repeat: Repeat,
     context_name: Option<String>,
     context_uri: Option<String>,
+    /// The songs (their uids) that came by themselves after the list's end.
+    similar: HashSet<u64>,
+    /// Somebody else says what comes next.
+    led: bool,
+}
+
+/// What the list is called once similar songs play.
+const SIMILAR: &str = "Similar songs";
+
+/// What is asked for when a list is about to end.
+pub struct Wanted {
+    pub uid: u64,
+    pub context: Option<String>,
+    /// What played last, newest first.
+    pub recent: Vec<String>,
+    pub had: HashSet<String>,
 }
 
 /// How much of the list and of the history is kept for the next start.
@@ -113,7 +132,7 @@ impl Queue {
         let start = self.position.unwrap_or(0).saturating_sub(KEPT_BEFORE).min(self.context.len());
         let end = (start + KEPT).min(self.context.len());
         let context = self.context[start..end].to_vec();
-        let uids: std::collections::HashSet<u64> = context.iter().map(|i| i.uid).collect();
+        let uids: HashSet<u64> = context.iter().map(|i| i.uid).collect();
         Queue {
             original: self.original.iter().filter(|i| uids.contains(&i.uid)).cloned().collect(),
             context,
@@ -126,6 +145,8 @@ impl Queue {
             repeat: self.repeat,
             context_name: self.context_name.clone(),
             context_uri: self.context_uri.clone(),
+            similar: self.similar.intersection(&uids).copied().collect(),
+            led: self.led,
         }
     }
 
@@ -145,6 +166,8 @@ impl Queue {
             repeat: next.repeat,
             context_name: next.context_name.clone(),
             context_uri: next.context_uri.clone(),
+            similar: HashSet::new(),
+            led: false,
         };
         whole.kept()
     }
@@ -162,8 +185,9 @@ impl Queue {
             queue: self.user.clone(),
             upcoming: self.upcoming().to_vec(),
             history: self.history.iter().rev().take(50).cloned().collect(),
-            context_name: self.context_name.clone(),
-            context_uri: self.context_uri.clone(),
+            context_name: if self.on_similar() { Some(SIMILAR.into()) } else { self.context_name.clone() },
+            context_uri: self.context_uri().map(Into::into),
+            similar: self.upcoming().iter().position(|i| self.similar.contains(&i.uid)),
             shuffle: self.shuffle,
             repeat: self.repeat,
         }
@@ -187,7 +211,53 @@ impl Queue {
 
     /// The list that plays, if Spotify knows it.
     pub fn context_uri(&self) -> Option<&str> {
-        self.context_uri.as_deref()
+        self.context_uri.as_deref().filter(|_| !self.on_similar())
+    }
+
+    /// The song that plays came by itself after the list's end.
+    fn on_similar(&self) -> bool {
+        self.current.as_ref().is_some_and(|i| self.similar.contains(&i.uid))
+    }
+
+    /// The song that plays, if it's the last one and similar ones could follow
+    /// it: what to go by for them, and every song they shouldn't be.
+    pub fn wants_similar(&self) -> Option<Wanted> {
+        let last = self.current.as_ref().filter(|i| !i.uri.starts_with("spotify:episode:"))?;
+        if self.led || self.repeat != Repeat::Off || !self.user.is_empty() || !self.upcoming().is_empty() {
+            return None;
+        }
+        let recent = std::iter::once(last).chain(self.history.iter().rev()).map(|i| i.uri.clone()).filter(|uri| uri.starts_with("spotify:track:"));
+        Some(Wanted {
+            uid: last.uid,
+            context: self.context_uri.clone(),
+            recent: recent.take(crate::similar::RECENT).collect(),
+            had: self.context.iter().chain(&self.history).chain([last]).map(|i| i.uri.clone()).collect(),
+        })
+    }
+
+    /// Similar songs to come after the song `uid`, if that's still the last one.
+    pub fn go_on_with(&mut self, uid: u64, items: Vec<Item>) -> bool {
+        if items.is_empty() || self.wants_similar().is_none_or(|wanted| wanted.uid != uid) {
+            return false;
+        }
+        for item in items.into_iter().map(Item::fresh) {
+            self.similar.insert(item.uid);
+            self.original.push(item.clone());
+            self.context.push(item);
+        }
+        true
+    }
+
+    /// None of the similar songs come any more, and those that did aren't part
+    /// of the list. The one that plays stays.
+    pub fn drop_similar(&mut self) {
+        let playing = self.position.and_then(|p| self.context.get(p)).map(|i| i.uid);
+        let stays = |i: &Item| Some(i.uid) == playing || !self.similar.contains(&i.uid);
+        self.context.retain(stays);
+        self.original.retain(stays);
+        self.round = None;
+        self.position = playing.and_then(|uid| self.context.iter().position(|i| i.uid == uid));
+        self.similar.retain(|uid| Some(*uid) == playing);
     }
 
     /// Start playing a list at `start`. Returns the song to load.
@@ -197,6 +267,7 @@ impl Queue {
             return None;
         }
         let start = start.min(items.len() - 1);
+        (self.similar, self.led) = (HashSet::new(), false);
         self.round = None;
         self.leave_current();
         self.original = items.clone();
@@ -260,6 +331,7 @@ impl Queue {
     pub fn follow(&mut self, items: Vec<Item>) {
         self.user.clear();
         self.round = None;
+        self.led = true;
         self.context = self.current.iter().cloned().chain(items.into_iter().map(Item::fresh)).collect();
         self.original = self.context.clone();
         self.position = self.current.is_some().then_some(0);
@@ -461,6 +533,43 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn similar_songs_come_after_the_last_one() {
+        let mut q = Queue::default();
+        q.play_context(vec![item("a"), item("b")], 0, Some("Mine".into()), Some("spotify:playlist:p".into()));
+        assert!(q.wants_similar().is_none(), "another one comes");
+        q.next(true);
+        let wanted = q.wants_similar().unwrap();
+        assert_eq!((wanted.context.as_deref(), &wanted.recent[..]), (Some("spotify:playlist:p"), &["spotify:track:b".to_string(), "spotify:track:a".into()][..]));
+        assert!(!q.go_on_with(wanted.uid + 1000, vec![item("x")]), "another song plays by now");
+        assert!(q.go_on_with(wanted.uid, vec![item("x"), item("y")]));
+        let s = q.snapshot();
+        assert_eq!((s.similar, s.context_name.as_deref(), s.upcoming.len()), (Some(0), Some("Mine"), 2));
+        q.next(true);
+        let s = q.snapshot();
+        assert_eq!((s.similar, s.context_name.as_deref(), s.context_uri), (Some(0), Some(SIMILAR), None));
+        // After a restart they are still told apart.
+        assert_eq!(q.kept().snapshot().context_name.as_deref(), Some(SIMILAR));
+        // Repeating is about the list alone.
+        q.drop_similar();
+        q.repeat = Repeat::Context;
+        assert_eq!((q.next(true).unwrap().name, q.next(true).unwrap().name), ("a".into(), "b".into()));
+        assert!(q.wants_similar().is_none());
+    }
+
+    #[test]
+    fn nothing_is_added_to_what_somebody_else_leads() {
+        let mut q = Queue::default();
+        q.play_context(vec![item("a")], 0, None, None);
+        assert!(q.wants_similar().is_some());
+        q.follow(Vec::new());
+        assert!(q.wants_similar().is_none());
+        q.play_context(vec![item("b")], 0, None, None);
+        assert!(q.wants_similar().is_some());
+        q.play_context(vec![Item { uri: "spotify:episode:e".into(), ..item("e") }], 0, None, None);
+        assert!(q.wants_similar().is_none(), "podcasts end");
+    }
 
     fn item(n: &str) -> Item {
         Item { uid: 0, uri: format!("spotify:track:{n}"), name: n.into(), artists: vec![], album: None, show: None, image: None, duration_ms: 1000, explicit: false }

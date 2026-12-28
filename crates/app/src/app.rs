@@ -42,6 +42,7 @@ pub mod panel;
 pub mod report;
 pub mod saving;
 pub mod settings;
+pub mod similar;
 pub mod skins;
 pub mod updates;
 pub mod widget;
@@ -1598,7 +1599,8 @@ impl App {
                     list.offset = y;
                     list.height = viewport.bounds().height;
                 }
-                return self.visible_covers(page);
+                let more = self.near_the_end(page);
+                return Task::batch([self.visible_covers(page), more]);
             }
             Message::ClientId(s) => self.client_id_input = s,
             Message::SaveClientId => {
@@ -2025,8 +2027,14 @@ impl App {
                     }
                 }
                 CoreEvent::SoloistQuality(quality) => self.engine.quality = quality,
-                CoreEvent::SoloistPlays(run, heard) => return self.soloist_heard(run, heard),
-                CoreEvent::SoloistQueue(run, next) => return self.soloist_queue(run, next),
+                CoreEvent::SoloistPlays(run, heard) => {
+                    let shown = self.soloist_heard(run, heard);
+                    return Task::batch([shown, self.watch_soloists_end()]);
+                }
+                CoreEvent::SoloistQueue(run, next) => {
+                    let shown = self.soloist_queue(run, next);
+                    return Task::batch([shown, self.watch_soloists_end()]);
+                }
                 CoreEvent::Soloist(run, status) => return self.engine_update(Eng::Told(run, status)),
             },
             Ext::Show => {

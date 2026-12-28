@@ -199,7 +199,7 @@ fn vz_shine(at: VzAt) -> f32 {
     } else if form > 0.5 {
         // A curve lights up by the calm layer: by its own height the light
         // would end in an upright line wherever it is steep.
-        let curve = u.viz.shape.x < 12.5;
+        let curve = u.viz.shape.x < 12.5 || u.viz.shape.x > 16.5;
         let layer = select(0, CALM, curve);
         high = vz_curve(layer, at.x / at.width * (vz_points(layer) - 1.0)).x;
         if curve {
@@ -256,7 +256,7 @@ fn viz_light(p: vec2<f32>) -> vec4<f32> {
     let edge = min(12.0, at.height * 0.15);
     let kind = u.viz.shape.x;
     var over = edge;
-    if kind < 0.5 || kind > 1.5 && kind < 2.5 || kind > 4.5 && kind < 5.5 {
+    if kind < 0.5 || kind > 1.5 && kind < 2.5 || kind > 4.5 && kind < 5.5 || kind > 16.5 && kind < 18.5 {
         // A curve's, all the way up from where it can reach.
         over = max(edge, stage.y + stage.w - lit.y - at.lift - at.reach);
     } else if kind > 11.5 && kind < 12.5 {

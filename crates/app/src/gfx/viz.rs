@@ -48,6 +48,11 @@ pub enum Kind {
     Tunnel = 14,
     Particles = 15,
     Record = 16,
+    // Quiet ones, to be left on: nothing in them follows the beat.
+    Thread = 17,
+    Hills = 18,
+    Pearls = 19,
+    Slim = 20,
 }
 
 impl From<VisualiserStyle> for Kind {
@@ -59,6 +64,10 @@ impl From<VisualiserStyle> for Kind {
             VisualiserStyle::Flat => Kind::Flat,
             VisualiserStyle::Blocks => Kind::Blocks,
             VisualiserStyle::Ribbon => Kind::Ribbon,
+            VisualiserStyle::Thread => Kind::Thread,
+            VisualiserStyle::Hills => Kind::Hills,
+            VisualiserStyle::Pearls => Kind::Pearls,
+            VisualiserStyle::Slim => Kind::Slim,
         }
     }
 }
@@ -79,6 +88,10 @@ impl From<VizStyle> for Kind {
             VizStyle::Tunnel => Kind::Tunnel,
             VizStyle::Particles => Kind::Particles,
             VizStyle::Record => Kind::Record,
+            VizStyle::Thread => Kind::Thread,
+            VizStyle::Hills => Kind::Hills,
+            VizStyle::Pearls => Kind::Pearls,
+            VizStyle::Slim => Kind::Slim,
         }
     }
 }
@@ -96,7 +109,17 @@ impl Kind {
 
     /// One curve through the heights rather than a bar for each.
     fn curve(self) -> bool {
-        matches!(self, Kind::Liquid | Kind::Line | Kind::Ribbon)
+        matches!(self, Kind::Liquid | Kind::Line | Kind::Ribbon | Kind::Thread | Kind::Hills)
+    }
+
+    /// It follows the music a little behind, and no beat lights it up.
+    fn quiet(self) -> bool {
+        matches!(self, Kind::Thread | Kind::Hills | Kind::Pearls | Kind::Slim)
+    }
+
+    /// It stands round the middle of its height, whatever is heard.
+    fn midway(self) -> bool {
+        matches!(self, Kind::Ribbon | Kind::Pearls | Kind::Slim)
     }
 
     /// The shader's text that says how it looks.
@@ -118,6 +141,10 @@ impl Kind {
             Kind::Tunnel => include_str!("viz/tunnel.wgsl"),
             Kind::Particles => include_str!("viz/particles.wgsl"),
             Kind::Record => include_str!("viz/record.wgsl"),
+            Kind::Thread => include_str!("viz/thread.wgsl"),
+            Kind::Hills => include_str!("viz/hills.wgsl"),
+            Kind::Pearls => include_str!("viz/pearls.wgsl"),
+            Kind::Slim => include_str!("viz/slim.wgsl"),
         }
     }
 }
@@ -437,7 +464,7 @@ impl Show {
             // All of it rises and sinks with how loud it is: it breathes.
             let blur = self.place.blur();
             lay.lift = lay.reach * (0.42 + (0.08 + 0.32 * music.tide.clamp(0.0, 1.0) - 0.42) * blur);
-            lay.more = [if self.kind == Kind::Ribbon { 2.0 } else if self.kind.curve() { 0.0 } else { 1.0 }, blur, 0.0, 0.0];
+            lay.more = [if self.kind.midway() { 2.0 } else if self.kind.curve() { 0.0 } else { 1.0 }, blur, 0.0, 0.0];
         } else if self.kind == Kind::Liquid && lay.span == Span::Bar {
             // Along the bar the liquid stands a little higher the louder it
             // is, so it's a body of liquid and not a line on the floor.
@@ -445,7 +472,7 @@ impl Show {
             lay.reach *= 0.85;
         }
         // Carried away by a loud passage: more of everything, on top of how it always looks.
-        let wild = if options.wild && matches!(self.place, Place::Full | Place::Strip) { music.rush.clamp(0.0, 1.0) } else { 0.0 };
+        let wild = if options.wild && !self.kind.quiet() && matches!(self.place, Place::Full | Place::Strip) { music.rush.clamp(0.0, 1.0) } else { 0.0 };
         if wild > 0.0 {
             lay.let_go(self.kind, wild, music.bass);
         }
@@ -472,7 +499,7 @@ impl Show {
                 // A curve's points lie from end to end, bars in the middle of their slots.
                 let (from, to) = if kind.curve() { ((i as f32 - 0.5) / (n - 1) as f32, (i as f32 + 0.5) / (n - 1) as f32) } else { (i as f32 / n as f32, (i + 1) as f32 / n as f32) };
                 let pick = |row: &[f32; COLUMNS]| lay.span.pick(&row[..heights.n], from, to, self.bass_middle);
-                let shown = pick(&heights.now);
+                let shown = if kind.quiet() { (pick(&heights.after) + pick(&heights.later)) / 2.0 } else { pick(&heights.now) };
                 block.set(0, i, shown);
                 if kind == Kind::Liquid {
                     let (after, later) = (pick(&heights.after), pick(&heights.later));
@@ -490,7 +517,7 @@ impl Show {
             block.calm(n);
         }
         // Blurred it fills the window: that must never flash.
-        let beat = if options.beat && !soft { (music.beat * options.reaction.light()).clamp(0.0, 1.0) * (1.0 + 0.3 * wild) + 0.2 * wild } else { 0.0 };
+        let beat = if options.beat && !soft && !kind.quiet() { (music.beat * options.reaction.light()).clamp(0.0, 1.0) * (1.0 + 0.3 * wild) + 0.2 * wild } else { 0.0 };
         // The colour runs further along the wide bar, and in a burst.
         let apart = if lay.span == Span::Bar { (0.8, 2.6) } else { (1.0 + 0.8 * wild, 1.0 + 1.6 * wild) };
         let [low, mid, high] = colours(self.ramp, if options.colours { Some((music.tilt, music.flow)) } else { None }, apart).map(|c| vivid(c, 0.4 * options.sharpen * wild));
@@ -500,7 +527,7 @@ impl Show {
         let top = if kind.centred() || kind == Kind::Mirror {
             stage.y
         } else {
-            let highest = lay.lift + if kind == Kind::Ribbon { 1.0 } else { most.min(1.0) } * lay.reach;
+            let highest = lay.lift + if kind.midway() { 1.0 } else { most.min(1.0) } * lay.reach;
             let glow = if soft { lay.reach } else { lay.reach * 0.4 + 28.0 };
             (stage.y + stage.height - highest - glow * (1.0 + 0.6 * wild)).max(stage.y)
         };
@@ -662,7 +689,8 @@ impl Lay {
         let mut more = [0.0; 4];
         match kind {
             Kind::Flat | Kind::Steps => each *= 0.85,
-            Kind::Beams => each *= 1.2,
+            Kind::Beams | Kind::Pearls => each *= 1.2,
+            Kind::Slim => each *= 0.7,
             // Along the bar they are bars first, as clear as the square ones, and their glow comes second.
             Kind::Bars if matches!(place, Place::Front { .. }) => (ink, glow) = (0.46, 0.3),
             Kind::Needles => {
@@ -1099,8 +1127,8 @@ pub mod tests {
 
     const NORMAL: Options = Options { reaction: Reaction::Normal, beat: true, colours: true, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: true };
 
-    pub const KINDS: [Kind; 16] =
-        [Kind::Liquid, Kind::Bars, Kind::Line, Kind::Flat, Kind::Blocks, Kind::Ribbon, Kind::Mirror, Kind::Beams, Kind::Steps, Kind::Needles, Kind::Radial, Kind::Scope, Kind::Fireworks, Kind::Tunnel, Kind::Particles, Kind::Record];
+    pub const KINDS: [Kind; 20] =
+        [Kind::Liquid, Kind::Bars, Kind::Line, Kind::Flat, Kind::Blocks, Kind::Ribbon, Kind::Mirror, Kind::Beams, Kind::Steps, Kind::Needles, Kind::Radial, Kind::Scope, Kind::Fireworks, Kind::Tunnel, Kind::Particles, Kind::Record, Kind::Thread, Kind::Hills, Kind::Pearls, Kind::Slim];
 
     /// Checks a shader's text with the compiler wgpu uses, and that each of its
     /// programs is made in a moment. Returns how large its structures are.
@@ -1303,6 +1331,11 @@ pub mod tests {
             let (usual, burst) = (block(kind, Place::Full, false, 1.0), block(kind, Place::Full, true, 1.0));
             assert_eq!(block(kind, Place::Full, true, 0.0), usual, "{kind:?}: quiet looks as always");
             assert_eq!(block(kind, Place::Front { radius: 20.0, strength: 1.0 }, true, 1.0), block(kind, Place::Front { radius: 20.0, strength: 1.0 }, false, 1.0), "{kind:?}: not over the player bar");
+            if kind.quiet() {
+                assert_eq!(burst, usual, "{kind:?}: never");
+                assert_eq!(usual.music[0], 0.0, "{kind:?}: and no beat lights it up");
+                continue;
+            }
             assert!(block(kind, Place::Strip, true, 1.0).mid[3] > block(kind, Place::Strip, false, 1.0).mid[3], "{kind:?}: under the cover too");
             // A wider glow, brighter tips, and nothing lower than before.
             assert!(burst.mid[3] > 1.5 * usual.mid[3] && burst.music[0] > usual.music[0] + 0.2, "{kind:?}");

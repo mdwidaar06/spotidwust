@@ -57,6 +57,8 @@ pub struct Options {
     pub levelling: bool,
     /// For how many seconds one song runs into the next.
     pub crossfade: f32,
+    /// Similar songs play on when a list has ended.
+    pub autoplay: bool,
 }
 
 /// The longest crossfade, in seconds.
@@ -137,6 +139,10 @@ pub struct Engine {
     watches: AtomicU32,
     /// The song (its uid) that was loaded again by itself. That happens once.
     retried: AtomicU64,
+    /// The last song (its uid) that similar ones were asked for, and whether
+    /// the music has ended meanwhile and goes on with them.
+    alike: AtomicU64,
+    waiting: AtomicBool,
     /// Pause when the song playing has ended (the sleep timer).
     pause_after: AtomicBool,
     /// Not shut down: after that, nothing more is said about this player.
@@ -320,6 +326,8 @@ impl Engine {
                 failures: AtomicU32::new(0),
                 watches: AtomicU32::new(0),
                 retried: AtomicU64::new(0),
+                alike: AtomicU64::new(0),
+                waiting: AtomicBool::new(false),
                 pause_after: AtomicBool::new(false),
                 open,
                 measuring: Mutex::default(),
@@ -779,7 +787,10 @@ impl Engine {
             let next = self.queue.lock().next(auto);
             match next {
                 Some(item) => self.start_song(&mut flow, &item, play, 0),
-                None => self.stop(&mut flow),
+                None => {
+                    self.stop(&mut flow);
+                    self.waiting.store(play, Ordering::Relaxed);
+                }
             }
         }
         self.emit_queue();
@@ -844,7 +855,46 @@ impl Engine {
         (self.events)(Event::PlayerState(state));
     }
 
+    /// The list is about to end: asks for similar songs, once for each last one.
+    fn look_for_similar(&self) {
+        if !self.options.lock().autoplay {
+            return;
+        }
+        let Some(wanted) = self.queue.lock().wants_similar() else { return };
+        if self.alike.swap(wanted.uid, Ordering::Relaxed) == wanted.uid {
+            return;
+        }
+        let engine = self.me.clone();
+        self.runtime.spawn(async move {
+            let ask = async {
+                let engine = engine.upgrade().context("the player is gone")?;
+                engine.ensure_session().await?;
+                let session = engine.session();
+                drop(engine);
+                crate::similar::after(&session, wanted.context.as_deref(), &wanted.recent, &wanted.had).await
+            };
+            let found = tokio::time::timeout(LOAD_LIMIT, ask).await.unwrap_or_else(|_| Err(anyhow!("it took too long")));
+            let Some(engine) = engine.upgrade() else { return };
+            match found {
+                Ok(items) => engine.go_on_with(wanted.uid, items),
+                Err(e) => log::info!("no similar songs to go on with: {e:#}"),
+            }
+        });
+    }
+
+    /// Similar songs have come for the last one, `uid`.
+    fn go_on_with(&self, uid: u64, items: Vec<Item>) {
+        if !self.options.lock().autoplay || !self.queue.lock().go_on_with(uid, items) {
+            return;
+        }
+        if self.waiting.swap(false, Ordering::Relaxed) {
+            return self.advance(true, true);
+        }
+        self.emit_queue();
+    }
+
     pub fn emit_queue(&self) {
+        self.look_for_similar();
         self.check_next();
         let snapshot = self.queue.lock().snapshot();
         (self.events)(Event::Queue(snapshot));
@@ -881,6 +931,7 @@ impl Engine {
             return (self.events)(Event::PlayerError(format!("Can't play {}", item.uri)));
         };
         let position_ms = within(item, position_ms);
+        self.waiting.store(false, Ordering::Relaxed);
         let place = Place { load: flow.asked.load + 1, seek: 0 };
         *flow = Flow { playing: play, asked: place, now: place.load, waits: Some(position_ms), file: flow.file, since: Some(Instant::now()), ..Flow::default() };
         self.analyzer.show(item.track_id());
@@ -1037,6 +1088,13 @@ impl Engine {
     pub fn set_options(&self, options: Options) {
         let old = std::mem::replace(&mut *self.options.lock(), options);
         self.output.set_blend(options.crossfade);
+        if old.autoplay != options.autoplay {
+            if !options.autoplay {
+                self.queue.lock().drop_similar();
+            }
+            self.alike.store(0, Ordering::Relaxed);
+            self.emit_queue();
+        }
         if (old.kbps, old.levelling) != (options.kbps, options.levelling) {
             let mut flow = self.flow.lock();
             let (position_ms, _) = self.position(&flow);
@@ -1057,7 +1115,14 @@ impl Engine {
     }
 
     pub fn set_repeat(&self, repeat: Repeat) {
-        self.queue.lock().repeat = repeat;
+        {
+            let mut queue = self.queue.lock();
+            queue.repeat = repeat;
+            if repeat != Repeat::Off {
+                queue.drop_similar();
+            }
+        }
+        self.alike.store(0, Ordering::Relaxed);
         self.emit_queue();
         self.emit_state();
     }
@@ -1128,7 +1193,7 @@ mod tests {
             let session = Session::new(SessionConfig::default(), None);
             let config = PlayerConfig { local_file_directories: vec![dir.clone()], ..PlayerConfig::default() };
             let grant = Arc::new(Grant::new(Kind::Playback, "test", reqwest::Client::new()));
-            let options = Options { kbps: 320, levelling: false, crossfade };
+            let options = Options { kbps: 320, levelling: false, crossfade, autoplay: false };
             let engine = Engine::new(session, config, events, grant, Analyzer::new(dir.join("waves")), dir, options, 1.0, |tell| speakers.output(tell));
             Self { engine, speakers, said }
         }
@@ -1220,6 +1285,29 @@ mod tests {
         bench.engine.play();
         bench.until_heard(3).await;
         bench.until_heard(2).await;
+        assert!(bench.engine.snapshot().upcoming.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn similar_songs_play_on_after_the_last_one() {
+        let bench = Bench::new("similar", 0.0);
+        bench.play(&[(1, "ab")]);
+        bench.engine.options.lock().autoplay = true;
+        // They come in time: there's no gap.
+        let last = |bench: &Bench| bench.engine.queue.lock().current().unwrap().uid;
+        bench.engine.go_on_with(last(&bench), vec![song(2, "ab")]);
+        let first = bench.until_heard(1).await;
+        let off = (bench.until_heard(2).await - first).as_secs_f64() - frames(1) as f64 / 44_100.0;
+        assert!(off.abs() < bench.speakers.busy(), "{off}");
+        // They come too late: it goes on as soon as they're there.
+        bench.until("the end", |event| matches!(event, Event::PlayerState(s) if !s.playing && s.position_ms == 0)).await;
+        bench.engine.go_on_with(last(&bench), vec![song(3, "c")]);
+        bench.until_heard(3).await;
+        // Turned off, nothing follows any more.
+        bench.engine.go_on_with(last(&bench), vec![song(1, "ab")]);
+        assert_eq!(bench.engine.snapshot().upcoming.len(), 1);
+        let options = Options { autoplay: false, ..*bench.engine.options.lock() };
+        bench.engine.set_options(options);
         assert!(bench.engine.snapshot().upcoming.is_empty());
     }
 
@@ -1332,7 +1420,7 @@ mod tests {
         bench.until_heard(3).await;
         wait(0.6).await;
         let before = bench.position();
-        bench.engine.set_options(Options { kbps: 160, levelling: true, crossfade: 0.0 });
+        bench.engine.set_options(Options { kbps: 160, levelling: true, autoplay: false, crossfade: 0.0 });
         let there = bench.until_heard(3).await;
         let off = bench.position() - before - there.elapsed().as_secs_f64();
         assert!(off.abs() < bench.speakers.busy(), "{off}");
@@ -1381,7 +1469,7 @@ mod tests {
         let tell = heard.clone();
         let dir = std::env::temp_dir().join(format!("spotidwid-test-{}", rand::random::<u32>()));
         let grant = Arc::new(Grant::with_token("test", reqwest::Client::new()));
-        let options = Options { kbps: 320, levelling: false, crossfade: 0.0 };
+        let options = Options { kbps: 320, levelling: false, autoplay: false, crossfade: 0.0 };
         let engine = Engine::new(session, PlayerConfig::default(), Arc::new(move |event| tell.lock().push(event)), grant, Analyzer::new(dir.clone()), dir, options, 0.5, |tell| Speakers::default().output(tell));
         (engine, heard)
     }

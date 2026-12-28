@@ -407,6 +407,8 @@ pub enum Pnl {
     Insert(Vec<Item>, List, usize),
     // Lyrics
     Lyrics(String, Lyrics),
+    /// Then the times of their words, if there are any.
+    Words(String, Option<Lyrics>),
     LyricsScrolled(Surface, Viewport),
     /// The next line starts.
     LineDue,
@@ -701,6 +703,17 @@ impl App {
                     l.came = lyrics;
                     self.lyrics_retime();
                     self.lyrics_restyle();
+                    if let Some(item) = self.player.item.clone().filter(|item| item.uri == uri && !self.demo) {
+                        let (core, lyrics) = (self.core.clone(), self.panel.lyrics.came.clone());
+                        return Task::perform(async move { core.lyrics_by_word(&item, &lyrics).await }, move |l| Message::Panel(Pnl::Words(uri, l)));
+                    }
+                }
+            }
+            // The same lines, so they stay where they are.
+            Pnl::Words(uri, lyrics) => {
+                if let Some(lyrics) = lyrics.filter(|_| uri == self.panel.lyrics.uri) {
+                    self.panel.lyrics.came = lyrics;
+                    self.lyrics_retime();
                 }
             }
             Pnl::LyricsScrolled(s, v) => {

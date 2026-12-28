@@ -163,7 +163,7 @@ pub fn default_dirs() -> (PathBuf, PathBuf) {
 }
 
 fn options(settings: &Settings) -> engine::Options {
-    engine::Options { kbps: settings.bitrate, levelling: settings.normalisation, crossfade: settings.crossfade.clamp(0.0, engine::MOST_CROSSFADE) }
+    engine::Options { kbps: settings.bitrate, levelling: settings.normalisation, crossfade: settings.crossfade.clamp(0.0, engine::MOST_CROSSFADE), autoplay: settings.autoplay }
 }
 
 impl Core {
@@ -689,6 +689,29 @@ impl Core {
 
     /// Spotify's lyrics first, then LRCLIB, as the lyrics-source setting says.
     pub async fn lyrics(&self, item: &Item) -> Lyrics {
+        let mut lyrics = self.lyrics_as_they_come(item).await;
+        if !self.settings.lock().lyrics_words {
+            lyrics.lines.iter_mut().for_each(|line| line.words.clear());
+        }
+        lyrics
+    }
+
+    /// The same lyrics with the times of their words, if they have none yet,
+    /// that's wanted, and LRCLIB has some that fit. A second step, so that
+    /// lyrics never wait for it.
+    pub async fn lyrics_by_word(&self, item: &Item, lyrics: &Lyrics) -> Option<Lyrics> {
+        let wanted = {
+            let settings = self.settings.lock();
+            settings.lyrics_words && matches!(settings.lyrics_source.as_str(), "auto" | "lrclib")
+        };
+        if !wanted || lyrics.lines.iter().any(|line| !line.words.is_empty()) {
+            return None;
+        }
+        let lines = crate::words::find(&self.http, item, &lyrics.lines).await?;
+        Some(Lyrics { lines, source: lyrics.source.clone() })
+    }
+
+    async fn lyrics_as_they_come(&self, item: &Item) -> Lyrics {
         let pref = self.settings.lock().lyrics_source.clone();
         if pref == "off" || item.uri.starts_with("spotify:episode:") {
             return Lyrics::default();
@@ -799,6 +822,22 @@ impl Core {
                 None => Ok((info?, items?)),
             },
         }
+    }
+
+    /// Songs that would go well with a playlist that has the songs `had`, in
+    /// its order. `seen`: the ones suggested before.
+    pub async fn suggested(&self, playlist: &str, had: &[String], seen: &[String]) -> Result<Vec<Item>> {
+        let newest: Vec<String> = had.iter().rev().filter(|uri| uri.starts_with("spotify:track:")).take(crate::similar::RECENT).cloned().collect();
+        let known = had.iter().chain(seen).cloned().collect();
+        let ask = async { crate::similar::suggested(&self.connection().await?, playlist, &known, &newest).await };
+        tokio::time::timeout(PATIENCE * 2, ask).await.unwrap_or_else(|_| Err(anyhow!("it took too long")))
+    }
+
+    /// Songs to go on with after `last`, for Soloist, whose list ends there.
+    pub async fn similar(&self, context: Option<&str>, last: &str, had: &[String]) -> Result<Vec<Item>> {
+        let known = had.iter().cloned().chain([last.to_string()]).collect();
+        let ask = async { crate::similar::after(&self.connection().await?, context, &[last.to_string()], &known).await };
+        tokio::time::timeout(PATIENCE * 2, ask).await.unwrap_or_else(|_| Err(anyhow!("it took too long")))
     }
 
     /// These songs with their names and covers, as many as can be found.

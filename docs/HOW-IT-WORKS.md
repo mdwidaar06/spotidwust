@@ -17,6 +17,8 @@ of each file says more than this page does.
 | `eq.rs` | The equalizer's filters |
 | `milk/` | MilkDrop: its preset files, the little language in them, and what one picture is made of |
 | `lyrics.rs` | Lyrics from Spotify, then from LRCLIB |
+| `words.rs` | When each word is sung, from LRCLIB, checked against the lyrics in use |
+| `similar.rs` | Songs that go on after the last one, and those suggested for a playlist |
 | `color.rs` | The colours of a cover |
 | `output/`, `speakers.rs` | The way from the decoder to the speakers: the mixer, the buffer, the sound device, and which devices there are |
 | `soloist.rs`, `soloist/` | Spotify Soloist, the other player it can use: fetched from Spotify, paired once, then started and connected each time |

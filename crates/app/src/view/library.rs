@@ -2,6 +2,7 @@
 //! the drag ghost.
 use super::{icon, icon_button, icon_filled, keyed, time, tip_for, tracklist, BOLD, SEMIBOLD};
 use crate::app::library::{Collection, Entry, EntryKind, Lib, LibSort, LibTab, Payload, SearchTab, Target, TrackSort, ENTRY_HEIGHT};
+use crate::app::similar::{More, SHOWN};
 use crate::app::{App, Message, Page, Sid};
 use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
@@ -389,7 +390,7 @@ pub fn collection(app: &App, page: Page) -> Element<'_, Message> {
     let eyebrow = c.eyebrow();
     let count = c.all.len();
     let songs = if count == 1 { "1 song".to_string() } else { format!("{count} songs") };
-    let mut meta: Vec<String> = Some(c.owner.clone()).filter(|o| !o.is_empty()).into_iter().collect();
+    let mut meta: Vec<String> = Some(c.owner.clone()).filter(|o| !o.is_empty() && c.artists.is_empty()).into_iter().collect();
     if !c.year.is_empty() {
         meta.push(c.year.clone());
     }
@@ -401,7 +402,20 @@ pub fn collection(app: &App, page: Page) -> Element<'_, Message> {
     if !c.description.is_empty() {
         info = info.push(text(c.description.as_str()).size(theme::T_BODY).color(theme::dim()).wrapping(text::Wrapping::WordOrGlyph));
     }
-    info = info.push(text(meta.join(" · ")).size(theme::T_SMALL).color(theme::dim()));
+    let meta = text(meta.join(" · ")).size(theme::T_SMALL).color(theme::dim());
+    if c.artists.is_empty() {
+        info = info.push(meta);
+    } else {
+        // Each of an album's artists opens their page.
+        let mut line = row![];
+        for (i, a) in c.artists.iter().enumerate() {
+            if i > 0 {
+                line = line.push(text(", ").size(theme::T_SMALL).color(theme::dim()));
+            }
+            line = line.push(tracklist::link(a.name.as_str(), Sid::new(&a.id).map(Page::Artist)));
+        }
+        info = info.push(line.push(text(" · ").size(theme::T_SMALL).color(theme::dim())).push(meta).wrap());
+    }
     let header = row![art, info.width(Length::Fill)].spacing(theme::S5).align_y(Alignment::End);
 
     let playing_this = app.player.playing && !c.uri.is_empty() && app.queue.context_uri.as_deref() == Some(c.uri.as_str());
@@ -487,6 +501,33 @@ fn finder<'a>(app: &'a App, page: Page, f: &'a crate::app::library::Finder) -> E
         .padding(theme::S4)
         .style(theme::well_box)
         .into()
+}
+
+/// Room above the recommended songs, and their heading.
+const SUGGEST_HEAD: f32 = 72.0;
+
+/// Songs to add, under a playlist. `near`: they may be on screen, else only
+/// their room is kept.
+pub fn suggestions<'a>(app: &'a App, page: Page, more: &'a More, near: bool) -> Element<'a, Message> {
+    let height = SUGGEST_HEAD + SHOWN as f32 * ENTRY_HEIGHT;
+    if !near {
+        return Space::new().height(height).into();
+    }
+    let others = icon_button(Icon::RefreshCw, "Suggest others", m(Lib::SuggestOthers(page)), false);
+    let heading = column![text("Recommended songs").size(theme::T_HEADING).font(SEMIBOLD), text("They go with what's in this playlist.").size(theme::T_SMALL).color(theme::dim())].width(Length::Fill);
+    let head = container(row![heading, others].align_y(Alignment::Center)).height(SUGGEST_HEAD).align_y(Alignment::End).padding([theme::S2, theme::S2]);
+    let rows = more.shown().iter().map(|t| {
+        let song = row![
+            cover(app, t.image.as_deref().map(crate::covers::thumb_url), 36.0, false, Icon::Music),
+            column![one_line(t.name.as_str()).size(theme::T_LABEL).font(SEMIBOLD), one_line(crate::app::mini::artists(t)).size(theme::T_SMALL).color(theme::dim())].width(Length::Fill).clip(true),
+            text(time(t.duration_ms)).size(theme::T_BODY).color(theme::dim()),
+            tip_for(button(text("Add").size(theme::T_BODY).font(SEMIBOLD)).padding([5.0, theme::S3 + 2.0]).style(theme::ghost).on_press(m(Lib::SuggestAdd(page, t.uri.clone()))), "Add to this playlist"),
+        ]
+        .spacing(theme::S3)
+        .align_y(Alignment::Center);
+        button(container(song).height(ENTRY_HEIGHT).align_y(Alignment::Center)).width(Length::Fill).padding([0.0, theme::S2]).style(theme::row_button(false)).on_press(m(Lib::SuggestPlay(page, t.uri.clone()))).into()
+    });
+    container(column![head, column(rows)]).height(height).into()
 }
 
 // --- The playlist editor ------------------------------------------------------

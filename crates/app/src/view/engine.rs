@@ -31,6 +31,7 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
     let e = &app.engine;
     let choice = segmented(Engine::ALL.iter().map(|x| (x.label(), Eng::Use(*x).into())).collect(), Engine::ALL.iter().position(|x| *x == e.engine).unwrap_or(0));
     let mut rows = vec![setting("Engine", e.engine.note(), choice)];
+    let autoplay = switch(app, e.autoplay, Eng::Autoplay);
     if e.engine == Engine::BuiltIn {
         const QUALITIES: [(&str, u16); 3] = [("96 kbps", 96), ("160 kbps", 160), ("320 kbps", 320)];
         let quality = segmented(QUALITIES.map(|(label, kbps)| (label, Eng::Kbps(kbps).into())).to_vec(), QUALITIES.iter().position(|q| q.1 == e.kbps).unwrap_or(2));
@@ -41,6 +42,7 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
         let crossfade = slider_to(e.crossfade / MOST_CROSSFADE, reading, |v| Eng::Crossfade(v).into(), Eng::Play.into());
         rows.push(setting("Crossfade", "One song fades into the next. An album played in order stays as it is, without a gap.", crossfade));
     }
+    rows.push(setting("Autoplay", "Similar songs play on when a playlist, an album or the queue has ended.", autoplay));
     rows
 }
 

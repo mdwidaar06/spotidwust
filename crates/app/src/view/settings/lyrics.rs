@@ -1,5 +1,5 @@
 //! The Lyrics tab, with lyrics of its own that show what the settings do.
-use super::rows::{one_of, remark, section, setting, switch};
+use super::rows::{one_of, section, setting, switch};
 use crate::app::panel::{LyricsGeom, Surface};
 use crate::app::settings::{LyricsFrom, Set, MOST_LATER};
 use crate::app::{App, Message};
@@ -30,8 +30,15 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         setting("Light on the words", costs("They glow, and take on the colours near them. A little more work for the graphics card."), switch(app, p.lyrics_shine, Set::LyricsShine)),
     ];
     let from = LyricsFrom::saved(&app.core.settings().lyrics_source);
-    let source = vec![setting("Look for them on", "Auto asks Spotify, then LRCLIB, a free library of lyrics.", one_of(&LyricsFrom::ALL, from, LyricsFrom::label, Set::LyricsFrom))];
-    let source = column![section("Source", source), remark("Words light up one by one only when the lyrics say when each is sung. Otherwise the whole line does.")].spacing(theme::S2);
+    let by_word = match from {
+        LyricsFrom::Spotify => "Spotify times whole lines, not words. Choose Auto to get the words' times from LRCLIB.",
+        _ => "Each word lights up as it's sung, for songs whose words somebody has timed on LRCLIB. Nothing is guessed: other lines light up whole.",
+    };
+    let source = vec![
+        setting("Look for them on", "Auto asks Spotify, then LRCLIB, a free library of lyrics.", one_of(&LyricsFrom::ALL, from, LyricsFrom::label, Set::LyricsFrom)),
+        setting("Word by word", by_word, switch(app, app.core.settings().lyrics_words, Set::LyricsWords)),
+    ];
+    let source = section("Source", source);
     column![column![preview, section("Style", style), section("Timing", vec![timing(p.lyrics_later)]), section("In full screen", full)].spacing(theme::S4), source]
 }
 

@@ -4,6 +4,25 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [Next]
+
+Music that goes on by itself, lyrics that light up word by word, designs of your own in folders, and calmer visualisers.
+
+### New
+- **Autoplay.** When a playlist, an album or the queue ends, similar songs play on, with the built-in player and with
+  Spotify Soloist. They're listed under *Then similar songs* in the queue. Settings → Sound → *Autoplay* turns it off.
+- **Recommended songs under your playlists.** Songs that fit, at the end of the list. Click to hear one, press *Add* to
+  keep it, or *Suggest others*.
+- **Lyrics word by word.** Each word lights up as it's sung, for songs whose words somebody has timed on LRCLIB, a free
+  library. The times are checked against the song you hear, and nothing is guessed: a line without them lights up as a
+  whole, as before. Settings → Lyrics → *Word by word* turns it off.
+- **Save your own designs.** Settings → Look → *Save this design* keeps how Spotidwid looks now, with its colours. Give
+  it a name, make folders, and put your designs in them.
+- **Themes in folders.** *Everyday*, *Calm*, *Colourful* and *Retro* in place of one long wall.
+- **Four calmer visualisers to keep on:** *Thread*, *Hills*, *Pearls* and *Slim*. They follow the music softly and never
+  flash.
+- **Click an album's artist** at the top of its page to open theirs.
+
 ## [0.9.1] - 2026-12-28
 
 Comes right after 0.9.0, with all that's new there: **start a Jam or join a friend's**, with Spotify Soloist too, window

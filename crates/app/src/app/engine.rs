@@ -127,6 +127,10 @@ pub enum Eng {
     Use(Engine),
     /// How the built-in player plays.
     Kbps(u16),
+    Autoplay(bool),
+    /// Soloist's last song is about to end, and what goes on after it.
+    Ending(u64),
+    GoesOn(String, Result<Vec<Item>, String>),
     Levelling(bool),
     /// The slider, 0..1: heard and saved when it's let go.
     Crossfade(f32),
@@ -273,6 +277,12 @@ pub struct EngineState {
     pub kbps: u16,
     pub levelling: bool,
     pub crossfade: f32,
+    /// Similar songs play on when a list has ended, in either player.
+    pub autoplay: bool,
+    /// Counts the looks at how long Soloist's last song still plays, and the
+    /// one that similar songs were asked for.
+    pub(super) end_run: u64,
+    pub(super) gone_on: Option<String>,
     pub status: Status,
     /// Since when it's been that.
     since: Instant,
@@ -343,6 +353,9 @@ impl EngineState {
             kbps: settings.bitrate,
             levelling: settings.normalisation,
             crossfade: settings.crossfade,
+            autoplay: settings.autoplay,
+            end_run: 0,
+            gone_on: None,
             key: None,
             key_input: KeyDraft::default(),
             key_error: None,
@@ -531,6 +544,13 @@ impl App {
                 return self.play_so();
             }
             Eng::Crossfade(share) => self.engine.crossfade = (share * MOST_CROSSFADE).round(),
+            Eng::Autoplay(on) => {
+                self.engine.autoplay = on;
+                self.engine.gone_on = None;
+                return Task::batch([self.play_so(), self.watch_soloists_end()]);
+            }
+            Eng::Ending(run) => return self.soloist_ends_soon(run),
+            Eng::GoesOn(last, found) => return self.soloist_goes_on(&last, found),
             Eng::Play => return self.play_so(),
             Eng::Played(Ok(())) => return self.panel_follow_song(),
             Eng::Played(Err(e)) => self.toast(format!("Couldn't save the setting: {e}")),
@@ -596,9 +616,9 @@ impl App {
 
     /// Has the built-in player play as Settings says.
     fn play_so(&self) -> Task<Message> {
-        let (core, kbps, levelling, crossfade) = (self.core.clone(), self.engine.kbps, self.engine.levelling, self.engine.crossfade);
+        let (core, kbps, levelling, crossfade, autoplay) = (self.core.clone(), self.engine.kbps, self.engine.levelling, self.engine.crossfade, self.engine.autoplay);
         Task::perform(
-            async move { core.update_playback(|s| (s.bitrate, s.normalisation, s.crossfade) = (kbps, levelling, crossfade)).await.map_err(err) },
+            async move { core.update_playback(|s| (s.bitrate, s.normalisation, s.crossfade, s.autoplay) = (kbps, levelling, crossfade, autoplay)).await.map_err(err) },
             |result| Eng::Played(result).into(),
         )
     }

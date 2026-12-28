@@ -1,4 +1,5 @@
 //! Settings: which tab is open, and what its controls change.
+use crate::designs::{self, Shelf};
 use super::milk::Mlk;
 use super::panel::LyricsView;
 use super::{App, Message, Page};
@@ -183,6 +184,10 @@ pub struct State {
     pub colour: Option<String>,
     /// The colour being changed in the palette of yours that is in use.
     pub editing: Option<Editing>,
+    /// The folder of themes that is open (none: the one with what's in use),
+    /// and the design of yours that was chosen or saved last.
+    pub shelf: Option<Shelf>,
+    pub design: Option<u32>,
     /// The list of fonts to choose your own from, while it is open.
     pub fonts: Option<Fonts>,
     /// The lyrics that show what the Lyrics tab's settings do.
@@ -217,6 +222,19 @@ pub enum Set {
     /// A theme, or your own mix again.
     Styles(Styles),
     Surprise,
+    /// A folder of themes to look into.
+    Shelf(Shelf),
+    /// Designs of your own: save how it looks now, use one, and change the one chosen.
+    DesignSave,
+    DesignUse(u32),
+    DesignName(String),
+    DesignMove(Option<u32>),
+    DesignUpdate,
+    DesignDelete,
+    FolderNew,
+    /// About the folder that is open.
+    FolderName(String),
+    FolderDelete,
     Shade(Shade),
     Design(Design),
     WindowButtons(WindowButtons),
@@ -255,6 +273,8 @@ pub enum Set {
     LyricsHaze(bool),
     LyricsShine(bool),
     LyricsFrom(LyricsFrom),
+    /// Word by word, where the times are known.
+    LyricsWords(bool),
     /// The Lyrics tab's own lyrics go on from this many ms.
     Sample(u32),
     Performance(Performance),
@@ -406,6 +426,7 @@ impl App {
             Set::ResetBar => self.prefs.bar_hidden.clear(),
             Set::Styles(styles) => {
                 self.prefs.keep_mix();
+                self.settings.design = None;
                 self.prefs.set_styles(styles);
             }
             Set::Surprise => {
@@ -414,6 +435,66 @@ impl App {
                 let styles = Styles::random(seed);
                 self.prefs.surprise = Some(styles);
                 self.prefs.set_styles(styles);
+                (self.settings.shelf, self.settings.design) = (Some(Shelf::Yours), None);
+            }
+            Set::Shelf(shelf) => {
+                self.settings.shelf = Some(shelf);
+                return Task::none();
+            }
+            Set::DesignSave => {
+                let folder = match self.settings.shelf.unwrap_or(self.prefs.shelf_in_use()) {
+                    Shelf::Own(id) => Some(id),
+                    _ => None,
+                };
+                let Some(id) = self.prefs.save_design(folder) else {
+                    self.toast(format!("That's the most designs there is room for ({}). Delete one to save another.", designs::MOST));
+                    return Task::none();
+                };
+                (self.settings.shelf, self.settings.design) = (Some(folder.map_or(Shelf::Yours, Shelf::Own)), Some(id));
+            }
+            Set::DesignUse(id) => {
+                self.prefs.use_design(id);
+                self.settings.design = Some(id);
+                self.edit_slot(0);
+                self.apply_colors();
+            }
+            Set::DesignName(name) => {
+                let Some(design) = self.chosen_design() else { return Task::none() };
+                design.name = designs::named(&name);
+            }
+            Set::DesignMove(folder) => {
+                let Some(design) = self.chosen_design() else { return Task::none() };
+                design.folder = folder;
+                self.settings.shelf = Some(folder.map_or(Shelf::Yours, Shelf::Own));
+            }
+            Set::DesignUpdate => {
+                let Some(id) = self.chosen_design().map(|d| d.id) else { return Task::none() };
+                self.prefs.update_design(id);
+            }
+            Set::DesignDelete => {
+                let Some(id) = self.chosen_design().map(|d| d.id) else { return Task::none() };
+                self.prefs.designs.retain(|d| d.id != id);
+                self.settings.design = None;
+            }
+            Set::FolderNew => {
+                let Some(id) = self.prefs.add_folder() else {
+                    self.toast(format!("That's the most folders there is room for ({}).", designs::FOLDERS_MOST));
+                    return Task::none();
+                };
+                self.settings.shelf = Some(Shelf::Own(id));
+            }
+            Set::FolderName(name) => {
+                let Some(Shelf::Own(id)) = self.settings.shelf.or(Some(self.prefs.shelf_in_use())) else { return Task::none() };
+                // Typing may take what's in use elsewhere: this one stays open.
+                self.settings.shelf = Some(Shelf::Own(id));
+                if let Some(folder) = self.prefs.design_folders.iter_mut().find(|f| f.id == id) {
+                    folder.name = designs::named(&name);
+                }
+            }
+            Set::FolderDelete => {
+                let Some(Shelf::Own(id)) = self.settings.shelf.or(Some(self.prefs.shelf_in_use())) else { return Task::none() };
+                self.prefs.delete_folder(id);
+                self.settings.shelf = Some(Shelf::Yours);
             }
             Set::Shade(shade) => {
                 self.prefs.shade = shade;
@@ -512,6 +593,11 @@ impl App {
             Set::LyricsFrom(from) => {
                 let saved = self.set_core(|s| s.lyrics_source = from.label().to_lowercase());
                 // Look for this song's again, there.
+                self.panel.lyrics = LyricsView::default();
+                return Task::batch([saved, self.panel_follow_song()]);
+            }
+            Set::LyricsWords(on) => {
+                let saved = self.set_core(|s| s.lyrics_words = on);
                 self.panel.lyrics = LyricsView::default();
                 return Task::batch([saved, self.panel_follow_song()]);
             }
@@ -669,6 +755,12 @@ impl App {
             self.lyrics_restyle();
         }
         restyled
+    }
+
+    /// The design of yours that was chosen or saved last, or the one in use.
+    fn chosen_design(&mut self) -> Option<&mut designs::Saved> {
+        let id = self.settings.design.or(self.prefs.design_in_use().map(|d| d.id))?;
+        self.prefs.designs.iter_mut().find(|d| d.id == id)
     }
 
     /// Points the palette editor at one of the colours of the palette in

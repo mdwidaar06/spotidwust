@@ -155,9 +155,16 @@ fn queue_parts(app: &App) -> Vec<Part<'_>> {
         parts.push(Part::Zone(List::Queue, 0));
     }
     if !q.upcoming.is_empty() {
-        parts.push(Part::Heading(format!("Next from: {}", q.context_name.as_deref().unwrap_or("your list")), false));
+        if q.similar != Some(0) {
+            parts.push(Part::Heading(format!("Next from: {}", q.context_name.as_deref().unwrap_or("your list")), false));
+        }
         let shown = q.upcoming.len().min(p::UPCOMING_MAX);
-        parts.extend(q.upcoming[..shown].iter().enumerate().map(|(i, item)| Part::Row(List::Context, i, item)));
+        for (i, item) in q.upcoming[..shown].iter().enumerate() {
+            if q.similar == Some(i) {
+                parts.push(Part::Heading("Then similar songs".into(), false));
+            }
+            parts.push(Part::Row(List::Context, i, item));
+        }
         if q.upcoming.len() > shown {
             parts.push(Part::More(q.upcoming.len() - shown));
         } else if dragging && editable {

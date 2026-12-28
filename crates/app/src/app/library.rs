@@ -401,6 +401,8 @@ pub struct Collection {
     pub description: String,
     pub owner: String,
     pub owner_id: Option<String>,
+    /// An album's artists, each with a page of their own.
+    pub artists: Vec<spotidwid_core::queue::Named>,
     pub image: Option<String>,
     pub public: bool,
     pub collaborative: bool,
@@ -425,6 +427,8 @@ pub struct Collection {
     /// Spotify has said whether an album is saved.
     pub saved_known: bool,
     pub finder: Option<Finder>,
+    /// Songs to add, once the end of the list has come near.
+    pub more: Option<super::similar::More>,
     /// Liked Songs, shown and edited like a playlist of yours, saved through
     /// the library rather than playlist calls.
     pub liked: bool,
@@ -469,6 +473,7 @@ impl Collection {
             description: String::new(),
             owner: String::new(),
             owner_id: None,
+            artists: Vec::new(),
             image: None,
             public: false,
             collaborative: false,
@@ -487,6 +492,7 @@ impl Collection {
             saved: false,
             saved_known: false,
             finder: None,
+            more: None,
             liked: false,
             edited: None,
         }
@@ -780,6 +786,12 @@ pub enum Lib {
     FinderFire(Page, u64),
     FinderResults(Page, u64, Result<Vec<Item>, String>),
     FinderAdd(Page, usize),
+    // Recommended songs
+    Suggested(Page, Result<Vec<Item>, String>),
+    /// Adds or plays the one with this uri.
+    SuggestAdd(Page, String),
+    SuggestPlay(Page, String),
+    SuggestOthers(Page),
     Refresh(Page),
     // Editing
     Edit(Page),
@@ -1393,6 +1405,7 @@ impl App {
                             c.collaborative = info["collaborative"].as_bool().unwrap_or(false);
                             if c.kind == EntryKind::Album {
                                 c.owner = names(&info["artists"]);
+                                c.artists = info["artists"].as_array().into_iter().flatten().filter_map(|a| Some(spotidwid_core::queue::Named { id: a["id"].as_str().unwrap_or_default().into(), name: a["name"].as_str()?.into() })).collect();
                                 c.year = info["release_date"].as_str().unwrap_or_default().chars().take(4).collect();
                                 c.album_type = info["album_type"].as_str().unwrap_or_default().to_string();
                                 c.all = items.iter().filter_map(|t| to_item(t, Some(&info))).collect();
@@ -1423,7 +1436,8 @@ impl App {
                     return self.liked_loaded();
                 }
                 self.mark_saved_playlists();
-                return Task::batch([self.visible_covers(page), self.header_cover(page), self.ask_saved(page)]);
+                let more = self.near_the_end(page);
+                return Task::batch([more, self.visible_covers(page), self.header_cover(page), self.ask_saved(page)]);
             }
             Lib::CollFilter(page, f) => {
                 if let Some(c) = self.collections.get_mut(&page) {
@@ -1544,6 +1558,10 @@ impl App {
                 let Some(item) = self.collections.get(&page).and_then(|c| c.finder.as_ref()).and_then(|f| f.results.get(index)).cloned() else { return Task::none() };
                 return self.add_items(page, vec![item], None);
             }
+            Lib::Suggested(page, found) => return self.suggested(page, found),
+            Lib::SuggestAdd(page, uri) => return self.add_suggested(page, &uri),
+            Lib::SuggestPlay(page, uri) => return self.play_suggested(page, &uri),
+            Lib::SuggestOthers(page) => return self.other_suggestions(page),
             Lib::Refresh(page) => {
                 self.collections.remove(&page);
                 if self.page == page {

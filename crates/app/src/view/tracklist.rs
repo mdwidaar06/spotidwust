@@ -30,7 +30,11 @@ pub fn list<'a>(app: &'a App, page: Page, list: &'a TrackList) -> Element<'a, Me
     for index in range.clone() {
         rows.push(row(app, page, index, &list.items[index], true));
     }
-    rows.push(Space::new().height((list.items.len() - range.end) as f32 * ROW_HEIGHT + super::foot()).into());
+    rows.push(Space::new().height((list.items.len() - range.end) as f32 * ROW_HEIGHT).into());
+    if let Some(more) = app.suggestions(page) {
+        rows.push(super::library::suggestions(app, page, more, range.end == list.items.len()));
+    }
+    rows.push(Space::new().height(super::foot()).into());
     // When the songs replace the grey placeholder rows, they rise in one by one.
     let list = scrollable(crate::ui::stagger::stagger(rows, app.motion_on()).padding([0.0, theme::S2]))
         .id(page.scroll_id())

@@ -22,12 +22,14 @@ pub mod queue;
 pub mod reorder;
 pub mod secrets;
 pub mod service;
+mod similar;
 pub mod soloist;
 mod details;
 pub mod home;
 pub mod speakers;
 pub mod update;
 mod vault;
+pub mod words;
 pub mod web;
 
 pub use events::{Event, Events};

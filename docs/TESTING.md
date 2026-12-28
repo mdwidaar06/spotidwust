@@ -31,6 +31,8 @@ screenshot if you can, your Windows version and the display's scaling.
 - [ ] Pause, next, previous, shuffle, repeat, volume, and a click anywhere on the seek bar.
 - [ ] The seek bar shows the song's waveform the second time you play it at the latest.
 - [ ] A song ends and the next one starts by itself.
+- [ ] **Autoplay**, with the built-in player and with Soloist: play the last song of a short playlist. Similar songs follow,
+  and the queue lists them. Off: the music stops there.
 - [ ] Media keys, headset buttons, the lock screen and the taskbar's preview.
 - [ ] Hand the music to your phone with the devices button, and take it back.
 - [ ] The sleep timer, and the equalizer.
@@ -50,6 +52,8 @@ screenshot if you can, your Windows version and the display's scaling.
 ## Library and lists
 
 - [ ] Liked Songs, playlists, albums, artists, podcasts and episodes open and scroll smoothly, also with thousands of songs.
+- [ ] **Recommended songs** at the end of a playlist of yours: they fit it. Play one, add one, suggest others.
+- [ ] Click the artist at the top of an album: their page opens.
 - [ ] Search finds what you type, and opens a Spotify link you paste.
 - [ ] Drag a song onto a playlist. Drag songs up and down in a playlist of yours, and in the queue: they land where you
   hold them.
@@ -60,6 +64,7 @@ screenshot if you can, your Windows version and the display's scaling.
 
 - [ ] Dark, light, and Match system: change your computer's own setting while Spotidwid is open.
 - [ ] Every theme, and **Surprise me**. *Yours* brings your own mix back.
+- [ ] Save a design, name it, make a folder, move it there, use another theme and come back. It's all there after a restart.
 - [ ] Colours from the cover, one of your own, and a palette. Make a palette, change it, delete it.
 - [ ] A font from your computer, and one from a file. Lighter and stronger text. 90 and 125 % size. **Reset** undoes it all.
 - [ ] Every visualiser in the player bar, under the cover and in the full-screen view (Ctrl Shift F).
@@ -67,6 +72,7 @@ screenshot if you can, your Windows version and the display's scaling.
   `.milk` files of your own. The same behind the whole app: text stays easy to read, and it rests while paused.
 - [ ] Lyrics in each movement, on a song timed by the line and on one timed by the word. Click a line. Move them earlier and
   later in the settings.
+- [ ] **Word by word** on a few songs you know: the words light up as they're sung. Off: whole lines.
 - [ ] Motion **Off**: nothing slides, pulses or flashes. Performance **Low**: everything still works.
 - [ ] A narrow window: nothing is cut off.
 

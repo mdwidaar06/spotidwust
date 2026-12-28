@@ -9,6 +9,7 @@ inside the app: right-click almost anything, press **?** for the shortcuts, or t
 - Shows and controls your other devices too: phone, speakers, the Spotify app. The devices button in the player bar
   moves the music between them.
 - **Queue:** drag songs to where you want them, remove them, clear it, or save it as a playlist.
+- **Autoplay:** when a playlist, an album or the queue ends, similar songs play on (Settings, Sound).
 - **Seek bar** with the song's real waveform. It fills in while a song plays for the first time, and is remembered.
 - **Equalizer** with ten bands and 15 presets (Settings, Sound). Each of your headphones and speakers keeps its own.
 - **Play on** (Settings, Sound): the headphones or speakers for your music. Other apps stay where they are.
@@ -22,6 +23,7 @@ inside the app: right-click almost anything, press **?** for the shortcuts, or t
 - **Search** for all of them, or paste a Spotify link.
 - **Playlists:** make them, rename them, change the cover, sort and reorder them. Drag a song onto a playlist in the
   sidebar to add it, or click the **+** beside a song to save it and again to pick playlists.
+- **Recommended songs** at the end of a playlist of yours: listen, press *Add*, or *Suggest others*.
 - **Artists** with their popular songs and everything they've released. **Podcasts** that go on where you stopped.
 - Your top songs and artists of the last 4 weeks, 6 months or year.
 
@@ -30,7 +32,7 @@ inside the app: right-click almost anything, press **?** for the shortcuts, or t
 Everything is in Settings, in tabs. The settings that most people never need are folded away under **Fine-tune**, and
 **Find a setting** takes you to any of them.
 
-- **Look:** the new design or the classic one, dark, light or the same as your system, and eighteen themes that set everything at once, down to how the visualisers blur and light up, a **Surprise me** button, and a place for your own mix. Four kinds
+- **Look:** the new design or the classic one, dark, light or the same as your system, and eighteen themes that set everything at once, down to how the visualisers blur and light up, and a **Surprise me** button. The themes are in folders. *Save this design* keeps how it looks now, colours too: name it, and put it in folders of your own. Four kinds
   of surface: *Liquid Glass* bends and blurs what is under it, *Acrylic* is frosted like Windows' own, *Material* is
   round and takes its shades from the cover, and *Clean* is flat. The app's logo is chosen here, too.
 - **Colours:** those of the cover, one colour of your own, or a palette of several. Make as many palettes as you like.
@@ -53,7 +55,7 @@ Everything is in Settings, in tabs. The settings that most people never need are
 There's one in the player bar and one under the big cover, where you can have the lyrics instead, or both. The one in the player bar also glows behind the whole app,
 blurred: *Settings → Visualisers → Look behind the app* turns it into sharp shapes, or lets you set
 how blurred and how visible it is (*Custom*), and *In front* puts it over the bar. In the full-screen view (Ctrl Shift F) they get all the space:
-*Visualiser*, with fourteen to pick from in the list beside it, and *MilkDrop*.
+*Visualiser*, with eighteen to pick from in the list beside it, and *MilkDrop*.
 
 <img src="pictures/settings-visualisers.webp" width="800" alt="Settings: the visualisers' styles">
 
@@ -78,9 +80,11 @@ clearly you see it. With *Colours from MilkDrop* the app's buttons, highlights a
 
 ## Lyrics
 
-They come from Spotify, or else from LRCLIB, a free library of lyrics. Click a line to jump to it. Words light up one by
-one when the lyrics say when each is sung; otherwise the whole line does. In the full-screen
+They come from Spotify, or else from LRCLIB, a free library of lyrics. Click a line to jump to it. In the full-screen
 view the background behind them can go soft, and the words can glow in the colours near them (*Settings → Lyrics*).
+
+**Word by word:** each word lights up as it's sung, for songs whose words somebody has timed on LRCLIB. The times are
+checked against the song you hear. Nothing is guessed: a line without them lights up as a whole.
 
 If they light up too late or too soon, move *Lyrics timing* there, up to three seconds either way.
 

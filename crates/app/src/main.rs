@@ -4,6 +4,7 @@
 mod app;
 mod covers;
 mod demo;
+mod designs;
 mod gfx;
 mod live;
 mod logo;

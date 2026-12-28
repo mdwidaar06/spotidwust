@@ -607,11 +607,19 @@ pub enum VisualiserStyle {
     Blocks,
     /// A tube of light round the middle that swells both ways.
     Ribbon,
+    /// One fine line, and no glow.
+    Thread,
+    /// Soft hills one behind the other.
+    Hills,
+    /// A row of small dots that swell.
+    Pearls,
+    /// Thin strokes round the middle.
+    Slim,
 }
 
 impl VisualiserStyle {
-    pub const ALL: [VisualiserStyle; 6] =
-        [VisualiserStyle::Liquid, VisualiserStyle::Bars, VisualiserStyle::Flat, VisualiserStyle::Blocks, VisualiserStyle::Spectrum, VisualiserStyle::Ribbon];
+    pub const ALL: [VisualiserStyle; 10] =
+        [VisualiserStyle::Liquid, VisualiserStyle::Bars, VisualiserStyle::Flat, VisualiserStyle::Blocks, VisualiserStyle::Spectrum, VisualiserStyle::Ribbon, VisualiserStyle::Thread, VisualiserStyle::Hills, VisualiserStyle::Pearls, VisualiserStyle::Slim];
     pub fn label(self) -> &'static str {
         match self {
             VisualiserStyle::Liquid => "Liquid",
@@ -620,6 +628,10 @@ impl VisualiserStyle {
             VisualiserStyle::Flat => "Flat bars",
             VisualiserStyle::Blocks => "Blocks",
             VisualiserStyle::Ribbon => "Ribbon",
+            VisualiserStyle::Thread => "Thread",
+            VisualiserStyle::Hills => "Hills",
+            VisualiserStyle::Pearls => "Pearls",
+            VisualiserStyle::Slim => "Slim",
         }
     }
 }
@@ -749,11 +761,19 @@ pub enum VizStyle {
     Particles,
     /// A record that turns, bars round its edge.
     Record,
+    /// One fine line, and no glow.
+    Thread,
+    /// Soft hills one behind the other.
+    Hills,
+    /// A row of small dots that swell.
+    Pearls,
+    /// Thin strokes round the middle.
+    Slim,
 }
 
 impl VizStyle {
-    pub const ALL: [VizStyle; 13] =
-        [VizStyle::Bars, VizStyle::Flat, VizStyle::Mirror, VizStyle::Glow, VizStyle::Dots, VizStyle::Steps, VizStyle::Needles, VizStyle::Wave, VizStyle::Radial, VizStyle::Fireworks, VizStyle::Tunnel, VizStyle::Particles, VizStyle::Record];
+    pub const ALL: [VizStyle; 17] =
+        [VizStyle::Bars, VizStyle::Flat, VizStyle::Mirror, VizStyle::Glow, VizStyle::Dots, VizStyle::Steps, VizStyle::Needles, VizStyle::Wave, VizStyle::Radial, VizStyle::Fireworks, VizStyle::Tunnel, VizStyle::Particles, VizStyle::Record, VizStyle::Thread, VizStyle::Hills, VizStyle::Pearls, VizStyle::Slim];
     pub fn label(self) -> &'static str {
         match self {
             VizStyle::Bars => "Round bars",
@@ -769,6 +789,10 @@ impl VizStyle {
             VizStyle::Tunnel => "Tunnel",
             VizStyle::Particles => "Particles",
             VizStyle::Record => "Record",
+            VizStyle::Thread => "Thread",
+            VizStyle::Hills => "Hills",
+            VizStyle::Pearls => "Pearls",
+            VizStyle::Slim => "Slim",
         }
     }
 }
@@ -1590,6 +1614,11 @@ pub struct Prefs {
     /// Palettes of your own.
     #[serde(deserialize_with = "known_or_default")]
     pub palettes: Vec<Palette>,
+    /// Designs of your own, and the folders for them.
+    #[serde(deserialize_with = "known_or_default")]
+    pub designs: Vec<crate::designs::Saved>,
+    #[serde(deserialize_with = "known_or_default")]
+    pub design_folders: Vec<crate::designs::Folder>,
     /// How many colours the gradient uses.
     #[serde(deserialize_with = "known_or_default")]
     pub gradient_colors: GradientColors,
@@ -1710,6 +1739,8 @@ impl Default for Prefs {
             custom_color: SWATCHES[0].to_string(),
             palette: String::new(),
             palettes: Vec::new(),
+            designs: Vec::new(),
+            design_folders: Vec::new(),
             gradient_colors: GradientColors::Auto,
             color_strength: 0.85,
             blur: 0.5,
@@ -1859,10 +1890,10 @@ impl Prefs {
     }
 
     /// Keeps a mix someone made, before a theme or a surprise takes its place:
-    /// not a theme, and not what "Surprise me" made.
+    /// not a theme, not saved already, and not what "Surprise me" made.
     pub fn keep_mix(&mut self) {
         let now = self.styles();
-        if now.preset().is_none() && self.surprise != Some(now) {
+        if now.preset().is_none() && self.surprise != Some(now) && self.design_in_use().is_none() {
             self.mine = Some(now);
         }
     }
