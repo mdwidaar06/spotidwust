@@ -27,6 +27,7 @@ mod details;
 pub mod home;
 pub mod speakers;
 pub mod update;
+mod vault;
 pub mod web;
 
 pub use events::{Event, Events};

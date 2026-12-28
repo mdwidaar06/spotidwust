@@ -3,6 +3,7 @@
 //! own Client ID, and one for playback with the client identity librespot
 //! streams with. Refresh tokens are kept in the OS credential store.
 use anyhow::{anyhow, bail, Context, Result};
+use crate::vault;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use parking_lot::Mutex;
 use rand::RngCore;
@@ -42,7 +43,6 @@ pub const WEB_SCOPES: &[&str] = &[
 
 const AUTHORIZE_URL: &str = "https://accounts.spotify.com/authorize";
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
-const KEYRING_SERVICE: &str = "Spotidwid";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -126,10 +126,6 @@ fn random_token(bytes: usize) -> String {
     URL_SAFE_NO_PAD.encode(buffer)
 }
 
-fn keyring_entry(kind: Kind) -> Result<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, kind.key()).context("credential store unavailable")
-}
-
 impl Grant {
     pub fn new(kind: Kind, client_id: &str, http: reqwest::Client) -> Self {
         Self {
@@ -180,17 +176,12 @@ impl Grant {
     }
 
     pub fn has_refresh_token(&self) -> bool {
-        keyring_entry(self.kind)
-            .and_then(|e| e.get_password().map_err(Into::into))
-            .map(|t| !t.is_empty())
-            .unwrap_or(false)
+        vault::read(self.kind.key()).is_some()
     }
 
     pub fn forget(&self) -> Result<()> {
         *self.access.lock() = None;
-        if let Ok(entry) = keyring_entry(self.kind) {
-            let _ = entry.delete_credential();
-        }
+        vault::remove(self.kind.key());
         Ok(())
     }
 
@@ -266,7 +257,7 @@ impl Grant {
 
     fn store(&self, response: TokenResponse) -> Result<String> {
         if let Some(refresh) = &response.refresh_token {
-            keyring_entry(self.kind)?.set_password(refresh)?;
+            vault::write(self.kind.key(), refresh)?;
         }
         let expires = SystemTime::now() + Duration::from_secs(response.expires_in.unwrap_or(3600).saturating_sub(90));
         *self.access.lock() = Some(Access { token: response.access_token.clone(), expires });
@@ -289,9 +280,7 @@ impl Grant {
         if let Some(token) = self.current_token() {
             return Ok(token);
         }
-        let refresh = keyring_entry(self.kind)?
-            .get_password()
-            .map_err(|_| anyhow!("not signed in"))?;
+        let refresh = vault::read(self.kind.key()).ok_or_else(|| anyhow!("not signed in"))?;
         let client_id = self.client_id();
         let response = self
             .token_request()

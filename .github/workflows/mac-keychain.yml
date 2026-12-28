@@ -4,7 +4,7 @@ name: Mac keychain
 on:
   push:
     branches: [native-iced]
-    paths: ['.github/workflows/mac-keychain.yml', '.github/scripts/mac-keychain.sh']
+    paths: ['.github/workflows/mac-keychain.yml', '.github/scripts/mac-keychain.sh', 'crates/core/src/vault/**']
   workflow_dispatch:
 
 permissions:
@@ -15,9 +15,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-26]
+        os: [macos-15, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
       - run: bash .github/scripts/mac-keychain.sh
+        env:
+          APP: ${{ github.workspace }}

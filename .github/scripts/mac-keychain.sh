@@ -47,3 +47,13 @@ security create-keychain -p try try.keychain; security default-keychain -s try.k
 ./b1 plain old read old open new read new
 ./b2 read old update old read new update new read new
 ./b3 read new read old delete old read old delete new read new
+
+# And the app's own code, as versions one after another.
+[ -n "${APP:-}" ] || exit 0
+cd "$APP"; set -e
+exe=$(cargo test -p spotidwid-core --lib --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "spotidwid_core") | .executable' | tail -1)
+for n in 1 2 3; do cp "$exe" "$TMPDIR/v$n"; codesign -f -s - -i "version$n" "$TMPDIR/v$n"; done
+step() { echo "version$1 $2"; VAULT_STEP=$2 perl -e 'alarm 20; exec @ARGV' "$TMPDIR/v$1" one_version_after_another --ignored 2>&1 | grep -E "test result|panicked|left|right"; test "${PIPESTATUS[0]}" = 0; }
+step 1 old-saves; step 2 cannot; step 1 takes-over; step 2 takes-over
+step 2 saves; step 3 reads; step 3 saves-again; step 1 reads-again; step 2 removes; step 3 cannot
+echo "the app's own code is fine"

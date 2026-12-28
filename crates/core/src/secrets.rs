@@ -3,9 +3,8 @@
 //! (Windows Credential Manager), or from the environment / a local `.env`
 //! file. They are never written to settings.json, logs or the repository, and
 //! the interface only ever learns whether one is set, not its value.
-use anyhow::{bail, Context, Result};
-
-const SERVICE: &str = "Spotidwid";
+use crate::vault;
+use anyhow::{bail, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Secret {
@@ -33,9 +32,6 @@ impl Secret {
             Secret::SoloistApiKey => &["SOLOIST_API_KEY", "SPOTIDWID_SOLOIST_API_KEY"],
         }
     }
-    fn entry(self) -> Result<keyring::Entry> {
-        keyring::Entry::new(SERVICE, self.key()).context("credential store unavailable")
-    }
 }
 
 fn from_env(secret: Secret) -> Option<String> {
@@ -48,11 +44,7 @@ fn from_env(secret: Secret) -> Option<String> {
 }
 
 fn from_keyring(secret: Secret) -> Option<String> {
-    secret
-        .entry()
-        .ok()?
-        .get_password()
-        .ok()
+    vault::read(secret.key())
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
 }
@@ -83,14 +75,11 @@ pub fn set(secret: Secret, value: &str) -> Result<()> {
     if secret == Secret::ClientSecret && !crate::config::looks_like_client_id(value) {
         bail!("A Client Secret is 32 letters and numbers, from your app's settings in the Spotify developer dashboard.");
     }
-    secret.entry()?.set_password(value)?;
-    Ok(())
+    vault::write(secret.key(), value)
 }
 
 pub fn clear(secret: Secret) -> Result<()> {
-    if let Ok(entry) = secret.entry() {
-        let _ = entry.delete_credential();
-    }
+    vault::remove(secret.key());
     Ok(())
 }
 
