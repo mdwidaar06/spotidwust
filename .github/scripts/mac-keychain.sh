@@ -43,7 +43,7 @@ int main(int c, char **v) {
 C
 for n in 1 2 3; do clang -Wno-deprecated-declarations -DVERSION="\"build$n\"" k.c -o b$n -framework Security -framework CoreFoundation && codesign -f -s - b$n; done
 sw_vers -productVersion; security default-keychain
-security create-keychain -p try try.keychain; security default-keychain -s try.keychain; security unlock-keychain -p try try.keychain; security list-keychains -s try.keychain
+security create-keychain -p try try.keychain; security default-keychain -s try.keychain; security set-keychain-settings try.keychain; security unlock-keychain -p try try.keychain; security list-keychains -s try.keychain
 ./b1 plain old read old open new read new
 ./b2 read old update old read new update new read new
 ./b3 read new read old delete old read old delete new read new
@@ -53,7 +53,9 @@ security create-keychain -p try try.keychain; security default-keychain -s try.k
 cd "$APP"; set -e
 exe=$(cargo test -p spotidwid-core --lib --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "spotidwid_core") | .executable' | tail -1)
 for n in 1 2 3; do cp "$exe" "$TMPDIR/v$n"; codesign -f -s - -i "version$n" "$TMPDIR/v$n"; done
-step() { echo "version$1 $2"; VAULT_STEP=$2 perl -e 'alarm 20; exec @ARGV' "$TMPDIR/v$1" one_version_after_another --ignored 2>&1 | grep -E "test result|panicked|left|right"; test "${PIPESTATUS[0]}" = 0; }
+step() { echo "version$1 $2"; VAULT_STEP=$2 perl -e 'alarm 20; exec @ARGV' "$TMPDIR/v$1" one_version_after_another --ignored > out.txt 2>&1 || { echo "failed with $?"; tail -20 out.txt; return 1; }; grep "test result" out.txt; }
+# It locks itself after five minutes otherwise, and building takes longer.
+security unlock-keychain -p try try.keychain
 step 1 old-saves; step 2 cannot; step 1 takes-over; step 2 takes-over
 step 2 saves; step 3 reads; step 3 saves-again; step 1 reads-again; step 2 removes; step 3 cannot
 echo "the app's own code is fine"
