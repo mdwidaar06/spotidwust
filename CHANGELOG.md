@@ -4,6 +4,16 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [0.8.1] - 2026-12-28
+
+A quick fix for the Mac. On Windows and Linux nothing changes.
+
+### Fixed
+- **No more questions about the keychain on a Mac.** After an update macOS took Spotidwid for another app, and asked for
+  your password for each thing it had saved, over and over. Now each is read once, without asking, and the next version
+  can read it too. **You sign in to Spotify once more after this update**, and enter your Client Secret or Soloist key
+  again if you use one.
+
 ## [0.8.0] - 2026-12-27
 
 A calmer new design, and a sound engine of its own: everything you press is
