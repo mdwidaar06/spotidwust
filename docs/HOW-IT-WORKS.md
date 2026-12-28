@@ -9,7 +9,7 @@ of each file says more than this page does.
 
 | File | What it does |
 |---|---|
-| `auth.rs`, `secrets.rs` | Signing in with Spotify, and keys in the system's keyring |
+| `auth.rs`, `secrets.rs`, `vault.rs` | Signing in with Spotify, and keys in the system's keyring. On a Mac through its `security` tool, or each update would ask for the password |
 | `web.rs` | Spotify's Web API: lists, search, the library, other devices |
 | `engine.rs`, `queue.rs` | What plays, what comes next, and [librespot](https://github.com/librespot-org/librespot), which fetches and decodes it |
 | `listen.rs`, `analysis.rs`, `meters.rs` | What the music sounds like at each moment: bands, beats, the wave |

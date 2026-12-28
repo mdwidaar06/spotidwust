@@ -4,8 +4,8 @@
 //! On a Mac the store goes by the program that saved something, and without a
 //! paid certificate every version is another program to it: after an update it
 //! asked for the Mac's password for each thing, at every look. So there they
-//! are kept for every program of this user, like the files in their folder,
-//! and nothing here ever makes macOS ask.
+//! are kept in a way that the next version can read too, and nothing here
+//! ever makes macOS ask about them.
 use anyhow::Result;
 use parking_lot::Mutex;
 use std::collections::HashMap;
