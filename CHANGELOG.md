@@ -4,9 +4,13 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
-## [Next]
+## [0.9.2] - 2026-12-28
 
 Music that goes on by itself, lyrics that light up word by word, designs of your own in folders, and calmer visualisers.
+The Mac's version joins a little later than the others.
+
+**Autoplay and recommended songs are new.** They use a part of Spotify that isn't official, and haven't been tried with a
+real account yet. Tell us how it goes: Settings → App → *Report a bug*.
 
 ### New
 - **Autoplay.** When a playlist, an album or the queue ends, similar songs play on, with the built-in player and with
