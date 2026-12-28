@@ -98,7 +98,8 @@ pub fn onboarding(app: &App) -> Element<'_, Message> {
     if let Some(busy) = app.busy {
         card = card.push(text(busy).size(13).color(theme::accent()));
     }
-    scrollable(container(container(card).padding(32).style(theme::card)).center_x(Length::Fill).padding(40)).style(theme::scroll).auto_scroll(true).into()
+    let page = scrollable(container(container(card).padding(32).style(theme::card)).center_x(Length::Fill).padding(40)).style(theme::scroll).auto_scroll(true);
+    crate::ui::bounce::bounce(page, app.motion_on()).into()
 }
 
 fn chrono_hour() -> u32 {

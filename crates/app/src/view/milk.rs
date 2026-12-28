@@ -125,6 +125,7 @@ pub fn card(app: &App) -> Element<'_, Message> {
         button(name).width(Length::Fill).padding([5.0, theme::S2]).style(theme::row_button(on)).on_press(m(Mlk::Shelf(shelf))).into()
     });
     let shelves = scrollable(column(shelves).spacing(1).padding(Padding { right: theme::S2, ..Padding::ZERO })).direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(4).scroller_width(4))).style(theme::scroll).auto_scroll(true);
+    let shelves = bounce(shelves, app.motion_on());
 
     let add = row![icon(Icon::Plus, theme::ICON_ROW, theme::dim()), column![text("Add your own…").size(theme::T_BODY), text("Put .milk files in the folder that opens").size(theme::T_SMALL).color(theme::dim())].spacing(1)];
     column![

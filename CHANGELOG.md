@@ -4,6 +4,13 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [Next]
+
+### New
+- **Smooth scrolling.** A turn of the mouse wheel now glides through a list instead of jumping. It goes as far as before,
+  answers at once, and turns around the moment you do. Touchpads and fingers scroll as they did. It follows Settings → App →
+  *Motion*.
+
 ## [0.8.1] - 2026-12-28
 
 A quick fix for the Mac. On Windows and Linux nothing changes.

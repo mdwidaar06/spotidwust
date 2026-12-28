@@ -197,7 +197,8 @@ pub fn setup(app: &App) -> Element<'_, Message> {
         links = links.push(link("Use the built-in player", Eng::Use(Engine::BuiltIn).into(), false));
     }
     let page = column![card, links].spacing(theme::S4).align_x(Alignment::Center);
-    scrollable(container(page).center_x(Length::Fill).padding(iced::Padding { top: 40.0, right: 24.0, bottom: super::foot() + 24.0, left: 24.0 })).style(theme::scroll).auto_scroll(true).height(Length::Fill).into()
+    let page = scrollable(container(page).center_x(Length::Fill).padding(iced::Padding { top: 40.0, right: 24.0, bottom: super::foot() + 24.0, left: 24.0 })).style(theme::scroll).auto_scroll(true).height(Length::Fill);
+    crate::ui::bounce::bounce(page, app.motion_on()).into()
 }
 
 fn welcome<'a>() -> Element<'a, Message> {

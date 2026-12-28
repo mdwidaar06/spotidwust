@@ -135,7 +135,8 @@ fn list(app: &App) -> Element<'_, Message> {
     for (i, f) in app.friends.list.iter().enumerate() {
         col = col.push(friend_row(app, i, f, now));
     }
-    scrollable(col.push(Space::new().height(super::foot()))).style(theme::scroll).auto_scroll(true).height(Length::Fill).into()
+    let list = scrollable(col.push(Space::new().height(super::foot()))).style(theme::scroll).auto_scroll(true).height(Length::Fill);
+    crate::ui::bounce::bounce(list, app.motion_on()).into()
 }
 
 /// Text that does something when clicked: brighter under the pointer.

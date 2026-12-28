@@ -41,7 +41,7 @@ pub fn tab(app: &App) -> iced::widget::Column<'_, Message> {
         setting("Font", font_note, faces(p, listing.is_some())),
     ];
     if let Some(fonts) = listing {
-        rows.push(list(p, fonts));
+        rows.push(list(p, fonts, app.motion_on()));
     }
     rows.extend([
         setting("Weight", weight_note, one_of(&TextWeight::ALL, p.text_weight, TextWeight::label, Set::TextWeight)),
@@ -85,7 +85,7 @@ const FONT_ROW: f32 = 32.0;
 const FONT_ROWS: f32 = 6.5;
 
 /// The fonts to choose your own from: those brought in, then those installed.
-fn list<'a>(p: &'a Prefs, fonts: &'a Fonts) -> Element<'a, Message> {
+fn list<'a>(p: &'a Prefs, fonts: &'a Fonts, motion: bool) -> Element<'a, Message> {
     let find = text_input("Find a font", &fonts.find).on_input(|s| Set::FontFind(s).into()).padding([6.0, theme::S2 + 2.0]).size(theme::T_BODY).width(Length::Fill).style(theme::input);
     let bring = button(row![icon(Icon::Plus, 14.0, theme::dim()), text("Bring in a font file").size(theme::T_BODY)].spacing(theme::S1 + 2.0).align_y(Alignment::Center))
         .padding([6.0, theme::S3])
@@ -118,12 +118,12 @@ fn list<'a>(p: &'a Prefs, fonts: &'a Fonts) -> Element<'a, Message> {
             .into()
     } else {
         let rows = column![Space::new().height(first as f32 * FONT_ROW)].extend(visible).push(Space::new().height((found.len() - last) as f32 * FONT_ROW));
-        scrollable(container(rows).padding(iced::Padding { right: theme::S3, ..iced::Padding::ZERO }))
+        let list = scrollable(container(rows).padding(iced::Padding { right: theme::S3, ..iced::Padding::ZERO }))
             .id(font_list_id())
             .on_scroll(|v| Set::FontScrolled(v.absolute_offset().y).into())
             .height(shown.min(found.len() as f32 * FONT_ROW))
-            .style(theme::scroll).auto_scroll(true)
-            .into()
+            .style(theme::scroll).auto_scroll(true);
+        crate::ui::bounce::bounce(list, motion).inside().into()
     };
     column![head, column(brought), installed].spacing(theme::S2).padding([theme::S1, theme::S3]).into()
 }

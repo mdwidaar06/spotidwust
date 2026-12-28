@@ -83,5 +83,6 @@ fn many(app: &App, width: f32, count: usize) -> Element<'_, Message> {
     let gap = |rows: usize| Space::new().height(rows as f32 * step);
     let all = column![gap(from), grid(seen, per_row, theme::S2), gap(rows - to)];
     let all = container(all).padding(Padding { right: theme::S3, ..Padding::ZERO });
-    scrollable(all).on_scroll(|view| Skn::Scrolled(view.absolute_offset().y).into()).style(theme::scroll).height(SHOWN as f32 * step).width(Length::Fill).into()
+    let list = scrollable(all).on_scroll(|view| Skn::Scrolled(view.absolute_offset().y).into()).style(theme::scroll).height(SHOWN as f32 * step).width(Length::Fill);
+    crate::ui::bounce::bounce(list, app.motion_on()).inside().into()
 }
