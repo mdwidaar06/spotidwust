@@ -826,10 +826,6 @@ impl App {
         if let Some(shown) = self.show_soloist() {
             return shown;
         }
-        if self.jam.guest() {
-            // It has its turn again after the Jam.
-            return Task::none();
-        }
         match (was, heard.active) {
             // The music came to it from another device, by the Spotify app for one.
             (false, true) if !self.player.playing || self.ctl.devices.remote.is_some() => self.set_remote(Some(bound)),
@@ -976,9 +972,6 @@ impl App {
             let stop = self.pause_here();
             let show = self.set_remote(Some(device.clone()));
             return Task::batch([stop, show, self.play_there(device.id, body)]);
-        }
-        if self.jam.guest() {
-            return Task::none();
         }
         // Spotify may still think that the one before plays.
         if resume && !elsewhere {

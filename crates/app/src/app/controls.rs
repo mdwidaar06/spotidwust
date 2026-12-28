@@ -458,10 +458,11 @@ impl App {
                         d.error = None;
                         // The built-in player isn't a Spotify Connect device, so
                         // Spotify can't tell when it plays: then it's in use.
+                        // In a Jam it may name the host's.
                         let guest = self.jam.guest();
                         let active = if playing_here || guest { None } else { found.list.iter().find(|x| x.active).cloned() };
                         // Soloist is this computer's player, active or not.
-                        let active = active.or_else(|| self.engine.bound.clone().filter(|_| !guest));
+                        let active = active.or_else(|| self.engine.bound.clone());
                         d.remote_playing = active.is_some() && found.playing;
                         d.list = found.list;
                         return self.set_remote(active);
@@ -482,7 +483,7 @@ impl App {
                     Err(e) => {
                         self.toast(format!("Couldn't switch devices: {e}"));
                         // Soloist is this computer's player all the same.
-                        if let (None, Some(bound), false) = (&self.ctl.devices.remote, &self.engine.bound, self.jam.guest()) {
+                        if let (None, Some(bound)) = (&self.ctl.devices.remote, &self.engine.bound) {
                             return self.set_remote(Some(bound.clone()));
                         }
                     }
@@ -901,13 +902,13 @@ impl App {
             Transport::Toggle => self.player.playing,
             _ => false,
         };
-        self.engine.waiting() && self.ctl.devices.remote.is_none() && !self.jam.guest() && !still
+        self.engine.waiting() && self.ctl.devices.remote.is_none() && !still
     }
 
     /// Sends a transport action to the device in use (None: none is).
     pub(super) fn remote_transport(&self, action: Transport) -> Option<Task<Message>> {
-        if self.jam.guest() {
-            // Soloist isn't the one that plays there.
+        // The buttons are the Jam's, but how loud it is here isn't.
+        if self.jam.guest() && !(self.on_soloist() && matches!(action, Transport::Volume(_))) {
             return None;
         }
         // `Message::Transport` has already flipped `playing` to what's wanted.
@@ -1022,7 +1023,8 @@ impl App {
     /// Adds songs to the end of the device's queue (None: no device in use).
     /// Other devices can't take a song to play next, only at the end.
     pub(super) fn remote_queue_add(&self, uris: Vec<String>, next: bool) -> Option<Task<Message>> {
-        self.ctl.devices.remote.as_ref()?;
+        // In somebody else's Jam it's the Jam's queue.
+        self.ctl.devices.remote.as_ref().filter(|_| !self.jam.guest())?;
         let note = if next { "Added to the queue, after what you added before" } else { "Added to queue" };
         let applied = move |r: Result<(), String>| Message::Lib(super::library::Lib::Applied(None, r.map(|()| note.to_string())));
         if self.demo {
@@ -1048,7 +1050,7 @@ impl App {
     /// Plays a song of the device's queue. In the playlist or album that plays,
     /// that goes at once; to one added by hand it skips there.
     pub(super) fn remote_jump(&self, list: List, index: usize) -> Option<Task<Message>> {
-        let device = self.ctl.devices.remote.as_ref()?;
+        let device = self.ctl.devices.remote.as_ref().filter(|_| !self.jam.guest())?;
         let core = self.core.clone();
         let q = &self.queue;
         if let (List::Context, Some(item), Some(context)) = (list, q.upcoming.get(index), &q.context_uri) {

@@ -2,8 +2,8 @@
 //! panel. A link pasted into the search field lands there too.
 //!
 //! What plays now plays for a Jam started here: the built-in player, Spotify
-//! Soloist, or another device. In somebody else's it's always the built-in
-//! player, which hands back to Soloist after it.
+//! Soloist, or another device. In somebody else's it's the player chosen for
+//! this computer: the built-in one, or Soloist.
 use super::{err, App, Message};
 use crate::prefs::Panel;
 use spotidwid_core::Transport;
@@ -73,13 +73,14 @@ impl App {
                 let (core, link) = (self.core.clone(), self.jam.link.clone());
                 let (soloist, playing) = (self.on_soloist(), self.ctl.devices.remote_playing);
                 let device = self.ctl.devices.remote.as_ref().filter(|_| playing).map(|d| d.id.clone());
+                let bound = self.engine.bound.as_ref().map(|d| d.id.clone());
                 let join = async move {
                     match device {
                         Some(_) if soloist => core.soloist_transport(Transport::Pause, true).await.map_err(err)?,
                         Some(id) => core.web.remote(reqwest::Method::PUT, "pause", &[("device_id", id)]).await.map_err(err)?,
                         None => {}
                     }
-                    core.jam_join(&link).await.map_err(err)
+                    core.jam_join(&link, bound).await.map_err(err)
                 };
                 return Task::perform(join, |r| Jm::Joined(r).into());
             }
@@ -125,21 +126,19 @@ impl App {
         Task::none()
     }
 
-    /// What there is to know of the Jam now. In somebody else's the built-in
-    /// player is the one shown, and Soloist again after it.
+    /// What there is to know of the Jam now. Somebody else's is heard on this
+    /// computer, so its player is the one shown from then on.
     pub(super) fn jam_is(&mut self, about: Option<About>) -> Task<Message> {
         let was = self.jam.guest();
         self.jam.on = about;
-        match (was, self.jam.guest()) {
-            (false, true) if self.ctl.devices.remote.is_some() => self.set_remote(None),
-            (true, false) if self.ctl.devices.remote.is_none() => match self.engine.bound.clone() {
-                Some(bound) => {
-                    self.ctl.devices.remote_playing = false;
-                    self.set_remote(Some(bound))
-                }
-                None => Task::none(),
-            },
-            _ => Task::none(),
+        if was || !self.jam.guest() {
+            return Task::none();
+        }
+        let through_soloist = self.jam.on.as_ref().is_some_and(|on| on.soloist);
+        match self.engine.bound.clone().filter(|_| through_soloist) {
+            Some(_) if self.on_soloist() => Task::none(),
+            None if self.ctl.devices.remote.is_none() => Task::none(),
+            player => self.set_remote(player),
         }
     }
 
@@ -226,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn soloist_steps_back_during_somebody_elses_jam() {
+    fn soloist_plays_somebody_elses_jam() {
         use crate::app::controls::{Ctl, Device, Found};
         let mut app = app("soloist");
         let soloist = Device { id: "s".into(), name: "Spotidwid".into(), kind: "Computer".into(), volume: None, active: true };
@@ -238,14 +237,18 @@ mod tests {
         app.player.item = Some(spotidwid_core::queue::Item::default());
         let _ = app.update(Jm::Start.into());
         assert!(!app.jam.starting && app.jam.error.is_some(), "it has played nothing yet, so there's no Jam to open for it");
-        let _ = app.update(Jm::Joined(Ok(About::default())).into());
-        assert!(app.jam.guest() && app.ctl.devices.remote.is_none());
+        // It's shown, whatever played before.
+        app.ctl.devices.remote = Some(Device { id: "phone".into(), ..soloist.clone() });
+        let _ = app.update(Jm::Joined(Ok(About { soloist: true, ..About::default() })).into());
+        assert!(app.jam.guest() && app.on_soloist());
         assert!(app.remote_transport(Transport::Toggle).is_none(), "the buttons are the Jam's");
-        // A look at the devices doesn't bring it back, nor does news from it.
-        let _ = app.update(Ctl::Devices(0, Ok(Found { list: vec![soloist], playing: true })).into());
-        let _ = app.soloist_heard(app.engine.run, spotidwid_core::soloist::Heard { active: true, ..Default::default() });
-        assert!(app.ctl.devices.remote.is_none());
+        assert!(app.remote_transport(Transport::Volume(0.5)).is_some(), "how loud it is here isn't");
+        assert!(app.remote_queue_add(vec!["spotify:track:a".into()], false).is_none() && app.remote_jump(spotidwid_core::queue::List::Queue, 0).is_none());
+        assert!(!app.queue_editable());
+        // Spotify may name the host's device.
+        let _ = app.update(Ctl::Devices(0, Ok(Found { list: vec![Device { id: "host".into(), ..soloist }], playing: true })).into());
+        assert!(app.on_soloist());
         let _ = app.update(Jm::Leave.into());
-        assert!(app.on_soloist() && !app.ctl.devices.remote_playing, "it's back, and waits");
+        assert!(app.on_soloist() && app.jam.on.is_none());
     }
 }

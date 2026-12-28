@@ -9,8 +9,8 @@ the middle one for new features.
 ### New
 - **Start a Jam.** Open *Friends and Jams*, press *Start a Jam* while something plays, and send the link to your friends.
   They hear what you play, and can add songs. It works with the built-in player and with Spotify Soloist. *End* closes it.
-- **Join Jams with Spotify Soloist chosen.** The built-in player steps in for as long as the Jam lasts, and Soloist takes
-  over again after it.
+- **Join Jams with Spotify Soloist.** If you chose Soloist, it's what plays a friend's Jam too. The built-in player isn't
+  needed for that any more.
 - **Window buttons as on a Mac.** On a Mac, close, minimise and zoom are now the three round ones on the left. Prefer the
   others? Settings → App → *Window buttons* has both, on every system.
 - **Smooth scrolling.** A turn of the mouse wheel now glides through a list instead of jumping. It goes as far as before,

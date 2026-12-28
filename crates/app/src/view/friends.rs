@@ -69,6 +69,7 @@ fn jam(app: &App) -> Element<'_, Message> {
         let how = match (on.own, on.silent, on.paused_here) {
             (true, ..) if on.members.len() < 2 => "Send the link to those who should hear it too.",
             (true, ..) => "They hear what you play.",
+            _ if on.stuck => "This song can't be played here. It goes on with the next one.",
             (_, true, _) => "Nothing plays in it right now",
             (_, _, true) => "Paused here. Press play to join in again.",
             _ => "You hear what everyone hears",

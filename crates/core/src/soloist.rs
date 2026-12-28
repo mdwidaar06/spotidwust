@@ -179,6 +179,9 @@ struct Config {
     /// The visualisers get what it plays.
     audible: Arc<AtomicBool>,
     about: Arc<parking_lot::Mutex<Option<About>>>,
+    /// What it plays, and when it said so.
+    heard: Arc<parking_lot::Mutex<Option<(Heard, Instant)>>>,
+    moved: Arc<tokio::sync::Notify>,
 }
 
 struct Running {
@@ -196,7 +199,7 @@ impl Drop for Running {
 impl Soloist {
     /// `dir` holds the program and its sign-in.
     pub fn new(dir: PathBuf, http: reqwest::Client, events: Events, analyzer: Arc<Analyzer>) -> Self {
-        let config = Config { dir, http, events, source: install::SOURCE.into(), key: || secrets::get(Secret::SoloistApiKey), analyzer, audible: Arc::default(), about: Arc::default() };
+        let config = Config { dir, http, events, source: install::SOURCE.into(), key: || secrets::get(Secret::SoloistApiKey), analyzer, audible: Arc::default(), about: Arc::default(), heard: Arc::default(), moved: Arc::default() };
         Self { config, running: tokio::sync::Mutex::default() }
     }
 
@@ -208,6 +211,7 @@ impl Soloist {
         let (orders, ordered) = mpsc::unbounded_channel();
         let config = self.config.clone();
         let task = tokio::spawn(async move {
+            *config.heard.lock() = None;
             let tell = Tell { run: start.run, events: config.events.clone() };
             if let Err(error) = run(&config, &start, &tell, stopped, ordered).await {
                 log::warn!("Soloist failed: {error:#}");
@@ -253,6 +257,20 @@ impl Soloist {
     /// The version that runs, or ran last.
     pub fn about(&self) -> Option<About> {
         self.config.about.lock().clone()
+    }
+
+    /// What it plays now, if it's there.
+    pub fn heard(&self) -> Option<Heard> {
+        let (mut heard, at) = self.config.heard.lock().clone()?;
+        if heard.player.playing && !heard.player.buffering {
+            heard.player.position_ms = heard.player.position_ms.saturating_add(at.elapsed().as_millis() as u32);
+        }
+        Some(heard)
+    }
+
+    /// Waits until it says something new about that. For one listener.
+    pub async fn moved(&self) {
+        self.config.moved.notified().await;
     }
 
     /// Whether the visualisers get what it plays.
@@ -659,6 +677,8 @@ async fn play(player: &Player<'_>, build: &install::Build, mut stopped: watch::R
                                 ears.listen(playing);
                             }
                             if signed_in {
+                                *player.config.heard.lock() = Some((heard.clone(), now));
+                                player.config.moved.notify_one();
                                 (tell.events)(Event::SoloistPlays(tell.run, heard.clone()));
                             }
                         }

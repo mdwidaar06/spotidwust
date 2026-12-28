@@ -6,7 +6,7 @@ use crate::config::{self, Settings};
 use crate::engine::{self, Engine, PlayerState};
 use crate::eq::{EqSettings, Equalizer};
 use crate::events::{Event, Events};
-use crate::jam::{Dial, Host, Jam};
+use crate::jam::{Dial, Host, Jam, Player, Remote};
 use crate::lyrics::{self, Lyrics};
 use crate::kept::Kept;
 use crate::queue::{Item, List, Repeat, Snapshot};
@@ -123,14 +123,14 @@ pub struct Core {
     pub http: reqwest::Client,
     web_grant: Arc<Grant>,
     playback_grant: Arc<Grant>,
-    pub web: WebApi,
+    pub web: Arc<WebApi>,
     engine: tokio::sync::Mutex<Option<Arc<Engine>>>,
     /// The connection to ask over while the built-in player isn't there.
     asking: Arc<tokio::sync::Mutex<Option<Session>>>,
     /// Held while Soloist's queue is changed.
     editing: tokio::sync::Mutex<()>,
     pub analyzer: Arc<Analyzer>,
-    soloist: Soloist,
+    soloist: Arc<Soloist>,
     /// The Jam this app is in.
     jam: Mutex<Option<Arc<Jam>>>,
     /// The Jam started here.
@@ -180,9 +180,9 @@ impl Core {
         let soloist_dir = if cfg!(windows) { &cache_dir } else { &config_dir }.join("soloist");
         let analyzer = Analyzer::new(cache_dir.join("waveforms"));
         Ok(Arc::new(Self {
-            soloist: Soloist::new(soloist_dir, http.clone(), events.clone(), analyzer.clone()),
+            soloist: Arc::new(Soloist::new(soloist_dir, http.clone(), events.clone(), analyzer.clone())),
             analyzer,
-            web: WebApi::new(http.clone(), web_grant.clone()),
+            web: Arc::new(WebApi::new(http.clone(), web_grant.clone())),
             kept: Mutex::new(Kept::load(&config_dir)),
             config_dir,
             cache_dir,
@@ -561,28 +561,31 @@ impl Core {
         Ok(())
     }
 
-    /// Joins the Jam a link invites to. The built-in player plays along with
-    /// it from then on. `Event::Jam` says how it goes.
-    pub async fn jam_join(&self, link: &str) -> Result<crate::jam::About> {
+    /// Joins the Jam a link invites to. `soloist`: Spotify Soloist, as the
+    /// account's devices list calls it, if that's the player chosen. Else the
+    /// built-in player plays along. `Event::Jam` says how it goes.
+    pub async fn jam_join(self: &Arc<Self>, link: &str, soloist: Option<String>) -> Result<crate::jam::About> {
         let _turn = self.joining.lock().await;
         self.jam_leave().await;
-        let jam = crate::jam::join(self.jams_player().await?, self.events.clone(), link).await?;
+        let player = if self.settings.lock().engine == "soloist" {
+            ensure!(self.playback_grant.has_refresh_token(), "Jams need Spotidwid's own connection to Spotify as well. Allow it first, under Settings, Player.");
+            let id = soloist.context("Spotify Soloist isn't there yet. Try again in a moment.")?;
+            Player::Soloist(Remote { id, soloist: self.soloist.clone(), web: self.web.clone() })
+        } else {
+            Player::BuiltIn(self.engine().await?)
+        };
+        let jam = crate::jam::join(player, self.dial(), self.events.clone(), link).await?;
         *self.jam.lock() = Some(jam.clone());
         Ok(jam.about())
     }
 
-    /// The built-in player plays along with somebody else's Jam even while
-    /// Spotify Soloist is chosen: Soloist can't be kept at another's place.
-    /// It has been paused by then, and takes over again after the Jam.
-    async fn jams_player(&self) -> Result<Arc<Engine>> {
-        if self.settings.lock().engine != "soloist" {
-            return self.engine().await;
-        }
-        ensure!(self.playback_grant.has_refresh_token(), "Joining a Jam uses the built-in player. Set up playback first, under Settings, Player.");
-        self.engine_start().await?;
-        let engine = self.player().await?;
-        engine.ensure_session().await?;
-        Ok(engine)
+    /// Gives a Jam its connection to Spotify, now and whenever that's gone.
+    fn dial(self: &Arc<Self>) -> Dial {
+        let core = Arc::downgrade(self);
+        Arc::new(move || {
+            let core = core.clone();
+            Box::pin(async move { core.upgrade().context("the app is closing")?.connection().await })
+        })
     }
 
     /// Starts a Jam that others can join with a link. `here`: the built-in
@@ -592,12 +595,7 @@ impl Core {
         let _turn = self.joining.lock().await;
         self.jam_leave().await;
         let engine = if here { Some(self.engine().await?) } else { None };
-        let core = Arc::downgrade(self);
-        let dial: Dial = Arc::new(move || {
-            let core = core.clone();
-            Box::pin(async move { core.upgrade().context("the app is closing")?.connection().await })
-        });
-        let host = Host::start(engine, self.changed.clone(), dial, self.events.clone()).await?;
+        let host = Host::start(engine, self.changed.clone(), self.dial(), self.events.clone()).await?;
         *self.host.lock() = Some(host.clone());
         Ok(host.about())
     }
@@ -626,7 +624,7 @@ impl Core {
 
     /// What the buttons do in a Jam. `None`: what they always do.
     async fn jam_transport(&self, jam: &Jam, action: Transport) -> Option<Result<()>> {
-        let playing = self.player().await.is_ok_and(|engine| engine.is_playing());
+        let playing = jam.plays_here();
         let done = match action {
             Transport::Pause => {
                 jam.hear(false);
@@ -647,9 +645,7 @@ impl Core {
             Transport::Volume(_) => return None,
         };
         // The interface shows what it asked for: it's told how it really is.
-        if let Ok(engine) = self.player().await {
-            engine.emit_state();
-        }
+        jam.show().await;
         Some(done)
     }
 
@@ -875,6 +871,10 @@ impl Core {
     }
 
     pub async fn soloist_stop(&self) {
+        let jam = self.jam().filter(|jam| jam.about().soloist);
+        if let Some(jam) = jam {
+            jam.leave().await;
+        }
         self.soloist.stop().await;
     }
 

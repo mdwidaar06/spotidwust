@@ -136,6 +136,8 @@ kept. Spotify's
   told what the host plays. The built-in player plays the same songs and is kept at the same place. The people behind
   the projects Sonnuage, StarMusic and spotify-group-session wrote down how
   Spotify's service works; the code here is our own.
+  With Soloist chosen, the app joins in Soloist's name, so Spotify can have it play the Jam as any Connect device. If it
+  doesn't get there within a few seconds, the app starts the right song at the right place on it (`jam/steer.rs`).
   **Starting one** (`jam/host.rs`): Spotify opens it for the device that plays, tells the others what that plays, and
   passes on what they ask. Soloist knows all that. The built-in player becomes one of the account's Spotify Connect
   devices for as long as its Jam lasts (`jam/speaker.rs`).

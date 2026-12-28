@@ -42,7 +42,8 @@ screenshot if you can, your Windows version and the display's scaling.
   alone, the next song, one added to the queue, and leaving. Then the host ends it while you're in.
 - [ ] **A Jam of your own**, once with the built-in player and once with Soloist: start it, let a friend join with the
   link, and let them pause, skip and add a song. Play another album, move a song in the queue, then end it.
-- [ ] **A friend's Jam with Soloist chosen**: Soloist pauses, the Jam plays, and after leaving Soloist is back.
+- [ ] **A friend's Jam with Soloist chosen**: Soloist plays the Jam. Pause and play, let the host
+  skip and jump, add a song, then leave. The log says whether the Jam took Soloist or the app had to steer it.
 - [ ] **Window buttons**, both kinds, on each system: close, minimise, enlarge, and dragging the window beside them.
 - [ ] On a Mac with Soloist: the first song asks whether Spotidwid may listen, and the visualisers move after that.
 

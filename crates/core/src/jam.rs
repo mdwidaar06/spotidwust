@@ -6,17 +6,20 @@
 //! there as one of the account's devices, joins with the link's token, and is
 //! told from then on what the host plays, how far it is and what comes next.
 //! The songs themselves come from Spotify as always; the built-in player is
-//! only kept at the same place. How that service works was found out by others
+//! only kept at the same place, or Spotify Soloist is (see [`steer`]). How that service works was found out by others
 //! (see README), and it can change any day: it hasn't been tried with a real
 //! Jam yet.
 mod host;
 mod speaker;
+mod steer;
 
 pub use host::{Dial, Host};
+pub use steer::Remote;
 
 use crate::engine::{Engine, PlayerState};
 use crate::events::{Event, Events};
 use crate::queue::{Item, Named, Repeat};
+use crate::service::Transport;
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use futures_util::StreamExt;
 use librespot_core::dealer::manager::BoxedStreamResult;
@@ -32,7 +35,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Off by less than this isn't worth a jump.
 const NEAR: i64 = 1500;
@@ -127,6 +130,10 @@ pub struct About {
     pub own: bool,
     /// What others join it with. Empty: Spotify didn't say.
     pub link: String,
+    /// Somebody else's, and Spotify Soloist is what plays it here.
+    pub soloist: bool,
+    /// The player here can't play the song that's on.
+    pub stuck: bool,
 }
 
 fn link_to(token: &str) -> String {
@@ -285,13 +292,25 @@ fn step(jam: &Playing, own: &PlayerState, here: bool, now: i64) -> Step {
     Step::Stay
 }
 
+/// What plays a Jam here.
+pub enum Player {
+    BuiltIn(Arc<Engine>),
+    Soloist(Remote),
+}
+
 /// A Jam that has been joined.
 pub struct Jam {
-    engine: Arc<Engine>,
+    player: Player,
+    /// How the built-in player was before.
+    before: Option<(bool, Repeat)>,
+    steer: tokio::sync::Mutex<steer::Steer>,
+    dial: Dial,
     events: Events,
     session: Mutex<Session>,
     /// This app's name among the account's devices, for as long as it's in.
     me: String,
+    /// The device that joined: this app, or Soloist.
+    joined: Mutex<String>,
     token: String,
     id: String,
     about: Mutex<About>,
@@ -301,8 +320,6 @@ pub struct Jam {
     here: AtomicBool,
     over: AtomicBool,
     wake: tokio::sync::Notify,
-    /// How the built-in player was before.
-    before: (bool, Repeat),
     runtime: tokio::runtime::Handle,
 }
 
@@ -319,31 +336,40 @@ fn lines(session: &Session) -> Result<Lines> {
 }
 
 /// Joins the Jam `text` invites to.
-pub async fn join(engine: Arc<Engine>, events: Events, text: &str) -> Result<Arc<Jam>> {
+pub async fn join(player: Player, dial: Dial, events: Events, text: &str) -> Result<Arc<Jam>> {
     let token = match invite(text).context("That isn't a link to a Jam")? {
         Invite::Token(token) => token,
         Invite::Short(link) => resolve(&link, trusted).await?,
     };
-    engine.ensure_session().await?;
-    let session = engine.session();
+    let session = dial().await?;
     let answer = session.spclient().request_as_json(&Method::GET, &format!("/social-connect/v2/sessions/info/{token}"), None, None).await.map_err(refused)?;
     let (id, mut about) = info(&serde_json::from_slice(&answer).unwrap_or_default());
     let id = id.context("That Jam has ended, or its link doesn't work any more")?;
     about.link = link_to(&token);
     let me = format!("hobs_{}", session.device_id());
-    let (lines, first) = enter(&session, &me, &token).await?;
-    let before = {
-        let mut queue = engine.queue.lock();
-        let before = (queue.shuffle, queue.repeat);
-        queue.set_shuffle(false);
-        queue.repeat = Repeat::Off;
-        before
+    let (lines, first, joined) = enter(&session, &me, &token, player.device()).await?;
+    let before = match &player {
+        Player::BuiltIn(engine) => {
+            let mut queue = engine.queue.lock();
+            let before = (queue.shuffle, queue.repeat);
+            queue.set_shuffle(false);
+            queue.repeat = Repeat::Off;
+            Some(before)
+        }
+        Player::Soloist(_) => {
+            about.soloist = true;
+            None
+        }
     };
     let jam = Arc::new(Jam {
-        engine,
+        player,
+        before,
+        steer: Default::default(),
+        dial,
         events,
         session: Mutex::new(session),
         me,
+        joined: Mutex::new(joined),
         token,
         id,
         about: Mutex::new(about),
@@ -351,7 +377,6 @@ pub async fn join(engine: Arc<Engine>, events: Events, text: &str) -> Result<Arc
         here: AtomicBool::new(true),
         over: AtomicBool::new(false),
         wake: Default::default(),
-        before,
         runtime: tokio::runtime::Handle::current(),
     });
     log::info!("joined a Jam");
@@ -369,23 +394,38 @@ fn refused(e: librespot_core::Error) -> anyhow::Error {
     }
 }
 
-/// Says that this app is there, then joins. Returns what plays, if it's known.
-async fn enter(session: &Session, me: &str, token: &str) -> Result<(Lines, Option<Cluster>)> {
+/// Says that this app is there, then joins. `player`: the device that is to
+/// play, if that isn't this app. Returns what plays, if it's known, and which
+/// device was taken.
+async fn enter(session: &Session, me: &str, token: &str, player: Option<&str>) -> Result<(Lines, Option<Cluster>, String)> {
     let lines = lines(session)?;
     crate::reorder::listen(session).await?;
     announce(session, me).await?;
     let attempt = format!("{:032x}", rand::random::<u128>());
-    let ask = |control: &str| format!("/social-connect/v2/sessions/join/{token}?playback_control={control}&join_type=deeplinking&local_device_id={me}&join_attempt_id={attempt}");
-    if let Err(e) = session.spclient().request_as_json(&Method::POST, &ask("control"), None, None).await {
-        log::debug!("joining a Jam to control it: {e}");
-        if let Err(e) = session.spclient().request_as_json(&Method::POST, &ask("listen_and_control"), None, None).await {
-            leave_devices(session, me).await;
-            return Err(refused(e));
+    let mut joined = Err(anyhow!("Couldn't join the Jam"));
+    'joining: for device in player.into_iter().chain([me]) {
+        for control in ["control", "listen_and_control"] {
+            let ask = format!("/social-connect/v2/sessions/join/{token}?playback_control={control}&join_type=deeplinking&local_device_id={device}&join_attempt_id={attempt}");
+            match session.spclient().request_as_json(&Method::POST, &ask, None, None).await {
+                Ok(_) => {
+                    log::info!("the Jam took {}", if device == me { "this app" } else { "Soloist" });
+                    joined = Ok(device.to_string());
+                    break 'joining;
+                }
+                Err(e) => joined = Err(refused(e)),
+            }
         }
     }
+    let joined = match joined {
+        Ok(joined) => joined,
+        Err(e) => {
+            leave_devices(session, me).await;
+            return Err(e);
+        }
+    };
     // Only changes are told from now on. Being there again tells how it is.
     let first = announce(session, me).await.inspect_err(|e| log::debug!("what the Jam plays: {e:#}")).ok();
-    Ok((lines, first))
+    Ok((lines, first, joined))
 }
 
 async fn announce(session: &Session, me: &str) -> Result<Cluster> {
@@ -408,7 +448,44 @@ enum End {
     Lost,
 }
 
+impl Player {
+    /// The Connect device it is.
+    fn device(&self) -> Option<&str> {
+        match self {
+            Player::BuiltIn(_) => None,
+            Player::Soloist(remote) => Some(&remote.id),
+        }
+    }
+
+    async fn pause(&self) {
+        match self {
+            Player::BuiltIn(engine) => engine.pause(),
+            Player::Soloist(remote) => remote.act(steer::Act::Do(Transport::Pause)).await,
+        }
+    }
+
+    fn broken(&self) -> bool {
+        matches!(self, Player::BuiltIn(engine) if engine.is_broken())
+    }
+}
+
 impl Jam {
+    /// Whether it's heard here.
+    pub fn plays_here(&self) -> bool {
+        match &self.player {
+            Player::BuiltIn(engine) => engine.is_playing(),
+            Player::Soloist(remote) => remote.state().is_some_and(|state| state.playing),
+        }
+    }
+
+    /// Has the player say again how it is.
+    pub async fn show(&self) {
+        match &self.player {
+            Player::BuiltIn(engine) => engine.emit_state(),
+            Player::Soloist(remote) => drop(remote.soloist.say_again().await),
+        }
+    }
+
     pub fn about(&self) -> About {
         self.about.lock().clone()
     }
@@ -431,8 +508,8 @@ impl Jam {
     /// Pauses it here only, or joins in again where it is by now.
     pub fn hear(&self, on: bool) {
         self.here.store(on, Ordering::Release);
-        if !on {
-            self.engine.pause();
+        if let (Player::BuiltIn(engine), false) = (&self.player, on) {
+            engine.pause();
         }
         self.tell(|about| about.paused_here = !on);
         self.wake.notify_one();
@@ -480,17 +557,37 @@ impl Jam {
             return false;
         }
         self.wake.notify_one();
-        self.engine.set_shuffle(self.before.0);
-        self.engine.set_repeat(self.before.1);
+        if let (Player::BuiltIn(engine), Some((shuffle, repeat))) = (&self.player, self.before) {
+            engine.set_shuffle(shuffle);
+            engine.set_repeat(repeat);
+        }
         true
     }
 
     /// Leaves it, and the music stops.
     pub async fn leave(&self) {
-        if self.finish() {
-            self.engine.pause();
-            (self.events)(Event::Jam(None));
-            self.say_goodbye().await;
+        if !self.finish() {
+            return;
+        }
+        if let Player::BuiltIn(engine) = &self.player {
+            engine.pause();
+        }
+        (self.events)(Event::Jam(None));
+        self.say_goodbye().await;
+        if let Player::Soloist(_) = &self.player {
+            // Once out of it, so that the pause isn't taken for everybody's.
+            self.player.pause().await;
+            self.restore().await;
+        }
+    }
+
+    /// Soloist's shuffle and repeat are the user's again.
+    async fn restore(&self) {
+        let acts = self.steer.lock().await.back();
+        if let Player::Soloist(remote) = &self.player {
+            for act in acts {
+                remote.act(act).await;
+            }
         }
     }
 
@@ -505,7 +602,7 @@ impl Jam {
 
     async fn say_goodbye(&self) {
         let session = self.session.lock().clone();
-        let to = format!("/social-connect/v3/sessions/{}/leave?local_device_id={}", self.id, self.me);
+        let to = format!("/social-connect/v3/sessions/{}/leave?local_device_id={}", self.id, self.joined.lock());
         if let Err(e) = session.spclient().request_as_json(&Method::POST, &to, None, None).await {
             log::info!("leaving the Jam: {e}");
         }
@@ -540,11 +637,10 @@ impl Jam {
                     return;
                 }
                 let again = async {
-                    self.engine.ensure_session().await?;
-                    let session = self.engine.session();
-                    let entered = enter(&session, &self.me, &self.token).await?;
-                    *self.session.lock() = session;
-                    anyhow::Ok(entered)
+                    let session = (self.dial)().await?;
+                    let (lines, first, joined) = enter(&session, &self.me, &self.token, self.player.device()).await?;
+                    (*self.session.lock(), *self.joined.lock()) = (session, joined);
+                    anyhow::Ok((lines, first))
                 };
                 match again.await {
                     Ok((again, cluster)) => {
@@ -556,7 +652,8 @@ impl Jam {
             }
         };
         if self.finish() {
-            self.engine.pause();
+            self.player.pause().await;
+            self.restore().await;
             log::info!("the Jam: {end}");
             (self.events)(Event::JamOver(end));
             let session = self.session.lock().clone();
@@ -578,14 +675,24 @@ impl Jam {
                 }
                 let playing = Playing::new(&cluster, if ahead == i64::MAX { 0 } else { ahead });
                 self.device.lock().clone_from(&playing.device);
-                self.tell(|about| about.silent = !playing.playing);
+                // Paused for oneself, Soloist says nothing about the others.
+                if self.here.load(Ordering::Acquire) || self.player.device() != Some(&playing.device) {
+                    self.tell(|about| about.silent = !playing.playing);
+                }
                 jam = Some(playing);
             }
-            if let Some(jam) = &jam {
-                hold.bring(self, &session, jam).await;
-            }
-            let wait = match &jam {
-                Some(jam) if jam.playing && self.here.load(Ordering::Acquire) => if hold.settling { SOON } else { LATER },
+            let restless = match (&self.player, &jam) {
+                (Player::BuiltIn(engine), Some(jam)) => {
+                    hold.bring(self, engine, &session, jam).await;
+                    hold.settling
+                }
+                (Player::BuiltIn(_), None) => false,
+                (Player::Soloist(remote), _) => self.steer(remote, jam.as_ref()).await,
+            };
+            let plays = jam.as_ref().is_some_and(|jam| jam.playing) && self.here.load(Ordering::Acquire);
+            let wait = match (restless, plays) {
+                (true, _) => SOON,
+                (_, true) => LATER,
                 _ => IDLE,
             };
             tokio::select! {
@@ -609,9 +716,11 @@ impl Jam {
                     None => return End::Lost,
                 },
                 () = self.wake.notified() => {}
+                // Spotify, or its own window, may have it play or stop.
+                () = self.moved() => {}
                 () = tokio::time::sleep(wait) => {}
             }
-            if !self.on() || self.engine.is_broken() {
+            if !self.on() || self.player.broken() {
                 return End::Over("The Jam stopped here, because the player did");
             }
             if session.is_invalid() {
@@ -624,6 +733,37 @@ impl Jam {
                 news = news.or(announce(&session, &self.me).await.inspect_err(|e| log::info!("back in the Jam: {e:#}")).ok());
             }
         }
+    }
+
+    /// Soloist does something else than at the last look.
+    async fn moved(&self) {
+        match &self.player {
+            Player::BuiltIn(_) => std::future::pending().await,
+            Player::Soloist(remote) => remote.soloist.moved().await,
+        }
+    }
+
+    /// Takes Soloist to where the Jam is, if it isn't. True: look again soon.
+    async fn steer(&self, remote: &Remote, jam: Option<&Playing>) -> bool {
+        let here = self.here.load(Ordering::Acquire);
+        // If it's the one that plays for this account, Spotify leads it.
+        let theirs = jam.filter(|jam| jam.device != remote.id);
+        let (look, restless) = {
+            let mut steer = self.steer.lock().await;
+            let look = steer.look(theirs, remote.state().as_ref(), here, Instant::now(), now_ms());
+            (look, steer.restless())
+        };
+        if !self.on() {
+            return false;
+        }
+        self.tell(|about| about.stuck = look.stuck);
+        if look.gone {
+            self.hear(false);
+        }
+        for act in look.acts {
+            remote.act(act).await;
+        }
+        restless
     }
 }
 
@@ -641,8 +781,7 @@ struct Hold {
 }
 
 impl Hold {
-    async fn bring(&mut self, jam: &Jam, session: &Session, playing: &Playing) {
-        let engine = &jam.engine;
+    async fn bring(&mut self, jam: &Jam, engine: &Engine, session: &Session, playing: &Playing) {
         let here = jam.here.load(Ordering::Acquire);
         let wanted: Vec<String> = std::iter::once(&playing.uri).chain(&playing.next).filter(|uri| !uri.is_empty() && !self.songs.contains_key(*uri)).cloned().collect();
         if here && !wanted.is_empty() {

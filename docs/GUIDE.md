@@ -91,8 +91,8 @@ press *Copy the link* and send it to your friends. They hear what you play, and 
 works with the built-in player and with Spotify Soloist. *End* closes the Jam for everyone; your music goes on.
 
 **Join one:** a friend has a Jam going? Open **Friends and Jams**, paste its link and press *Join*.
-Pasting the link into the search field works too. You hear what everyone hears, from Spotidwid's built-in player.
-If you use Spotify Soloist, that pauses for the Jam and takes over again after it.
+Pasting the link into the search field works too. You hear what everyone hears, from the player you chose:
+Spotidwid's own, or Spotify Soloist.
 
 - **Pause** is for you alone. Play joins in again where the Jam is by then.
 - **Next, previous and jumping** are for everyone, if the host lets guests do that. *Add to queue* adds to the Jam's.
