@@ -4,7 +4,7 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
-## [Next]
+## [0.9.3] - 2026-12-29
 
 Your library your way, with pins and folders. More ways for the lyrics to move, better timing, and numbers that say how
 good the music you hear really is. The Mac's version joins a little later than the others.
