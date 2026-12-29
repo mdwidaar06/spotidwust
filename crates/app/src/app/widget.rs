@@ -13,6 +13,7 @@
 use super::library::{Crossing, Lib, Payload, Target};
 use super::panel::LyricsGeom;
 use super::saving::is_song;
+use super::shown::Line;
 use super::{glide, App, Message};
 use crate::platform::Ext;
 use crate::prefs::{DrawerTab, InterfaceSize, Prefs, WidgetPrefs};
@@ -777,14 +778,13 @@ impl App {
         if self.mini.open {
             return None;
         }
-        let y = c.sidebar?.content_y(at)?;
-        // Row 0 is Liked Songs, pinned above the playlists.
-        let row = (y / self.sidebar_row()).floor() as usize;
-        if row == 0 {
-            return Some(Target::Liked);
-        }
-        let list = self.library.playlists();
-        let p = list.get(row - 1)?;
+        let list = c.sidebar?;
+        let y = list.content_y(at)?;
+        let p = match *self.library.side.get(self.sidebar_cells().at(at.x - list.bounds.x, y, list.bounds.width))? {
+            Line::Liked => return Some(Target::Liked),
+            Line::Entry { at, .. } => self.library.playlists().get(at)?,
+            Line::Folder { .. } => return None,
+        };
         self.editable_playlists().any(|e| e.id == p.id).then(|| Target::Playlist(p.id.clone()))
     }
 

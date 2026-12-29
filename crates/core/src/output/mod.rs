@@ -18,7 +18,7 @@ mod ring;
 #[cfg(not(windows))]
 pub(crate) use device::list;
 pub use feed::{Feed, Follow};
-pub use ring::{Frame, Overheard, Ring};
+pub use ring::{Frame, Overheard, Ring, Taken};
 
 use crate::eq::{EqState, Equalizer};
 use crate::listen::SAMPLE_RATE;
@@ -244,6 +244,11 @@ impl Output {
     /// Where the sound that's heard now can be found, for the visualisers.
     pub fn ring(&self) -> &Arc<Ring> {
         &self.0.ring
+    }
+
+    /// Which device plays, and how it takes the sound.
+    pub fn plays_on(&self) -> (Option<Device>, Option<Taken>) {
+        (self.0.desk.lock().on.clone(), self.0.ring.taken.lock().clone())
     }
 
     /// Stops at once, and lets the player's thread go.

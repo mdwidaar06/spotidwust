@@ -15,7 +15,7 @@
 //! only while one is on screen.
 use super::library::{Lib, Payload, Target};
 use super::{err, App, Message};
-use crate::prefs::{CoverStyle, LyricsMotion, NowShows, Panel, Prefs, VizStyle};
+use crate::prefs::{CoverStyle, NowShows, Panel, Prefs, VizStyle};
 use crate::ui::edge::Pull;
 use crate::ui::lyric;
 use crate::ui::progress::{Progress, RESULT_FOR};
@@ -146,7 +146,7 @@ impl LyricsGeom {
     /// Lyrics in a column `width` wide, at `size` before the size setting.
     pub fn new(prefs: &Prefs, size: f32, width: f32, viewport: f32) -> Self {
         // A line that swells wraps a little earlier, so it has room to.
-        let room = if prefs.lyrics_motion == LyricsMotion::Pulse { 1.0 + lyric::SWELL } else { 1.0 };
+        let room = 1.0 + lyric::swells(prefs.lyrics_motion);
         let text_width = ((width - LINE_PAD_X * 2.0) / room).floor().max(80.0);
         LyricsGeom { size: prefs.lyrics_size.of(size), text_width, viewport: viewport.max(80.0) }
     }
@@ -420,6 +420,10 @@ pub enum Pnl {
     VizStyle(VizStyle),
     /// Under the cover of the Now Playing panel.
     Shows(NowShows),
+    /// Stats for nerds there, on or off; another look at them; and a copy.
+    Stats(bool),
+    StatsLook,
+    StatsCopy,
 }
 
 impl From<Pnl> for Message {
@@ -748,6 +752,12 @@ impl App {
                 self.prefs.viz_style = style;
                 self.save_prefs();
             }
+            Pnl::Stats(on) => self.stats_show(on),
+            Pnl::StatsLook => self.stats_look(),
+            Pnl::StatsCopy => {
+                let text = self.stats_text();
+                return self.copy(text);
+            }
             Pnl::Shows(shows) => {
                 self.prefs.now_shows = shows;
                 self.save_prefs();
@@ -906,7 +916,7 @@ impl App {
     pub(super) fn lyrics_retime(&mut self) {
         let position = self.position_ms();
         let l = &mut self.panel.lyrics;
-        l.lyrics = l.came.moved(self.prefs.lyrics_later);
+        l.lyrics = l.came.in_step().moved(self.prefs.lyrics_later);
         l.active = l.lyrics.active(position);
     }
 

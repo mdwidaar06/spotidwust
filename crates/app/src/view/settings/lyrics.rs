@@ -5,6 +5,7 @@ use crate::app::settings::{LyricsFrom, Set, MOST_LATER};
 use crate::app::{App, Message};
 use crate::live::Playhead;
 use crate::prefs::{LyricsAlign, LyricsMotion, LyricsSize, Performance};
+use crate::ui::drop::drop;
 use crate::ui::slider::slider;
 use crate::ui::{lyric, theme};
 use iced::alignment::Horizontal;
@@ -18,7 +19,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     let focus = if p.performance == Performance::Low { "Off for now: Performance is set to Low." } else { "Blurs the lines that aren't being sung." };
     let preview = container(sample(app, width - theme::S1 * 2.0)).padding(theme::S1).style(theme::well_box);
     let style = vec![
-        setting("Movement", movement_note(p.lyrics_motion), one_of(&LyricsMotion::ALL, p.lyrics_motion, LyricsMotion::label, Set::LyricsMotion)),
+        setting("Movement", movement_note(p.lyrics_motion), drop(LyricsMotion::ALL.to_vec(), Some(p.lyrics_motion), |motion| Set::LyricsMotion(motion).into(), 150.0, app.motion_on()).into()),
         setting("Size", "", one_of(&LyricsSize::ALL, p.lyrics_size, LyricsSize::label, Set::LyricsSize)),
         setting("Alignment", "", one_of(&LyricsAlign::ALL, p.lyrics_align, LyricsAlign::label, Set::LyricsAlign)),
         setting("Soft focus", focus, switch(app, p.lyrics_blur, Set::LyricsBlur)),
@@ -69,9 +70,13 @@ fn movement_note(motion: LyricsMotion) -> &'static str {
     match motion {
         LyricsMotion::Pulse => "The next line swells and glows as it starts.",
         LyricsMotion::Glide => "The lines glide up, one behind the other.",
-        LyricsMotion::Fade => "The lines blur out and come back in their new places.",
+        LyricsMotion::Fade => "The lines fade out and come back in their new places. Nothing moves.",
         LyricsMotion::Bounce => "The lines hop up one after the other.",
         LyricsMotion::Stage => "One line at a time, and the next one waiting below.",
+        LyricsMotion::Slide => "The lines leave to one side as the next ones come in from the other.",
+        LyricsMotion::Grow => "The line being sung grows, and stays large until it's over.",
+        LyricsMotion::Sweep => "The light runs along the next line as it starts.",
+        LyricsMotion::Depth => "The lines get smaller and fainter the further away they are.",
     }
 }
 

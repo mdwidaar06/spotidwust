@@ -43,7 +43,9 @@ pub mod report;
 pub mod saving;
 pub mod settings;
 pub mod similar;
+pub mod shown;
 pub mod skins;
+pub mod stats;
 pub mod updates;
 pub mod widget;
 
@@ -340,6 +342,8 @@ pub struct App {
     pub toasts: Vec<String>,
     /// What was just copied: its button shows a tick for a moment.
     pub copied: Option<String>,
+    /// What the built-in player really plays, as last looked at for the stats.
+    pub stream: spotidwid_core::engine::Stream,
     /// How many toasts have gone: each new oldest one gets its own time.
     toasts_gone: u64,
     /// The keyboard shortcuts sheet is open.
@@ -550,7 +554,7 @@ impl App {
             forward: Vec::new(),
             home: TrackList::default(),
             saving: saving::Saving::default(),
-            library: Library::default(),
+            library: Library::new(&prefs),
             search: Search::default(),
             collections: Default::default(),
             edit: None,
@@ -603,6 +607,7 @@ impl App {
             prefs,
             toasts: Vec::new(),
             copied: None,
+            stream: Default::default(),
             shortcuts: false,
             sidebar_peek: false,
             see_through: false,
@@ -1914,7 +1919,10 @@ impl App {
                 self.drag = None;
                 self.home = TrackList::default();
                 self.saving = saving::Saving::default();
-                self.library = Library::default();
+                self.prefs.pins.clear();
+                self.prefs.folders.clear();
+                self.prefs.folders_open.clear();
+                self.library = Library::new(&self.prefs);
                 self.search = Search::default();
                 self.collections.clear();
                 self.browse = browse::State::default();
@@ -1993,6 +2001,9 @@ impl App {
                     // Kept aside while another device is shown.
                     let Some(state) = self.local_state(state) else { return Task::none() };
                     let old = self.follow_player(state);
+                    if self.prefs.stats {
+                        self.stats_look();
+                    }
                     return self.after_player_change(&old);
                 }
                 // The device in use has a queue of its own.
@@ -2241,6 +2252,7 @@ impl App {
         // the pop-out player's springs and lyrics move either way.
         let mini = self.mini.open;
         subs.extend(self.mini_subscription());
+        subs.extend(self.stats_subscription());
         if (!mini && self.motion.moving()) || self.lyrics_waiting() || self.widget.moving() {
             subs.push(window::frames().map(Message::Frame));
         }

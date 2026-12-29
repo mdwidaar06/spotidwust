@@ -1,6 +1,6 @@
 //! The computer's speakers or headphones.
 use super::resample::Resampler;
-use super::ring::{Outlet, Ring};
+use super::ring::{Outlet, Ring, Taken};
 use super::{Device, Say, Word};
 use crate::listen::SAMPLE_RATE;
 use anyhow::{anyhow, Context, Result};
@@ -125,6 +125,7 @@ fn play(device: &cpal::Device, ring: &Arc<Ring>, say: &Say) -> Result<Stream> {
 fn start<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: StreamConfig, ring: &Arc<Ring>, say: &Say) -> Result<Stream> {
     let channels = usize::from(config.channels);
     let rate = config.sample_rate as usize;
+    let taken = Taken { rate: config.sample_rate, channels: config.channels, sample: T::FORMAT.to_string() };
     let mut outlet = Outlet::new(ring.clone());
     let mut resampler = (rate != SAMPLE_RATE).then(|| Resampler::new(rate));
     let mut frames = vec![[0.0f32; 2]; 1024];
@@ -171,6 +172,7 @@ fn start<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: Stream
     };
     let stream = device.build_output_stream::<T, _, _>(config, play, complain, Some(Duration::from_secs(5)))?;
     stream.play()?;
+    *ring.taken.lock() = Some(taken);
     log::info!("playing at {rate} Hz on {channels} channels");
     Ok(stream)
 }

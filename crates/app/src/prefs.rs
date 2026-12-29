@@ -1,5 +1,6 @@
 //! Interface preferences of the native app, kept inside settings.json under
 //! `ui.native` (the core keeps `ui` as free-form JSON for the interface).
+use crate::app::shown::LibLook;
 use crate::logo::Logo;
 use serde::{Deserialize, Serialize};
 use spotidwid_core::color::Rgb;
@@ -799,7 +800,7 @@ impl VizStyle {
 
 /// A choice this version doesn't know (saved by a newer one) falls back to
 /// the default rather than resetting every setting.
-fn known_or_default<'de, D, T>(d: D) -> Result<T, D::Error>
+pub fn known_or_default<'de, D, T>(d: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de> + Default,
@@ -879,10 +880,34 @@ pub enum LyricsMotion {
     Bounce,
     /// One line at a time, large, with the next one waiting below it.
     Stage,
+    /// They change places from side to side: the old ones leave to the left.
+    Slide,
+    /// The line being sung grows, and stays large while it's sung.
+    Grow,
+    /// The light runs along the next line as it starts.
+    Sweep,
+    /// The lines get smaller and fainter the further away they are.
+    Depth,
+}
+
+impl std::fmt::Display for LyricsMotion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
 }
 
 impl LyricsMotion {
-    pub const ALL: [LyricsMotion; 5] = [LyricsMotion::Pulse, LyricsMotion::Glide, LyricsMotion::Fade, LyricsMotion::Bounce, LyricsMotion::Stage];
+    pub const ALL: [LyricsMotion; 9] = [
+        LyricsMotion::Pulse,
+        LyricsMotion::Glide,
+        LyricsMotion::Fade,
+        LyricsMotion::Slide,
+        LyricsMotion::Bounce,
+        LyricsMotion::Grow,
+        LyricsMotion::Sweep,
+        LyricsMotion::Depth,
+        LyricsMotion::Stage,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             LyricsMotion::Pulse => "Pulse",
@@ -890,6 +915,10 @@ impl LyricsMotion {
             LyricsMotion::Fade => "Fade",
             LyricsMotion::Bounce => "Bounce",
             LyricsMotion::Stage => "Stage",
+            LyricsMotion::Slide => "Slide",
+            LyricsMotion::Grow => "Grow",
+            LyricsMotion::Sweep => "Sweep",
+            LyricsMotion::Depth => "Depth",
         }
     }
 }
@@ -1582,6 +1611,8 @@ pub struct Prefs {
     pub full_scope: bool,
     #[serde(deserialize_with = "known_or_default")]
     pub now_shows: NowShows,
+    /// Stats for nerds under the cover there.
+    pub stats: bool,
     /// How strongly the visualisers take the music.
     #[serde(deserialize_with = "known_or_default")]
     pub viz_reaction: Reaction,
@@ -1684,6 +1715,14 @@ pub struct Prefs {
     /// How wide the panel on the right and Your Library were dragged (none: as usual).
     pub panel_width: Option<f32>,
     pub sidebar_width: Option<f32>,
+    /// How the sidebar and Your Library's page show the library.
+    pub sidebar_look: LibLook,
+    pub library_look: LibLook,
+    /// Playlists pinned to the top, by their ids.
+    pub pins: Vec<String>,
+    /// The folders the playlists are in, as Spotify had them last, and the open ones.
+    pub folders: Vec<spotidwid_core::folders::Mark>,
+    pub folders_open: Vec<String>,
     /// The pop-out player (Ctrl Shift P).
     pub widget: WidgetPrefs,
     pub milk: MilkPrefs,
@@ -1725,6 +1764,7 @@ impl Default for Prefs {
             viz_seen: 1.0,
             full_scope: false,
             now_shows: NowShows::default(),
+            stats: false,
             viz_reaction: Reaction::Normal,
             viz_beat: true,
             viz_light_high: false,
@@ -1772,6 +1812,11 @@ impl Default for Prefs {
             sidebar_collapsed: false,
             panel_width: None,
             sidebar_width: None,
+            sidebar_look: LibLook::default(),
+            library_look: LibLook::default(),
+            pins: Vec::new(),
+            folders: Vec::new(),
+            folders_open: Vec::new(),
             widget: WidgetPrefs::default(),
             milk: MilkPrefs::default(),
             updates: UpdatePrefs::default(),

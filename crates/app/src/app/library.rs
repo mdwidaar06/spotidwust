@@ -6,12 +6,15 @@
 //! waits for typing to pause, and the global pointer listener for drag and
 //! drop exists only while something is being dragged.
 use super::{err, glide, App, Message, Page, Sid, TrackList};
+use super::shown::{lines, Cells, LibLook, LibView, Line};
 use crate::prefs::Prefs;
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{Point, Task};
 use serde_json::{json, Value};
 use spotidwid_core::queue::{Item, List};
 use spotidwid_core::web::{self, img, to_item, Kind};
+use spotidwid_core::folders::Mark;
+use std::collections::HashSet;
 use std::time::Duration;
 
 /// A window of 1100 px or less with a panel open beside the page has no room
@@ -28,7 +31,6 @@ pub fn sidebar_folds(prefs: &Prefs, window_width: f32, full: bool) -> bool {
 
 /// Rows in Your Library, the sidebar and search result lists.
 pub const ENTRY_HEIGHT: f32 = 56.0;
-pub const SIDEBAR_ROW: f32 = 44.0;
 /// Sidebar rows when Your Library is collapsed: a 48 px cover each.
 pub const SIDEBAR_ROW_NARROW: f32 = 56.0;
 
@@ -195,8 +197,10 @@ impl LibTab {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
 pub enum LibSort {
+    #[default]
     Recent,
     Alpha,
     Creator,
@@ -219,11 +223,20 @@ pub struct Library {
     pub loaded: [bool; 4],
     pub loading: bool,
     pub tab: LibTab,
-    pub sort: LibSort,
     pub filter: String,
-    /// Indexes into the current tab, filtered and sorted. Rebuilt on change,
-    /// not on every frame.
-    pub shown: Vec<usize>,
+    /// What the page lists, filtered and sorted, and what the sidebar does.
+    /// Rebuilt on change, not on every frame.
+    pub shown: Vec<Line>,
+    pub side: Vec<Line>,
+    /// How both show it, the folders the playlists are in, which of those are
+    /// open, and the playlists pinned: as in the preferences.
+    pub look: LibLook,
+    pub side_look: LibLook,
+    pub marks: Vec<Mark>,
+    pub open: HashSet<String>,
+    pub pins: Vec<String>,
+    /// The sidebar shows how it can be changed.
+    pub side_choices: bool,
     pub rows: Rows,
     pub sidebar: Rows,
 }
@@ -235,9 +248,15 @@ impl Default for Library {
             loaded: [false; 4],
             loading: false,
             tab: LibTab::Playlists,
-            sort: LibSort::Recent,
             filter: String::new(),
-            shown: Vec::new(),
+            shown: vec![Line::Liked],
+            side: vec![Line::Liked],
+            look: LibLook::default(),
+            side_look: LibLook::default(),
+            marks: Vec::new(),
+            open: HashSet::new(),
+            pins: Vec::new(),
+            side_choices: false,
             rows: Rows::default(),
             sidebar: Rows::default(),
         }
@@ -245,6 +264,18 @@ impl Default for Library {
 }
 
 impl Library {
+    pub fn new(prefs: &Prefs) -> Self {
+        let mut library = Self {
+            look: prefs.library_look,
+            side_look: prefs.sidebar_look,
+            marks: prefs.folders.clone(),
+            open: prefs.folders_open.iter().cloned().collect(),
+            pins: prefs.pins.clone(),
+            ..Self::default()
+        };
+        library.refresh();
+        library
+    }
     pub fn playlists(&self) -> &[Entry] {
         &self.lists[0]
     }
@@ -252,15 +283,22 @@ impl Library {
         &self.lists[self.tab.index()]
     }
     pub(crate) fn refresh(&mut self) {
+        self.side = lines(&self.lists[0], &self.marks, &self.pins, &self.open, self.side_look.sort);
+        let sort = self.look.sort;
+        if self.tab == LibTab::Playlists && self.filter.trim().is_empty() {
+            self.shown = lines(&self.lists[0], &self.marks, &self.pins, &self.open, sort);
+            return;
+        }
         let list = &self.lists[self.tab.index()];
         let f = self.filter.trim().to_lowercase();
         let mut shown: Vec<usize> = (0..list.len()).filter(|&i| f.is_empty() || format!("{} {}", list[i].name, list[i].sub).to_lowercase().contains(&f)).collect();
-        match self.sort {
+        match sort {
             LibSort::Recent => {}
             LibSort::Alpha => shown.sort_by_key(|&i| list[i].name.to_lowercase()),
             LibSort::Creator => shown.sort_by_key(|&i| (list[i].creator.to_lowercase(), list[i].name.to_lowercase())),
         }
-        self.shown = shown;
+        let pinned = |i: usize| self.tab == LibTab::Playlists && self.pins.contains(&list[i].id);
+        self.shown = shown.into_iter().map(|at| Line::Entry { at, depth: 0, pinned: pinned(at) }).collect();
     }
 }
 
@@ -749,7 +787,16 @@ pub enum Lib {
     Playlists(Result<Vec<Value>, String>),
     Saved(LibTab, Result<Vec<Value>, String>),
     Tab(LibTab),
-    Sort(LibSort),
+    // How the library is shown: in the sidebar (true) or on its page.
+    Sort(bool, LibSort),
+    View(bool, LibView),
+    Size(bool, f32),
+    SizeDone,
+    /// The sidebar's choices of that, shown or not.
+    SideChoices,
+    /// The folders the playlists are in, and one opened or closed.
+    Folders(Result<Vec<Mark>, String>),
+    Folder(String),
     Filter(String),
     Scrolled(iced::widget::scrollable::Viewport),
     SidebarScrolled(iced::widget::scrollable::Viewport),
@@ -884,7 +931,9 @@ impl App {
         // Liked Songs is listed with the playlists, with its song count.
         let core = self.core.clone();
         let liked = Task::perform(async move { core.web.liked_total().await.map_err(err) }, |r| Message::Save(super::saving::Save::LikedTotal(r)));
-        Task::batch([playlists, liked])
+        let core = self.core.clone();
+        let folders = Task::perform(async move { core.folders().await.map_err(err) }, |r| Message::Lib(Lib::Folders(r)));
+        Task::batch([playlists, liked, folders])
     }
 
     fn load_tab(&mut self, tab: LibTab) -> Task<Message> {
@@ -1063,19 +1112,27 @@ impl App {
         self.motion.side.value > 0.5
     }
 
-    pub fn sidebar_row(&self) -> f32 {
-        if self.sidebar_narrow() {
-            SIDEBAR_ROW_NARROW
-        } else {
-            SIDEBAR_ROW
-        }
+    /// The measures of the sidebar's playlists.
+    pub fn sidebar_cells(&self) -> Cells {
+        self.sidebar_cells_if(self.sidebar_narrow())
+    }
+
+    fn sidebar_cells_if(&self, narrow: bool) -> Cells {
+        if narrow { Cells::BARE } else { Cells::of(&self.library.side_look, self.sidebar_width() - crate::ui::theme::S2 * 2.0, false) }
+    }
+
+    /// About how wide the page is.
+    fn page_width(&self) -> f32 {
+        let side = if self.sidebar_collapsed() { super::panel::SIDEBAR_NARROW } else { self.sidebar_width() };
+        let panel = if self.prefs.panel.is_some() { self.panel_width() } else { 0.0 };
+        (self.window_size.width - side - panel - 40.0).max(200.0)
     }
 
     /// The sidebar swapped names for covers or back: keep the same playlist
     /// at the top and load covers for the rows now on screen.
     pub(super) fn sidebar_relayout(&mut self, was_narrow: bool) -> Task<Message> {
-        let old = if was_narrow { SIDEBAR_ROW_NARROW } else { SIDEBAR_ROW };
-        let y = self.library.sidebar.offset / old * self.sidebar_row();
+        let (old, new) = (self.sidebar_cells_if(was_narrow), self.sidebar_cells());
+        let y = self.library.sidebar.offset / old.row * old.across as f32 / new.across as f32 * new.row;
         self.library.sidebar.offset = y;
         Task::batch([op::scroll_to(super::panel::sidebar_id(), AbsoluteOffset { x: 0.0, y }), self.entry_covers()])
     }
@@ -1085,14 +1142,24 @@ impl App {
         let mut urls: Vec<String> = Vec::new();
         // Those on cards.
         let mut cards: Vec<String> = Vec::new();
-        // Liked Songs is pinned above the playlists in the sidebar: row 0.
-        let side = self.library.sidebar.window(self.library.playlists().len() + 1, self.sidebar_row());
-        urls.extend(self.library.playlists()[side.start.saturating_sub(1)..side.end.saturating_sub(1)].iter().filter_map(Entry::thumb));
+        let mut listed = |cells: Cells, rows: &Rows, lines: &[Line], list: &[Entry], spare: usize| {
+            let w = cells.window(rows, lines.len());
+            for line in &lines[w.start.saturating_sub(spare)..(w.end + spare).min(lines.len())] {
+                let Line::Entry { at, .. } = line else { continue };
+                match cells.cover {
+                    0.0 => {}
+                    ..=48.0 => urls.extend(list[*at].thumb()),
+                    _ => cards.extend(list[*at].image.clone()),
+                }
+            }
+        };
+        let library = &self.library;
+        listed(self.sidebar_cells(), &library.sidebar, &library.side, library.playlists(), 0);
         match self.page {
             Page::Library => {
-                let list = self.library.current();
-                let w = self.library.rows.window(self.library.shown.len(), ENTRY_HEIGHT);
-                urls.extend(self.library.shown[w].iter().filter_map(|&i| list[i].thumb()));
+                let cells = Cells::of(&library.look, self.page_width(), true);
+                // The page knows its width better: a few more, to be sure.
+                listed(cells, &library.rows, &library.shown, library.current(), cells.across * 2);
             }
             Page::Search => {
                 let s = &self.search;
@@ -1187,6 +1254,37 @@ impl App {
         })
     }
 
+    /// Changes how the sidebar or the page shows the library.
+    fn library_look(&mut self, side: bool, change: impl FnOnce(&mut LibLook)) -> Task<Message> {
+        let look = if side { &mut self.library.side_look } else { &mut self.library.look };
+        let was = *look;
+        change(look);
+        let new = *look;
+        (self.prefs.sidebar_look, self.prefs.library_look) = (self.library.side_look, self.library.look);
+        self.library.refresh();
+        // While a size is being dragged, it's saved once it's let go.
+        if (was.view, was.sort) != (new.view, new.sort) {
+            self.save_prefs();
+            // Another order or shape: from the top.
+            let (id, rows) = if side { (super::panel::sidebar_id(), &mut self.library.sidebar) } else { (Page::Library.scroll_id(), &mut self.library.rows) };
+            rows.offset = 0.0;
+            return Task::batch([op::scroll_to(id, AbsoluteOffset { x: 0.0, y: 0.0 }), self.entry_covers()]);
+        }
+        self.entry_covers()
+    }
+
+    /// Pins a playlist to the top, or lets it go.
+    pub(super) fn pin(&mut self, id: String, on: bool) -> Task<Message> {
+        self.library.pins.retain(|p| *p != id);
+        if on {
+            self.library.pins.push(id);
+        }
+        self.prefs.pins = self.library.pins.clone();
+        self.library.refresh();
+        self.save_prefs();
+        self.entry_covers()
+    }
+
     pub(super) fn library_update(&mut self, msg: Lib) -> Task<Message> {
         match msg {
             Lib::Playlists(r) => match r {
@@ -1231,9 +1329,32 @@ impl App {
                 let scroll = op::scroll_to(Page::Library.scroll_id(), AbsoluteOffset { x: 0.0, y: 0.0 });
                 return Task::batch([self.load_tab(tab), self.entry_covers(), scroll]);
             }
-            Lib::Sort(sort) => {
-                self.library.sort = sort;
+            Lib::Sort(side, sort) => return self.library_look(side, |look| look.sort = sort),
+            Lib::View(side, view) => return self.library_look(side, |look| look.view = view),
+            Lib::Size(side, size) => return self.library_look(side, |look| look.set_size(size)),
+            Lib::SizeDone => self.save_prefs(),
+            Lib::SideChoices => self.library.side_choices ^= true,
+            Lib::Folders(found) => match found {
+                Ok(marks) => {
+                    if marks != self.library.marks {
+                        self.prefs.folders = marks.clone();
+                        self.library.marks = marks;
+                        self.library.refresh();
+                        self.save_prefs();
+                    }
+                    return self.entry_covers();
+                }
+                // The ones from last time stay.
+                Err(e) => log::warn!("the playlists' folders: {e}"),
+            },
+            Lib::Folder(id) => {
+                if !self.library.open.remove(&id) {
+                    self.library.open.insert(id);
+                }
+                self.prefs.folders_open = self.library.open.iter().cloned().collect();
+                self.prefs.folders_open.sort();
                 self.library.refresh();
+                self.save_prefs();
                 return self.entry_covers();
             }
             Lib::Filter(f) => {

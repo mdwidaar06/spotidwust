@@ -27,7 +27,7 @@ use iced::advanced::widget::{tree, Tree, Widget};
 use iced::advanced::{mouse, Clipboard, Shell};
 use iced::widget::text::LineHeight;
 use iced::{window, Border, Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size, Transformation, Vector};
-use spotidwid_core::lyrics::{Line, Lyrics, Word, LEAD_MS};
+use spotidwid_core::lyrics::{Line, Lyrics, Word};
 use std::time::{Duration, Instant};
 
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
@@ -58,12 +58,32 @@ const HOP: f32 = 210.0;
 const HOP_OVER: f32 = 7.0;
 const BEAT: f32 = 0.038;
 const BEATS: usize = 9;
-/// Fade: how long the lines take to go out of focus and come back in their
-/// new places, and how much later that starts at the ends of the view.
-const CROSS: f32 = 0.44;
-const RIPPLE: f32 = 0.14;
-/// How far out of focus they go, as a share of the text size.
-const HAZE: f32 = 0.22;
+/// Fade and Slide: how long the lines take to go and come back in their new
+/// places, and how much later that starts at the ends of the view.
+const CROSS: f32 = 0.36;
+const RIPPLE: f32 = 0.1;
+/// Slide: how far to the side they go, as a share of the text size.
+const ASIDE: f32 = 1.4;
+
+/// Grow: how much larger the line being sung is, and its spring.
+const GROWN: f32 = 0.16;
+const GROWS: (f32, f32) = (120.0, 21.0);
+/// Sweep: the light runs along a line in about 0.7 s.
+const RUN: (f32, f32) = (52.0, 14.4);
+/// Depth: how much smaller and fainter each line further away is, up to
+/// `DEEPEST` lines.
+const SMALLER: f32 = 0.075;
+const FAINTER: f32 = 0.17;
+const DEEPEST: f32 = 4.0;
+
+/// How much wider than its place a line gets while it's sung.
+pub fn swells(motion: LyricsMotion) -> f32 {
+    match motion {
+        LyricsMotion::Pulse => SWELL,
+        LyricsMotion::Grow => GROWN,
+        _ => 0.0,
+    }
+}
 
 /// Stage: how much larger its line is than in a list, and the size of the
 /// one waiting below against it.
@@ -137,17 +157,9 @@ fn padded(text: f32, size: f32) -> f32 {
 
 // --- Words -------------------------------------------------------------------------
 
-/// When the light crosses each word, in ms: from its start until it ends, or
-/// until the next one starts. The last word of a line that doesn't say when
-/// it ends gets about as long as it takes to sing, `until` the next line.
+/// When the light crosses each word, in ms, the next line starting at `until`.
 fn times(line: &Line, until: u32) -> Vec<(usize, f32, f32)> {
-    let end = |i: usize, w: &Word| {
-        w.end.or_else(|| line.words.get(i + 1).map(|next| next.t)).unwrap_or_else(|| {
-            let letters = line.text[w.at..].chars().count().min(14) as u32;
-            (w.t + 200 + letters * 90).min(until)
-        })
-    };
-    line.words.iter().enumerate().map(|(i, w)| (w.at, w.t as f32, end(i, w).max(w.t) as f32)).collect()
+    line.words.iter().enumerate().map(|(i, w)| (w.at, w.t as f32, line.word_end(i, until).max(w.t) as f32)).collect()
 }
 
 /// A row of a wrapped line: its box and its baseline, from the top of the
@@ -159,6 +171,8 @@ struct Row {
     baseline: f32,
     left: f32,
     right: f32,
+    /// Right to left.
+    rtl: bool,
     words: Vec<Piece>,
 }
 
@@ -190,7 +204,7 @@ fn rows(p: &Paragraph, words: &[(usize, f32, f32)]) -> Vec<Row> {
         .buffer()
         .layout_runs()
         .map(|run| {
-            let mut row = Row { top: run.line_top, height: run.line_height, baseline: run.line_y, left: f32::INFINITY, right: 0.0, words: Vec::new() };
+            let mut row = Row { top: run.line_top, height: run.line_height, baseline: run.line_y, left: f32::INFINITY, right: 0.0, rtl: run.rtl, words: Vec::new() };
             for g in run.glyphs.iter().filter(|g| !run.text[g.start..g.end].trim().is_empty()) {
                 let (left, right) = (g.x, g.x + g.w);
                 row.left = row.left.min(left);
@@ -278,7 +292,7 @@ impl State {
     }
 }
 
-/// What the Fade style is fading away from.
+/// What Fade and Slide are changing from.
 #[derive(Debug, Clone, Copy)]
 struct Cross {
     start: Instant,
@@ -304,6 +318,7 @@ struct Shown {
     swell: Spring,
     rising: bool,
     /// Stage: how many lines away from the one being sung (-1: gone, 2: not in sight yet).
+    /// Depth: the same, up or down.
     slot: Spring,
 }
 
@@ -351,7 +366,8 @@ fn step(spring: &mut Spring, dt: f32, close: f32) -> bool {
 /// How a line is drawn.
 #[derive(Debug, Clone, Copy)]
 struct Pose {
-    /// The top of its text, in the list.
+    /// How far to the side of its place it is, and the top of its text in the list.
+    x: f32,
     y: f32,
     scale: f32,
     /// Its rows move apart as it grows; otherwise each grows where it is.
@@ -366,6 +382,11 @@ struct Pose {
 impl<Message> Lines<'_, Message> {
     fn stage(&self) -> bool {
         self.motion == LyricsMotion::Stage
+    }
+
+    /// The lines go and come back rather than move.
+    fn crosses(&self) -> bool {
+        matches!(self.motion, LyricsMotion::Fade | LyricsMotion::Slide)
     }
 
     fn fills(&self) -> bool {
@@ -432,10 +453,10 @@ impl<Message> Lines<'_, Message> {
                 line.place.set(at);
                 line.next = line.next.map(|(start, _)| (start, at));
             }
-        } else if at != state.at && self.motion != LyricsMotion::Fade {
+        } else if at != state.at && !self.crosses() {
             self.send(state, now, at);
         }
-        if self.motion == LyricsMotion::Fade {
+        if self.crosses() {
             if turned || !still && to.is_some() && at != state.at {
                 state.cross = Some(Cross { start: now, active: state.active, at: state.at });
                 state.lines.iter_mut().for_each(|line| line.place.snap(at));
@@ -454,13 +475,18 @@ impl<Message> Lines<'_, Message> {
             let active = self.active == Some(i);
             let focus = f32::from(u8::from(active));
             let blur = self.blur_of(i, self.active);
-            let sung = if active && self.motion == LyricsMotion::Pulse { SUNG } else { 0.0 };
-            let slot = (i as f32 - self.active.map_or(-1.0, |a| a as f32)).clamp(-1.0, 2.0);
-            if still || self.motion == LyricsMotion::Fade {
+            let sung = match self.motion {
+                LyricsMotion::Pulse if active => SUNG,
+                LyricsMotion::Grow if active => 1.0,
+                _ => 0.0,
+            };
+            let away = i as f32 - self.active.map_or(-1.0, |a| a as f32);
+            let slot = if self.motion == LyricsMotion::Depth { away.abs().min(DEEPEST) } else { away.clamp(-1.0, 2.0) };
+            if still || self.crosses() {
                 line.focus.snap(focus);
                 line.blur.snap(blur);
             }
-            if still || !self.stage() {
+            if still || !matches!(self.motion, LyricsMotion::Stage | LyricsMotion::Depth) {
                 line.slot.snap(slot);
             }
             if still {
@@ -476,7 +502,15 @@ impl<Message> Lines<'_, Message> {
                     line.swell.set(sung);
                 }
             }
-            line.focus.tune(if active { LIGHT } else { LET_GO });
+            if !still && self.motion == LyricsMotion::Grow {
+                line.swell.tune(GROWS);
+                line.swell.set(sung);
+            }
+            line.focus.tune(match (active, self.motion) {
+                (true, LyricsMotion::Sweep) => RUN,
+                (true, _) => LIGHT,
+                (false, _) => LET_GO,
+            });
             line.focus.set(focus);
             line.blur.set(blur);
             line.slot.set(slot);
@@ -561,8 +595,7 @@ impl<Message> Lines<'_, Message> {
 
     /// How long until the light moves on to the next line, in ms.
     fn next_due(&self, now: Instant) -> Option<f32> {
-        let mut rest = self.lyrics.lines.iter().skip(self.active.map_or(0, |a| a + 1));
-        let start = rest.find_map(|l| l.t)?.saturating_sub(LEAD_MS);
+        let start = (self.active.map_or(0, |a| a + 1)..self.lyrics.lines.len()).find_map(|i| self.lyrics.starts(i))?;
         // One after the end of the song never starts.
         (start < self.clock.end).then(|| start as f32 - self.clock.ms(now))
     }
@@ -576,14 +609,16 @@ impl<Message> Lines<'_, Message> {
             return self.on_stage(state, i, bounds);
         }
         let swell = line.swell.value;
+        let deep = if self.motion == LyricsMotion::Depth { line.slot.value.max(0.0) } else { 0.0 };
         Some(Pose {
+            x: 0.0,
             y: bounds.y + line.top + LINE_PAD_Y + state.offset - line.place.value,
-            scale: 1.0 + SWELL * swell,
+            scale: 1.0 + swells(self.motion) * swell - SMALLER * deep,
             apart: false,
-            alpha: 1.0,
+            alpha: 1.0 - FAINTER * deep,
             focus: line.focus.value.clamp(0.0, 1.0),
             blur: line.blur.value.max(0.0),
-            glow: 1.0 + 2.4 * ((swell - SUNG) / (1.0 - SUNG)).clamp(0.0, 1.0),
+            glow: if self.motion == LyricsMotion::Pulse { 1.0 + 2.4 * ((swell - SUNG) / (1.0 - SUNG)).clamp(0.0, 1.0) } else { 1.0 },
         })
     }
 
@@ -617,6 +652,7 @@ impl<Message> Lines<'_, Message> {
         let scale = between(a.1, b.1);
         let middle = bounds.y + bounds.height * STAGE_AT + between(a.0, b.0);
         Some(Pose {
+            x: 0.0,
             y: middle - own * scale / 2.0,
             scale,
             apart: true,
@@ -627,17 +663,17 @@ impl<Message> Lines<'_, Message> {
         })
     }
 
-    /// Fade: how much a line in the list scrolled to `at` shows (0 to 1) and how
-    /// far out of focus it is, with the old places going or the new ones coming.
-    /// It starts in the middle and spreads. Old and new hardly overlap: two
-    /// texts on top of each other are a mess.
+    /// Fade and Slide: how much a line in the list scrolled to `at` shows, 0 to 1,
+    /// and how far to the side it is, with the old places going or the new ones
+    /// coming. It starts in the middle and spreads. Old and new hardly overlap:
+    /// two texts on top of each other are a mess.
     fn crossed(&self, cross: Cross, now: Instant, line: &Shown, at: f32, old: bool) -> (f32, f32) {
         let half = self.geom.viewport / 2.0;
         let out = ((line.top + line.height / 2.0 - at - half) / half).abs().min(1.0);
         let t = (now.saturating_duration_since(cross.start).as_secs_f32() - RIPPLE * out) / CROSS;
-        let t = if old { 1.0 - t / 0.5 } else { (t - 0.35) / 0.65 }.clamp(0.0, 1.0);
-        let haze = if self.blur && self.rich { self.geom.size * HAZE * (1.0 - t) } else { 0.0 };
-        (t * t * (3.0 - 2.0 * t), haze)
+        let t = if old { 1.0 - t / 0.42 } else { (t - 0.32) / 0.68 }.clamp(0.0, 1.0);
+        let aside = if self.motion == LyricsMotion::Slide { self.geom.size * ASIDE * (1.0 - t).powi(2) } else { 0.0 };
+        (t * t * (3.0 - 2.0 * t), if old { -aside } else { aside })
     }
 
     /// The part of the list line `i` takes, as it's drawn right now.
@@ -687,7 +723,7 @@ impl<Message> Lines<'_, Message> {
         let left = match self.align {
             LyricsAlign::Left => bounds.x + LINE_PAD_X,
             LyricsAlign::Centre => bounds.center_x() - text.min_width() / 2.0,
-        };
+        } + pose.x;
         // Where the text goes for its rows to sit on whole pixels.
         let top = |baseline: f32| level((pose.y - state.offset) * self.scale, baseline * self.scale, pose.scale, pose.apart) / self.scale + state.offset;
         let rows: Vec<(&Row, Print<'_>, Rectangle)> = line
@@ -710,8 +746,10 @@ impl<Message> Lines<'_, Message> {
 
         let worded = !line.words.is_empty();
         let rest = if active.is_some_and(|a| i < a) { theme::dim() } else { theme::faint() };
+        // Sweep: the light runs along the line as it comes on, and goes as in the others.
+        let runs = self.motion == LyricsMotion::Sweep && !worded && active == Some(i) && pose.focus < 0.995;
         let lit = if worded { fade(theme::text(), UNSUNG) } else { theme::text() };
-        let color = fade(mix(rest, lit, pose.focus), pose.alpha);
+        let color = fade(if runs { rest } else { mix(rest, lit, pose.focus) }, pose.alpha);
         let shows = pose.focus * pose.alpha;
         if self.rich && shows > 0.005 {
             if worded {
@@ -732,7 +770,18 @@ impl<Message> Lines<'_, Message> {
         }
         if worded && shows > 0.005 {
             for (row, print, clip) in &rows {
-                self.light_words(brush, state.now, print, row, shows, *clip);
+                self.light_words(brush, self.clock.ms(state.now), print, &row.words, shows, *clip);
+            }
+        }
+        if runs {
+            // Each row in its turn, for as long as it is.
+            let all: f32 = line.rows.iter().map(|r| r.right - r.left).sum();
+            let mut from = 0.0;
+            for (row, print, clip) in &rows {
+                let to = from + (row.right - row.left) / all.max(1.0);
+                let whole = Piece { word: 0, left: row.left, right: row.right, rtl: row.rtl, from, to };
+                self.light_words(brush, pose.focus, print, &[whole], pose.alpha, *clip);
+                from = to;
             }
         }
     }
@@ -758,13 +807,12 @@ impl<Message> Lines<'_, Message> {
         }
     }
 
-    /// The sung words of a row, bright, with the light's soft edge on the one
+    /// The words of a row sung by `ms`, bright, with the light's soft edge on the one
     /// being sung.
-    fn light_words(&self, brush: &mut Brush<'_>, now: Instant, print: &Print<'_>, row: &Row, shows: f32, clip: Rectangle) {
-        let ms = self.clock.ms(now);
+    fn light_words(&self, brush: &mut Brush<'_>, ms: f32, print: &Print<'_>, words: &[Piece], shows: f32, clip: Rectangle) {
         let lit = fade(theme::text(), shows);
-        for (from, to) in stretches(&row.words, |p| self.sung(p, ms) >= 1.0) {
-            let (first, last) = (&row.words[from], &row.words[to - 1]);
+        for (from, to) in stretches(words, |p| self.sung(p, ms) >= 1.0) {
+            let (first, last) = (&words[from], &words[to - 1]);
             let sung = self.sung(first, ms);
             if sung >= 1.0 {
                 // Letters can reach a little past their own width.
@@ -1024,16 +1072,15 @@ impl<Message: Clone> Widget<Message, iced::Theme, iced::Renderer> for Lines<'_, 
         let brush = &mut Brush { renderer, clip, px: self.scale };
         for (i, line) in state.lines.iter().enumerate() {
             if let Some(cross) = state.cross {
-                let (alpha, haze) = self.crossed(cross, state.now, line, cross.at, true);
+                let (alpha, x) = self.crossed(cross, state.now, line, cross.at, true);
                 let y = bounds.y + line.top + LINE_PAD_Y + state.offset - cross.at;
                 let focus = f32::from(u8::from(cross.active == Some(i)));
-                let pose = Pose { y, scale: 1.0, apart: false, alpha, focus, blur: self.blur_of(i, cross.active) + haze, glow: 1.0 };
+                let pose = Pose { x, y, scale: 1.0, apart: false, alpha, focus, blur: self.blur_of(i, cross.active), glow: 1.0 };
                 self.draw_line(brush, state, i, cross.active, pose, bounds);
             }
             if let Some(mut pose) = self.pose(state, i, bounds) {
                 if let Some(cross) = state.cross {
-                    let (alpha, haze) = self.crossed(cross, state.now, line, state.at, false);
-                    (pose.alpha, pose.blur) = (alpha, pose.blur + haze);
+                    (pose.alpha, pose.x) = self.crossed(cross, state.now, line, state.at, false);
                 }
                 self.draw_line(brush, state, i, self.active, pose, bounds);
             }
@@ -1312,9 +1359,10 @@ mod tests {
     }
 
     #[test]
-    fn lines_fade_to_their_places_without_moving() {
+    fn lines_change_places_without_moving_up() {
         let song = song(false);
-        let mut lines = lines(&song, LyricsMotion::Fade);
+        for motion in [LyricsMotion::Fade, LyricsMotion::Slide] {
+        let mut lines = lines(&song, motion);
         let mut state = state(&lines);
         let start = Instant::now();
         run(&lines, &mut state, start, |_| {});
@@ -1324,13 +1372,35 @@ mod tests {
             let Some(cross) = state.cross else { return };
             assert!(cross.at == 400.0 && cross.active == Some(4));
             for line in &state.lines {
-                let (old, _) = lines.crossed(cross, state.now, line, 400.0, true);
-                let (new, _) = lines.crossed(cross, state.now, line, 440.0, false);
+                let (old, left) = lines.crossed(cross, state.now, line, 400.0, true);
+                let (new, right) = lines.crossed(cross, state.now, line, 440.0, false);
                 assert!(old.min(new) < 0.1, "never both at once: {old} and {new}");
+                assert!(if motion == LyricsMotion::Fade { left == 0.0 && right == 0.0 } else { left <= 0.0 && right >= 0.0 });
             }
         });
         assert!((frames as f32 / 60.0 - CROSS - RIPPLE).abs() < 0.05, "{frames}");
         assert!(state.cross.is_none());
+        }
+    }
+
+    #[test]
+    fn a_line_grows_and_the_far_ones_are_small() {
+        let song = song(false);
+        let bounds = Rectangle { x: 0.0, y: 0.0, width: 304.0, height: 2000.0 };
+        let sizes = |motion: LyricsMotion| {
+            let mut lines = lines(&song, motion);
+            let mut state = state(&lines);
+            let start = Instant::now();
+            run(&lines, &mut state, start, |_| {});
+            go(&mut lines, 5, 440.0);
+            assert!(run(&lines, &mut state, start, |_| {}) < 120, "and then it rests");
+            [5, 4, 6, 15].map(|i| lines.pose(&state, i, bounds).map(|p| (p.scale, p.alpha)).unwrap())
+        };
+        let grown = sizes(LyricsMotion::Grow);
+        assert_eq!(grown, [(1.0 + GROWN, 1.0), (1.0, 1.0), (1.0, 1.0), (1.0, 1.0)]);
+        let deep = sizes(LyricsMotion::Depth);
+        assert_eq!((deep[0], deep[1]), ((1.0, 1.0), deep[2]), "the same above and below");
+        assert!(deep[1].0 < 1.0 && deep[3].0 < deep[1].0 && deep[3].1 > 0.25, "{deep:?}");
     }
 
     #[test]

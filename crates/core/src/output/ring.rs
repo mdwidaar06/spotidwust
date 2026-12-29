@@ -38,6 +38,18 @@ pub struct Ring {
     /// nanoseconds since `start`.
     zero: AtomicI64,
     start: Instant,
+    /// How the device takes the sound, once it does.
+    pub(super) taken: parking_lot::Mutex<Option<Taken>>,
+}
+
+/// How a device takes the sound.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Taken {
+    /// Samples a second. Not the music's own: it's changed to this on the way.
+    pub rate: u32,
+    pub channels: u16,
+    /// "f32", "i16" or "i32".
+    pub sample: String,
 }
 
 /// What can be heard at a moment.
@@ -62,6 +74,7 @@ impl Default for Ring {
             from: AtomicU64::new(0),
             zero: AtomicI64::new(0),
             start: Instant::now(),
+            taken: parking_lot::Mutex::new(None),
         }
     }
 }

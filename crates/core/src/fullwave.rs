@@ -51,6 +51,11 @@ pub fn played_as(files: &AudioFiles, kbps: u16) -> Option<(&'static str, u16)> {
     Some((if AudioFiles::is_ogg_vorbis(format) { "Ogg Vorbis" } else { "MP3" }, kbps))
 }
 
+/// Which of these files that is.
+pub fn file_of(files: &AudioFiles, kbps: u16) -> Option<FileId> {
+    chosen(files, kbps).map(|(_, id)| id)
+}
+
 /// The song's loudness, 0..1 per 100 ms, once its file is in the cache.
 pub async fn measure(session: Session, uri: &str, kbps: u16) -> Result<Vec<f32>> {
     let uri = SpotifyUri::from_uri(uri).map_err(|e| anyhow!("{uri}: {e}"))?;

@@ -1,5 +1,6 @@
 //! The equalizer in Settings: a switch, the presets, a response curve with
 //! a point to drag for each band, and the preamp.
+use crate::ui::drop::drop;
 use super::settings::setting;
 use super::{icon, SEMIBOLD};
 use crate::app::controls::{snap_db, Ctl};
@@ -14,7 +15,7 @@ use iced::advanced::widget::{tree, Operation, Tree, Widget};
 use iced::advanced::{mouse, overlay, renderer, Clipboard, Shell};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{self, gradient, Canvas, Frame, Geometry, LineCap, LineDash, LineJoin, Path, Stroke};
-use iced::widget::{button, column, container, pick_list, row, stack, text, Space};
+use iced::widget::{button, column, container, row, stack, text, Space};
 use iced::{Alignment, Background, Border, Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Renderer, Size, Theme, Vector};
 use spotidwid_core::eq::{EqSettings, Preset, Response, FREQUENCIES, PRESETS};
 use std::cell::Cell;
@@ -49,13 +50,7 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
             options.insert(0, Choice::Custom);
         }
         row![
-            pick_list(options, Some(current), |c: Choice| Message::Ctl(Ctl::EqPreset(c.id())))
-                .text_size(theme::T_BODY)
-                .padding([6.0, theme::S3])
-                .width(168)
-                .menu_height(280.0)
-                .style(theme::pick)
-                .menu_style(theme::pick_menu),
+            drop(options, Some(current), |c: Choice| Message::Ctl(Ctl::EqPreset(c.id())), 168.0, app.motion_on()),
             button(text("Reset to flat").size(theme::T_BODY)).padding([6.0, theme::S3]).style(theme::ghost).on_press(Message::Ctl(Ctl::EqPreset("flat"))),
         ]
         .spacing(theme::S2)

@@ -23,6 +23,24 @@ pub struct Line {
     pub words: Vec<Word>,
 }
 
+impl Line {
+    /// When word `i` has been sung: as it says, or once the next one starts.
+    /// One followed by a pause, or by the next line at `until`, gets about as
+    /// long as it takes to sing.
+    pub fn word_end(&self, i: usize, until: u32) -> u32 {
+        let word = &self.words[i];
+        if let Some(end) = word.end {
+            return end;
+        }
+        let next = self.words.get(i + 1);
+        let letters = self.text[word.at..next.map_or(self.text.len(), |n| n.at)].trim().chars().count().min(14) as u32;
+        match next {
+            Some(next) => next.t.min(word.t + 500 + letters * 130),
+            None => until.min(word.t + 200 + letters * 90),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Lyrics {
     pub lines: Vec<Line>,
@@ -33,6 +51,8 @@ pub struct Lyrics {
 /// The light moves on to a line this long before it starts, in ms, so it
 /// lands as the line is sung.
 pub const LEAD_MS: u32 = 250;
+/// The least of that, when the line before is sung until then.
+const LEAD_LEAST: u32 = 90;
 
 impl Lyrics {
     pub fn synced(&self) -> bool {
@@ -41,8 +61,31 @@ impl Lyrics {
 
     /// The line playing at `position_ms`, `LEAD_MS` early.
     pub fn active(&self, position_ms: u32) -> Option<usize> {
-        let p = position_ms.saturating_add(LEAD_MS);
-        self.lines.iter().rposition(|l| l.t.is_some_and(|t| t <= p))
+        (0..self.lines.len()).rev().find(|i| self.starts(*i).is_some_and(|start| start <= position_ms))
+    }
+
+    /// When the light moves on to line `i`: `LEAD_MS` early, unless the last
+    /// word of the line before is still being sung. That one is waited for,
+    /// if not to the very end.
+    pub fn starts(&self, i: usize) -> Option<u32> {
+        let t = self.lines[i].t?;
+        let early = t.saturating_sub(LEAD_MS);
+        let before = self.lines[..i].iter().rev().find(|l| l.t.is_some());
+        let sung = before.and_then(|l| l.words.len().checked_sub(1).map(|last| l.word_end(last, t)));
+        Some(sung.map_or(early, |end| end.clamp(early, early.max(t.saturating_sub(LEAD_LEAST)))))
+    }
+
+    /// Lines whose words are timed start with the first of them. The two
+    /// times come from different places, and can be half a second apart.
+    pub fn in_step(&self) -> Lyrics {
+        let mut lyrics = self.clone();
+        for i in 0..lyrics.lines.len() {
+            let Some(first) = lyrics.lines[i].words.first().map(|w| w.t).filter(|_| lyrics.lines[i].t.is_some()) else { continue };
+            let after = lyrics.lines[..i].iter().rev().find_map(|l| l.t).unwrap_or(0);
+            let before = lyrics.lines[i + 1..].iter().find_map(|l| l.t).unwrap_or(u32::MAX);
+            lyrics.lines[i].t = Some(first.min(before).max(after));
+        }
+        lyrics
     }
 
     /// The same lyrics, `by` ms later in the song, or earlier below 0. None
@@ -317,6 +360,25 @@ mod tests {
         // Nothing starts before the song does.
         assert_eq!(times(&lyrics.moved(-1200)), (vec![Some(0), None, Some(1800)], vec![(0, Some(200)), (300, None)]));
         assert_eq!((lyrics.active(3000), lyrics.moved(500).active(3000), lyrics.moved(-500).active(2400)), (Some(2), Some(0), Some(2)));
+    }
+
+    #[test]
+    fn a_line_waits_for_the_last_word_of_the_one_before() {
+        let sung = |end| Line { words: vec![Word { at: 0, t: 1000, end: None }, Word { at: 4, t: 2500, end }], ..line(1000, "One two") };
+        let starts = |end| Lyrics { lines: vec![sung(end), line(3000, "Three")], ..Lyrics::default() }.starts(1);
+        assert_eq!([Some(2600), Some(2800), Some(2990), Some(3400)].map(starts), [2750, 2800, 2910, 2910].map(Some));
+        assert_eq!(starts(None), Some(2910), "2500 and three letters");
+        assert_eq!(Lyrics { lines: vec![line(1000, "One"), line(3000, "Two")], ..Lyrics::default() }.starts(1), Some(2750));
+        // A word before a pause doesn't take all of it.
+        assert_eq!((sung(None).word_end(0, 9000), sung(None).word_end(1, 2600)), (1890, 2600));
+    }
+
+    #[test]
+    fn a_line_starts_with_its_first_word() {
+        let words = |t| vec![Word { at: 0, t, end: None }, Word { at: 4, t: t + 300, end: None }];
+        let lines = [(1000, 1400), (3000, 2700), (3100, 3900), (3500, 3400)].map(|(t, first)| Line { words: words(first), ..line(t, "One two") });
+        let lyrics = Lyrics { lines: lines.into_iter().chain([line(5000, "Three")]).collect(), ..Lyrics::default() }.in_step();
+        assert_eq!(lyrics.lines.iter().map(|l| l.t.unwrap()).collect::<Vec<_>>(), [1400, 2700, 3500, 3500, 5000], "but never before the one above it");
     }
 
     #[test]

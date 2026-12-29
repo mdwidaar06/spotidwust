@@ -1,5 +1,6 @@
 pub mod bounce;
 pub mod drawer;
+pub mod drop;
 pub mod edge;
 pub mod glide;
 pub mod grab;
@@ -24,6 +25,7 @@ pub mod theme;
 pub mod touch;
 pub mod trail;
 pub mod typeface;
+pub mod unfold;
 
 /// Writes the methods of a wrapper widget that only hand on to its `content`,
 /// the one child in its tree: `pass_on!(size, children, diff, …)` inside the

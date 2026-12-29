@@ -350,3 +350,13 @@ fn its_log_names_nobody() {
     let kept = "playing spotify:track:2q0pew6PrdLSZI2TYcJBMd \"Palisades\" [1:00 / 3:09] bitrate: 1400000 bits/s";
     assert_eq!(private(kept), kept);
 }
+
+#[test]
+fn what_its_log_says_of_the_quality_is_kept_at_hand() {
+    let words = Words::default();
+    note(&words, "connected\n");
+    for n in 0..9 {
+        note(&words, &format!("Bitrate: {n}\n"));
+    }
+    assert_eq!(words.lock().iter().map(String::as_str).collect::<Vec<_>>(), ["Bitrate: 4", "Bitrate: 5", "Bitrate: 6", "Bitrate: 7", "Bitrate: 8"]);
+}

@@ -135,6 +135,10 @@ impl<'a> Card<'a> {
             };
             lines.push(line(if kept { Icon::CircleCheck } else { Icon::Plus }, label, Act::Keep(!kept)));
         }
+        if e.kind == EntryKind::Playlist && app.kept(e) == Some(true) {
+            let pinned = app.library.pins.contains(&e.id);
+            lines.push(if pinned { line(Icon::PinOff, "Unpin", Act::Pin(false)) } else { line(Icon::Pin, "Pin to the top", Act::Pin(true)) });
+        }
         lines.push(line(Icon::Link, format!("Copy {noun} link"), Act::CopyLink));
         Self { cover: cover(app, e.thumb(), COVER, e.kind == EntryKind::Artist, placeholder_icon(e.kind)), name: &e.name, sub: e.sub.clone(), tiles, lines }
     }

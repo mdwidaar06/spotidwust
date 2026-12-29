@@ -1,7 +1,7 @@
 //! The Colours tab: where the window's colours come from. The cover, one
 //! colour, or a palette of several, each on a tile in its real colours; and
 //! an editor for palettes of your own.
-use super::rows::{action, fold, one_of, section, setting, slider, switch};
+use super::rows::{folded, action, fold, one_of, section, setting, slider, switch};
 use super::STACKED;
 use crate::app::settings::{Editing, Fold, Set};
 use crate::app::{App, Message};
@@ -55,8 +55,8 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         ));
     }
     let mut rows = vec![fold(app, Fold::Colours, "Fine-tune", "How strong the colours are, and where they go.", None)];
-    if app.settings.open(Fold::Colours) {
-        rows.extend(fine);
+    if app.settings.shows(Fold::Colours) {
+        rows.extend(folded(app, Fold::Colours, fine));
     }
     column![section("Album colours", album), column![tiles(width, all), chosen].spacing(theme::S3), section("", rows)]
 }

@@ -182,7 +182,11 @@ struct Config {
     /// What it plays, and when it said so.
     heard: Arc<parking_lot::Mutex<Option<(Heard, Instant)>>>,
     moved: Arc<tokio::sync::Notify>,
+    /// What its log said last of how good it plays.
+    words: Words,
 }
+
+type Words = Arc<parking_lot::Mutex<std::collections::VecDeque<String>>>;
 
 struct Running {
     orders: mpsc::UnboundedSender<Vec<Value>>,
@@ -199,7 +203,7 @@ impl Drop for Running {
 impl Soloist {
     /// `dir` holds the program and its sign-in.
     pub fn new(dir: PathBuf, http: reqwest::Client, events: Events, analyzer: Arc<Analyzer>) -> Self {
-        let config = Config { dir, http, events, source: install::SOURCE.into(), key: || secrets::get(Secret::SoloistApiKey), analyzer, audible: Arc::default(), about: Arc::default(), heard: Arc::default(), moved: Arc::default() };
+        let config = Config { dir, http, events, source: install::SOURCE.into(), key: || secrets::get(Secret::SoloistApiKey), analyzer, audible: Arc::default(), about: Arc::default(), heard: Arc::default(), moved: Arc::default(), words: Arc::default() };
         Self { config, running: tokio::sync::Mutex::default() }
     }
 
@@ -271,6 +275,11 @@ impl Soloist {
     /// Waits until it says something new about that. For one listener.
     pub async fn moved(&self) {
         self.config.moved.notified().await;
+    }
+
+    /// What its log said last of how good it plays, in its own words.
+    pub fn words(&self) -> Vec<String> {
+        self.config.words.lock().iter().cloned().collect()
     }
 
     /// Whether the visualisers get what it plays.
@@ -530,7 +539,8 @@ async fn play(player: &Player<'_>, build: &install::Build, mut stopped: watch::R
     log::info!("Soloist {} started", build.label());
     let started = Instant::now();
     let outputs = [child.stdout.take().map(|s| Box::new(s) as Output), child.stderr.take().map(|s| Box::new(s) as Output)];
-    keep_output(data.join("soloist-output.log"), key.to_owned(), outputs.into_iter().flatten()).await;
+    player.config.words.lock().clear();
+    keep_output(data.join("soloist-output.log"), key.to_owned(), player.config.words.clone(), outputs.into_iter().flatten()).await;
 
     let mut open = false;
     let mut played = false;
@@ -773,17 +783,33 @@ fn private(line: &str) -> String {
     parts.collect()
 }
 
+/// How many of its log's lines on how good it plays are kept at hand.
+const WORDS: usize = 5;
+
+/// Notes a line of its log that says how good it plays.
+fn note(words: &Words, line: &str) {
+    let small = line.to_ascii_lowercase();
+    if ["bitrate", "quality", "lossless"].iter().any(|word| small.contains(word)) {
+        let mut words = words.lock();
+        if words.len() == WORDS {
+            words.pop_front();
+        }
+        words.push_back(line.trim().chars().take(240).collect());
+    }
+}
+
 /// Keeps what Soloist says in a file of its own, without the key. It has to be
 /// read in any case, or Soloist would wait for somebody to.
-async fn keep_output(path: PathBuf, key: String, outputs: impl Iterator<Item = Output>) {
+async fn keep_output(path: PathBuf, key: String, words: Words, outputs: impl Iterator<Item = Output>) {
     let file = std::sync::Arc::new(tokio::sync::Mutex::new((tokio::fs::File::create(path).await.ok(), 0)));
     for output in outputs {
-        let (file, key) = (file.clone(), key.clone());
+        let (file, key, words) = (file.clone(), key.clone(), words.clone());
         tokio::spawn(async move {
             // By bytes: Windows programs don't always write UTF-8.
             let mut lines = BufReader::new(output).split(b'\n');
             while let Ok(Some(line)) = lines.next_segment().await {
                 let line = private(&secrets::redact(String::from_utf8_lossy(&line).trim_end(), Some(&key))) + "\n";
+                note(&words, &line);
                 let mut file = file.lock().await;
                 file.1 += line.len();
                 if file.1 > LOG_LIMIT {

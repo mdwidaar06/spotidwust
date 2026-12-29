@@ -1,5 +1,6 @@
 //! The Look tab: themes, and the single styles of the window.
-use super::rows::{action, fold, heading, one_of, remark, section, setting, slider, under};
+use crate::ui::drop::drop;
+use super::rows::{folded, action, fold, heading, one_of, remark, section, setting, slider, under};
 use super::{ROW_SIDES, WAVE};
 use crate::app::settings::{Fold, Set};
 use crate::app::{App, Message};
@@ -13,7 +14,7 @@ use crate::ui::{theme, typeface};
 use crate::view::choice::{even_rows, grid, tiles, Tile};
 use crate::view::{icon, SEMIBOLD};
 use iced::font::Weight;
-use iced::widget::{button, column, container, pick_list, row, space, stack, svg, text, text_input, Space};
+use iced::widget::{button, column, container, row, space, stack, svg, text, text_input, Space};
 use iced::{Alignment, Border, Color, Element, Length, Padding};
 
 /// The narrowest a theme's card gets, and the space between them.
@@ -46,8 +47,8 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         setting("Background", "How the colours behind the window move.", one_of(&Background::ALL, p.background, Background::label, Set::Background)),
         fold(app, Fold::Look, "Fine-tune", "Corners, colour in panels, blur, opacity and speed.", changed.then(|| Set::ResetFine.into())),
     ];
-    if app.settings.open(Fold::Look) {
-        own.extend(fine(app));
+    if app.settings.shows(Fold::Look) {
+        own.extend(folded(app, Fold::Look, fine(app)));
     }
     let logos = Logo::ALL.into_iter().map(|logo| Tile {
         picture: container(svg(crate::ui::icons::logo(logo, 80.0).0).width(40).height(40)).center_x(Length::Fill).into(),
@@ -180,7 +181,7 @@ fn edit_design<'a>(app: &'a App, design: &'a Saved) -> Element<'a, Message> {
     if !p.design_folders.is_empty() {
         let folders: Vec<Place> = std::iter::once(Place(None, "Yours".into())).chain(p.design_folders.iter().map(|f| Place(Some(f.id), f.name.clone()))).collect();
         let at = folders.iter().find(|f| f.0 == design.folder).cloned();
-        let pick = pick_list(folders, at, |f| Set::DesignMove(f.0).into()).text_size(theme::T_BODY).padding([6.0, theme::S3]).style(theme::pick).menu_style(theme::pick_menu);
+        let pick = drop(folders, at, |f| Set::DesignMove(f.0).into(), 180.0, app.motion_on());
         rows.push(setting("Folder", "Where it is.", pick.into()));
     }
     if !p.looks_like(design) {

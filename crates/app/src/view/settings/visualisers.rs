@@ -1,6 +1,6 @@
 //! The Visualisers tab: everything that moves with the music, in one place.
 //! One section for each place a visualiser lives in, the finer choices folded away.
-use super::rows::{action, fold, one_of, section, setting, slider, switch, under};
+use super::rows::{folded, action, fold, one_of, section, setting, slider, switch, under};
 use super::ROW_SIDES;
 use crate::app::milk::{Mlk, EVERY};
 use crate::app::settings::{Fold, Set};
@@ -54,11 +54,11 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
     if p.viz_wild {
         playing.push(fold(app, Fold::Bursts, "Fine-tune", "How easily it bursts, and how strong the colours get.", None));
     }
-    if p.viz_wild && app.settings.open(Fold::Bursts) {
+    if p.viz_wild && app.settings.shows(Fold::Bursts) {
         let easily = slider(p.wild_sensitivity / 2.0, percent(p.wild_sensitivity), |v| Set::WildSensitivity(v * 2.0));
-        playing.push(setting("How easily it bursts", "Low: only the very loudest parts. High: nearly every song.", easily));
+        let easily = setting("How easily it bursts", "Low: only the very loudest parts. High: nearly every song.", easily);
         let colours = slider(p.wild_colours / 2.0, percent(p.wild_colours), |v| Set::WildColours(v * 2.0));
-        playing.push(setting("Sharper colours", "How strong the colours get in a burst.", colours));
+        playing.extend(folded(app, Fold::Bursts, vec![easily, setting("Sharper colours", "How strong the colours get in a burst.", colours)]));
     }
 
     let seconds = |every| match every {
@@ -96,13 +96,13 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         setting("Your own presets", "Put .milk files in the folder that opens.", action("Open folder", Message::Milk(Mlk::Folder))),
         fold(app, Fold::Milk, "Fine-tune", "How sharp and smooth it is, and when presets change.", None),
     ]);
-    if app.settings.open(Fold::Milk) {
-        milk.extend([
+    if app.settings.shows(Fold::Milk) {
+        milk.extend(folded(app, Fold::Milk, vec![
         setting("MilkDrop resolution", sharp, one_of(&Sharpness::ALL, p.milk.sharpness, Sharpness::label, |s| Set::Milk(Mlk::Sharpness(s)))),
         setting("MilkDrop frames per second", rate, one_of(&FrameRate::ALL, p.milk.frame_rate, FrameRate::label, |rate| Set::Milk(Mlk::FrameRate(rate)))),
         setting("Change presets", "By themselves, while music plays.", one_of(&EVERY, p.milk.every, seconds, |every| Set::Milk(Mlk::Every(every)))),
         setting("Shuffle presets", "Otherwise one after the other, as in the library.", switch(app, p.milk.shuffle, |on| Set::Milk(Mlk::Shuffle(on)))),
-        ]);
+        ]));
     }
 
     let pulse = if p.performance.visuals() { "The background swells and glows with the bass." } else { "Off for now: Performance is set to Low." };
@@ -123,17 +123,18 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         music.push(setting("Bass pulse", "How hard it hits, from not at all to really wild.", slider(p.pulse_strength / 2.0, percent(p.pulse_strength), |v| Set::PulseStrength(v * 2.0))));
     }
     music.push(fold(app, Fold::Lights, "Fine-tune", "Where the bass is, how they light up, and colours that move.", None));
-    if app.settings.open(Fold::Lights) {
-        music.extend([
+    if app.settings.shows(Fold::Lights) {
+        let mut lights = vec![
             setting("Bass", "In the middle, or on the left with the treble on the right.", one_of(&BassAt::ALL, p.visualiser_bass, BassAt::label, Set::Bass)),
         setting("Light up with the beat", "Tips brighten and the glow widens, gently.", switch(app, p.viz_beat, Set::BeatLight)),
         setting("Light up when they're high", format!("The tall ones shine brighter.{still}"), switch(app, p.viz_light_high, Set::LightHigh)),
         setting("Light up with the bass", format!("They flare with every deep note, most where the bass is.{still}"), switch(app, p.viz_light_bass, Set::LightBass)),
         setting("Colours that move", "They drift a little with the bass, the treble and the time.", switch(app, p.viz_colours, Set::MovingColours)),
-        ]);
-    if p.viz_light_high || p.viz_light_bass {
-        music.push(setting("How bright", "How strongly they light up. Blurred behind the app it stays softer.", slider(p.viz_light_up / 2.0, percent(p.viz_light_up), |v| Set::LightUp(v * 2.0))));
-    }
+        ];
+        if p.viz_light_high || p.viz_light_bass {
+            lights.push(setting("How bright", "How strongly they light up. Blurred behind the app it stays softer.", slider(p.viz_light_up / 2.0, percent(p.viz_light_up), |v| Set::LightUp(v * 2.0))));
+        }
+        music.extend(folded(app, Fold::Lights, lights));
     }
     let rate = match p.frame_rate {
         FrameRate::Auto => "60, or 30 in the background and when the computer is busy.",

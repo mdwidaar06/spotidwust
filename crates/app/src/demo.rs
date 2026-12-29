@@ -145,7 +145,8 @@ pub fn fill(app: &mut App) {
     app.library.lists[2] = distinct(|s| s.1).into_iter().take(7).filter_map(|i| crate::app::library::Entry::from_artist(&artist_json(i))).collect();
     app.library.lists[3] = (0..3).filter_map(|i| crate::app::library::Entry::from_show(&show_json(i))).collect();
     app.library.loaded = [true; 4];
-    app.library.shown = (0..app.library.lists[0].len()).collect();
+    app.library.marks = folders();
+    app.library.refresh();
     for i in 0..6 {
         let (handle, color) = cover(i, 64);
         app.covers.want(&format!("demo://cover/{i}"));
@@ -467,6 +468,21 @@ fn playlist_json(i: usize) -> serde_json::Value {
         "followers": { "total": 12 * i },
         "snapshot_id": "demo",
     })
+}
+
+/// Two folders, one in the other.
+fn folders() -> Vec<spotidwid_core::folders::Mark> {
+    use spotidwid_core::folders::Mark;
+    let ids: Vec<Mark> = playlists().iter().filter_map(|p| Some(Mark::Playlist(p["id"].as_str()?.into()))).collect();
+    let folder = |id: &str, name: &str| Mark::Folder { id: id.into(), name: name.into() };
+    let mut marks = ids[..3].to_vec();
+    marks.push(folder("demof1", "Road trips"));
+    marks.extend_from_slice(&ids[3..5]);
+    marks.push(folder("demof2", "By the sea"));
+    marks.push(ids[5].clone());
+    marks.extend([Mark::End, Mark::End]);
+    marks.extend_from_slice(&ids[6..]);
+    marks
 }
 
 fn playlists() -> Vec<serde_json::Value> {

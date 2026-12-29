@@ -178,6 +178,8 @@ pub struct State {
     pub tab: Tab,
     /// The folds that are open.
     pub folds: Vec<Fold>,
+    /// The one that is opening (true) or closing, and since when.
+    pub folding: Option<(Fold, bool, Instant)>,
     /// What is typed in the field that finds a setting.
     pub find: String,
     /// What is typed in the colour field so far.
@@ -199,6 +201,11 @@ impl State {
     pub fn open(&self, fold: Fold) -> bool {
         self.folds.contains(&fold)
     }
+
+    /// Its rows show: it's open, or not quite closed yet.
+    pub fn shows(&self, fold: Fold) -> bool {
+        self.open(fold) || self.folding.is_some_and(|(f, ..)| f == fold)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -206,6 +213,8 @@ pub enum Set {
     Tab(Tab),
     /// Unfold or fold a tab's finer rows.
     Fold(Fold, bool),
+    /// The rows of the last one are open, or closed.
+    Folded,
     /// What is typed to find a setting; then the one chosen: its tab, its
     /// fold opened, and its name there.
     Find(String),
@@ -377,6 +386,11 @@ impl App {
                 if open {
                     self.settings.folds.push(fold);
                 }
+                self.settings.folding = self.motion_on().then(|| (fold, open, Instant::now()));
+                return Task::none();
+            }
+            Set::Folded => {
+                self.settings.folding = None;
                 return Task::none();
             }
             Set::Find(find) => {

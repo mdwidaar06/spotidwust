@@ -1,6 +1,6 @@
 //! The Player tab: the seek bar, the big cover, and what the player bar
 //! shows, and the small players.
-use super::rows::{fold, one_of, section, setting, under};
+use super::rows::{folded, fold, one_of, section, setting, under};
 use super::{ROW_SIDES, WAVE};
 use crate::app::settings::{Fold, Set};
 use crate::app::{App, Message};
@@ -24,8 +24,9 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         under("Seek bar", "Right-click the seek bar to go to the next one.", tiles(width, seek.collect())),
         fold(app, Fold::Player, "Buttons", "Leave out the ones you don't use.", (!p.bar_hidden.is_empty()).then(|| Set::ResetBar.into())),
     ];
-    if app.settings.open(Fold::Player) {
-        bar.extend(BarButton::ALL.into_iter().map(|b| setting(b.label(), shortcut(b), switch_for(app, b))));
+    if app.settings.shows(Fold::Player) {
+        let buttons = BarButton::ALL.into_iter().map(|b| setting(b.label(), shortcut(b), switch_for(app, b)));
+        bar.extend(folded(app, Fold::Player, buttons.collect()));
     }
     let playing = vec![
         setting("Album cover", "Tilted turns it to the side over a glossy reflection.", one_of(&CoverStyle::ALL, p.cover_style, CoverStyle::label, Set::CoverStyle)),

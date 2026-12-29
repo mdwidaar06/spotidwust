@@ -1,5 +1,6 @@
 //! The sleep timer and devices buttons of the player bar, the popovers they
 //! open, and the "Playing on" line under the song's title.
+use crate::ui::drop::drop;
 use super::anchor::anchor;
 use super::settings::setting;
 use super::{icon, BAR_ROOM, GAP, SEMIBOLD};
@@ -12,7 +13,7 @@ use crate::ui::line::one_line;
 use crate::ui::theme;
 use crate::ui::trail::trail;
 use iced::mouse;
-use iced::widget::{button, column, container, mouse_area, opaque, pick_list, row, scrollable, space, stack, text, tooltip, Space};
+use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, tooltip, Space};
 use iced::{Alignment, Element, Font, Length, Padding};
 use spotidwid_core::soloist;
 use spotidwid_core::speakers::Speakers;
@@ -287,16 +288,7 @@ pub(super) fn output_row(app: &App) -> Element<'_, Message> {
     let gone = chosen.iter().filter(|c| list.iter().all(|s| s.id != c.id));
     let options: Vec<Speaker> = std::iter::once(Speaker(None)).chain(gone.chain(list).cloned().map(|s| Speaker(Some(s)))).collect();
     let on = options.iter().find(|o| o.0.as_ref().map(|s| &s.id) == chosen.as_ref().map(|s| &s.id)).cloned();
-    // As high as it needs to be; a long list scrolls.
-    let menu = if options.len() > 9 { Length::Fixed(280.0) } else { Length::Shrink };
-    let pick = pick_list(options, on, |o: Speaker| Message::Ctl(Ctl::UseSpeakers(o.0)))
-        .on_open(Message::Ctl(Ctl::FindSpeakers))
-        .text_size(theme::T_BODY)
-        .padding([6.0, theme::S3])
-        .width(280)
-        .menu_height(menu)
-        .style(theme::pick)
-        .menu_style(theme::pick_menu);
+    let pick = drop(options, on, |o: Speaker| Message::Ctl(Ctl::UseSpeakers(o.0)), 280.0, app.motion_on()).on_open(Message::Ctl(Ctl::FindSpeakers));
     setting(LABEL, note, pick.into())
 }
 

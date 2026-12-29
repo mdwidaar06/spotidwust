@@ -833,6 +833,12 @@ impl Core {
         tokio::time::timeout(PATIENCE * 2, ask).await.unwrap_or_else(|_| Err(anyhow!("it took too long")))
     }
 
+    /// The folders the account's playlists are in.
+    pub async fn folders(&self) -> Result<Vec<crate::folders::Mark>> {
+        let ask = async { crate::folders::all(&self.connection().await?).await };
+        tokio::time::timeout(PATIENCE * 2, ask).await.unwrap_or_else(|_| Err(anyhow!("it took too long")))
+    }
+
     /// Songs to go on with after `last`, for Soloist, whose list ends there.
     pub async fn similar(&self, context: Option<&str>, last: &str, had: &[String]) -> Result<Vec<Item>> {
         let known = had.iter().cloned().chain([last.to_string()]).collect();
@@ -960,6 +966,16 @@ impl Core {
     /// Which Soloist runs, or ran last.
     pub fn soloist_about(&self) -> Option<soloist::About> {
         self.soloist.about()
+    }
+
+    /// What the built-in player really plays. None while it isn't there.
+    pub fn stream(&self) -> Option<crate::engine::Stream> {
+        self.engine.try_lock().ok()?.as_ref().map(|engine| engine.stream())
+    }
+
+    /// What Soloist's own log said last of how good it plays.
+    pub fn soloist_words(&self) -> Vec<String> {
+        self.soloist.words()
     }
 
     /// Whether the visualisers get what Soloist plays.

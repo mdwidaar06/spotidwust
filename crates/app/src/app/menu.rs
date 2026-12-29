@@ -44,6 +44,8 @@ pub enum Act {
     /// Keep a playlist, an album, an artist or a podcast in Your Library, or not.
     Keep(bool),
     Edit,
+    /// Keep a playlist at the top of the library, or not.
+    Pin(bool),
     Go(Page),
     CopyLink,
 }
@@ -162,7 +164,7 @@ impl App {
             },
             Act::Go(page) => self.go(page, true),
             Act::CopyLink => self.update(Lib::CopyLink(web::open_url_of(&item.uri)).into()),
-            Act::Shuffle | Act::Keep(_) | Act::Edit => Task::none(),
+            Act::Shuffle | Act::Keep(_) | Act::Pin(_) | Act::Edit => Task::none(),
         }
     }
 
@@ -178,6 +180,7 @@ impl App {
                 }
             }
             Act::Keep(keep) => self.keep(entry, keep),
+            Act::Pin(on) => self.pin(entry.id, on),
             Act::Edit => match entry.page() {
                 Some(page) => {
                     let go = self.go(page, true);

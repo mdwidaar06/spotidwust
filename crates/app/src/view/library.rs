@@ -1,6 +1,8 @@
 //! Your Library, Search, playlist and album pages, the playlist editor and
 //! the drag ghost.
+use crate::ui::drop::drop;
 use super::{icon, icon_button, icon_filled, keyed, time, tip_for, tracklist, BOLD, SEMIBOLD};
+use crate::app::shown::{folder, Cells, LibLook, LibView, Line, TILE_PAD};
 use crate::app::library::{Collection, Entry, EntryKind, Lib, LibSort, LibTab, Payload, SearchTab, Target, TrackSort, ENTRY_HEIGHT};
 use crate::app::similar::{More, SHOWN};
 use crate::app::{App, Message, Page, Sid};
@@ -8,8 +10,8 @@ use crate::ui::grab::grab;
 use crate::ui::icons::Icon;
 use crate::ui::line::one_line;
 use crate::ui::theme;
-use iced::widget::{button, column, container, image, mouse_area, pick_list, row, scrollable, text, text_input, Space};
-use iced::{gradient, Alignment, Background, Border, Color, Element, Length, Padding, Point, Radians};
+use iced::widget::{button, column, container, image, mouse_area, responsive, row, scrollable, text, text_input, Space};
+use iced::{gradient, Alignment, Background, Border, Color, Element, Font, Length, Padding, Point, Radians};
 
 pub(super) const PAGE: Padding = Padding { top: 20.0, right: 24.0, bottom: 12.0, left: 24.0 };
 pub(super) const CARD: f32 = 148.0;
@@ -178,8 +180,114 @@ fn entry_list<'a>(app: &'a App, entries: Vec<&'a Entry>, rows: crate::app::libra
 
 // --- Your Library -----------------------------------------------------------------
 
-/// The tabs, filter and sort of Your Library fit on one line from this width.
-const LIBRARY_BAR_ONE_LINE: f32 = 740.0;
+/// How the library is shown: what `side` picks, the sidebar or its page.
+pub(super) fn views<'a>(side: bool, look: &LibLook) -> Element<'a, Message> {
+    super::choice::segmented(LibView::ALL.iter().map(|v| (v.label(), m(Lib::View(side, *v)))).collect(), look.view as usize)
+}
+
+pub(super) fn sorts<'a>(side: bool, look: &LibLook) -> Element<'a, Message> {
+    super::choice::segmented(LibSort::ALL.iter().map(|s| (s.label(), m(Lib::Sort(side, *s)))).collect(), LibSort::ALL.iter().position(|s| *s == look.sort).unwrap_or(0))
+}
+
+pub(super) fn sizes<'a>(side: bool, look: &LibLook, width: f32) -> Element<'a, Message> {
+    let track = crate::ui::slider::slider(look.size(), move |v| m(Lib::Size(side, v))).on_release(|_| m(Lib::SizeDone)).width(width).height(16.0).color(theme::accent());
+    super::tip_for(track, "Size")
+}
+
+/// The lines of the library near those on screen, with room for the others.
+pub(super) fn lines<'a>(app: &'a App, cells: Cells, lines: &[Line], list: &'a [Entry], rows: &crate::app::library::Rows, page: bool) -> Element<'a, Message> {
+    let w = cells.window(rows, lines.len());
+    let shown = lines[w.clone()].chunks(cells.across).map(|chunk| {
+        if cells.across == 1 {
+            return line(app, cells, chunk[0], list, page);
+        }
+        let mut tiles = row(chunk.iter().map(|l| container(line(app, cells, *l, list, page)).width(Length::FillPortion(1)).into()));
+        for _ in chunk.len()..cells.across {
+            tiles = tiles.push(Space::new().width(Length::FillPortion(1)));
+        }
+        tiles.into()
+    });
+    let above = Space::new().height((w.start / cells.across) as f32 * cells.row);
+    let below = Space::new().height((cells.rows(lines.len()) - cells.rows(w.end)) as f32 * cells.row);
+    column![above].extend(shown).push(below).into()
+}
+
+/// One of them: a playlist, a folder, or Liked Songs.
+fn line<'a>(app: &'a App, cells: Cells, line: Line, list: &'a [Entry], page: bool) -> Element<'a, Message> {
+    let text_only = cells.view == LibView::Compact && !cells.bare;
+    let grid = cells.view == LibView::Grid && !cells.bare;
+    let art = |entry: Option<&'a Entry>| match (line, entry) {
+        (_, Some(e)) => cover(app, e.thumb(), cells.cover, e.kind == EntryKind::Artist, placeholder_icon(e.kind)),
+        (Line::Liked, _) => liked_art(cells.cover),
+        _ => container(icon(Icon::Folder, (cells.cover * 0.45).clamp(16.0, 56.0), theme::dim())).center(cells.cover).style(theme::rounded(6.0, theme::well())).into(),
+    };
+    let entry = if let Line::Entry { at, .. } = line { Some(&list[at]) } else { None };
+    let (depth, pinned, active, open): (u8, bool, bool, Message) = match line {
+        Line::Liked => (0, true, app.page == Page::Liked, Message::Go(Page::Liked)),
+        Line::Entry { depth, pinned, .. } => (depth, pinned, entry.is_some_and(|e| e.page() == Some(app.page)), entry.map_or(Message::Go(Page::Library), super::open)),
+        Line::Folder { at, depth, .. } => (depth, false, false, m(Lib::Folder(folder(&app.library.marks, at).0.to_string()))),
+    };
+    let name = match line {
+        Line::Liked => "Liked Songs",
+        Line::Entry { .. } => entry.map_or("", |e| e.name.as_str()),
+        Line::Folder { at, .. } => folder(&app.library.marks, at).1,
+    };
+    let sub = match line {
+        Line::Liked => match app.liked_count() {
+            1 => "Playlist · 1 song".into(),
+            count => format!("Playlist · {count} songs"),
+        },
+        Line::Entry { .. } => entry.map(|e| if page { e.sub.clone() } else { e.creator.clone() }).unwrap_or_default(),
+        Line::Folder { holds: 1, .. } => "Folder · 1 playlist".into(),
+        Line::Folder { holds, .. } => format!("Folder · {holds} playlists"),
+    };
+    let color = if active { theme::accent() } else { theme::text() };
+    let pin = |size: f32| pinned.then(|| icon_filled(Icon::Pin, size, theme::accent()));
+    let chevron = || match line {
+        Line::Folder { open, .. } => Some(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 14.0, theme::faint())),
+        _ => None,
+    };
+    // As deep as it is in folders, but never so far that no name fits.
+    let indent = f32::from(depth.min(4)) * 14.0;
+    let (large, small) = if page { (theme::T_LABEL, theme::T_SMALL) } else { (theme::T_BODY, theme::T_CAPTION) };
+    let below = row![pin(10.0), one_line(sub).size(small).color(theme::dim())].spacing(theme::S1).align_y(Alignment::Center);
+    let b: Element<'a, Message> = if cells.bare {
+        let b = button(container(art(entry)).center(Length::Fill)).width(Length::Fill).height(cells.row).padding(0).style(theme::row_button(active)).on_press(open);
+        super::tip_side(b, name)
+    } else if grid {
+        let names = row![one_line(name).size(large).font(SEMIBOLD).color(color).width(Length::Fill)].push(chevron()).align_y(Alignment::Center);
+        let tile = column![art(entry), column![names, below].spacing(1)].spacing(theme::S1 + 2.0).width(cells.cover).clip(true);
+        button(container(tile).center_x(Length::Fill)).width(Length::Fill).height(cells.row).padding(Padding { top: TILE_PAD, ..Padding::ZERO }).style(theme::row_button(active)).on_press(open).into()
+    } else {
+        let body: Element<'a, Message> = if text_only {
+            let what = row![pin(10.0), one_line(name).size((cells.row * 0.45).clamp(11.0, 17.0)).color(color).width(Length::Fill)].spacing(theme::S1 + 2.0).align_y(Alignment::Center);
+            what.push(chevron()).into()
+        } else {
+            let names = column![one_line(name).size(large).color(color).font(if page { SEMIBOLD } else { Font::DEFAULT }), below].spacing(if page { 1 } else { 0 }).width(Length::Fill).clip(true);
+            row![art(entry), names].push(chevron()).spacing(if page { theme::S3 } else { theme::S2 + 2.0 }).align_y(Alignment::Center).into()
+        };
+        button(container(body).height(cells.row).align_y(Alignment::Center).clip(true)).width(Length::Fill).padding(Padding { left: theme::S2 + indent, right: theme::S2, ..Padding::ZERO }).style(theme::row_button(active)).on_press(open).into()
+    };
+    // Songs dropped on a playlist are added to it, on Liked Songs saved.
+    let target = match (line, entry) {
+        (Line::Liked, _) => Some(Target::Liked),
+        (_, Some(e)) if e.kind == EntryKind::Playlist => Some(Target::Playlist(e.id.clone())),
+        _ => None,
+    };
+    let b = match target {
+        Some(target) => drop_zone(app, b, target),
+        None => b,
+    };
+    let Some(e) = entry else { return b };
+    let mut g = grab(b).on_context(super::on_entry(e));
+    if let Some(payload) = e.payload() {
+        g = g.on_drag(move |p| m(Lib::DragBegin(payload.clone(), p)));
+    }
+    g.into()
+}
+
+/// The tabs and the filter of Your Library fit on one line from this width.
+const LIBRARY_BAR_ONE_LINE: f32 = 600.0;
 
 pub fn library(app: &App) -> Element<'_, Message> {
     let lib = &app.library;
@@ -188,7 +296,7 @@ pub fn library(app: &App) -> Element<'_, Message> {
         .style(theme::ghost)
         .on_press(m(Lib::NewPlaylist));
     let head = row![title("Your Library"), Space::new().width(Length::Fill), new].align_y(Alignment::Center);
-    // Tabs, then the filter and sort: on one line when they fit, else on two.
+    // Tabs and the filter, then how it's shown: on two lines when they fit, else on three.
     let bar = iced::widget::responsive(move |size| {
         let wide = size.width >= LIBRARY_BAR_ONE_LINE;
         let filter = text_input("Filter", &lib.filter)
@@ -197,52 +305,37 @@ pub fn library(app: &App) -> Element<'_, Message> {
             .size(theme::T_BODY)
             .width(if wide { Length::Fixed(180.0) } else { Length::Fill })
             .style(theme::input);
-        let sort = super::choice::segmented(LibSort::ALL.iter().map(|s| (s.label(), m(Lib::Sort(*s)))).collect(), LibSort::ALL.iter().position(|s| *s == lib.sort).unwrap_or(0));
+        let sort = sorts(false, &lib.look);
         let tabs = chips(&LibTab::ALL, lib.tab, LibTab::label, |t| m(Lib::Tab(t)));
         if wide {
-            row![tabs, Space::new().width(Length::Fill), filter, sort].spacing(theme::S2).align_y(Alignment::Center).into()
+            let views = row![views(false, &lib.look), Space::new().width(theme::S1), sizes(false, &lib.look, 140.0), Space::new().width(Length::Fill), sort];
+            column![row![tabs, Space::new().width(Length::Fill), filter].align_y(Alignment::Center), views.spacing(theme::S2).align_y(Alignment::Center)].spacing(theme::S2).into()
         } else {
-            column![tabs, row![filter, sort].spacing(theme::S2).align_y(Alignment::Center)].spacing(theme::S2).into()
+            let views = row![views(false, &lib.look), sizes(false, &lib.look, 90.0)].spacing(theme::S2).align_y(Alignment::Center);
+            column![tabs, row![filter, sort].spacing(theme::S2).align_y(Alignment::Center), views].spacing(theme::S2).into()
         }
     })
     .height(Length::Shrink);
 
     let list = lib.current();
-    let entries: Vec<&Entry> = lib.shown.iter().map(|&i| &list[i]).collect();
-    let body: Element<'_, Message> = if lib.loading && entries.is_empty() {
+    let none = lib.shown.is_empty();
+    let body: Element<'_, Message> = if lib.loading && none {
         tracklist::skeleton()
-    } else if entries.is_empty() && !lib.filter.is_empty() {
+    } else if none && !lib.filter.is_empty() {
         empty(Icon::Search, "Nothing matches", format!("Nothing in your {} matches “{}”.", lib.tab.label().to_lowercase(), lib.filter))
-    } else if entries.is_empty() && !matches!(lib.tab, LibTab::Playlists | LibTab::Podcasts) {
+    } else if none && lib.tab != LibTab::Podcasts {
         empty(Icon::LibraryBig, "Nothing here yet", format!("{} you save on Spotify show up here.", lib.tab.label()))
     } else {
-        let lead = match lib.tab {
-            _ if !lib.filter.is_empty() => None,
-            LibTab::Playlists => Some(liked_row(app)),
-            LibTab::Podcasts => Some(super::browse::episodes_row(app)),
-            _ => None,
-        };
-        entry_list(app, entries, lib.rows, lead, Page::Library, Lib::Scrolled)
+        let lead = lib.tab == LibTab::Podcasts && lib.filter.is_empty();
+        responsive(move |size| {
+            let cells = Cells::of(&lib.look, size.width - theme::S4 * 2.0, true);
+            let body = column![lead.then(|| super::browse::episodes_row(app)), lines(app, cells, &lib.shown, list, &lib.rows, true), Space::new().height(super::foot())].padding([0.0, theme::S4]);
+            let list = scrollable(body).id(Page::Library.scroll_id()).on_scroll(|v| m(Lib::Scrolled(v))).style(theme::scroll).auto_scroll(true).height(Length::Fill);
+            crate::ui::bounce::bounce(list, app.motion_on()).into()
+        })
+        .into()
     };
     column![container(column![head, bar].spacing(theme::S3)).padding(PAGE), body].into()
-}
-
-fn liked_row(app: &App) -> Element<'_, Message> {
-    let count = app.liked_count();
-    let sub = if count == 1 { "Playlist · 1 song".to_string() } else { format!("Playlist · {count} songs") };
-    let content = row![
-        liked_art(40.0),
-        column![
-            text("Liked Songs").size(theme::T_LABEL).font(SEMIBOLD),
-            row![icon_filled(Icon::Pin, 11.0, theme::accent()), text(sub).size(theme::T_SMALL).color(theme::dim())].spacing(theme::S1).align_y(Alignment::Center)
-        ]
-        .spacing(1)
-    ]
-    .spacing(theme::S3)
-    .align_y(Alignment::Center);
-    let b = button(container(content).height(ENTRY_HEIGHT).align_y(Alignment::Center)).width(Length::Fill).padding([0.0, theme::S2]).style(theme::row_button(false)).on_press(Message::Go(Page::Liked));
-    // Songs dropped here are saved, as on Liked Songs in the sidebar.
-    drop_zone(app, b, Target::Liked)
 }
 
 /// A place to drop songs: outlined while something is dragged over it.
@@ -444,13 +537,7 @@ pub fn collection(app: &App, page: Page) -> Element<'_, Message> {
     actions = actions.push(text_input(find, &c.filter).on_input(move |s| m(Lib::CollFilter(page, s))).padding([6.0, theme::S3]).size(theme::T_BODY).width(180).style(theme::input));
     if c.kind == EntryKind::Playlist {
         let sorts: &'static [TrackSort] = if c.liked { &TrackSort::LIKED } else { &TrackSort::ALL };
-        actions = actions.push(
-            pick_list(sorts, Some(c.sort), move |s| m(Lib::CollSort(page, s)))
-                .text_size(theme::T_BODY)
-                .padding([6.0, theme::S3])
-                .style(theme::pick)
-                .menu_style(theme::pick_menu),
-        );
+        actions = actions.push(drop(sorts.to_vec(), Some(c.sort), move |s| m(Lib::CollSort(page, s)), 150.0, app.motion_on()));
     }
 
     let mut top = column![header, actions].spacing(theme::S4);

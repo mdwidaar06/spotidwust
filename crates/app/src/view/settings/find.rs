@@ -64,6 +64,7 @@ pub const INDEX: &[Entry] = &[
     at(Tab::Sound, "Play on", "sound audio output device headphones speakers default choose"),
     at(Tab::Sound, "Quality", "bitrate kbps stream data audio"),
     at(Tab::Sound, "Volume levelling", "normalisation normalization normalise leveling loudness even same"),
+    at(Tab::Sound, "Stats for nerds", "quality bitrate kbps sample rate codec stream information details real"),
     at(Tab::Sound, "Autoplay", "similar songs radio end of playlist queue keep playing recommended"),
     at(Tab::Sound, "Crossfade", "gapless fade blend transition between songs seconds"),
     at(Tab::Sound, "Spotify Soloist", "status version connected quality lossless normalize volume loudness turn off pair"),

@@ -14,7 +14,7 @@ use crate::listen::SAMPLE_RATE;
 use crate::output::{Feed, Follow, Now, Output, Place, Told, SOON};
 use crate::queue::{Item, List, Queue, Repeat, Snapshot};
 use anyhow::{anyhow, bail, Context, Result};
-use librespot_core::{authentication::Credentials, cache::Cache, config::SessionConfig, error::ErrorKind, session::Session, SpotifyUri};
+use librespot_core::{FileId, authentication::Credentials, cache::Cache, config::SessionConfig, error::ErrorKind, session::Session, SpotifyUri};
 use librespot_playback::{
     config::{Bitrate, PlayerConfig},
     mixer::NoOpVolume,
@@ -22,7 +22,7 @@ use librespot_playback::{
 };
 use parking_lot::Mutex;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
@@ -47,6 +47,25 @@ pub struct PlayerState {
     /// What the song's file is ("Ogg Vorbis") and its kbps. Empty and 0 until it's open.
     pub codec: &'static str,
     pub bitrate: u16,
+}
+
+/// What the built-in player really plays, beyond what `PlayerState` says.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stream {
+    /// How big the song's file is, once all of it is here.
+    pub bytes: Option<u64>,
+    pub duration_ms: u32,
+    /// The speakers it plays on, and how they take the sound.
+    pub device: Option<String>,
+    pub taken: Option<crate::output::Taken>,
+}
+
+impl Stream {
+    /// The file's own kbps, on average: Ogg Vorbis uses as many as the music needs.
+    pub fn kbps(&self) -> Option<u32> {
+        let ms = u64::from(self.duration_ms).max(1);
+        self.bytes.filter(|_| self.duration_ms > 0).map(|bytes| (bytes * 8 / ms) as u32)
+    }
 }
 
 /// What can be chosen in Settings.
@@ -128,6 +147,8 @@ pub struct Engine {
     options: Mutex<Options>,
     /// Locked before the queue where both are needed.
     flow: Mutex<Flow>,
+    /// The files of the last songs loaded, by the number of the load.
+    files: Mutex<VecDeque<(u64, FileId)>>,
     pub queue: Mutex<Queue>,
     events: Events,
     analyzer: Arc<Analyzer>,
@@ -318,6 +339,7 @@ impl Engine {
                 volume: Mutex::new(volume),
                 options: Mutex::new(options),
                 flow: Mutex::default(),
+                files: Mutex::default(),
                 queue: Mutex::new(Queue::default()),
                 events,
                 analyzer,
@@ -402,6 +424,11 @@ impl Engine {
             // Which of its files that is: not every song comes in the quality asked for.
             PlayerEvent::TrackChanged { audio_item } => {
                 let file = crate::fullwave::played_as(&audio_item.files, self.options.lock().kbps).unwrap_or_default();
+                if let Some(id) = crate::fullwave::file_of(&audio_item.files, self.options.lock().kbps) {
+                    let mut files = self.files.lock();
+                    files.push_front((place.load, id));
+                    files.truncate(4);
+                }
                 let mut flow = self.flow.lock();
                 if let Some(next) = flow.next.as_mut().filter(|next| next.load == place.load) {
                     next.file = file;
@@ -846,6 +873,18 @@ impl Engine {
             codec: flow.file.0,
             bitrate: flow.file.1,
         }
+    }
+
+    /// What is really played, and where to: for the ones who like to know.
+    pub fn stream(&self) -> Stream {
+        let now = self.flow.lock().now;
+        let file = self.files.lock().iter().find(|(load, _)| *load == now).map(|(_, id)| *id);
+        // It's in the cache once all of it is here.
+        let path = file.and_then(|id| self.session.lock().cache().and_then(|cache| cache.file_path(id)));
+        let bytes = path.and_then(|path| path.metadata().ok()).map(|about| about.len());
+        let duration_ms = self.queue.lock().current().map_or(0, |item| item.duration_ms);
+        let (device, taken) = self.output.plays_on();
+        Stream { bytes, duration_ms, device: device.map(|d| d.name), taken }
     }
 
     pub fn emit_state(&self) {

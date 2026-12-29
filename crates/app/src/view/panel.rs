@@ -1,5 +1,6 @@
 //! The panel on the right (queue, lyrics, the song playing) and the
 //! full-screen Now Playing view.
+use crate::ui::drop::drop;
 use super::{icon, icon_button, time, tip_for, BOLD, SEMIBOLD};
 use crate::app::engine::quality_line;
 use crate::app::mini::artists;
@@ -18,7 +19,7 @@ use crate::ui::icons::Icon;
 use crate::ui::lyric;
 use crate::ui::line::one_line;
 use crate::ui::theme;
-use iced::widget::{button, column, container, image, mouse_area, pick_list, row, scrollable, stack, text, Space};
+use iced::widget::{button, column, container, image, mouse_area, row, scrollable, stack, text, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use spotidwid_core::lyrics::Line;
 use spotidwid_core::queue::{Item, List};
@@ -528,6 +529,23 @@ fn now_with_lyrics<'a>(app: &'a App, title: String, name: Element<'a, Message>, 
     column![header(title, None), body].into()
 }
 
+/// Stats for nerds: what plays, and what comes of it on the way.
+fn stats(app: &App) -> Element<'_, Message> {
+    let facts = app.stats();
+    let copied = app.copied.as_ref().is_some_and(|c| *c == app.stats_text());
+    let mut rows = column![].spacing(6.0);
+    for f in &facts {
+        let color = if f.less { theme::accent() } else { theme::text() };
+        rows = rows.push(row![text(f.what).size(theme::T_CAPTION).color(theme::dim()).width(Length::FillPortion(2)), text(f.says.clone()).size(theme::T_CAPTION).color(color).width(Length::FillPortion(3))].spacing(theme::S2));
+    }
+    if facts.iter().any(|f| f.less) {
+        let why = if app.on_soloist() { "This is what Soloist itself reports. It was asked for more, and Spotify sent less." } else { "Spotify doesn't have this song any better." };
+        rows = rows.push(text(why).size(theme::T_CAPTION).color(theme::dim()));
+    }
+    let copy = button(text(if copied { "Copied" } else { "Copy" }).size(theme::T_CAPTION)).padding([3.0, theme::S2]).style(theme::ghost).on_press(m(Pnl::StatsCopy));
+    container(rows.push(copy)).padding(theme::S3).width(Length::Fill).style(theme::well_box).into()
+}
+
 fn now_playing(app: &App) -> Element<'_, Message> {
     let q = &app.queue;
     let Some(item) = &app.player.item else {
@@ -558,7 +576,11 @@ fn now_playing(app: &App) -> Element<'_, Message> {
         None if app.demo => None,
         None => Some((quality_line(false, None, app.player.codec, app.player.bitrate), theme::dim())),
     };
-    let quality = quality.map(|(line, color)| text(line).size(theme::T_CAPTION).color(color));
+    let quality = quality.map(|(line, color)| {
+        let more = button(text(if app.prefs.stats { "Hide stats" } else { "Stats" }).size(theme::T_CAPTION).color(theme::dim())).padding([2.0, theme::S2]).style(theme::ghost).on_press(m(Pnl::Stats(!app.prefs.stats)));
+        let line = row![text(line).size(theme::T_CAPTION).color(color).width(Length::Fill), more].spacing(theme::S1).align_y(Alignment::Center);
+        column![line].push(app.prefs.stats.then(|| stats(app))).spacing(theme::S2)
+    });
     // Another device's audio never reaches the spectrum.
     if app.now_visualiser() {
         let spectrum = container(viz::spectrum(viz::Place::Strip, app.prefs.viz_style, theme::accent())).height(60).width(Length::Fill);
@@ -632,13 +654,7 @@ pub fn full(app: &App) -> Element<'_, Message> {
     let tabs = super::choice::segmented(Tab::ALL.iter().map(|t| (t.label(), m(Pnl::Tab(*t)))).collect(), Tab::ALL.iter().position(|t| *t == app.panel.tab).unwrap_or(0));
     // Which visualiser, in a list beside them.
     let which = (app.panel.tab == Tab::Visualiser).then(|| {
-        pick_list(FullViz::all(), Some(FullViz::of(&app.prefs)), |v| m(Pnl::FullViz(v)))
-            .text_size(theme::T_BODY)
-            .padding([6.0, theme::S3])
-            .width(150)
-            .menu_height(450.0)
-            .style(theme::pick)
-            .menu_style(theme::pick_menu)
+        drop(FullViz::all(), Some(FullViz::of(&app.prefs)), |v| m(Pnl::FullViz(v)), 150.0, app.motion_on())
     });
     // Over the right column, but not in it: in a small window that is too narrow for some typefaces.
     let place = Padding { left: p::FULL_PAD + p::full_art_width(inner) + p::FULL_GAP, top: p::FULL_PAD, ..Padding::ZERO };

@@ -42,6 +42,7 @@ pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
         let crossfade = slider_to(e.crossfade / MOST_CROSSFADE, reading, |v| Eng::Crossfade(v).into(), Eng::Play.into());
         rows.push(setting("Crossfade", "One song fades into the next. An album played in order stays as it is, without a gap.", crossfade));
     }
+    rows.push(setting("Stats for nerds", "What the song playing really is, under its cover in Now Playing.", switch(app, app.prefs.stats, crate::app::panel::Pnl::Stats)));
     rows.push(setting("Autoplay", "Similar songs play on when a playlist, an album or the queue has ended.", autoplay));
     rows
 }
@@ -90,7 +91,7 @@ pub fn soloist(app: &App) -> Option<Vec<Element<'_, Message>>> {
     let levels = LEVELS.iter().map(|(level, name)| (*name, Eng::Quality(*level).into())).collect();
     let chosen = LEVELS.iter().position(|(level, _)| *level == settings.soloist_quality).unwrap_or(LEVELS.len() - 1);
     // What's asked for isn't always what comes, and that isn't this app's doing.
-    let less = e.quality.filter(|q| q.level() < settings.soloist_quality).map(|_| "That's all Spotify sends for this song right now. ").unwrap_or_default();
+    let less = e.quality.filter(|q| q.level() < settings.soloist_quality).map(|_| "That's less than you chose: it's what Spotify sends Soloist right now. ").unwrap_or_default();
     rows.push(under("Audio quality", format!("{now}{less}Soloist starts again to change it."), segmented(levels, chosen)));
     let on = settings.soloist_normalisation;
     rows.push(setting("Normalize volume", "Keeps songs at a similar loudness. Off: each one as it was made.", switch(app, on, Eng::Normalise)));

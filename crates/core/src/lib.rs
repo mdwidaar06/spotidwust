@@ -10,6 +10,7 @@ pub mod engine;
 pub mod eq;
 pub mod events;
 pub mod fullwave;
+pub mod folders;
 pub mod friends;
 pub mod jam;
 pub mod listen;

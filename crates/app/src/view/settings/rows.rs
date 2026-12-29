@@ -84,6 +84,14 @@ pub fn fold<'a>(app: &App, fold: Fold, label: &'a str, hint: &'a str, reset: Opt
     found_at(name, line)
 }
 
+/// The finer `rows` of a fold, opening or closing if they just were.
+pub fn folded<'a>(app: &App, fold: Fold, rows: Vec<Element<'a, Message>>) -> Vec<Element<'a, Message>> {
+    match app.settings.folding.filter(|(f, ..)| *f == fold) {
+        Some((_, opening, since)) => vec![crate::ui::unfold::unfold(column(rows).into(), since, opening, Set::Folded.into()).into()],
+        None => rows,
+    }
+}
+
 pub fn switch<'a, M: Into<Message> + 'a>(app: &App, on: bool, set: fn(bool) -> M) -> Element<'a, Message> {
     crate::ui::switch::switch(on, app.motion_on()).on_toggle(move |on| set(on).into()).into()
 }
