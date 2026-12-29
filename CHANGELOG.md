@@ -4,6 +4,12 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [Next]
+
+### Fixed
+- **Artists' songs play again with Spotify Soloist and on other devices.** Instead there was the message *Can't have
+  offset for context type: ARTIST*.
+
 ## [0.9.3] - 2026-12-29
 
 Your library your way, with pins and folders. More ways for the lyrics to move, better timing, and numbers that say how

@@ -1054,7 +1054,7 @@ impl App {
         let core = self.core.clone();
         let q = &self.queue;
         if let (List::Context, Some(item), Some(context)) = (list, q.upcoming.get(index), &q.context_uri) {
-            if !context.contains(":collection") {
+            if starts_anywhere(context) {
                 return Some(self.play_there(device.id.clone(), json!({ "context_uri": context, "offset": { "uri": item.uri } })));
             }
         }
@@ -1199,11 +1199,16 @@ pub fn next_repeat(repeat: Repeat) -> Repeat {
     }
 }
 
-/// The body of `PUT /me/player/play`: a playlist or album plays as itself
-/// from the song picked (Liked Songs and other collections can't be a
-/// context), anything else as up to 500 songs from the one picked.
+/// Whether Spotify starts this at a song of one's choice. It refuses that for
+/// artists ("Can't have offset for context type"), Liked Songs and the like.
+fn starts_anywhere(context: &str) -> bool {
+    [":playlist:", ":album:", ":show:"].iter().any(|kind| context.contains(kind))
+}
+
+/// The body of `PUT /me/player/play`: a playlist, album or podcast plays as
+/// itself from the song picked, anything else as up to 500 songs from there.
 pub fn remote_play_body(uris: &[String], index: usize, context: Option<&str>) -> Value {
-    match (context.filter(|c| !c.contains(":collection")), uris.get(index)) {
+    match (context.filter(|c| starts_anywhere(c)), uris.get(index)) {
         (Some(c), Some(uri)) => json!({ "context_uri": c, "offset": { "uri": uri } }),
         (Some(c), None) => json!({ "context_uri": c }),
         (None, _) => json!({ "uris": uris.iter().skip(index).take(500).collect::<Vec<_>>() }),
@@ -1388,6 +1393,9 @@ mod tests {
         assert_eq!(playlist, json!({ "context_uri": "spotify:playlist:p", "offset": { "uri": "spotify:track:1" } }));
         let liked = remote_play_body(&uris, 1, Some("spotify:user:me:collection"));
         assert_eq!(liked, json!({ "uris": ["spotify:track:1", "spotify:track:2"] }));
+        // Spotify can't start an artist at a song: the songs themselves, then.
+        assert_eq!(remote_play_body(&uris, 1, Some("spotify:artist:a")), liked);
+        assert_eq!(remote_play_body(&uris, 2, Some("spotify:show:s"))["context_uri"], "spotify:show:s");
         assert_eq!(remote_play_body(&uris, 0, None)["uris"].as_array().map(Vec::len), Some(3));
     }
 

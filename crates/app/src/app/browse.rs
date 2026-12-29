@@ -723,6 +723,10 @@ impl App {
     /// The page's songs or episodes are what is playing: its play button pauses.
     pub fn context_is(&self, page: Page) -> bool {
         let Some(list) = self.list(page) else { return false };
+        // On Soloist and other devices an artist's songs play as songs, from nowhere in particular.
+        if let (Page::Artist(_), Some(_), None, Some(now)) = (page, &self.ctl.devices.remote, &self.queue.context_uri, &self.queue.current) {
+            return list.items.iter().any(|song| song.uri == now.uri);
+        }
         match &list.uri {
             Some(uri) if !uri.is_empty() => self.queue.context_uri.as_deref() == Some(uri.as_str()),
             _ => self.queue.context_uri.is_none() && list.name.is_some() && self.queue.context_name == list.name,
