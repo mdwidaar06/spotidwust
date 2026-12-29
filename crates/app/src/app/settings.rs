@@ -4,8 +4,9 @@ use super::milk::Mlk;
 use super::panel::LyricsView;
 use super::{App, Message, Page};
 use crate::prefs::{
-    self, BassAt, ColorSource, CoverChange, CoverStyle, GradientColors, BarButton, Corners, Design, FrameRate, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, Reaction, SeekStyle, Shade, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle, WindowButtons,
+    self, BassAt, Liveliness, ColorSource, CoverChange, CoverStyle, GradientColors, BarButton, Corners, Design, FrameRate, InterfaceSize, Look, LyricsAlign, LyricsMotion, LyricsSize, Motion, OwnFont, Performance, Prefs, Reaction, SeekStyle, Shade, Styles, TextWeight, Typeface, Visualiser, VisualiserStyle, WindowButtons,
 };
+use iced::widget::scrollable::Viewport;
 use iced::widget::operation::{self as op, AbsoluteOffset};
 use iced::{window, Task};
 use crate::logo::Logo;
@@ -49,9 +50,18 @@ impl Tab {
         matches!(self, Tab::Sound | Tab::App)
     }
 
-    /// The one after this, to go through them all.
-    pub fn next(self) -> Option<Tab> {
-        Tab::ALL.into_iter().skip_while(|t| *t != self).nth(1)
+    /// Where it starts on the page.
+    pub fn place(self) -> iced::widget::Id {
+        iced::widget::Id::new(match self {
+            Tab::Look => "part-look",
+            Tab::Colours => "part-colours",
+            Tab::Text => "part-text",
+            Tab::Sound => "part-sound",
+            Tab::Player => "part-player",
+            Tab::Visualisers => "part-visualisers",
+            Tab::Lyrics => "part-lyrics",
+            Tab::App => "part-app",
+        })
     }
 
     /// What is in there, in a few words.
@@ -175,7 +185,13 @@ impl Fonts {
 #[derive(Debug, Default)]
 pub struct State {
     /// The tab that is open.
+    /// The part of the page that is read: the last one that starts in its upper third.
     pub tab: Tab,
+    /// The page goes to a tab that was pressed, or is where that took it: the
+    /// tab stays lit even if the page ends before it could get to the top.
+    pub jump: Option<Jump>,
+    /// The parts that are on screen.
+    pub seen: Vec<Tab>,
     /// The folds that are open.
     pub folds: Vec<Fold>,
     /// The one that is opening (true) or closing, and since when.
@@ -202,14 +218,57 @@ impl State {
         self.folds.contains(&fold)
     }
 
+    /// Whether something of that part is on screen.
+    pub fn sees(&self, tab: Tab) -> bool {
+        self.seen.contains(&tab)
+    }
+
+    /// The page shows this now: `tops` are where the parts start.
+    fn reads(&mut self, view: PageView, tops: &[Option<f32>]) {
+        let parts: Vec<(Tab, f32)> = Tab::ALL.into_iter().zip(tops).filter_map(|(tab, top)| Some((tab, (*top)?))).collect();
+        // While settings are looked for there are none.
+        if parts.is_empty() {
+            return;
+        }
+        let ends = |i: usize| parts.get(i + 1).map_or(f32::INFINITY, |p| p.1);
+        self.seen = (parts.iter().enumerate()).filter(|(i, p)| p.1 < view.y + view.height && ends(*i) > view.y + 1.0).map(|(_, p)| p.0).collect();
+        match self.jump {
+            Some(Jump::Going) => self.jump = Some(Jump::There(view.y)),
+            Some(Jump::There(y)) if (y - view.y).abs() < 2.0 => {}
+            _ => {
+                self.jump = None;
+                let end = view.y > 0.0 && view.y + view.height >= view.all - 2.0;
+                let line = if end { f32::INFINITY } else { view.y + view.height / 3.0 };
+                self.tab = parts.iter().rev().find(|p| p.1 <= line).map_or(parts[0].0, |p| p.0);
+            }
+        }
+    }
+
     /// Its rows show: it's open, or not quite closed yet.
     pub fn shows(&self, fold: Fold) -> bool {
         self.open(fold) || self.folding.is_some_and(|(f, ..)| f == fold)
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Jump {
+    Going,
+    /// Scrolled to there.
+    There(f32),
+}
+
+/// How far the page is scrolled, how much of it shows, and how long it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageView {
+    pub y: f32,
+    pub height: f32,
+    pub all: f32,
+}
+
 #[derive(Debug, Clone)]
 pub enum Set {
+    /// Where the parts of the page start, for what it shows.
+    Parts(PageView, Vec<Option<f32>>),
     Tab(Tab),
     /// Unfold or fold a tab's finer rows.
     Fold(Fold, bool),
@@ -290,6 +349,8 @@ pub enum Set {
     Motion(Motion),
     Pulse(bool),
     Reaction(Reaction),
+    /// How lively it is with a slider of its own.
+    Lively(f32),
     BeatLight(bool),
     LightHigh(bool),
     LightBass(bool),
@@ -369,6 +430,13 @@ impl App {
         self.settings.find.clear();
         self.settings.tab = tab;
         self.settings.sample = Sample::default();
+        self.settings.jump = Some(Jump::Going);
+    }
+
+    /// The page was scrolled, or laid out anew.
+    pub(super) fn settings_scrolled(&self, viewport: Viewport) -> Task<Message> {
+        let view = PageView { y: viewport.absolute_offset().y, height: viewport.bounds().height, all: viewport.content_bounds().height };
+        crate::ui::probe::places(Page::Settings.scroll_id(), Tab::ALL.map(Tab::place).to_vec()).map(move |tops| Set::Parts(view, tops).into())
     }
 
     pub(super) fn settings_update(&mut self, set: Set) -> Task<Message> {
@@ -379,7 +447,14 @@ impl App {
         match set {
             Set::Tab(tab) => {
                 self.open_tab(tab);
-                return op::scroll_to(Page::Settings.scroll_id(), AbsoluteOffset { x: 0.0, y: 0.0 });
+                // With the results of a search gone, the page is laid out first.
+                let list = Page::Settings.scroll_id();
+                let ready = crate::ui::probe::scroll_area(list.clone()).discard();
+                return ready.chain(crate::ui::probe::place(list, tab.place()).map(|y| Set::GoTo(y.map(|y| y + 60.0)).into()));
+            }
+            Set::Parts(view, tops) => {
+                self.settings.reads(view, &tops);
+                return Task::none();
             }
             Set::Fold(fold, open) => {
                 self.settings.folds.retain(|f| *f != fold);
@@ -632,7 +707,13 @@ impl App {
             }
             Set::Pulse(on) => self.prefs.pulse = on,
             Set::Wild(on) => self.prefs.viz_wild = on,
-            Set::Reaction(reaction) => self.prefs.viz_reaction = reaction,
+            Set::Reaction(reaction) => {
+                // The slider starts from what was chosen until now.
+                if reaction == Reaction::Custom && self.prefs.viz_reaction != Reaction::Custom {
+                    self.prefs.viz_lively = self.prefs.liveliness().0;
+                }
+                self.prefs.viz_reaction = reaction;
+            }
             Set::BeatLight(on) => self.prefs.viz_beat = on,
             Set::LightHigh(on) => self.prefs.viz_light_high = on,
             Set::LightBass(on) => self.prefs.viz_light_bass = on,
@@ -715,7 +796,7 @@ impl App {
                 self.prefs.gradient_colors = n;
                 self.apply_colors();
             }
-            Set::ColorStrength(_) | Set::Blur(_) | Set::PanelOpacity(_) | Set::FlowSpeed(_) | Set::Sensitivity(_) | Set::MusicLight(_) | Set::PulseStrength(_) | Set::WildSensitivity(_) | Set::WildColours(_) | Set::LightUp(_) | Set::VizBlur(_) | Set::VizSeen(_) => {
+            Set::ColorStrength(_) | Set::Blur(_) | Set::PanelOpacity(_) | Set::FlowSpeed(_) | Set::Sensitivity(_) | Set::MusicLight(_) | Set::PulseStrength(_) | Set::WildSensitivity(_) | Set::WildColours(_) | Set::LightUp(_) | Set::VizBlur(_) | Set::VizSeen(_) | Set::Lively(_) => {
                 match set {
                     Set::ColorStrength(v) => self.prefs.color_strength = v.clamp(0.0, 1.0),
                     Set::Blur(v) => self.prefs.blur = v.clamp(0.0, 1.0),
@@ -729,6 +810,7 @@ impl App {
                     Set::LightUp(v) => self.prefs.viz_light_up = ((v * 20.0).round() / 20.0).clamp(0.0, 2.0),
                     Set::VizBlur(v) => self.prefs.viz_blur = ((v * 20.0).round() / 20.0).clamp(0.0, 1.0),
                     Set::VizSeen(v) => self.prefs.viz_seen = ((v * 20.0).round() / 20.0).clamp(0.1, 2.0),
+                    Set::Lively(v) => self.prefs.viz_lively = ((v * 20.0).round() / 20.0).clamp(0.0, Liveliness::MOST),
                     Set::FlowSpeed(v) => self.prefs.flow_speed = v.clamp(0.0, 2.0),
                     _ => {}
                 }
@@ -862,8 +944,26 @@ mod tests {
     }
 
     #[test]
-    fn next_goes_through_all_tabs() {
-        let all: Vec<Tab> = std::iter::successors(Some(Tab::ALL[0]), |t| t.next()).collect();
-        assert_eq!(all, Tab::ALL);
+    fn the_tab_that_is_read_is_lit() {
+        let mut s = State::default();
+        // Eight parts of 500 px each; the last is cut short by the end of the page.
+        let tops: Vec<Option<f32>> = (0..8).map(|i| Some(i as f32 * 500.0)).collect();
+        let at = |y: f32| PageView { y, height: 600.0, all: 3700.0 };
+        for (y, tab) in [(0.0, Tab::ALL[0]), (290.0, Tab::ALL[0]), (310.0, Tab::ALL[1]), (1500.0, Tab::ALL[3]), (3100.0, Tab::App)] {
+            s.reads(at(y), &tops);
+            assert_eq!(s.tab, tab, "{y}");
+        }
+        s.reads(at(450.0), &tops);
+        assert_eq!(s.seen, Tab::ALL[..3], "a bit of the first, all of the second and the start of the third");
+        // Pressed, a tab stays lit where the page had to stop, until it's scrolled on.
+        (s.tab, s.jump) = (Tab::ALL[6], Some(Jump::Going));
+        s.reads(at(3100.0), &tops);
+        s.reads(at(3100.0), &tops);
+        assert_eq!(s.tab, Tab::ALL[6]);
+        s.reads(at(1500.0), &tops);
+        assert_eq!((s.tab, s.jump), (Tab::ALL[3], None));
+        // While looking for a setting there are no parts.
+        s.reads(at(0.0), &[None; 8]);
+        assert_eq!(s.tab, Tab::ALL[3]);
     }
 }

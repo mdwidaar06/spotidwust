@@ -544,15 +544,34 @@ pub enum Reaction {
     Normal,
     /// Leans into every rise.
     Lively,
+    /// As lively as the slider says.
+    Custom,
+}
+
+/// How lively the visualisers are: 0 calm, 1 normal, 2 lively, up to `MOST`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Liveliness(pub f32);
+
+impl Liveliness {
+    pub const CALM: Liveliness = Liveliness(0.0);
+    pub const NORMAL: Liveliness = Liveliness(1.0);
+    pub const MOST: f32 = 4.0;
+
+    /// The value here, given those at calm, normal and lively. Past lively it
+    /// goes on the same way.
+    pub fn between(self, calm: f32, normal: f32, lively: f32) -> f32 {
+        if self.0 < 1.0 { calm + (normal - calm) * self.0 } else { normal + (lively - normal) * (self.0 - 1.0) }
+    }
 }
 
 impl Reaction {
-    pub const ALL: [Reaction; 3] = [Reaction::Calm, Reaction::Normal, Reaction::Lively];
+    pub const ALL: [Reaction; 4] = [Reaction::Calm, Reaction::Normal, Reaction::Lively, Reaction::Custom];
     pub fn label(self) -> &'static str {
         match self {
             Reaction::Calm => "Calm",
             Reaction::Normal => "Normal",
             Reaction::Lively => "Lively",
+            Reaction::Custom => "Custom",
         }
     }
 }
@@ -1014,6 +1033,8 @@ pub struct Styles {
     pub viz_light: f32,
     #[serde(deserialize_with = "known_or_default")]
     pub viz_reaction: Reaction,
+    /// How lively they are with `Reaction::Custom` (see `Liveliness`).
+    pub viz_lively: f32,
     pub viz_sensitivity: f32,
     pub viz_beat: bool,
     pub viz_light_high: bool,
@@ -1056,6 +1077,7 @@ const USUAL: Styles = Styles {
     viz_seen: 1.0,
     viz_light: 1.0,
     viz_reaction: Reaction::Normal,
+    viz_lively: 1.5,
     viz_sensitivity: 1.0,
     viz_beat: true,
     viz_light_high: false,
@@ -1616,6 +1638,8 @@ pub struct Prefs {
     /// How strongly the visualisers take the music.
     #[serde(deserialize_with = "known_or_default")]
     pub viz_reaction: Reaction,
+    /// How lively they are with `Reaction::Custom` (see `Liveliness`).
+    pub viz_lively: f32,
     /// Their tips and glow light up with the beat.
     pub viz_beat: bool,
     /// What stands high lights up.
@@ -1766,6 +1790,7 @@ impl Default for Prefs {
             now_shows: NowShows::default(),
             stats: false,
             viz_reaction: Reaction::Normal,
+            viz_lively: 1.5,
             viz_beat: true,
             viz_light_high: false,
             viz_light_bass: false,
@@ -1825,6 +1850,16 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    /// How lively the visualisers are, as chosen.
+    pub fn liveliness(&self) -> Liveliness {
+        match self.viz_reaction {
+            Reaction::Calm => Liveliness::CALM,
+            Reaction::Normal => Liveliness::NORMAL,
+            Reaction::Lively => Liveliness(2.0),
+            Reaction::Custom => Liveliness(self.viz_lively.clamp(0.0, Liveliness::MOST)),
+        }
+    }
+
     pub fn from_ui(ui: &serde_json::Value) -> Self {
         let native = &ui["native"];
         let mut prefs: Self = serde_json::from_value(native.clone()).unwrap_or_default();
@@ -1880,6 +1915,7 @@ impl Prefs {
             viz_seen: self.viz_seen,
             viz_light: self.viz_light,
             viz_reaction: self.viz_reaction,
+            viz_lively: self.viz_lively,
             viz_sensitivity: self.viz_sensitivity,
             viz_beat: self.viz_beat,
             viz_light_high: self.viz_light_high,
@@ -1920,6 +1956,7 @@ impl Prefs {
         self.viz_seen = s.viz_seen;
         self.viz_light = s.viz_light;
         self.viz_reaction = s.viz_reaction;
+        self.viz_lively = s.viz_lively;
         self.viz_sensitivity = s.viz_sensitivity;
         self.viz_beat = s.viz_beat;
         self.viz_light_high = s.viz_light_high;

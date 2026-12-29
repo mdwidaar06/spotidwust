@@ -55,26 +55,32 @@ impl Operation<Option<Area>> for Find {
 /// How far down the content of the scrollable `list` the container `target`
 /// starts: where to scroll to bring it to the top.
 pub fn place(list: Id, target: Id) -> Task<Option<f32>> {
-    operate(Place { list, target, top: None, found: None })
+    places(list, vec![target]).map(|found| found[0])
 }
 
-struct Place {
+/// The same for several.
+pub fn places(list: Id, targets: Vec<Id>) -> Task<Vec<Option<f32>>> {
+    operate(Places { list, found: vec![None; targets.len()], targets, top: None })
+}
+
+struct Places {
     list: Id,
-    target: Id,
+    targets: Vec<Id>,
     top: Option<f32>,
-    found: Option<f32>,
+    found: Vec<Option<f32>>,
 }
 
-impl Operation<Option<f32>> for Place {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Option<f32>>)) {
-        if self.found.is_none() {
+impl Operation<Vec<Option<f32>>> for Places {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<Vec<Option<f32>>>)) {
+        if self.found.contains(&None) {
             operate(self);
         }
     }
 
     fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
-        if let Some(top) = self.top.filter(|_| id == Some(&self.target)) {
-            self.found = Some((bounds.y - top).max(0.0));
+        let (Some(top), Some(id)) = (self.top, id) else { return };
+        if let Some(i) = self.targets.iter().position(|t| t == id).filter(|i| self.found[*i].is_none()) {
+            self.found[i] = Some((bounds.y - top).max(0.0));
         }
     }
 
@@ -84,8 +90,8 @@ impl Operation<Option<f32>> for Place {
         }
     }
 
-    fn finish(&self) -> Outcome<Option<f32>> {
-        Outcome::Some(self.found)
+    fn finish(&self) -> Outcome<Vec<Option<f32>>> {
+        Outcome::Some(self.found.clone())
     }
 }
 

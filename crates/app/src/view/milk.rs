@@ -7,7 +7,7 @@ use crate::app::milk::{list_height, list_id, Milk, Mlk, EVERY, ROW};
 use crate::app::{App, Message};
 use crate::gfx::milk::Spot;
 use crate::gfx::projector::Screen;
-use crate::prefs::Reaction;
+use crate::prefs::Liveliness;
 use crate::ui::bounce::bounce;
 use crate::ui::icons::Icon;
 use crate::ui::line::one_line;
@@ -27,11 +27,8 @@ fn shaded<'a>(content: impl Into<Element<'a, Message>>, radius: f32) -> Element<
 /// The picture, in that spot of the window.
 fn screen(app: &App, spot: Spot) -> Option<Screen<Message>> {
     // As the other visualisers take the music: calm with motion off, whatever is chosen.
-    let swing = match if app.motion_on() { app.prefs.viz_reaction } else { Reaction::Calm } {
-        Reaction::Calm => 0.6,
-        Reaction::Normal => 1.0,
-        Reaction::Lively => 1.4,
-    };
+    let lively = if app.motion_on() { app.prefs.liveliness() } else { Liveliness::CALM };
+    let swing = lively.between(0.6, 1.0, 1.4);
     let page = spot == Spot::Page;
     Some(Screen {
         projector: app.panel.milk.as_ref()?.projector.clone(),

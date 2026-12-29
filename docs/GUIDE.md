@@ -23,13 +23,19 @@ inside the app: right-click almost anything, press **?** for the shortcuts, or t
 - **Search** for all of them, or paste a Spotify link.
 - **Playlists:** make them, rename them, change the cover, sort and reorder them. Drag a song onto a playlist in the
   sidebar to add it, or click the **+** beside a song to save it and again to pick playlists.
+- **Pins:** right-click a playlist → *Pin to the top*. They're kept on this computer.
+- **Folders** come from Spotify, where you make them. Click one to open or close it.
+- **Text, list or grid**, how large, and in what order: at the top of Your Library, and for the sidebar behind the button
+  beside its **+**.
 - **Recommended songs** at the end of a playlist of yours: listen, press *Add*, or *Suggest others*.
 - **Artists** with their popular songs and everything they've released. **Podcasts** that go on where you stopped.
 - Your top songs and artists of the last 4 weeks, 6 months or year.
 
+<img src="pictures/library.webp" width="800" alt="Your Library as a grid, and as text with a folder open">
+
 ## Making it yours
 
-Everything is in Settings, in tabs. The settings that most people never need are folded away under **Fine-tune**, and
+Everything is in Settings, on one page. The tabs take you to its parts, and the one you're in is lit. The settings that most people never need are folded away under **Fine-tune**, and
 **Find a setting** takes you to any of them.
 
 - **Look:** the new design or the classic one, dark, light or the same as your system, and eighteen themes that set everything at once, down to how the visualisers blur and light up, and a **Surprise me** button. The themes are in folders. *Save this design* keeps how it looks now, colours too: name it, and put it in folders of your own. Four kinds
@@ -40,7 +46,7 @@ Everything is in Settings, in tabs. The settings that most people never need are
 - **Sound:** what it plays on, how good it is, crossfade, and the equalizer.
 - **Player:** the seek bar's style, which buttons the player bar has, how the cover looks and changes, and the small
   players with their skins.
-- **Visualisers:** where they are and how they look, how strongly they react, whether they light up with
+- **Visualisers:** where they are and how they look, how lively they are (*Custom* has a slider), whether they light up with
   the beat, with the bass or where they stand high, and how many pictures a second they draw.
 - **Lyrics:** how they move, their size, and where they come from.
 - **App:** what the close button does, notifications, motion, performance, how much of the processor and the memory
@@ -86,7 +92,16 @@ view the background behind them can go soft, and the words can glow in the colou
 **Word by word:** each word lights up as it's sung, for songs whose words somebody has timed on LRCLIB. The times are
 checked against the song you hear. Nothing is guessed: a line without them lights up as a whole.
 
+**Nine ways to move:** *Pulse*, *Glide*, *Fade*, *Slide*, *Bounce*, *Grow*, *Sweep*, *Depth* and *Stage*. The lyrics at the
+top of *Settings → Lyrics* show the one you pick.
+
 If they light up too late or too soon, move *Lyrics timing* there, up to three seconds either way.
+
+## Stats for nerds
+
+Press **Stats** under the big cover, or turn it on in *Settings → Sound*. It says which quality you chose and which one you
+get, the format, how large the song is, and what it plays on. With Spotify Soloist it's what Soloist itself reports.
+Spotify may send less than you chose: many people get at most 160 kbps from Soloist right now, in every app that uses it.
 
 ## Jams
 

@@ -35,6 +35,7 @@ screenshot if you can, your Windows version and the display's scaling.
   and the queue lists them. Off: the music stops there.
 - [ ] Media keys, headset buttons, the lock screen and the taskbar's preview.
 - [ ] Hand the music to your phone with the devices button, and take it back.
+- [ ] **Stats**, with the built-in player and with Soloist: they fit what you chose, and *Copy* copies them.
 - [ ] The sleep timer, and the equalizer.
 - [ ] Settings → Sound → **Play on**: the music moves to the headphones or speakers you pick, and each has its own
   equalizer. Unplug them: it goes on on what the computer uses. Plug them in again: a few seconds later it's back on them.
@@ -52,6 +53,9 @@ screenshot if you can, your Windows version and the display's scaling.
 ## Library and lists
 
 - [ ] Liked Songs, playlists, albums, artists, podcasts and episodes open and scroll smoothly, also with thousands of songs.
+- [ ] **Folders** made in Spotify's own app are there, with the right playlists, also one in another. They open and close.
+- [ ] **Pin** a playlist and unpin it. It's still there after a restart.
+- [ ] **Text, list and grid**, small and large, in the sidebar and in Your Library. Drag a song onto a playlist in each.
 - [ ] **Recommended songs** at the end of a playlist of yours: they fit it. Play one, add one, suggest others.
 - [ ] Click the artist at the top of an album: their page opens.
 - [ ] Search finds what you type, and opens a Spotify link you paste.
@@ -72,6 +76,7 @@ screenshot if you can, your Windows version and the display's scaling.
   `.milk` files of your own. The same behind the whole app: text stays easy to read, and it rests while paused.
 - [ ] Lyrics in each movement, on a song timed by the line and on one timed by the word. Click a line. Move them earlier and
   later in the settings.
+- [ ] Settings: scroll from top to bottom. The tab you're in lights up, and each tab takes you to its part.
 - [ ] **Word by word** on a few songs you know: the words light up as they're sung. Off: whole lines.
 - [ ] Motion **Off**: nothing slides, pulses or flashes. Performance **Low**: everything still works.
 - [ ] A narrow window: nothing is cut off.

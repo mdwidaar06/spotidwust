@@ -573,7 +573,7 @@ fn now_playing(app: &App) -> Element<'_, Message> {
         // Soloist counts as another device, but it plays here.
         Some(_) if app.on_soloist() => Some((quality_line(true, app.engine.quality, "", 0), theme::dim())),
         Some(d) => Some((format!("Plays on {}", d.name), theme::accent())),
-        None if app.demo => None,
+        None if app.demo && !app.prefs.stats => None,
         None => Some((quality_line(false, None, app.player.codec, app.player.bitrate), theme::dim())),
     };
     let quality = quality.map(|(line, color)| {

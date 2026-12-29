@@ -4,6 +4,33 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [Next]
+
+Your library your way, with pins and folders. More ways for the lyrics to move, better timing, and numbers that say how
+good the music you hear really is. The Mac's version joins a little later than the others.
+
+**Playlist folders are new and still a test.** They use a part of Spotify that isn't official, and haven't been tried
+with a real account yet. Tell us how it goes: Settings → App → *Report a bug*.
+
+### New
+- **Pin playlists.** Right-click a playlist → *Pin to the top*. Pins are kept on this computer.
+- **Your playlist folders from Spotify,** in the sidebar and in Your Library. Click one to open it. You make and change
+  them in Spotify's own app.
+- **Text, list or grid.** Just the names, rows with covers, or big covers, each as large as you like. The sidebar and
+  Your Library each have their own: in the sidebar it's behind the button beside the **+**.
+- **Stats for nerds.** Press *Stats* under the big cover: what you chose, what you really get, the format, and where it
+  plays. *Copy* puts it all on the clipboard. Settings → Sound has a switch for it, too.
+- **Four more ways for the lyrics to move:** *Slide*, *Grow*, *Sweep* and *Depth*.
+- **As lively as you like.** Settings → Visualisers → *Reaction* has *Custom*, with a slider from calm to far past
+  *Lively*.
+
+### Improved
+- **Settings is one page to scroll.** The tabs stay in sight: the one you're in lights up, and a click takes you there.
+- **Drop-down menus slide open and closed,** and so do the parts under *Fine-tune*.
+- **Lyrics timing.** A line starts with its first word, the next one waits until the last word is sung, and a word before
+  a pause no longer lights up in slow motion.
+- **The Fade movement is cleaner and quicker,** without the blur.
+
 ## [0.9.2] - 2026-12-28
 
 Music that goes on by itself, lyrics that light up word by word, designs of your own in folders, and calmer visualisers.

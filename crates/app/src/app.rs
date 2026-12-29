@@ -1324,7 +1324,7 @@ impl App {
         // With motion off they are as calm as they get.
         let moving = self.motion_on();
         crate::gfx::viz::set_options(crate::gfx::viz::Options {
-            reaction: if moving { self.prefs.viz_reaction } else { crate::prefs::Reaction::Calm },
+            lively: if moving { self.prefs.liveliness() } else { crate::prefs::Liveliness::CALM },
             beat: moving && self.prefs.viz_beat,
             colours: moving && self.prefs.viz_colours,
             wild: moving && self.prefs.viz_wild,
@@ -1603,6 +1603,9 @@ impl App {
                 if let Some(list) = self.list_mut(page) {
                     list.offset = y;
                     list.height = viewport.bounds().height;
+                }
+                if page == Page::Settings {
+                    return self.settings_scrolled(viewport);
                 }
                 let more = self.near_the_end(page);
                 return Task::batch([self.visible_covers(page), more]);

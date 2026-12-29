@@ -1,6 +1,6 @@
-//! Settings: a page for each tab, the list of them down the side, and a field
-//! to find a setting by name. In a tab what most people look for comes first,
-//! and the finer settings are folded away until asked for. One file per tab; `rows` has what they are made of.
+//! Settings: one long page, the list of its parts beside or above it with the
+//! one that's read lit up, and a field to find a setting by name. In a part what most people look for comes first,
+//! and the finer settings are folded away until asked for. One file per part; `rows` has what they are made of.
 mod colours;
 mod find;
 mod general;
@@ -17,7 +17,6 @@ pub(super) use rows::{action, section, setting, slider_to, switch, under};
 use super::{icon, BOLD, SEMIBOLD};
 use crate::app::settings::{Set, Tab};
 use crate::app::{App, Message, Page};
-use crate::ui::icons::Icon;
 use crate::ui::theme;
 use iced::widget::{button, column, container, responsive, row, scrollable, space, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
@@ -51,7 +50,7 @@ thread_local! {
 /// Narrower than this, a setting's control goes under its name.
 const STACK_UNDER: f32 = 520.0;
 
-/// What is in a tab.
+/// What is in a part.
 fn part(app: &App, tab: Tab, width: f32) -> iced::widget::Column<'_, Message> {
     match tab {
         Tab::Look => look::tab(app, width),
@@ -72,8 +71,13 @@ fn page(app: &App, width: f32, beside: bool) -> Element<'_, Message> {
     let body = if finding {
         find::results(&app.settings.find)
     } else {
-        let name = column![text(tab.label()).size(theme::T_HEADING).font(BOLD), text(tab.about()).size(theme::T_SMALL).color(theme::dim())].spacing(2);
-        column![container(name).padding([0.0, theme::S1]), part(app, tab, width).spacing(theme::S5)].push(tab.next().map(next))
+        let parts = Tab::ALL.into_iter().map(|t| {
+            let color = if t == tab { theme::accent() } else { theme::dim() };
+            let name = column![text(t.label()).size(theme::T_HEADING).font(BOLD), text(t.about()).size(theme::T_SMALL).color(theme::dim())].spacing(2);
+            let name = container(row![icon(t.icon(), theme::ICON_ROW + 2.0, color), name].spacing(theme::S3).align_y(Alignment::Center)).padding([theme::S2, theme::S1]);
+            container(column![name, part(app, t, width).spacing(theme::S5)].spacing(theme::S4)).id(t.place()).width(Length::Fill).into()
+        });
+        column(parts).spacing(theme::S5 * 2.0)
     };
     let field = text_input("Find a setting", &app.settings.find)
         .on_input(|s| Set::Find(s).into())
@@ -88,9 +92,10 @@ fn page(app: &App, width: f32, beside: bool) -> Element<'_, Message> {
     let tab = |t: Tab| {
         let on = t == tab && !finding;
         let color = if on { theme::text() } else { theme::dim() };
-        let label = text(t.label()).size(if beside { theme::T_LABEL } else { theme::T_BODY }).font(if on { SEMIBOLD } else { iced::Font::DEFAULT }).color(color);
+        let mark = if on { theme::accent() } else { theme::dim() };
+        let label = text(t.label()).size(if beside { theme::T_LABEL } else { theme::T_BODY }).font(if on { SEMIBOLD } else { iced::Font::DEFAULT }).color(if beside { color } else { mark });
         // Above the page there's room for the names alone.
-        let line = row![].push(beside.then(|| icon(t.icon(), theme::ICON_ROW, color))).push(label).spacing(theme::S3).align_y(Alignment::Center).height(Length::Fill);
+        let line = row![].push(beside.then(|| icon(t.icon(), theme::ICON_ROW, mark))).push(label).spacing(theme::S3).align_y(Alignment::Center).height(Length::Fill);
         button(line).height(if beside { 36.0 } else { 32.0 }).padding([0.0, if beside { theme::S3 } else { theme::S2 + 2.0 }]).style(theme::row_button(on)).on_press(Set::Tab(t).into())
     };
     let nav: Element<'_, Message> = if beside {
@@ -101,17 +106,10 @@ fn page(app: &App, width: f32, beside: bool) -> Element<'_, Message> {
         container(row(Tab::ALL.map(|t| tab(t).into())).spacing(2).wrap()).padding(Padding { left: PAGE.left - theme::S2, right: PAGE.right, bottom: theme::S3, top: 0.0 }).into()
     };
 
-    let body = container(body.spacing(theme::S5).max_width(COLUMN)).padding(Padding { top: theme::S1, left: if beside { theme::S4 } else { PAGE.left }, bottom: PAGE.bottom + super::foot(), ..PAGE });
+    let body = container(body.max_width(COLUMN)).padding(Padding { top: theme::S1, left: if beside { theme::S4 } else { PAGE.left }, bottom: PAGE.bottom + super::foot(), ..PAGE });
     let list = scrollable(body).id(Page::Settings.scroll_id()).on_scroll(|v| Message::Scrolled(Page::Settings, v)).width(Length::Fill).height(Length::Fill).style(theme::scroll).auto_scroll(true);
     let list = crate::ui::bounce::bounce(list, app.motion_on());
     if beside { column![head, row![nav, list]].into() } else { column![head, nav, list].into() }
-}
-
-/// At the end of a tab: on to the next.
-fn next<'a>(tab: Tab) -> Element<'a, Message> {
-    let line = row![text(tab.label()).size(theme::T_LABEL).font(SEMIBOLD), icon(Icon::ChevronRight, 14.0, theme::dim())].spacing(theme::S2).align_y(Alignment::Center);
-    let on = button(row![text("Next").size(theme::T_SMALL).color(theme::dim()), line].spacing(theme::S2).align_y(Alignment::Center)).padding([theme::S2, theme::S3]).style(theme::ghost).on_press(Set::Tab(tab).into());
-    container(on).align_right(Length::Fill).into()
 }
 
 /// The loudness of some song, for the seek bars in the tiles.

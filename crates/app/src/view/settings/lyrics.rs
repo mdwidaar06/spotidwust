@@ -1,7 +1,7 @@
 //! The Lyrics tab, with lyrics of its own that show what the settings do.
 use super::rows::{one_of, section, setting, switch};
 use crate::app::panel::{LyricsGeom, Surface};
-use crate::app::settings::{LyricsFrom, Set, MOST_LATER};
+use crate::app::settings::{LyricsFrom, Set, Tab, MOST_LATER};
 use crate::app::{App, Message};
 use crate::live::Playhead;
 use crate::prefs::{LyricsAlign, LyricsMotion, LyricsSize, Performance};
@@ -107,7 +107,7 @@ fn sample(app: &App, width: f32) -> Element<'_, Message> {
         at: Some(lyric::middle(&SAMPLE, geom, sung)),
         leaving: false,
         placed: None,
-        clock: Playhead { ms: app.settings.sample.ms, at: app.settings.sample.since, playing: app.visible, end: u32::MAX },
+        clock: Playhead { ms: app.settings.sample.ms, at: app.settings.sample.since, playing: app.visible && app.settings.sees(Tab::Lyrics), end: u32::MAX },
         blur: p.lyrics_blur,
         rich: p.performance != Performance::Low,
         moving: app.motion_on(),

@@ -94,7 +94,7 @@ pub const INDEX: &[Entry] = &[
     at(Tab::Visualisers, "Your own presets", "milkdrop milk files folder add import"),
     at(Tab::Visualisers, "Sensitivity", "viz visualiser equalizer height higher taller gain strength"),
     at(Tab::Visualisers, "Light on the background", "viz visualiser equalizer glow colour color strength amount visible blur"),
-    at(Tab::Visualisers, "Reaction", "viz calm normal lively smooth jumpy strength fluid"),
+    at(Tab::Visualisers, "Reaction", "viz calm normal lively custom how lively smooth jumpy strength fluid"),
     folded(Tab::Visualisers, Fold::Lights, "Light up with the beat", "viz flash glow bright pulse light"),
     folded(Tab::Visualisers, Fold::Lights, "Light up when they're high", "viz tall loud glow bright shine flash light"),
     folded(Tab::Visualisers, Fold::Lights, "Light up with the bass", "viz deep kick glow bright shine flash light"),

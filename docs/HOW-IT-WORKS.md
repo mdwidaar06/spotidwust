@@ -19,6 +19,7 @@ of each file says more than this page does.
 | `lyrics.rs` | Lyrics from Spotify, then from LRCLIB |
 | `words.rs` | When each word is sung, from LRCLIB, checked against the lyrics in use |
 | `similar.rs` | Songs that go on after the last one, and those suggested for a playlist |
+| `folders.rs` | The folders playlists are in, from Spotify's own list of them. They're only read |
 | `color.rs` | The colours of a cover |
 | `output/`, `speakers.rs` | The way from the decoder to the speakers: the mixer, the buffer, the sound device, and which devices there are |
 | `soloist.rs`, `soloist/` | Spotify Soloist, the other player it can use: fetched from Spotify, paired once, then started and connected each time |
@@ -29,8 +30,9 @@ of each file says more than this page does.
 | Folder | What's in it |
 |---|---|
 | `app.rs`, `app/` | The state, and what happens when something is clicked |
+| `app/shown.rs`, `app/stats.rs` | How the library is listed: views, pins, folders. And the stats for nerds |
 | `view/` | What's on the screen: pages, the player bar, panels, menus, Settings, the small players |
-| `ui/` | The parts it's made of: theme, icons, springs, sliders, switches, lyrics, touch |
+| `ui/` | The parts it's made of: theme, icons, springs, sliders, switches, menus that slide (`drop.rs`), lyrics, touch |
 | `gfx/` | What the graphics card draws by a program of ours: the background, glass, visualisers, the 3-D cover |
 | `platform/` | What differs from system to system: tray, media keys, window corners, taskbar, notifications |
 | `live.rs` | What moves with the music |

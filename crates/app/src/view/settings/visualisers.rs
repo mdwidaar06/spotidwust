@@ -6,7 +6,7 @@ use crate::app::milk::{Mlk, EVERY};
 use crate::app::settings::{Fold, Set};
 use crate::app::{App, Message, Pnl};
 use crate::live;
-use crate::prefs::{BassAt, FrameRate, NowShows, Reaction, Sharpness, Visualiser, VisualiserStyle, VizStyle};
+use crate::prefs::{BassAt, FrameRate, Liveliness, NowShows, Reaction, Sharpness, Visualiser, VisualiserStyle, VizStyle};
 use crate::ui::theme;
 use crate::view::choice::{tiles, Tile};
 use crate::gfx::viz;
@@ -110,6 +110,7 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         Reaction::Calm => "A little behind the music, and never jumpy.",
         Reaction::Normal => "Follows the music as you hear it.",
         Reaction::Lively => "Leans into every hit.",
+        Reaction::Custom => "As lively as you like, with the slider below.",
     };
     // With motion off they are calm whatever is chosen here.
     let still = if app.motion_on() { "" } else { " Motion is off, so they stay calm." };
@@ -118,6 +119,15 @@ pub fn tab(app: &App, width: f32) -> iced::widget::Column<'_, Message> {
         setting("Light on the background", "How strongly the music colours the window behind the app.", slider(p.viz_light / 2.0, percent(p.viz_light), |v| Set::MusicLight(v * 2.0))),
         setting("Reaction", format!("{reaction}{still}"), one_of(&Reaction::ALL, p.viz_reaction, Reaction::label, Set::Reaction)),
     ];
+    if p.viz_reaction == Reaction::Custom {
+        let word = match p.viz_lively {
+            l if l < 0.5 => "Calm",
+            l if l < 1.5 => "Normal",
+            l if l < 2.5 => "Lively",
+            _ => "Wild",
+        };
+        music.push(setting("How lively", "From calm to far past Lively.", slider(p.viz_lively / Liveliness::MOST, word.into(), |v| Set::Lively(v * Liveliness::MOST))));
+    }
     music.push(setting("Pulse with the bass", pulse, switch(app, p.pulse, Set::Pulse)));
     if p.pulse {
         music.push(setting("Bass pulse", "How hard it hits, from not at all to really wild.", slider(p.pulse_strength / 2.0, percent(p.pulse_strength), |v| Set::PulseStrength(v * 2.0))));

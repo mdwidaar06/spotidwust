@@ -11,7 +11,7 @@
 use super::programs::Programs;
 use crate::app::Message;
 use crate::live;
-use crate::prefs::{Reaction, VisualiserStyle, VizStyle};
+use crate::prefs::{Liveliness, VisualiserStyle, VizStyle};
 use crate::ui::theme;
 use iced::advanced::graphics::Viewport;
 use iced::advanced::layout::{self, Layout};
@@ -160,7 +160,7 @@ pub fn shapes(kind: Option<Kind>, rest: &str) -> String {
 /// How the visualisers take the music, as chosen in Settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
-    pub reaction: Reaction,
+    pub lively: Liveliness,
     /// Tips and glow light up with the beat.
     pub beat: bool,
     /// The colours drift along with the music.
@@ -177,7 +177,7 @@ pub struct Options {
 }
 
 thread_local! {
-    static OPTIONS: Cell<Options> = const { Cell::new(Options { reaction: Reaction::Normal, beat: true, colours: true, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: true }) };
+    static OPTIONS: Cell<Options> = const { Cell::new(Options { lively: Liveliness::NORMAL, beat: true, colours: true, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: true }) };
 }
 
 /// The app sets them as its settings change.
@@ -392,11 +392,11 @@ fn longer(row: &[f32; BANDS]) -> [f32; COLUMNS] {
 
 impl Heights {
     fn of(music: &Music, options: Options, place: Place, wild: f32) -> Self {
-        let reaction = options.reaction;
+        let lively = options.lively;
         if let Place::Behind { soft: Some(blur), .. } = place {
             // It fills the window: only the slow swell moves it, as every beat
             // would make it flash. A pitch stands out from the ones beside it.
-            let swell: [f32; BANDS] = std::array::from_fn(|i| reaction.swells(music.calm[i], music.trail[1][i]));
+            let swell: [f32; BANDS] = std::array::from_fn(|i| lively.swells(music.calm[i], music.trail[1][i]));
             let (beside, apart) = (around(&swell), Apart { beside: 0.9, usual: 0.0, before: 0.0 });
             let now = longer(&std::array::from_fn(|i| apart.stand(swell[i], beside[i], 0.0, 0.0)));
             if blur >= 1.0 {
@@ -406,17 +406,17 @@ impl Heights {
             let [after, later] = *music.column_trail;
             let now = std::array::from_fn(|i| {
                 let at = |i: usize| i as f32 / COLUMNS as f32;
-                let live = reaction.shown(music.columns[i], after[i], later[i]);
+                let live = lively.shown(music.columns[i], after[i], later[i]);
                 live + (between(&now[..BANDS], at(i), at(i + 1)) - live) * blur
             });
             return Self { n: COLUMNS, now, after: now, later: now, peaks: now };
         }
         if Span::of(place) == Span::Bar {
             let [after, later] = *music.column_trail;
-            let now = std::array::from_fn(|i| reaction.shown(music.columns[i], after[i], later[i]));
+            let now = std::array::from_fn(|i| lively.shown(music.columns[i], after[i], later[i]));
             return Self { n: COLUMNS, now, after, later, peaks: *music.column_peaks };
         }
-        let mut now: [f32; BANDS] = std::array::from_fn(|i| reaction.shown(music.levels[i], music.trail[0][i], music.trail[1][i]));
+        let mut now: [f32; BANDS] = std::array::from_fn(|i| lively.shown(music.levels[i], music.trail[0][i], music.trail[1][i]));
         let mut peaks = *music.peaks;
         if wild > 0.0 {
             // Only ever higher than the usual picture.
@@ -450,7 +450,7 @@ impl Show {
             let (columns, column_peaks) = sample_columns();
             let music = Music { columns: &columns, column_peaks: &column_peaks, column_trail: &[columns; 2], levels: &sample, peaks: &peaks, trail: &[sample; 2], scope: &scope, beat: 0.0, bass: 0.3, swell: 0.3, level: 0.4, tide: 0.4, calm: &sample, usual: &sample, tilt: 0.0, flow: 0.0, rush: 0.0, shots: 0, since: [9.0; 3] };
             // A picture of a style shows the style, not the settings beside it.
-            self.laid_out(&music, Options { reaction: Reaction::Normal, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: false }, stage, px)
+            self.laid_out(&music, Options { lively: Liveliness::NORMAL, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: false }, stage, px)
         } else {
             live::meters(|m| self.laid_out(&Music::of(m), options(), stage, px))
         }
@@ -490,7 +490,7 @@ impl Show {
             for i in 0..n {
                 let at = i as f32 / (n - 1) as f32;
                 let ends = (at * 12.0).min((1.0 - at) * 12.0).clamp(0.0, 1.0);
-                let v = wave_at(&wave, at) * ends * options.reaction.gain();
+                let v = wave_at(&wave, at) * ends * options.lively.gain();
                 block.set(0, i, v.clamp(-1.0, 1.0));
             }
         } else {
@@ -517,7 +517,7 @@ impl Show {
             block.calm(n);
         }
         // Blurred it fills the window: that must never flash.
-        let beat = if options.beat && !soft && !kind.quiet() { (music.beat * options.reaction.light()).clamp(0.0, 1.0) * (1.0 + 0.3 * wild) + 0.2 * wild } else { 0.0 };
+        let beat = if options.beat && !soft && !kind.quiet() { (music.beat * options.lively.light()).clamp(0.0, 1.0) * (1.0 + 0.3 * wild) + 0.2 * wild } else { 0.0 };
         // The colour runs further along the wide bar, and in a burst.
         let apart = if lay.span == Span::Bar { (0.8, 2.6) } else { (1.0 + 0.8 * wild, 1.0 + 1.6 * wild) };
         let [low, mid, high] = colours(self.ramp, if options.colours { Some((music.tilt, music.flow)) } else { None }, apart).map(|c| vivid(c, 0.4 * options.sharpen * wild));
@@ -552,7 +552,7 @@ impl Show {
             }
         }
         // Light where it stands high, and with the bass. Behind the app it's dimmer, and blurred it only swells.
-        let hit = if soft { music.swell } else { music.bass * options.reaction.light() };
+        let hit = if soft { music.swell } else { music.bass * options.lively.light() };
         let most = if soft { 0.6 - 0.2 * self.place.blur() } else if matches!(self.place, Place::Behind { .. }) { 0.6 } else { 1.0 };
         let hit = ((hit - 0.25) / 0.6).clamp(0.0, 1.0);
         let form = match kind {
@@ -572,46 +572,30 @@ impl<'a> Music<'a> {
     }
 }
 
-impl Reaction {
+impl Liveliness {
     /// What is shown of a height that is `now`, was `after` a moment ago and
     /// `later` a moment before that. Calm follows a little behind, so
-    /// nothing twitches; Lively leans into every rise.
+    /// nothing twitches; lively leans into every rise.
     fn shown(self, now: f32, after: f32, later: f32) -> f32 {
-        match self {
-            Reaction::Calm => (0.5 * after + 0.5 * later) * 0.92,
-            Reaction::Normal => now,
-            Reaction::Lively => (now + (now - later).max(0.0) * 0.45).min(1.0),
-        }
+        self.between((0.5 * after + 0.5 * later) * 0.92, now, now + (now - later).max(0.0) * 0.45).min(1.0)
     }
 
     /// The same for the blurred light behind the app, which only ever swells
     /// and ebbs. Lively is a little quicker. A swell never gets as high as the
     /// beats it follows, so it stands higher here.
     fn swells(self, calm: f32, later: f32) -> f32 {
-        let swell = match self {
-            Reaction::Calm => calm * 0.85,
-            Reaction::Normal => calm,
-            Reaction::Lively => (calm + later) / 2.0,
-        };
+        let swell = Liveliness(self.0.min(3.0)).between(calm * 0.85, calm, (calm + later) / 2.0);
         (swell * 1.4).min(1.0)
     }
 
     /// How strong the light of a beat is.
     fn light(self) -> f32 {
-        match self {
-            Reaction::Calm => 0.55,
-            Reaction::Normal => 0.85,
-            Reaction::Lively => 1.0,
-        }
+        self.between(0.55, 0.85, 1.0).min(1.0)
     }
 
     /// How far the oscilloscope's wave swings.
     fn gain(self) -> f32 {
-        match self {
-            Reaction::Calm => 0.7,
-            Reaction::Normal => 0.9,
-            Reaction::Lively => 1.0,
-        }
+        self.between(0.7, 0.9, 1.0).min(1.0)
     }
 }
 
@@ -1085,7 +1069,7 @@ impl Show {
     /// The heights of `count` plain bars, 0..1, for where shaders don't
     /// draw; `wave` for the oscilloscope instead, -1..1.
     pub fn plainly(&self, count: usize, mut each: impl FnMut(usize, f32)) {
-        let options = if self.still { Options { reaction: Reaction::Normal, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: false } } else { options() };
+        let options = if self.still { Options { lively: Liveliness::NORMAL, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: false } } else { options() };
         let span = Span::of(self.place);
         let mut lay = |music: &Music| {
             let wild = if options.wild && matches!(self.place, Place::Full | Place::Strip) { music.rush } else { 0.0 };
@@ -1093,7 +1077,7 @@ impl Show {
             for i in 0..count {
                 let (from, to) = (i as f32 / count as f32, (i + 1) as f32 / count as f32);
                 if self.kind == Kind::Scope {
-                    each(i, wave_at(music.scope, (from + to) / 2.0) * options.reaction.gain());
+                    each(i, wave_at(music.scope, (from + to) / 2.0) * options.lively.gain());
                 } else {
                     each(i, span.pick(&heights.now[..heights.n], from, to, self.bass_middle));
                 }
@@ -1125,7 +1109,7 @@ pub mod tests {
         Music { columns: &[0.5; COLUMNS], column_peaks: &[0.7; COLUMNS], column_trail: &[[0.4; COLUMNS]; 2], levels, peaks: levels, trail, scope, beat: 0.8, bass: 0.5, swell: 0.5, level: 0.5, tide: 0.5, calm: levels, usual: levels, tilt: 0.0, flow: 3.0, rush: 1.0, shots: 5, since: [0.2, 0.6, 1.0] }
     }
 
-    const NORMAL: Options = Options { reaction: Reaction::Normal, beat: true, colours: true, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: true };
+    const NORMAL: Options = Options { lively: Liveliness::NORMAL, beat: true, colours: true, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: true };
 
     pub const KINDS: [Kind; 20] =
         [Kind::Liquid, Kind::Bars, Kind::Line, Kind::Flat, Kind::Blocks, Kind::Ribbon, Kind::Mirror, Kind::Beams, Kind::Steps, Kind::Needles, Kind::Radial, Kind::Scope, Kind::Fireworks, Kind::Tunnel, Kind::Particles, Kind::Record, Kind::Thread, Kind::Hills, Kind::Pearls, Kind::Slim];
@@ -1387,9 +1371,10 @@ pub mod tests {
     fn reactions_differ_and_none_leaves_the_box() {
         // A rise: calm is behind it, lively ahead of it.
         let (now, after, later) = (0.8, 0.5, 0.3);
-        let shown = |r: Reaction| r.shown(now, after, later);
-        assert!(shown(Reaction::Calm) < shown(Reaction::Normal) && shown(Reaction::Normal) < shown(Reaction::Lively));
-        for r in [Reaction::Calm, Reaction::Normal, Reaction::Lively] {
+        let shown = |r: Liveliness| r.shown(now, after, later);
+        assert!([0.0, 0.5, 1.0, 1.5, 2.0].map(|l| shown(Liveliness(l))).is_sorted_by(|a, b| a < b));
+        for r in [0.0, 0.4, 1.0, 2.0, 3.0, Liveliness::MOST].map(Liveliness) {
+            assert!([r.light(), r.gain(), r.swells(1.0, 1.0), r.swells(0.0, 0.6), r.swells(0.6, 0.0)].iter().all(|v| (0.0..=1.0).contains(v)));
             assert!((0.0..=1.0).contains(&r.shown(1.0, 0.0, 0.0)) && r.shown(0.0, 0.0, 0.0) == 0.0);
             // Falling, nothing overshoots downwards.
             assert!(r.shown(0.2, 0.5, 0.7) >= 0.2 * 0.9);
@@ -1397,7 +1382,7 @@ pub mod tests {
         // Off means off.
         let levels = [0.5; BANDS];
         let stage = Rectangle { x: 0.0, y: 0.0, width: 300.0, height: 60.0 };
-        let plain = Options { reaction: Reaction::Calm, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: true };
+        let plain = Options { lively: Liveliness::CALM, beat: false, colours: false, wild: false, sharpen: 1.0, high: 0.0, low: 0.0, motion: true };
         let block = show(Kind::Bars, Place::Strip).laid_out(&music(&levels, &[levels; 2], &[0.0; SCOPE]), plain, stage, 1.0);
         assert_eq!(block.music[0], 0.0);
         let lit = show(Kind::Bars, Place::Strip).laid_out(&music(&levels, &[levels; 2], &[0.0; SCOPE]), NORMAL, stage, 1.0);
