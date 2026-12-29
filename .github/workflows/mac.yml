@@ -101,7 +101,8 @@ jobs:
             echo "$tag has its Mac version already."; exit 0
           fi
           git fetch --tags --force origin
-          git diff --quiet "$tag" HEAD -- crates vendor Cargo.toml Cargo.lock packaging || { echo "::notice::The code isn't the one $tag was made from any more."; exit 0; }
+          # How the disk image is made may differ; the app in it may not.
+          git diff --quiet "$tag" HEAD -- crates vendor Cargo.toml Cargo.lock packaging ':!packaging/package-macos.sh' || { echo "::notice::The code isn't the one $tag was made from any more."; exit 0; }
           sha256sum Spotidwid-macOS.dmg | tee Spotidwid-macOS.dmg.sha256
           gh release upload "$tag" Spotidwid-macOS.dmg Spotidwid-macOS.dmg.sha256
           link="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/Spotidwid-macOS.dmg"

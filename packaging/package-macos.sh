@@ -26,9 +26,13 @@ stage="$(mktemp -d)"
 cp -R "$app" "$stage/"
 ln -s /Applications "$stage/Applications"
 rm -f dist/Spotidwid.dmg
+# Left to itself, hdiutil can make the image too small for the app ("No space left
+# on device"), so it's told the size: the app's and some. Empty room packs to nothing.
+room="$(($(du -sm "$stage" | cut -f1) * 5 / 4 + 40))"
+df -h "$stage" .
 # hdiutil sometimes fails with "Resource busy" on CI machines; try a few times.
 for attempt in 1 2 3; do
-  if hdiutil create -volname Spotidwid -srcfolder "$stage" -ov -format UDZO dist/Spotidwid.dmg; then
+  if hdiutil create -volname Spotidwid -srcfolder "$stage" -size "${room}m" -ov -format UDZO dist/Spotidwid.dmg; then
     break
   fi
   [[ $attempt == 3 ]] && exit 1
