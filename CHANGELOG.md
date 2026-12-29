@@ -4,7 +4,7 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
-## [Next]
+## [0.9.4] - 2026-12-29
 
 ### Fixed
 - **Artists' songs play again with Spotify Soloist and on other devices.** Instead there was the message *Can't have
