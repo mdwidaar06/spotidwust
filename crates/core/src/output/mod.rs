@@ -656,7 +656,8 @@ mod tests {
         /// Waits until this is told, and returns when it was. The next wait
         /// is for something that's told after it.
         fn wait_for(&self, what: Told) -> Instant {
-            let end = Instant::now() + Duration::from_secs(5);
+            // Well past LOOK, for a computer that's busy with other tests as well.
+            let end = Instant::now() + LOOK * 3;
             loop {
                 {
                     let mut told = self.told.lock();
