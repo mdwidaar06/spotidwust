@@ -24,7 +24,7 @@ const CARD: f32 = 480.0;
 // --- Settings ------------------------------------------------------------------
 
 /// A Mac asks once whether the app may hear another's sound.
-const HEARS_MAC: &str = "They move with what Soloist plays. If they stay still, allow Spotidwid under System Settings, Privacy & Security, Screen & System Audio Recording. Needs macOS 14.2.";
+const HEARS_MAC: &str = "They move with what Soloist plays. If they stay still, turn Spotidwid on in System Settings, Privacy & Security, Screen & System Audio Recording. Needs macOS 14.2.";
 
 /// The rows of the "Playback engine" section.
 pub fn rows(app: &App) -> Vec<Element<'_, Message>> {
@@ -357,7 +357,15 @@ pub fn banner(app: &App) -> Option<Element<'_, Message>> {
             buttons: vec![("Set up Soloist", Eng::SetUp), ("Close", Eng::CloseRefused)],
         })
     };
-    let banner = app.engine.banner().or_else(refused)?;
+    let deaf = || {
+        app.deaf().then(|| Banner {
+            title: "The visualisers can't hear the music",
+            text: "Your Mac has to allow it. Press Ask again and then Allow, or turn Spotidwid on under System Audio Recording Only in System Settings.".into(),
+            busy: false,
+            buttons: vec![("Ask again", Eng::AskToHear), ("System Settings", Eng::OpenHearing), ("Close", Eng::CloseDeaf)],
+        })
+    };
+    let banner = app.engine.banner().or_else(refused).or_else(deaf)?;
     let sign = if banner.busy { waiting(theme::accent(), app.motion_on() && app.focused, 20.0) } else { icon(Icon::CircleAlert, 20.0, theme::accent()) };
     let words = column![one_line(banner.title).size(theme::T_LABEL).font(SEMIBOLD), text(banner.text).size(theme::T_BODY).color(theme::dim())].spacing(2).width(Length::Fill);
     let mut line = row![sign, words].spacing(theme::S3).align_y(Alignment::Center);

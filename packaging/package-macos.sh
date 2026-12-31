@@ -19,7 +19,9 @@ fi
 
 cargo packager -c "$config" -f app -v
 app=dist/Spotidwid.app
-codesign --force --sign - "$app"
+# By its name, not by this build alone: macOS keeps what a person allowed
+# (hearing Soloist, for the visualisers) by this, and would ask after every update.
+codesign --force --sign - --requirements '=designated => identifier "com.dwidar.spotidwid"' "$app"
 codesign --verify --strict --verbose=2 "$app"
 
 stage="$(mktemp -d)"

@@ -41,6 +41,21 @@ fn gain(percent: u32) -> f64 {
     }
 }
 
+/// Somebody asked for it to be tried anew.
+static ANEW: AtomicBool = AtomicBool::new(false);
+
+/// Lets macOS ask once more whether Spotidwid may hear Soloist, whatever was
+/// answered before: that answer may have been a no, or given to another version.
+pub fn ask_again() {
+    #[cfg(target_os = "macos")]
+    match std::process::Command::new("/usr/bin/tccutil").args(["reset", "AudioCapture", "com.dwidar.spotidwid"]).output() {
+        Ok(done) if done.status.success() => {}
+        Ok(done) => log::warn!("the old answer stays: {}", String::from_utf8_lossy(&done.stderr).trim()),
+        Err(e) => log::warn!("the old answer stays: {e}"),
+    }
+    ANEW.store(true, Relaxed);
+}
+
 impl Ears {
     pub fn open(program: u32, analyzer: Arc<Analyzer>, audible: Arc<AtomicBool>) -> Self {
         let shared = Arc::new(Shared { analyzer, audible, listen: AtomicBool::new(false), closed: AtomicBool::new(false), percent: AtomicU32::new(100) });

@@ -176,6 +176,10 @@ pub enum Eng {
     /// A button of the player while Soloist isn't there.
     NotYet,
     CloseRefused,
+    /// The visualisers can't hear Soloist: let macOS ask again, or leave it.
+    AskToHear,
+    OpenHearing,
+    CloseDeaf,
     // Settings
     RemoveKey,
     DeviceName(String),
@@ -286,6 +290,9 @@ pub struct EngineState {
     pub status: Status,
     /// Since when it's been that.
     since: Instant,
+    /// Since when Soloist plays and nothing of it is heard, on a Mac; and that was seen.
+    deaf: Option<Instant>,
+    deaf_seen: bool,
     /// Counts the starts, to tell their news apart.
     pub(super) run: u64,
     /// Soloist among the devices, once Spotify lists it.
@@ -326,6 +333,12 @@ pub struct EngineState {
     store: KeyStore,
 }
 
+/// Where a Mac keeps who may hear other programs.
+const HEARING: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+
+/// After this long without a sound from a song that plays, the visualisers' trouble is told.
+const DEAF: Duration = Duration::from_secs(15);
+
 impl EngineState {
     /// From the saved settings. Reads nothing else: `App::engine_refresh`
     /// looks for the key.
@@ -335,6 +348,8 @@ impl EngineState {
             engine: Engine::from_setting(&settings.engine),
             status: Status::Off,
             since: Instant::now(),
+            deaf: None,
+            deaf_seen: false,
             run: 0,
             bound: None,
             bound_at: None,
@@ -600,6 +615,12 @@ impl App {
             Eng::Normalise(on) => return self.wish(|s| s.soloist_normalisation = on),
             Eng::NotYet => self.toast(self.engine.line()),
             Eng::CloseRefused => self.key_refused = false,
+            Eng::AskToHear => {
+                self.engine.deaf = None;
+                std::thread::spawn(soloist::ask_to_hear);
+            }
+            Eng::OpenHearing => return Task::done(Message::OpenUrl(HEARING.into())),
+            Eng::CloseDeaf => self.engine.deaf_seen = true,
             Eng::RemoveKey => {
                 if let Err(e) = self.engine.store.clear() {
                     self.toast(format!("Couldn't remove the key: {e}"));
@@ -762,6 +783,18 @@ impl App {
         });
         let start = self.start_soloist();
         Task::batch([away, forget.discard().chain(start)])
+    }
+
+    /// Once a second while music plays: whether a Mac lets the visualisers hear Soloist.
+    pub(super) fn watch_hearing(&mut self) {
+        let wanted = self.prefs.visualiser.on() || self.milk_behind() || self.panel.full;
+        let deaf = cfg!(target_os = "macos") && !self.demo && wanted && self.on_soloist() && self.audible() && self.volume() > 0.0 && !self.core.hears_soloist();
+        self.engine.deaf = if deaf { self.engine.deaf.or(Some(Instant::now())) } else { None };
+    }
+
+    /// They have heard nothing for so long that it's worth a word.
+    pub fn deaf(&self) -> bool {
+        !self.engine.deaf_seen && self.engine.deaf.is_some_and(|since| since.elapsed() > DEAF)
     }
 
     /// The device in use is Soloist.

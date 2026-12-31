@@ -1595,6 +1595,7 @@ impl App {
                 }
                 self.fill_waveform();
                 self.update_media();
+                self.watch_hearing();
                 self.follow_lyrics();
             }
             Message::Milk(m) => return self.milk_update(m),

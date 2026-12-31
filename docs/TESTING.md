@@ -49,6 +49,9 @@ screenshot if you can, your Windows version and the display's scaling.
   skip and jump, add a song, then leave. The log says whether the Jam took Soloist or the app had to steer it.
 - [ ] **Window buttons**, both kinds, on each system: close, minimise, enlarge, and dragging the window beside them.
 - [ ] On a Mac with Soloist: the first song asks whether Spotidwid may listen, and the visualisers move after that.
+  Update to the next version: they still move, and nothing is asked. Say no once: a notice with *Ask again* comes.
+- [ ] On a Mac: a click on the icon in the menu bar opens the player under it, another click closes it. Also with a second
+  screen, and over an app in full screen. The song's name beside the icon follows the music.
 
 ## Library and lists
 

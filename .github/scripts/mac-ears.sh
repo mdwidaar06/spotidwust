@@ -12,7 +12,7 @@ system_profiler SPAudioDataType | head -30
 python3 - "$work/tone.wav" <<'P'
 import math, struct, sys, wave
 w = wave.open(sys.argv[1], 'wb'); w.setparams((2, 2, 44100, 0, 'NONE', ''))
-w.writeframes(b''.join(struct.pack('<hh', *[int(9000 * math.sin(i * 0.06))] * 2) for i in range(44100 * 8)))
+w.writeframes(b''.join(struct.pack('<hh', *[int(9000 * math.sin(i * 0.06))] * 2) for i in range(44100 * 16)))
 P
 
 # make <what> <designated requirement or nothing>: an app with the test in it, signed like the real one.
@@ -42,8 +42,8 @@ hear() { # hear <name> [VAR=value]...
   done; kill $o 2> /dev/null; pkill -x ears; wait $o 2> /dev/null
   sed "s/^/$name: /" "$work/log" "$work/err" | grep -E 'programs|hears|panicked|step'
   sqlite3 "$db" "select service,auth_value,length(csreq) from access where client='$id'" | sed "s/^/$name: permission /"
-  log show --start "$since" --style compact --predicate 'process == "tccd" and eventMessage contains "AudioCapture"' 2> /dev/null | cut -c1-330 | tail -8
-  grep -q 'hears: Ok(true)' "$work/log"
+  log show --start "$since" --style compact --predicate 'process == "tccd" and eventMessage contains "AudioCapture"' 2> /dev/null | cut -c1-330 > "$work/said"; tail -5 "$work/said"
+  grep -q 'hears: true' "$work/log"
 }
 picture() { [ -f "$work/screen-$1.png" ] || return 0; sips -s format jpeg -s formatOptions 60 -Z 900 "$work/screen-$1.png" --out "$work/$1.jpg" > /dev/null; echo "base64 $1.jpg"; base64 -i "$work/$1.jpg" | fold -w 4000; echo "end $1.jpg"; }
 hash() { codesign -d -r- "$app" 2>&1 | sed -n 's/^#* *designated => //p'; }
@@ -51,15 +51,19 @@ hash() { codesign -d -r- "$app" 2>&1 | sed -n 's/^#* *designated => //p'; }
 # An open question of macOS holds up everybody who asks after it.
 calm() { pkill -x ears; pkill -x afplay; killall UserNotificationCenter tccd 2> /dev/null; sudo killall coreaudiod 2> /dev/null; sleep 3; }
 
+deny() { sqlite3 "$db" "update access set auth_value=0 where client='$id'"; killall tccd 2> /dev/null; sleep 1; }
+asked() { grep -q AUTHREQ_PROMPTING "$work/said"; }
+
 test="$1"; same="identifier \"$id\""
-make "$test" ""; old="$(hash)"; allow "$old"; calm
-hear allowed && say PASS "it hears once it's allowed" || say FAIL "it's allowed and hears nothing"
-calm; hear with-speakers EARS_OUTPUT=1 && say INFO "with the speakers: hears" || say INFO "with the speakers: nothing"
-calm; make "$test" ""; hear updated-as-before && say INFO "an update signed as before still hears" || say INFO "an update signed as before is deaf"
-calm; make "$test" "$same"; hear from-old && say INFO "allowed for an old version: hears" || say INFO "allowed for an old version: deaf"
-allow "$(hash)"; calm; hear named && say PASS "signed by its name it hears" || say FAIL "signed by its name it's deaf"
-calm; make "$test" "$same"; hear named-updated && say PASS "and an update of that still hears" || say FAIL "and an update of that is deaf"
-sqlite3 "$db" "delete from access where client='$id'"; calm
-hear unasked && say INFO "it hears without being asked" || say INFO "it's asked first"
-for p in allowed updated-as-before from-old unasked; do picture $p; done
+make "$test" "$same"; calm; allow "$(hash)"
+hear named && say PASS "once it's allowed it hears" || say FAIL "it's allowed and hears nothing"
+make "$test" "$same"; hear named-updated && say PASS "an update still hears" || say FAIL "an update is deaf"
+deny; hear denied && say FAIL "it hears though it may not" || say PASS "not allowed, it hears nothing"
+asked && say INFO "and it's asked again by itself" || say INFO "and it isn't asked again by itself"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+(sleep 3; tccutil reset AudioCapture "$id") & hear asked-again EARS_ASK=1; asked && say PASS "Ask again brings the question back while it runs" || say FAIL "Ask again brings no question"
+calm; make "$test" ""; allow "$(hash)"; make "$test" "$same"
+hear from-old && say INFO "allowed for a version signed the old way: hears" || say INFO "allowed for a version signed the old way: deaf"
+asked && say PASS "and it's asked anew" || say FAIL "and it isn't asked anew"
+for p in asked-again from-old; do picture $p; done
 exit $bad

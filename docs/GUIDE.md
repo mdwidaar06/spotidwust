@@ -84,6 +84,10 @@ clearly you see it. With *Colours from MilkDrop* the app's buttons, highlights a
 **Too much for your computer?** Fewer pictures a second (*Settings → Visualisers*) or Performance on Low
 (*Settings → App*) make it lighter at once.
 
+**Still on a Mac?** With Spotify Soloist, macOS (14.2 or newer) asks whether Spotidwid may record the sound of your computer.
+Press *Allow*: it's only for the visualisers, and nothing is kept. If you said no, Spotidwid shows *Ask again*, or turn it on in
+*System Settings → Privacy & Security → Screen & System Audio Recording*.
+
 ## Lyrics
 
 They come from Spotify, or else from LRCLIB, a free library of lyrics. Click a line to jump to it. In the full-screen
@@ -128,6 +132,9 @@ with a real Jam yet, and it can stop working any time. You need Premium.
 </p>
 
 - **Pop-out player** (Ctrl Shift P): stays on top of your other windows. The queue and the lyrics pull down from it.
+- **Menu bar player** (Mac): click Spotidwid's icon at the top of the screen. *Settings → App → Menu bar* puts the song's name
+  beside the icon, and says how long it may be and what a click opens. If the icon disappears, the menu bar is full:
+  choose a shorter name.
 - **Winamp player** (Ctrl M): the classic, with `.wsz` skins. Its text uses the skin's own letters. Add several skins at once in Settings, Player, or drop them on the window, and press K in the player for the next one.
 
 ## Updates

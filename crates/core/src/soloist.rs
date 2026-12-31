@@ -25,6 +25,7 @@ pub use wishes::{Wishes, BEST, LEVELS};
 use crate::analysis::Analyzer;
 use crate::Transport;
 use ears::Ears;
+pub use ears::ask_again as ask_to_hear;
 use crate::events::{Event, Events};
 use crate::secrets::{self, Secret};
 use anyhow::{bail, ensure, Context, Result};

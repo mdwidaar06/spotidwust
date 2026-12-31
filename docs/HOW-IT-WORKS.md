@@ -174,6 +174,7 @@ SPOTIDWID_DEMO=1 cargo run -p spotidwid
 |---|---|---|
 | `native-ci.yml` | Every push | Lints, tests and builds on Windows, Mac and Linux |
 | `native-smoke.yml` | Every push that changes the app | Starts it on a real Windows and Mac desktop, clicks around, and keeps pictures |
+| `mac-ears.yml` | When the listening on a Mac changes | Whether the visualisers hear another program there, and still do after an update |
 | `native-measure.yml` | By hand, or when the test itself changes | Start time, memory and processor time on Windows, next to the last version |
 | `release.yml` | When the version changes | Builds the installers, installs and removes one, and publishes them |
 

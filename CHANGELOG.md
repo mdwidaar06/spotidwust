@@ -4,6 +4,23 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [Next]
+
+A player in the Mac's menu bar, the song's name beside it, and visualisers that keep working on a Mac.
+
+### New
+- **On a Mac, a click on Spotidwid's icon in the menu bar opens a player.** The cover, the song with its waveform, every
+  button, the volume, and the queue and lyrics. Click anywhere else and it's gone. A right-click still has the menu.
+- **The song's name in the Mac's menu bar.** Settings → App → *Menu bar*: the song, the artist or both, how long it may
+  be, whether it stays while paused, and what a click opens. It's off until you choose it.
+
+### Fixed
+- **The visualisers and MilkDrop on a Mac with Spotify Soloist.** They stood still because the Mac didn't let Spotidwid
+  hear the music: it forgot your permission with every update. After this update it asks one more time; press *Allow*,
+  and later updates keep it.
+- **If they still can't hear the music, Spotidwid says so,** with a button that makes the Mac ask again and one that opens
+  the right place in System Settings.
+
 ## [0.9.4] - 2026-12-29
 
 ### Fixed
