@@ -48,12 +48,18 @@ hear() { # hear <name> [VAR=value]...
 picture() { [ -f "$work/screen-$1.png" ] || return 0; sips -s format jpeg -s formatOptions 60 -Z 900 "$work/screen-$1.png" --out "$work/$1.jpg" > /dev/null; echo "base64 $1.jpg"; base64 -i "$work/$1.jpg" | fold -w 4000; echo "end $1.jpg"; }
 hash() { codesign -d -r- "$app" 2>&1 | sed -n 's/^#* *designated => //p'; }
 
+# An open question of macOS holds up everybody who asks after it.
+calm() { pkill -x ears; pkill -x afplay; killall UserNotificationCenter tccd 2> /dev/null; sudo killall coreaudiod 2> /dev/null; sleep 3; }
+
 test="$1"; same="identifier \"$id\""
-echo "== from here"; EARS_SOUND="$work/tone.wav" perl -e 'alarm 25; exec @ARGV' "$test" a_program_is_heard --ignored --nocapture 2>&1 | grep -E 'programs|hears|step'
-make "$test" "$same"; hear unasked && say INFO "it hears without being allowed" || say INFO "silence before it's allowed"
-allow "$(hash)"; hear allowed && say PASS "it hears once it's allowed" || say FAIL "it's allowed and hears nothing"
-hear output EARS_OUTPUT=1 && say INFO "with the speakers: hears" || say INFO "with the speakers: nothing"
-hear no-auto EARS_NO_AUTO=1 && say INFO "without the automatic start: hears" || say INFO "without the automatic start: nothing"
-hear both EARS_NO_AUTO=1 EARS_OUTPUT=1 && say INFO "with both: hears" || say INFO "with both: nothing"
-for p in unasked allowed output; do picture $p; done
+make "$test" ""; old="$(hash)"; allow "$old"; calm
+hear allowed && say PASS "it hears once it's allowed" || say FAIL "it's allowed and hears nothing"
+calm; hear with-speakers EARS_OUTPUT=1 && say INFO "with the speakers: hears" || say INFO "with the speakers: nothing"
+calm; make "$test" ""; hear updated-as-before && say INFO "an update signed as before still hears" || say INFO "an update signed as before is deaf"
+calm; make "$test" "$same"; hear from-old && say INFO "allowed for an old version: hears" || say INFO "allowed for an old version: deaf"
+allow "$(hash)"; calm; hear named && say PASS "signed by its name it hears" || say FAIL "signed by its name it's deaf"
+calm; make "$test" "$same"; hear named-updated && say PASS "and an update of that still hears" || say FAIL "and an update of that is deaf"
+sqlite3 "$db" "delete from access where client='$id'"; calm
+hear unasked && say INFO "it hears without being asked" || say INFO "it's asked first"
+for p in allowed updated-as-before from-old unasked; do picture $p; done
 exit $bad
