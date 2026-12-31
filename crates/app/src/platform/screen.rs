@@ -81,6 +81,18 @@ pub fn filled_by(window: &dyn iced::window::Window) -> bool {
     near(window.origin.x, free.origin.x) && near(window.origin.y, free.origin.y) && near(window.size.width, free.size.width) && near(window.size.height, free.size.height)
 }
 
+/// Over everything, also on other desktops and over an app in full screen, as
+/// what opens under the menu bar is on a Mac.
+#[allow(unused_variables)]
+pub fn in_front(window: &dyn iced::window::Window) {
+    #[cfg(target_os = "macos")]
+    if let Some(w) = native(window) {
+        use objc2_app_kit::{NSPopUpMenuWindowLevel, NSWindowCollectionBehavior as On};
+        w.setLevel(NSPopUpMenuWindowLevel);
+        w.setCollectionBehavior(On::CanJoinAllSpaces | On::FullScreenAuxiliary | On::Transient | On::IgnoresCycle);
+    }
+}
+
 /// Whether nothing of a window can be seen: others cover it, the app is
 /// hidden, or it's on another desktop. Only Macs say so.
 #[allow(unused_variables)]

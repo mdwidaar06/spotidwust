@@ -10,6 +10,10 @@
 //! The window never resizes frame by frame: to open the drawer it grows
 //! first and the drawer then slides out on a spring; to close it the drawer
 //! slides back and the window shrinks after.
+//!
+//! On a Mac the same window also opens under the menu bar's icon, taller and
+//! with the big cover (`Drawer::bar`). It closes when anything else is
+//! clicked, always has the same size, and what's in it slides over the cover.
 use super::library::{Crossing, Lib, Payload, Target};
 use super::panel::LyricsGeom;
 use super::saving::is_song;
@@ -25,7 +29,7 @@ use iced::widget::scrollable::Viewport;
 use iced::{window, Point, Rectangle, Size, Subscription, Task};
 use spotidwid_core::queue::{Item, List};
 use spotidwid_core::Transport;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // --- Sizes, shared with the view ----------------------------------------------------
 
@@ -45,6 +49,13 @@ pub const DRAWER: f32 = EXPANDED - 2.0 * MARGIN - CARD - GAP;
 pub const DRAWER_PAD: f32 = 8.0;
 /// The line under the lyrics ("Lyrics from …").
 pub const DRAWER_FOOT: f32 = 26.0;
+/// The height of the one under the menu bar's icon.
+pub const BAR: f32 = 548.0;
+/// Its padding, and the side of its big cover: the room for the queue and the lyrics, too.
+pub const BAR_PAD: f32 = DRAWER_PAD * 2.0;
+pub const STAGE: f32 = DRAWER - 2.0 * DRAWER_PAD;
+/// A click on the icon takes the focus away, which closes it: it isn't opened again by the same click.
+const SAME_CLICK: Duration = Duration::from_millis(350);
 /// Lyrics in the drawer are a little smaller than in the panel.
 pub const LYRICS_SIZE: f32 = 18.0;
 /// Room kept free under the window for a taskbar when the drawer opens.
@@ -78,6 +89,20 @@ fn corner(size: InterfaceSize) -> window::Position {
     })
 }
 
+/// Where the menu bar's icon is, in points: its middle, the bar's lower edge, and the screen's two sides.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Icon {
+    pub middle: f32,
+    pub below: f32,
+    pub sides: (f32, f32),
+}
+
+/// The left upper corner of a window `width` wide under it: in the middle, but not over the screen's edge.
+fn under(icon: Icon, width: f32) -> Point {
+    let (left, right) = icon.sides;
+    Point::new((icon.middle - width / 2.0).min(right - width).max(left), icon.below)
+}
+
 /// The window, sized for the drawer in or out.
 pub fn settings(prefs: &WidgetPrefs, size: InterfaceSize, height: f32) -> window::Settings {
     #[allow(unused_mut)]
@@ -106,9 +131,9 @@ pub fn settings(prefs: &WidgetPrefs, size: InterfaceSize, height: f32) -> window
 
 /// Where the drawer's queue shows in the window, pushed up by `hidden` px
 /// while the drawer slides, and scrolled down by `offset`.
-pub fn drawer_queue(hidden: f32, offset: f32) -> Area {
+pub fn drawer_queue(bar: bool, hidden: f32, offset: f32) -> Area {
     let inset = MARGIN + DRAWER_PAD;
-    let top = MARGIN + CARD + GAP + DRAWER_PAD - hidden;
+    let top = if bar { MARGIN + BAR_PAD } else { MARGIN + CARD + GAP + DRAWER_PAD } - hidden;
     Area { bounds: Rectangle::new(Point::new(inset, top), Size::new(WIDTH - 2.0 * inset, DRAWER - 2.0 * DRAWER_PAD)), offset }
 }
 
@@ -155,6 +180,8 @@ pub enum Effect {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Drawer {
+    /// The one under the menu bar's icon: there's always room.
+    pub bar: bool,
     pub phase: Phase,
     pub tab: DrawerTab,
     /// How far out it is: 0 tucked under the card, 1 all the way down.
@@ -165,7 +192,7 @@ impl Drawer {
     pub fn new(open: bool, tab: DrawerTab) -> Self {
         let v = if open { 1.0 } else { 0.0 };
         // Close to critically damped: a sheet that wobbles looks loose.
-        Self { phase: if open { Phase::Open } else { Phase::Closed }, tab, slide: Spring::with(v, 280.0, 31.0) }
+        Self { bar: false, phase: if open { Phase::Open } else { Phase::Closed }, tab, slide: Spring::with(v, 280.0, 31.0) }
     }
 
     /// Out (or on its way out).
@@ -182,6 +209,11 @@ impl Drawer {
     pub fn open(&mut self, tab: DrawerTab, motion: bool) -> Effect {
         self.tab = tab;
         match self.phase {
+            Phase::Closed if self.bar => {
+                self.phase = Phase::Open;
+                glide(motion, &mut self.slide, 1.0);
+                Effect::None
+            }
             Phase::Closed => {
                 self.phase = Phase::Growing;
                 Effect::Grow
@@ -206,7 +238,7 @@ impl Drawer {
             Phase::Open | Phase::Growing => {
                 self.phase = Phase::Closed;
                 self.slide.snap(0.0);
-                Effect::Shrink
+                self.shrink()
             }
             Phase::Closed | Phase::Closing => Effect::None,
         }
@@ -245,9 +277,13 @@ impl Drawer {
         self.slide.step(dt);
         if self.phase == Phase::Closing && self.slide.settled() {
             self.phase = Phase::Closed;
-            return Effect::Shrink;
+            return self.shrink();
         }
         Effect::None
+    }
+
+    fn shrink(&self) -> Effect {
+        if self.bar { Effect::None } else { Effect::Shrink }
     }
 
     /// Motion turned off: straight to where it was going.
@@ -258,7 +294,9 @@ impl Drawer {
 
     /// The window height this phase needs.
     pub fn window_height(&self) -> f32 {
-        if self.phase == Phase::Closed {
+        if self.bar {
+            BAR
+        } else if self.phase == Phase::Closed {
             collapsed()
         } else {
             EXPANDED
@@ -294,6 +332,10 @@ pub struct Widget {
     position: Option<Point>,
     /// Where it was before it moved up to make room for the drawer.
     lifted: Option<Point>,
+    /// The pop-out player was open before the one under the menu bar's icon: it comes back after.
+    again: bool,
+    /// When the one under the icon closed because something else was clicked.
+    left: Option<Instant>,
 }
 
 impl Widget {
@@ -311,7 +353,14 @@ impl Widget {
             dragging: false,
             position: prefs.position.map(|(x, y)| Point::new(x, y)),
             lifted: None,
+            again: false,
+            left: None,
         }
+    }
+
+    /// It's the one under the menu bar's icon, and open.
+    pub fn in_bar(&self) -> bool {
+        self.id.is_some() && self.drawer.bar
     }
 
     /// Open and not minimised.
@@ -339,6 +388,8 @@ impl Widget {
 pub enum Wgt {
     /// Open the pop-out player, or close it when it is open (Ctrl Shift P).
     Toggle,
+    /// The menu bar's icon was clicked: open the player under it, or close it.
+    Bar(Icon),
     /// Where the window is and the size of the screen it is on, asked for
     /// when the drawer opens.
     Room(Option<Point>, Option<Size>),
@@ -383,7 +434,9 @@ pub enum Wgt {
 impl App {
     /// Each window's title.
     pub fn title(&self, window: window::Id) -> String {
-        if self.widget.id == Some(window) {
+        if self.widget.id == Some(window) && self.widget.drawer.bar {
+            "Menu bar player · Spotidwid".into()
+        } else if self.widget.id == Some(window) {
             "Pop-out player · Spotidwid".into()
         } else {
             "Spotidwid".into()
@@ -399,10 +452,24 @@ impl App {
         let motion = self.motion_on();
         match message {
             Wgt::Toggle => {
+                if self.widget.in_bar() {
+                    // Asked for from there: the pop-out player takes its place.
+                    self.widget.again = true;
+                    return self.close_widget();
+                }
                 return if self.widget.id.is_some() { self.close_widget() } else { self.open_widget() };
             }
+            Wgt::Bar(icon) => {
+                if self.widget.in_bar() {
+                    return self.close_widget();
+                }
+                if self.widget.left.take().is_some_and(|at| at.elapsed() < SAME_CLICK) {
+                    return Task::none();
+                }
+                return self.open_bar(icon);
+            }
             Wgt::Room(at, screen) => {
-                if let (Some(at), None) = (at, self.widget.lifted) {
+                if let (Some(at), None, false) = (at, self.widget.lifted, self.widget.drawer.bar) {
                     self.widget.position = Some(at);
                 }
                 if self.widget.drawer.phase == Phase::Growing {
@@ -423,7 +490,7 @@ impl App {
                 }
             }
             Wgt::Drag => {
-                if let Some(id) = self.widget.id {
+                if let Some(id) = self.widget.id.filter(|_| !self.widget.drawer.bar) {
                     // Moved by hand: it stays where it is put, also when the drawer closes.
                     self.widget.lifted = None;
                     return window::drag(id);
@@ -512,6 +579,30 @@ impl App {
         Task::batch([open, icon, self.drawer_follow(), self.widget_art()])
     }
 
+    /// The player under the menu bar's icon.
+    fn open_bar(&mut self, icon: Icon) -> Task<Message> {
+        // One small player at a time: the pop-out player makes room, and comes back after.
+        let before = self.widget.id;
+        let shut = match before {
+            Some(id) => self.shut_widget_at(id, None),
+            None => Task::none(),
+        };
+        let mut widget = Widget::new(&self.prefs.widget);
+        widget.again = before.is_some();
+        widget.drawer = Drawer { bar: true, ..Drawer::new(false, self.prefs.widget.tab) };
+        let (id, open) = window::open(window::Settings {
+            position: window::Position::Specific(under(icon, WIDTH * self.interface_scale())),
+            level: window::Level::AlwaysOnTop,
+            ..settings(&self.prefs.widget, self.prefs.interface_size, BAR)
+        });
+        widget.id = Some(id);
+        self.widget = widget;
+        let open = open.then(window::scale_factor).map(|scale| Message::Widget(Wgt::Window(window::Event::Rescaled(scale))));
+        // In front of everything, with the keys: a click elsewhere then closes it.
+        let front = window::run(id, crate::platform::screen::in_front).discard();
+        Task::batch([shut.chain(open).chain(front).chain(window::gain_focus(id)), self.panel_follow_song()])
+    }
+
     /// Closes the pop-out player, once its place is known: not every window
     /// manager reports moves.
     fn close_widget(&mut self) -> Task<Message> {
@@ -521,6 +612,19 @@ impl App {
 
     fn shut_widget(&mut self, at: Option<Point>) -> Task<Message> {
         let Some(id) = self.widget.id else { return Task::none() };
+        if !self.widget.drawer.bar {
+            return self.shut_widget_at(id, at);
+        }
+        if self.widget.dragging {
+            self.drag = None;
+        }
+        let (again, left) = (self.widget.again, self.widget.left);
+        self.widget = Widget { left, ..Widget::new(&self.prefs.widget) };
+        let close = window::close(id);
+        if again { Task::batch([close, self.open_widget()]) } else { close }
+    }
+
+    fn shut_widget_at(&mut self, id: window::Id, at: Option<Point>) -> Task<Message> {
         // Lifted for the drawer: next time it opens where it was before.
         if let Some(at) = self.widget.lifted.or(at) {
             self.prefs.widget.position = Some((at.x, at.y));
@@ -537,6 +641,7 @@ impl App {
 
     fn widget_window(&mut self, event: window::Event) -> Task<Message> {
         match event {
+            window::Event::Moved(_) if self.widget.drawer.bar => {}
             window::Event::Moved(p) => {
                 // Told in the window's own scaled pixels; kept in the screen's, as it is asked for.
                 let p = Point::new(p.x * self.interface_scale(), p.y * self.interface_scale());
@@ -558,6 +663,10 @@ impl App {
                 self.widget.focused = true;
                 self.widget.minimized = false;
             }
+            window::Event::Unfocused if self.widget.in_bar() && self.widget.focused => {
+                self.widget.left = Some(Instant::now());
+                return self.shut_widget(None);
+            }
             window::Event::Unfocused => self.widget.focused = false,
             window::Event::CloseRequested => return self.close_widget(),
             // Closed by the system.
@@ -575,7 +684,9 @@ impl App {
     /// The drawer changed: remember it, resize the window if needed, and
     /// fetch what it shows.
     fn after_drawer(&mut self, effect: Effect) -> Task<Message> {
-        self.prefs.widget.drawer = self.widget.drawer.is_open();
+        if !self.widget.drawer.bar {
+            self.prefs.widget.drawer = self.widget.drawer.is_open();
+        }
         self.prefs.widget.tab = self.widget.drawer.tab;
         Task::batch([self.drawer_effect(effect), self.drawer_follow()])
     }
@@ -713,6 +824,9 @@ impl App {
                 if self.widget.dragging && self.drag.take().is_some() {
                     return Task::none();
                 }
+                if self.widget.in_bar() && !self.widget.drawer.is_open() {
+                    return self.close_widget();
+                }
                 let effect = self.widget.drawer.close(motion);
                 return self.after_drawer(effect);
             }
@@ -795,7 +909,7 @@ impl App {
             return None;
         }
         if self.widget.queue_shown() {
-            let area = drawer_queue(self.widget.drawer.hidden(), self.widget.queue_offset);
+            let area = drawer_queue(self.widget.drawer.bar, self.widget.drawer.hidden(), self.widget.queue_offset);
             if let Some(target) = area.content_y(at).and_then(|y| crate::view::queue_drop_at(self, y)) {
                 return Some(target);
             }
@@ -849,6 +963,19 @@ mod tests {
         assert_eq!(settle(&mut d), Effect::None);
         assert_eq!(d.phase, Phase::Open);
         assert!(d.hidden() < 0.5);
+    }
+
+    #[test]
+    fn under_the_menu_bar_it_keeps_its_size_and_stays_on_the_screen() {
+        let mut d = Drawer { bar: true, ..Drawer::new(false, DrawerTab::Queue) };
+        assert_eq!((d.press_tab(DrawerTab::Lyrics, true), d.phase, d.window_height()), (Effect::None, Phase::Open, BAR));
+        assert_eq!((settle(&mut d), d.press_tab(DrawerTab::Lyrics, true)), (Effect::None, Effect::None));
+        assert_eq!((settle(&mut d), d.phase, d.window_height()), (Effect::None, Phase::Closed, BAR));
+        let icon = |middle| Icon { middle, below: 25.0, sides: (0.0, 1440.0) };
+        assert_eq!(under(icon(800.0), 380.0), Point::new(610.0, 25.0));
+        assert_eq!((under(icon(1400.0), 380.0).x, under(icon(10.0), 380.0).x), (1060.0, 0.0));
+        let q = drawer_queue(true, 0.0, 0.0).bounds;
+        assert!(q.y + q.height < BAR - 170.0, "the controls have their room");
     }
 
     #[test]
@@ -933,12 +1060,12 @@ mod tests {
 
     #[test]
     fn the_drawer_queue_sits_under_the_card() {
-        let q = drawer_queue(0.0, 0.0);
+        let q = drawer_queue(false, 0.0, 0.0);
         assert_eq!(q.bounds.y, MARGIN + CARD + GAP + DRAWER_PAD);
         assert!((q.bounds.y + q.bounds.height - (EXPANDED - MARGIN - DRAWER_PAD)).abs() < 0.01, "ends at the drawer's padding");
         assert_eq!(q.content_y(Point::new(WIDTH / 2.0, q.bounds.y + 10.0)), Some(10.0));
         // Scrolled, and pushed up while it slides.
-        let q = drawer_queue(30.0, 100.0);
+        let q = drawer_queue(false, 30.0, 100.0);
         assert_eq!(q.content_y(Point::new(WIDTH / 2.0, MARGIN + CARD + GAP + DRAWER_PAD - 30.0)), Some(100.0));
         assert_eq!(q.content_y(Point::new(WIDTH / 2.0, MARGIN + CARD - 40.0)), None, "the card isn't the queue");
     }

@@ -306,6 +306,10 @@ pub enum Set {
     Shade(Shade),
     Design(Design),
     WindowButtons(WindowButtons),
+    BarText(crate::prefs::BarText),
+    BarLength(crate::prefs::BarLength),
+    BarPaused(bool),
+    BarClick(crate::prefs::BarClick),
     Look(Look),
     Typeface(Typeface),
     /// A font of your own in place of the typeface.
@@ -598,6 +602,19 @@ impl App {
                 self.prefs.window_buttons = buttons;
                 crate::platform::frame::set_maximize_button(self.maximize_button());
             }
+            Set::BarText(text) => {
+                self.prefs.menu_bar.text = text;
+                self.say_in_menu_bar();
+            }
+            Set::BarLength(length) => {
+                self.prefs.menu_bar.length = length;
+                self.say_in_menu_bar();
+            }
+            Set::BarPaused(on) => {
+                self.prefs.menu_bar.paused = on;
+                self.say_in_menu_bar();
+            }
+            Set::BarClick(click) => self.prefs.menu_bar.click = click,
             Set::Look(look) => self.prefs.look = look,
             Set::Typeface(face) => {
                 self.prefs.typeface = face;

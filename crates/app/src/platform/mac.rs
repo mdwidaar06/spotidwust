@@ -5,7 +5,7 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker};
-use objc2_app_kit::{NSApplication, NSApplicationWillTerminateNotification, NSWindowDidChangeOcclusionStateNotification, NSWorkspace};
+use objc2_app_kit::{NSApplication, NSApplicationWillTerminateNotification, NSScreen, NSWindowDidChangeOcclusionStateNotification, NSWorkspace};
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName};
 use std::ptr::NonNull;
 use std::sync::Arc;
@@ -47,6 +47,18 @@ pub fn attach(core: Arc<spotidwid_core::Core>) {
             }
         }
     }
+}
+
+/// Where the menu bar's icon is, in points. It's told in the pixels of its own screen.
+pub fn icon_at(rect: tray_icon::Rect) -> Option<crate::app::widget::Icon> {
+    let screens = NSScreen::screens(MainThreadMarker::new()?);
+    screens.iter().find_map(|screen| {
+        let (scale, frame) = (screen.backingScaleFactor(), screen.frame());
+        let middle = (rect.position.x + f64::from(rect.size.width) / 2.0) / scale;
+        let sides = (frame.origin.x, frame.origin.x + frame.size.width);
+        let below = (rect.position.y + f64::from(rect.size.height)) / scale;
+        (middle >= sides.0 && middle < sides.1).then_some(crate::app::widget::Icon { middle: middle as f32, below: below as f32, sides: (sides.0 as f32, sides.1 as f32) })
+    })
 }
 
 fn watch(name: &NSNotificationName, tell: impl Fn() + 'static) {

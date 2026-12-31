@@ -29,6 +29,14 @@ const DEAF: (Duration, Duration) = (Duration::from_secs(6), Duration::from_secs(
 type Create = unsafe extern "C-unwind" fn(*const CATapDescription, *mut AudioObjectID) -> i32;
 type Destroy = unsafe extern "C-unwind" fn(AudioObjectID) -> i32;
 
+/// In the test: what it does next, to see where it gets stuck.
+macro_rules! step {
+    ($what:expr) => {
+        #[cfg(test)]
+        eprintln!("step {:?}: {}", Instant::now(), $what);
+    };
+}
+
 /// What older Macs don't have is looked up, as an app that names it wouldn't start there.
 fn function(name: &CStr) -> Option<NonNull<c_void>> {
     // SAFETY: it looks through what is loaded already.
@@ -215,6 +223,7 @@ impl Capture {
             wish.UUID().UUIDString()
         };
         let mut tap = 0;
+        step!("the tap");
         // SAFETY: both live through the call.
         fine(unsafe { create(&*wish, &mut tap) }, "macOS gave no tap")?;
         let mut capture = Self { tap, destroy, device: 0, hands: None, hearing: std::ptr::null_mut(), sound: Arc::default() };
@@ -229,11 +238,13 @@ impl Capture {
         }
 
         // A device that only this program sees, with nothing but the tap in it.
+        step!("the device");
         let about = device(&name);
         // SAFETY: a dictionary is the same thing to both of Apple's libraries.
         let about: &CFDictionary = unsafe { &*Retained::as_ptr(&about).cast() };
         // SAFETY: both live through the call.
         fine(unsafe { AudioHardwareCreateAggregateDevice(about, NonNull::from(&mut capture.device)) }, "macOS made no device for the tap")?;
+        step!("its size");
         let (at_once, frames) = (address(kAudioDevicePropertyBufferFrameSize), AT_ONCE);
         // SAFETY: as above. If it won't, the sound comes in other pieces.
         unsafe { AudioObjectSetPropertyData(capture.device, NonNull::from(&at_once), 0, std::ptr::null(), size_of::<u32>() as u32, NonNull::from(&frames).cast()) };
@@ -246,12 +257,14 @@ impl Capture {
             frames: Vec::with_capacity(2 * AT_ONCE as usize),
             sound: capture.sound.clone(),
         }));
+        step!("what it calls");
         // SAFETY: `hearing` stays until the device has stopped.
         fine(unsafe { AudioDeviceCreateIOProcID(capture.device, Some(hand_on), capture.hearing.cast(), NonNull::from(&mut capture.hands)) }, "the tap can't be read")?;
         Ok(capture)
     }
 
     fn start(&self) -> Result<(), String> {
+        step!("the start");
         // SAFETY: the device is ours.
         fine(unsafe { AudioDeviceStart(self.device, self.hands) }, "the tap doesn't start")
     }
@@ -272,10 +285,31 @@ fn device(tap: &NSString) -> Retained<NSDictionary<NSString, AnyObject>> {
     let part = NSDictionary::<NSString, AnyObject>::from_retained_objects(&[&*key(kAudioSubTapUIDKey), &*key(kAudioSubTapDriftCompensationKey)], &[text(&tap.to_string()), yes()]);
     let parts: Retained<AnyObject> = NSArray::from_retained_slice(&[part]).into_super().into();
     let unlike = format!("com.dwidar.spotidwid.ears.{}.{}", std::process::id(), MADE.fetch_add(1, Relaxed));
-    NSDictionary::from_retained_objects(
-        &[&*key(kAudioAggregateDeviceNameKey), &*key(kAudioAggregateDeviceUIDKey), &*key(kAudioAggregateDeviceIsPrivateKey), &*key(kAudioAggregateDeviceTapAutoStartKey), &*key(kAudioAggregateDeviceTapListKey)],
-        &[text("Spotidwid's visualisers"), text(&unlike), yes(), yes(), parts],
-    )
+    let auto = any(NSNumber::new_bool(std::env::var_os("EARS_NO_AUTO").is_none()));
+    let mut keys = vec![key(kAudioAggregateDeviceNameKey), key(kAudioAggregateDeviceUIDKey), key(kAudioAggregateDeviceIsPrivateKey), key(kAudioAggregateDeviceTapAutoStartKey), key(kAudioAggregateDeviceTapListKey)];
+    let mut values = vec![text("Spotidwid's visualisers"), text(&unlike), yes(), auto, parts];
+    if let Some(output) = std::env::var_os("EARS_OUTPUT").and_then(|_| output()) {
+        let part = NSDictionary::<NSString, AnyObject>::from_retained_objects(&[&*key(kAudioSubDeviceUIDKey)], &[text(&output)]);
+        keys.extend([key(kAudioAggregateDeviceMainSubDeviceKey), key(kAudioAggregateDeviceSubDeviceListKey), key(kAudioAggregateDeviceIsStackedKey)]);
+        values.extend([text(&output), NSArray::from_retained_slice(&[part]).into_super().into(), any(NSNumber::new_bool(false))]);
+    }
+    let keys: Vec<&NSString> = keys.iter().map(|key| &**key).collect();
+    NSDictionary::from_retained_objects(&keys, &values)
+}
+
+/// The name of the speakers in use.
+fn output() -> Option<String> {
+    let (asked, mut device, mut size) = (address(kAudioHardwarePropertyDefaultOutputDevice), 0 as AudioObjectID, size_of::<AudioObjectID>() as u32);
+    // SAFETY: all of these live through the call and have the sizes given.
+    let status = unsafe { AudioObjectGetPropertyData(kAudioObjectSystemObject as AudioObjectID, NonNull::from(&asked), 0, std::ptr::null(), NonNull::from(&mut size), NonNull::from(&mut device).cast()) };
+    fine(status, "no speakers").ok()?;
+    let (asked, mut name, mut size) = (address(kAudioDevicePropertyDeviceUID), std::ptr::null_mut::<NSString>(), size_of::<*mut NSString>() as u32);
+    // SAFETY: as above. What comes is a string that's ours to let go.
+    unsafe {
+        let status = AudioObjectGetPropertyData(device, NonNull::from(&asked), 0, std::ptr::null(), NonNull::from(&mut size), NonNull::from(&mut name).cast());
+        fine(status, "speakers without a name").ok()?;
+        Retained::from_raw(name).map(|name| name.to_string())
+    }
 }
 
 /// Listens until it's closed. What fails is tried again, less and less often.

@@ -39,6 +39,13 @@ try() {
   open -n "${vars[@]}" --stdout "$out/$name.log" --stderr "$out/$name.log" "$app"
   local pid=""; for _ in $(seq 20); do sleep 1; pid="$(pgrep -nf "$bin")"; [ -z "$pid" ] || break; done
   sleep 15
+  if [ -n "${CLICK:-}" ]; then
+    # A click on its icon in the menu bar, as a person would.
+    osascript -e 'tell application "System Events" to tell (first process whose unix id is '"$pid"') to click menu bar item 1 of menu bar 2' && say PASS "$name: its icon can be clicked" || say FAIL "$name: its icon can't be clicked"
+    sleep 4
+    osascript -e 'tell application "System Events" to tell (first process whose unix id is '"$pid"') to get {name, position, size} of windows' | tee "$out/$name-windows.txt"
+    grep -q 'Menu bar player' "$out/$name-windows.txt" && say PASS "$name: the player opens under it" || say FAIL "$name: no player opens under it"
+  fi
   screencapture -x "$out/$name.png"
   if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then
     # Processor time over ten seconds, and memory.
@@ -76,6 +83,8 @@ try settings "{\"ui\":{\"native\":{$window}}}" SPOTIDWID_DEMO=1 SPOTIDWID_DEMO_O
 try sound "{\"ui\":{\"native\":{$window}}}" SPOTIDWID_DEMO=1 SPOTIDWID_DEMO_OPEN=settings,sound
 try milkdrop "{\"ui\":{\"native\":{$window,\"motion\":\"on\",\"milk\":{\"preset\":\"library:Ocean/martin - extreme heat\",\"behind\":true,\"strength\":1.0,\"every\":0}}}}" SPOTIDWID_DEMO=1
 try small "{\"ui\":{\"native\":{$window,\"widget\":{\"position\":[610,80]}}}}" SPOTIDWID_DEMO=1 SPOTIDWID_DEMO_OPEN=mini,widget
+
+CLICK=1 try bar "{\"ui\":{\"native\":{$window,\"menu_bar\":{\"text\":\"both\"}}}}" SPOTIDWID_DEMO=1
 
 cp ~/Library/Logs/DiagnosticReports/spotidwid* "$out/" 2> /dev/null && say FAIL "macOS wrote crash reports"
 echo '=== Summary ==='; cat "$out/summary.txt"

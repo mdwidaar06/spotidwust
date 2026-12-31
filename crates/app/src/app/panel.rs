@@ -808,7 +808,7 @@ impl App {
     /// The big cover of the song playing, and of the next one, so the cover
     /// change to it never waits for (or shows a blurry stand-in of) its picture.
     fn want_art(&mut self) -> Task<Message> {
-        if !(self.panel.full || self.prefs.panel == Some(Panel::NowPlaying)) {
+        if !(self.panel.full || self.prefs.panel == Some(Panel::NowPlaying) || self.widget.in_bar()) {
             return Task::none();
         }
         let q = &self.queue;

@@ -44,6 +44,9 @@ pub enum Ext {
     MiniPlayer,
     /// Open or close the pop-out player.
     PopOut,
+    /// The menu bar's icon was clicked: the player under it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Bar(crate::app::widget::Icon),
 }
 
 static BUS: OnceLock<UnboundedSender<Ext>> = OnceLock::new();
@@ -82,6 +85,11 @@ pub fn on_a_screen(x: f32, y: f32, width: f32) -> bool {
 #[cfg(not(windows))]
 pub fn on_a_screen(_x: f32, _y: f32, _width: f32) -> bool {
     true
+}
+
+/// There's a menu bar with the app's icon in it. (Debug builds can say so to test its settings.)
+pub fn menu_bar() -> bool {
+    cfg!(target_os = "macos") || cfg!(debug_assertions) && std::env::var_os("SPOTIDWID_TEST_MENU_BAR").is_some()
 }
 
 /// The windowing system really hides a window that asks to be hidden.

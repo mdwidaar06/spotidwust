@@ -32,23 +32,28 @@ allow() { # allow <requirement of what was allowed>
   sqlite3 "$db" "delete from access where client='$id'; insert into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags) values ('kTCCServiceAudioCapture','$id',0,2,2,1,X'$req',0,'UNUSED',0);" || say FAIL "the permission couldn't be written"
   killall tccd 2> /dev/null; sleep 1
 }
-hear() {
-  : > "$work/log"; open -n -W --env "EARS_SOUND=$work/tone.wav" --stdout "$work/log" --stderr "$work/log" "$app" --args a_program_is_heard --ignored --nocapture &
-  local o=$!; for _ in $(seq 40); do kill -0 $o 2> /dev/null || break; sleep 1; [ "$_" != 6 ] || screencapture -x "$work/screen-$1.png"; done; kill $o 2> /dev/null; pkill -x ears
-  grep -E 'programs|hears|panicked' "$work/log" | sed "s/^/$1: /"
-  sqlite3 "$db" "select service,auth_value,length(csreq) from access where client='$id'" | sed "s/^/$1: permission /"
+hear() { # hear <name> [VAR=value]...
+  local name="$1"; shift; : > "$work/log"; : > "$work/err"
+  local vars=(--env "EARS_SOUND=$work/tone.wav"); for v in "$@"; do vars+=(--env "$v"); done
+  local since; since="$(date '+%Y-%m-%d %H:%M:%S')"
+  open -n -W "${vars[@]}" --stdout "$work/log" --stderr "$work/err" "$app" --args a_program_is_heard --ignored --nocapture 2> /dev/null &
+  local o=$! n; for n in $(seq 20); do kill -0 $o 2> /dev/null || break; sleep 1
+    if [ "$n" = 10 ]; then screencapture -x "$work/screen-$name.png"; pkill -0 -x ears && sample ears 1 2> /dev/null | grep -E 'ears|HAL|Audio|TCC|mach_msg|semaphore|xpc' | head -25 | cut -c1-150; fi
+  done; kill $o 2> /dev/null; pkill -x ears; wait $o 2> /dev/null
+  sed "s/^/$name: /" "$work/log" "$work/err" | grep -E 'programs|hears|panicked|step'
+  sqlite3 "$db" "select service,auth_value,length(csreq) from access where client='$id'" | sed "s/^/$name: permission /"
+  log show --start "$since" --style compact --predicate 'process == "tccd" and eventMessage contains "AudioCapture"' 2> /dev/null | cut -c1-330 | tail -8
   grep -q 'hears: Ok(true)' "$work/log"
 }
 picture() { [ -f "$work/screen-$1.png" ] || return 0; sips -s format jpeg -s formatOptions 60 -Z 900 "$work/screen-$1.png" --out "$work/$1.jpg" > /dev/null; echo "base64 $1.jpg"; base64 -i "$work/$1.jpg" | fold -w 4000; echo "end $1.jpg"; }
 hash() { codesign -d -r- "$app" 2>&1 | sed -n 's/^#* *designated => //p'; }
 
 test="$1"; same="identifier \"$id\""
-make "$test" ""; hear unasked && say INFO "it hears without being allowed" || say INFO "silence before it's allowed"
-old="$(hash)"; allow "$old"; hear allowed && say PASS "it hears once it's allowed" || say FAIL "it's allowed and hears nothing"
-make "$test" ""; hear updated-as-before && say INFO "an update signed as before still hears" || say INFO "an update signed as before is deaf"
-make "$test" "$same"; allow "$(hash)"; hear named && say PASS "signed by its name it hears" || say FAIL "signed by its name it's deaf"
-make "$test" "$same"; hear named-updated && say PASS "and an update of that still hears" || say FAIL "and an update of that is deaf"
-make "$test" "$same"; allow "$old"; hear from-old && say INFO "allowed for an old version: hears" || say INFO "allowed for an old version: deaf"
-tccutil reset AudioCapture "$id"; hear reset && say INFO "after a reset: hears" || say INFO "after a reset: silence"
-for p in unasked from-old reset; do picture $p; done
+echo "== from here"; EARS_SOUND="$work/tone.wav" perl -e 'alarm 25; exec @ARGV' "$test" a_program_is_heard --ignored --nocapture 2>&1 | grep -E 'programs|hears|step'
+make "$test" "$same"; hear unasked && say INFO "it hears without being allowed" || say INFO "silence before it's allowed"
+allow "$(hash)"; hear allowed && say PASS "it hears once it's allowed" || say FAIL "it's allowed and hears nothing"
+hear output EARS_OUTPUT=1 && say INFO "with the speakers: hears" || say INFO "with the speakers: nothing"
+hear no-auto EARS_NO_AUTO=1 && say INFO "without the automatic start: hears" || say INFO "without the automatic start: nothing"
+hear both EARS_NO_AUTO=1 EARS_OUTPUT=1 && say INFO "with both: hears" || say INFO "with both: nothing"
+for p in unasked allowed output; do picture $p; done
 exit $bad

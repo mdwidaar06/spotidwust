@@ -2,7 +2,7 @@
 use super::rows::{action, one_of, section, setting, switch};
 use crate::app::settings::Set;
 use crate::app::{App, Message};
-use crate::prefs::{Motion, Performance, WindowButtons};
+use crate::prefs::{BarClick, BarLength, BarText, Motion, Performance, WindowButtons};
 use crate::ui::theme;
 use crate::view::{account, keyed, updates};
 use iced::widget::{column, text};
@@ -27,9 +27,21 @@ pub fn tab(app: &App) -> iced::widget::Column<'_, Message> {
         setting("Performance", "Low stops blur and moving colour. Rich is the smoothest.", one_of(&Performance::ALL, p.performance, Performance::label, Set::Performance)),
         setting("In use now", "By Spotidwid, of all this computer has.", text(app.usage.words()).size(theme::T_BODY).color(theme::dim()).into()),
     ];
+    let bar = crate::platform::menu_bar().then(|| {
+        let bar = p.menu_bar;
+        let mut rows = vec![
+            setting("A click on the icon opens", "The player drops down from the menu bar. Right-click the icon for its menu.", one_of(&BarClick::ALL, bar.click, BarClick::label, Set::BarClick)),
+            setting("Beside the icon", "What the menu bar says about the song.", one_of(&BarText::ALL, bar.text, BarText::label, Set::BarText)),
+        ];
+        if bar.text != BarText::Off {
+            rows.push(setting("Length", "If the icon disappears, the menu bar is full: choose a shorter one.", one_of(&BarLength::ALL, bar.length, BarLength::label, Set::BarLength)));
+            rows.push(setting("Keep it while paused", "Off: only the icon stays while nothing plays.", switch(app, bar.paused, Set::BarPaused)));
+        }
+        section("Menu bar", rows)
+    });
     let help = vec![
         setting("Report a bug", "Opens a page on GitHub with the version filled in. You need a free account there, and everyone can read it.", action("Report", Message::OpenUrl(crate::app::report::page(app)))),
         shortcuts,
     ];
-    column![section("Window", window), section("Motion and performance", smooth), updates::part(app), section("Help", help), section("Account", account::settings(app))]
+    column![section("Window", window)].push(bar).extend([section("Motion and performance", smooth), updates::part(app), section("Help", help), section("Account", account::settings(app))])
 }

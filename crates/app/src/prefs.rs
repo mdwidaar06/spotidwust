@@ -1747,6 +1747,8 @@ pub struct Prefs {
     /// The folders the playlists are in, as Spotify had them last, and the open ones.
     pub folders: Vec<spotidwid_core::folders::Mark>,
     pub folders_open: Vec<String>,
+    /// The Mac's menu bar.
+    pub menu_bar: MenuBar,
     /// The pop-out player (Ctrl Shift P).
     pub widget: WidgetPrefs,
     pub milk: MilkPrefs,
@@ -1842,6 +1844,7 @@ impl Default for Prefs {
             pins: Vec::new(),
             folders: Vec::new(),
             folders_open: Vec::new(),
+            menu_bar: MenuBar::default(),
             widget: WidgetPrefs::default(),
             milk: MilkPrefs::default(),
             updates: UpdatePrefs::default(),
@@ -2095,6 +2098,115 @@ pub enum DrawerTab {
     Lyrics,
 }
 
+/// What the Mac's menu bar says beside the app's icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BarText {
+    #[default]
+    Off,
+    Song,
+    Artist,
+    Both,
+}
+
+impl BarText {
+    pub const ALL: [BarText; 4] = [BarText::Off, BarText::Song, BarText::Artist, BarText::Both];
+    pub fn label(self) -> &'static str {
+        match self {
+            BarText::Off => "Only the icon",
+            BarText::Song => "Song",
+            BarText::Artist => "Artist",
+            BarText::Both => "Both",
+        }
+    }
+}
+
+/// How much room that gets: a Mac hides what doesn't fit, the icon with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BarLength {
+    Short,
+    #[default]
+    Medium,
+    Long,
+}
+
+impl BarLength {
+    pub const ALL: [BarLength; 3] = [BarLength::Short, BarLength::Medium, BarLength::Long];
+    pub fn label(self) -> &'static str {
+        match self {
+            BarLength::Short => "Short",
+            BarLength::Medium => "Medium",
+            BarLength::Long => "Long",
+        }
+    }
+    fn letters(self) -> usize {
+        match self {
+            BarLength::Short => 16,
+            BarLength::Medium => 28,
+            BarLength::Long => 48,
+        }
+    }
+}
+
+/// What a click on the icon there opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BarClick {
+    #[default]
+    Player,
+    App,
+}
+
+impl BarClick {
+    pub const ALL: [BarClick; 2] = [BarClick::Player, BarClick::App];
+    pub fn label(self) -> &'static str {
+        match self {
+            BarClick::Player => "The player",
+            BarClick::App => "Spotidwid",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MenuBar {
+    pub text: BarText,
+    pub length: BarLength,
+    /// It stays while the music is paused.
+    pub paused: bool,
+    pub click: BarClick,
+}
+
+impl Default for MenuBar {
+    fn default() -> Self {
+        Self { text: BarText::Off, length: BarLength::Medium, paused: true, click: BarClick::Player }
+    }
+}
+
+impl MenuBar {
+    /// What it says of a song.
+    pub fn says(&self, song: &str, artist: &str, playing: bool) -> Option<String> {
+        if !playing && !self.paused {
+            return None;
+        }
+        let all = match self.text {
+            BarText::Off => return None,
+            BarText::Song => song.to_string(),
+            BarText::Artist => artist.to_string(),
+            BarText::Both if artist.is_empty() => song.to_string(),
+            BarText::Both => format!("{song} · {artist}"),
+        };
+        let all = all.split_whitespace().collect::<Vec<_>>().join(" ");
+        let most = self.length.letters();
+        if all.chars().count() <= most {
+            return (!all.is_empty()).then_some(all);
+        }
+        let cut: String = all.chars().take(most - 1).collect();
+        Some(format!("{}…", cut.trim_end_matches([' ', '·', ',', '-'])))
+    }
+}
+
 /// The pop-out player: a small window of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -2219,6 +2331,17 @@ impl Default for MilkPrefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_bar_says_what_was_chosen_and_no_more_than_fits() {
+        let says = |text, length, playing| MenuBar { text, length, paused: false, ..MenuBar::default() }.says("Paper Satellites", "The Quiet Arcade", playing);
+        assert_eq!(MenuBar::default().says("Paper Satellites", "The Quiet Arcade", true), None);
+        assert_eq!(says(BarText::Song, BarLength::Short, true).as_deref(), Some("Paper Satellites"));
+        assert_eq!(says(BarText::Both, BarLength::Short, true).as_deref(), Some("Paper Satellite…"));
+        assert_eq!(says(BarText::Both, BarLength::Long, true).as_deref(), Some("Paper Satellites · The Quiet Arcade"));
+        assert_eq!(says(BarText::Song, BarLength::Long, false), None, "paused");
+        assert_eq!(MenuBar { text: BarText::Artist, ..MenuBar::default() }.says("", "", true), None);
+    }
 
     #[test]
     fn round_trips_through_ui_json() {

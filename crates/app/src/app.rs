@@ -353,6 +353,8 @@ pub struct App {
     pub see_through: bool,
     started: Instant,
     tray: Option<platform::tray::Tray>,
+    /// What the Mac's menu bar says beside its icon.
+    bar_says: Option<String>,
     _keys: Option<platform::hotkeys::Keys>,
     pub demo: bool,
     /// The pop-out player: its window, while open, and its drawer.
@@ -616,6 +618,7 @@ impl App {
             screen_rate: None,
             bar_pressed: None,
             tray: None,
+            bar_says: None,
             _keys: None,
             demo: crate::demo::enabled(),
             widget,
@@ -973,7 +976,17 @@ impl App {
             glide(motion, spring, if on { 1.0 } else { 0.0 });
         }
         self.update_media();
+        self.say_in_menu_bar();
         Task::batch(tasks)
+    }
+
+    /// The song beside the icon in the Mac's menu bar, as chosen.
+    pub(crate) fn say_in_menu_bar(&mut self) {
+        let says = self.player.item.as_ref().and_then(|item| self.prefs.menu_bar.says(&item.name, &mini::artists(item), self.player.playing));
+        if let Some(tray) = self.tray.as_ref().filter(|_| says != self.bar_says) {
+            tray.set_text(says.as_deref());
+            self.bar_says = says;
+        }
     }
 
     fn update_media(&mut self) {
@@ -1415,6 +1428,7 @@ impl App {
                     self._keys = platform::hotkeys::register();
                 }
                 self.update_media();
+                self.say_in_menu_bar();
                 // Shaders are still being made for the first frames.
                 return Task::perform(tokio::time::sleep(Duration::from_secs(20)), |_| Message::Started);
             }
@@ -2081,6 +2095,9 @@ impl App {
             Ext::Volume(v) => return self.update(Message::VolumeCommit(v as f32)),
             Ext::MiniPlayer => return self.mini_update(Mini::Open),
             Ext::PopOut => return self.update(Message::Widget(Wgt::Toggle)),
+            // Before anything can play there's only the app itself to show.
+            Ext::Bar(_) if self.prefs.menu_bar.click == crate::prefs::BarClick::App || !self.auth.web && !self.demo => return self.external(Ext::Show),
+            Ext::Bar(icon) => return self.update(Message::Widget(Wgt::Bar(icon))),
         }
         Task::none()
     }

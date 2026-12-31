@@ -114,6 +114,7 @@ pub const INDEX: &[Entry] = &[
     at(Tab::Lyrics, "Word by word", "lyrics karaoke words syllable sync timed"),
     at(Tab::App, "Account", "sign out in spotify client id redirect address uri register authorize premium setup guide"),
     at(Tab::App, "Window buttons", "close minimise maximise mac windows traffic lights left right title bar"),
+    at(Tab::App, "Menu bar", "mac song name title artist beside icon top click player length paused"),
     at(Tab::App, "Close to the tray", "minimise hide window background"),
     at(Tab::App, "Song notifications", "toast alert"),
     at(Tab::App, "Collapse Your Library", "sidebar narrow icons"),
@@ -132,6 +133,9 @@ pub fn found(find: &str) -> impl Iterator<Item = &'static Entry> {
     let words: Vec<String> = find.split_whitespace().map(str::to_string).collect();
     INDEX.iter().filter(move |e| {
         let all = format!("{} {} {}", e.name, e.tab.label(), e.words).to_lowercase();
+        if e.name == "Menu bar" && !crate::platform::menu_bar() {
+            return false;
+        }
         // Each word typed starts a word of the setting's.
         words.iter().all(|w| all.split_whitespace().any(|word| word.starts_with(w.as_str())))
     })

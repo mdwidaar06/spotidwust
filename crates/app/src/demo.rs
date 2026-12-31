@@ -29,7 +29,7 @@ pub fn enabled() -> bool {
 /// Once the main window is up, opens what `SPOTIDWID_DEMO_OPEN` lists (demo
 /// mode only), for the window smoke test (`.github/workflows/native-smoke.yml`):
 /// `mini` switches to the mini player, `widget` opens the pop-out player
-/// (pinned unless settings.json says otherwise). For example `mini,widget`.
+/// (pinned unless settings.json says otherwise), `bar` the one under the Mac's menu bar. For example `mini,widget`.
 pub fn open_at_start(opened: Message) -> Task<Message> {
     let wanted = std::env::var("SPOTIDWID_DEMO_OPEN").unwrap_or_default();
     open_messages(&wanted).into_iter().fold(Task::done(opened), |task, message| task.chain(Task::done(message)))
@@ -40,6 +40,7 @@ fn open_messages(wanted: &str) -> Vec<Message> {
         .split(',')
         .filter_map(|what| match what.trim() {
             "mini" => Some(Message::Mini(Mini::Toggle)),
+            "bar" => Some(Message::Widget(Wgt::Bar(crate::app::widget::Icon { middle: 1000.0, below: 30.0, sides: (0.0, 1280.0) }))),
             "widget" => Some(Message::Widget(Wgt::Toggle)),
             // Setting Soloist up, with a made-up key: it stops where the user would pair it for a while.
             "soloist" => Some(Eng::SetUp.into()),

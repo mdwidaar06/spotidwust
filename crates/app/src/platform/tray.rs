@@ -1,4 +1,4 @@
-//! The tray icon: show, play/pause, next, previous, mini player, pop-out
+//! The tray icon (a click on a Mac's opens the player under it): show, play/pause, next, previous, mini player, pop-out
 //! player, quit.
 //!
 //! Windows and macOS want the tray created on the event-loop thread once
@@ -64,7 +64,12 @@ fn build(logo: Logo) -> Option<TrayIcon> {
         })
     }));
     TrayIconEvent::set_event_handler(Some(|event: TrayIconEvent| {
-        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = event {
+            #[cfg(target_os = "macos")]
+            if let Some(icon) = super::mac::icon_at(rect) {
+                return send(Ext::Bar(icon));
+            }
+            let _ = rect;
             send(Ext::Show);
         }
     }));
@@ -103,6 +108,16 @@ impl Tray {
         }
         #[cfg(target_os = "macos")]
         let _ = logo;
+    }
+
+    /// The words beside the icon. Only a Mac's menu bar has room for any.
+    pub fn set_text(&self, text: Option<&str>) {
+        #[cfg(target_os = "macos")]
+        if let Some(icon) = &self.icon {
+            icon.set_title(Some(text.map(|t| format!(" {t}")).unwrap_or_default()));
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = text;
     }
 
     pub fn set_tooltip(&self, text: &str) {

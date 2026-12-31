@@ -468,7 +468,7 @@ pub fn lyrics_body<'a>(app: &'a App, geom: LyricsGeom, surface: Surface) -> Elem
 /// The big cover, `size` wide: flat or tilted over its reflection, changing
 /// with the song as Settings say (see `gfx::cover3d`). Tilted, its box grows
 /// a little for the reflection, up to `max_height` (the cover shrinks to fit).
-fn big_cover<'a>(app: &'a App, size: f32, radius: f32, max_height: f32) -> Element<'a, Message> {
+pub(super) fn big_cover<'a>(app: &'a App, size: f32, radius: f32, max_height: f32) -> Element<'a, Message> {
     use crate::gfx::cover3d::{self, Art};
     use crate::prefs::CoverStyle;
     let radius = theme::round(radius);
