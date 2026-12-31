@@ -1,0 +1,30 @@
+name: Mac ears
+
+# Whether the visualisers hear another program on a Mac, also after an update.
+# Runs when that part changes, or by hand.
+on:
+  push:
+    branches: [native-iced]
+    paths: ['.github/workflows/mac-ears.yml', '.github/scripts/mac-ears.sh', 'crates/core/src/soloist/ears/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-ears-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hear:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Hear another program
+        run: |
+          cargo test -p spotidwid-core --lib --locked --no-run --message-format=json | jq -r 'select(.executable != null and .target.name == "spotidwid_core") | .executable' | tail -1 > test.txt
+          bash .github/scripts/mac-ears.sh "$(cat test.txt)"

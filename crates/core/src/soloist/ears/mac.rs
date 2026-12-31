@@ -24,7 +24,7 @@ const AT_ONCE: u32 = 1024;
 const LOOK: Duration = Duration::from_secs(3);
 /// After this long without a sound from a song that plays, it listens anew:
 /// a tap can go deaf, and other speakers may have another rate. Longer each time.
-const DEAF: (Duration, Duration) = (Duration::from_secs(6), Duration::from_secs(120));
+const DEAF: (Duration, Duration) = (Duration::from_secs(6), Duration::from_secs(24));
 
 type Create = unsafe extern "C-unwind" fn(*const CATapDescription, *mut AudioObjectID) -> i32;
 type Destroy = unsafe extern "C-unwind" fn(AudioObjectID) -> i32;
@@ -43,16 +43,50 @@ fn address(selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress 
     AudioObjectPropertyAddress { mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain }
 }
 
-/// The name Core Audio has for a program, if it has made any sound.
-fn object_of(program: u32) -> Result<AudioObjectID, String> {
-    let (address, pid) = (address(kAudioHardwarePropertyTranslatePIDToProcessObject), program as i32);
-    let (mut object, mut size) = (0 as AudioObjectID, size_of::<AudioObjectID>() as u32);
+/// The names Core Audio has for a program and those it started, as far as they have made any sound.
+fn objects_of(program: u32) -> Result<Vec<AudioObjectID>, String> {
+    let all = address(kAudioHardwarePropertyProcessObjectList);
+    let mut size = 0u32;
+    // SAFETY: both live through the call.
+    fine(unsafe { AudioObjectGetPropertyDataSize(kAudioObjectSystemObject as AudioObjectID, NonNull::from(&all), 0, std::ptr::null(), NonNull::from(&mut size)) }, "macOS doesn't say what plays")?;
+    // Some may come along in between.
+    let mut list = vec![0 as AudioObjectID; size as usize / size_of::<AudioObjectID>() + 8];
+    size = size_of_val(&list[..]) as u32;
+    // SAFETY: the list has the size given.
+    fine(unsafe { AudioObjectGetPropertyData(kAudioObjectSystemObject as AudioObjectID, NonNull::from(&all), 0, std::ptr::null(), NonNull::from(&mut size), NonNull::from(&mut list[..]).cast()) }, "macOS doesn't say what plays")?;
+    list.truncate(size as usize / size_of::<AudioObjectID>());
+    list.retain(|object| pid_of(*object).is_some_and(|pid| is_from(pid, program as i32, parent)));
+    if list.is_empty() { Err("it has made no sound yet".into()) } else { Ok(list) }
+}
+
+fn pid_of(object: AudioObjectID) -> Option<i32> {
+    let (asked, mut pid, mut size) = (address(kAudioProcessPropertyPID), 0i32, size_of::<i32>() as u32);
     // SAFETY: all of these live through the call and have the sizes given.
-    let status = unsafe {
-        AudioObjectGetPropertyData(kAudioObjectSystemObject as AudioObjectID, NonNull::from(&address), size_of::<i32>() as u32, (&raw const pid).cast(), NonNull::from(&mut size), NonNull::from(&mut object).cast())
-    };
-    fine(status, "macOS doesn't know the program")?;
-    if object == 0 { Err("it has made no sound yet".into()) } else { Ok(object) }
+    let status = unsafe { AudioObjectGetPropertyData(object, NonNull::from(&asked), 0, std::ptr::null(), NonNull::from(&mut size), NonNull::from(&mut pid).cast()) };
+    (status == 0 && pid > 0).then_some(pid)
+}
+
+fn parent(pid: i32) -> Option<i32> {
+    // SAFETY: only numbers, for which nothing is set.
+    let mut about: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = size_of_val(&about) as i32;
+    // SAFETY: `about` has the size given.
+    let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut about).cast(), size) };
+    (got == size).then_some(about.pbi_ppid as i32)
+}
+
+/// Whether `pid` is that program, or one it started, or one that one started.
+fn is_from(mut pid: i32, program: i32, parent: impl Fn(i32) -> Option<i32>) -> bool {
+    for _ in 0..8 {
+        if pid == program {
+            return true;
+        }
+        match parent(pid) {
+            Some(up) if up > 1 => pid = up,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Makes 44.1 kHz of another rate. For the eye only, so a curve through four frames does.
@@ -169,7 +203,8 @@ impl Capture {
         // SAFETY: these are what Apple's headers say they are.
         let (create, destroy) = unsafe { (std::mem::transmute::<NonNull<c_void>, Create>(create), std::mem::transmute::<NonNull<c_void>, Destroy>(destroy)) };
 
-        let of = NSArray::from_retained_slice(&[NSNumber::new_u32(object_of(program)?)]);
+        let of: Vec<_> = objects_of(program)?.into_iter().map(NSNumber::new_u32).collect();
+        let of = NSArray::from_retained_slice(&of);
         // SAFETY: the list holds names Core Audio gave.
         let wish = unsafe { CATapDescription::initStereoMixdownOfProcesses(CATapDescription::alloc(), &of) };
         // SAFETY: plain properties. It stays audible, and other programs don't see the tap.
@@ -310,25 +345,36 @@ mod tests {
         }
     }
 
-    /// GitHub's Macs may not let it hear anything; that it opens, runs and ends is what counts there.
+    #[test]
+    fn the_programs_a_program_started_count_too() {
+        let parent = |pid| match pid {
+            30 => Some(20),
+            20 => Some(10),
+            40 => Some(1),
+            _ => None,
+        };
+        assert!([10, 20, 30].iter().all(|pid| is_from(*pid, 10, parent)));
+        assert!(!is_from(40, 10, parent) && !is_from(10, 20, parent) && !is_from(5, 10, |_| Some(5)));
+    }
+
+    /// `.github/scripts/mac-ears.sh` says whether it has to hear something: a
+    /// Mac without the permission only gives silence.
     #[test]
     #[ignore = "plays a sound"]
     fn a_program_is_heard() {
+        let sound = std::env::var("EARS_SOUND").unwrap_or_else(|_| "/System/Library/Sounds/Submarine.aiff".into());
+        // Not `exec`: what plays is started by the program, as a helper of Soloist would be.
+        let mut player = std::process::Command::new("/bin/sh").args(["-c", "afplay \"$0\"; true", &sound]).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        println!("the programs: {:?}", objects_of(player.id()));
         let analyzer = crate::analysis::Analyzer::new(std::env::temp_dir().join("spotidwid-ears"));
-        let audible = Arc::<AtomicBool>::default();
-        let mut player = std::process::Command::new("/bin/sh").args(["-c", "exec afplay -t 9 /System/Library/Sounds/Submarine.aiff"]).spawn().unwrap();
-        std::thread::sleep(Duration::from_millis(500));
-        println!("the program: {:?}", object_of(player.id()));
-        let shared = Arc::new(Shared { analyzer, audible: audible.clone(), listen: AtomicBool::new(true), closed: AtomicBool::new(false), percent: AtomicU32::new(100) });
-        match Capture::open(player.id(), &shared) {
-            Ok(capture) => {
-                capture.start().unwrap();
-                std::thread::sleep(Duration::from_millis(1000));
-                println!("it hears: {}", capture.sound.load(Relaxed));
-            }
-            Err(e) => println!("no tap: {e}"),
-        }
-        let _ = player.kill();
+        let shared = Arc::new(Shared { analyzer, audible: Arc::default(), listen: AtomicBool::new(true), closed: AtomicBool::new(false), percent: AtomicU32::new(100) });
+        let heard = Capture::open(player.id(), &shared).and_then(|capture| {
+            capture.start()?;
+            std::thread::sleep(Duration::from_secs(4));
+            Ok(capture.sound.load(Relaxed))
+        });
+        println!("it hears: {heard:?}");
         let _ = player.wait();
     }
 }
