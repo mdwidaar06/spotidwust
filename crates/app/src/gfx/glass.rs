@@ -107,6 +107,9 @@ pub enum Mode {
     /// What is behind the content goes soft, more and more from its edge
     /// inwards over `fade` px. Nothing where the frame can't be copied.
     Haze { fade: f32 },
+    /// Over the content: only the light a pane of glass catches along its edge,
+    /// as on the player bar. For panels, which have a fill of their own.
+    Rim { radius: f32 },
     /// Over the content: its bright parts glow, and take on the colours near them.
     Shine { fade: f32 },
 }
@@ -258,6 +261,8 @@ impl GlassPrimitive {
         let (radius, mode, tint, tint_amount, refraction) = match self.mode {
             Mode::Glass { radius, tint, tint_amount, refraction, .. } => (radius, 1.0, tint, tint_amount, refraction),
             Mode::Picture { radius } => (radius, 2.0, [0.0; 3], 0.0, 0.0),
+            // As strong as the player bar's, which is weaker without blur.
+            Mode::Rim { radius } => (radius, 1.0, [0.0; 3], if s.blur { 1.0 } else { 0.6 }, 0.0),
             Mode::Haze { fade } | Mode::Shine { fade } => (fade, 1.0, [0.0; 3], 0.0, 0.0),
             _ => (0.0, 0.0, [0.0; 3], 0.0, 0.0),
         };
@@ -353,6 +358,7 @@ enum Part {
     Acrylic,
     Haze,
     Shine,
+    Rim,
     /// A blur pass to half the size, and one back up.
     Down,
     Up,
@@ -390,6 +396,7 @@ impl Maker {
             Part::Acrylic => ("spotidwid acrylic", "fs_acrylic", Some(&self.two), self.format, None),
             Part::Haze => ("spotidwid haze", "fs_haze", Some(&self.two), self.format, None),
             Part::Shine => ("spotidwid shine", "fs_shine", Some(&self.two), self.format, None),
+            Part::Rim => ("spotidwid rim", "fs_rim", None, self.format, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
             Part::Down => ("spotidwid blur down", "fs_down", Some(&self.one), BLUR_FORMAT, None),
             Part::Up => ("spotidwid blur up", "fs_up", Some(&self.one), BLUR_FORMAT, None),
         };
@@ -400,7 +407,7 @@ impl Maker {
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label,
             layout: Some(&layout),
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
+            vertex: wgpu::VertexState { module: &module, entry_point: Some(if part == Part::Rim { "vs_rim" } else { "vs_main" }), buffers: &[], compilation_options: Default::default() },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some(fragment),
@@ -418,7 +425,7 @@ impl Maker {
 
 impl shader::Pipeline for Pipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
-        let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None };
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ty, count: None };
         let texture = wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: true },
             view_dimension: wgpu::TextureViewDimension::D2,
@@ -521,7 +528,7 @@ impl Pipeline {
     /// with it is still being made.
     fn program(&mut self, part: Part, viz: Option<viz::Kind>) -> Program {
         let (plain, whole) = ((part, None), (part, viz));
-        if matches!(part, Part::Haze | Part::Shine) {
+        if matches!(part, Part::Haze | Part::Shine | Part::Rim) {
             // The picture does without it until it's there.
             let maker = self.maker.clone();
             self.programs.want(plain, move || maker.make(plain));
@@ -607,6 +614,7 @@ impl Primitive for GlassPrimitive {
         });
         let uniforms = self.uniforms(viewport, bounds, copied.as_ref());
         let part = match copied {
+            None if matches!(self.mode, Mode::Rim { .. }) => Part::Rim,
             None => Part::Plain,
             Some(_) if matches!(self.mode, Mode::Haze { .. }) => Part::Haze,
             Some(_) if matches!(self.mode, Mode::Shine { .. }) => Part::Shine,
@@ -630,7 +638,8 @@ impl Primitive for GlassPrimitive {
         if let Some(program) = pipeline.programs.get(&slot.program) {
             render_pass.set_pipeline(program);
             render_pass.set_bind_group(0, &slot.bind_group, &[]);
-            render_pass.draw(0..3, 0..1);
+            // The rim is a frame of eight triangles; what's inside it isn't touched.
+            render_pass.draw(if slot.program.0 == Part::Rim { 0..24 } else { 0..3 }, 0..1);
         }
         true
     }
@@ -708,6 +717,11 @@ pub fn backdrop<'a, Message>(scene: Scene, content: impl Into<Element<'a, Messag
 /// `key` must be unique among the glass elements on screen at once.
 pub fn glass<'a, Message>(key: u64, mode: Mode, scene: Scene, content: impl Into<Element<'a, Message>>) -> Glass<'a, Message> {
     Glass { key, mode, scene, content: content.into(), show: Show::Always, shadow: SHADOW, see_through: false, painted: false, under: None }
+}
+
+/// The glass edge of the player bar, round a panel that `content` fills.
+pub fn rim<'a, Message>(key: u64, radius: f32, scene: Scene, content: impl Into<Element<'a, Message>>) -> Glass<'a, Message> {
+    glass(key, Mode::Rim { radius }, scene, content).shadow(0.0)
 }
 
 impl<'a, Message> Glass<'a, Message> {
@@ -799,6 +813,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Glass<'_, Message
         let dull = self.scene.light && matches!(self.mode, Mode::Shine { .. });
         if opacity < 0.01 || dull || adds && (theme::software() || !self.scene.blur) {
             content(renderer);
+            return;
+        }
+        if let Mode::Rim { .. } = self.mode {
+            content(renderer);
+            // Only where the player bar has one: the other looks draw a line.
+            if self.scene.look == Look::Glass && !theme::fresh() && !theme::software() {
+                let surface = GlassPrimitive { key: self.key, shadow: 0.0, scene: self.scene, values: live::values(), mode: self.mode, rect: bounds, area: bounds, painted: false };
+                renderer.with_layer(*viewport, |renderer| renderer.draw_primitive(bounds, surface));
+            }
             return;
         }
         let quad = |renderer: &mut iced::Renderer, style: iced::widget::container::Style| {

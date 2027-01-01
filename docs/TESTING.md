@@ -70,6 +70,7 @@ screenshot if you can, your Windows version and the display's scaling.
 ## Look
 
 - [ ] Dark, light, and Match system: change your computer's own setting while Spotidwid is open.
+- [ ] Liquid Glass in the classic design: every panel has the same lit edge as the player bar, dark and light.
 - [ ] Every theme, and **Surprise me**. *Yours* brings your own mix back.
 - [ ] Save a design, name it, make a folder, move it there, use another theme and come back. It's all there after a restart.
 - [ ] Colours from the cover, one of your own, and a palette. Make a palette, change it, delete it.

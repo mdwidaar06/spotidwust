@@ -157,6 +157,11 @@ pub fn floating<'a>(key: &str, radius: f32, content: impl Into<Element<'a, Messa
     glass::glass(key_of(key), mode, scene(), content).into()
 }
 
+/// A panel or a card with the edge the player bar has. `key` as in [`floating`].
+pub fn rimmed<'a>(key: &str, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    glass::rim(key_of(key), theme::radius(), scene(), content).into()
+}
+
 /// A subtle bead: fades in under the pointer, and stays while `active`.
 pub fn bead<'a>(key: &str, radius: f32, active: bool, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     glass::glass(key_of(key), bead_mode(radius, active), scene(), content)
@@ -543,13 +548,13 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     };
 
     // Who is signed in shows at the top right of the title bar (`account.rs`).
-    container(column![head, nav, sidebar_playlists(app, narrow), settings_selected].spacing(theme::S2))
+    let panel = container(column![head, nav, sidebar_playlists(app, narrow), settings_selected].spacing(theme::S2))
         .padding(Padding { bottom: theme::S2.max(under_bar() - GAP), ..Padding::from(theme::S2) })
         .width(width)
         .height(Length::Fill)
         .style(theme::panel)
-        .clip(true)
-        .into()
+        .clip(true);
+    rimmed("sidebar", panel)
 }
 
 /// A tooltip beside the collapsed sidebar, where the names would be.
@@ -641,7 +646,7 @@ fn main_panel(app: &App) -> Element<'_, Message> {
     let content = crate::ui::rise::rise(content, key_of(&app.page), motion()).keep_state();
     let content = column![engine::banner(app), content];
     let colour = app.page_colour();
-    container(content).width(Length::Fill).height(Length::Fill).style(move |t| theme::page(t, colour)).clip(true).into()
+    rimmed("main-panel", container(content).width(Length::Fill).height(Length::Fill).style(move |t| theme::page(t, colour)).clip(true))
 }
 
 /// The bottom right corner above the player bar: toasts, and under them the
@@ -662,13 +667,13 @@ fn corner<'a>(app: &'a App, card: Option<Element<'a, Message>>) -> Element<'a, M
 }
 
 fn toasts(app: &App) -> Element<'_, Message> {
-    let list = column(app.toasts.iter().map(|t| {
+    let list = column(app.toasts.iter().enumerate().map(|(i, t)| {
         let card = container(row![icon(if went_well(t) { Icon::Check } else { Icon::Music }, theme::ICON_ROW, theme::accent()), text(t.as_str()).size(theme::T_BODY)].spacing(theme::S3).align_y(Alignment::Center))
             .padding([theme::S3, theme::S4])
             .max_width(420)
             .style(theme::card);
         // Each toast rises in as it arrives.
-        crate::ui::rise::rise(card, 0, motion()).appear().into()
+        crate::ui::rise::rise(rimmed(&format!("toast-{i}"), card), 0, motion()).appear().into()
     }))
     .spacing(theme::S2)
     .align_x(Alignment::End);

@@ -4,6 +4,23 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
+## [Next]
+
+Glass all the way round, two calm themes, and every theme gone over with care.
+
+### New
+- **Calm Glass:** clear glass over quiet water. Soft hills that breathe with the song, and nothing that jumps at the beat.
+- **Calm Material:** Material's round shapes without the bounce. Small pearls, pale tones, and lyrics that melt into each
+  other. Both are in Settings → Look → *Calm*.
+
+### Improved
+- **Every panel has the player bar's glass edge.** The sidebar, the page, the panel on the right and the notices catch the
+  light as the bar does, in dark and light. You see it in the glass themes with the classic design.
+- **Every theme is one idea now, carried all the way through.** The visualisers, how lively they are, their blur and light,
+  the seek bar, the lyrics and how covers change go with how each one looks. Neon is a dark street with one bright line,
+  Frost is lights behind a frozen window, Midnight is a single faint thread.
+- If you use one of the themes, yours stays as it was. Pick it again for the new version.
+
 ## [0.9.5] - 2027-01-01
 
 A player in the Mac's menu bar, the song's name beside it, and visualisers that keep working on a Mac.

@@ -42,9 +42,9 @@ Stuck? The [step-by-step guide](SETUP-WINDOWS.md) shows every step, and what to 
 
 ## What it looks like
 
-**Pick a look, or make your own.** A calm new design or the classic one, dark, light or the same as your system: glass, frosted, rounded or plain, eighteen themes, your own colours and fonts.
+**Pick a look, or make your own.** A calm new design or the classic one, dark, light or the same as your system: glass, frosted, rounded or plain, twenty themes, your own colours and fonts.
 
-<img src="docs/pictures/themes.webp" width="900" alt="Seven of the eighteen themes">
+<img src="docs/pictures/themes.webp" width="900" alt="Seven of the twenty themes">
 
 <img src="docs/pictures/design.webp" width="900" alt="The classic design on the left, the new one on the right">
 

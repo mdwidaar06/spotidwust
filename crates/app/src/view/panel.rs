@@ -67,6 +67,7 @@ pub fn right(app: &App) -> Option<Element<'_, Message>> {
     let width = app.panel_width();
     let content = rise(content, panel as u64, super::motion());
     let boxed = container(content).padding(p::PANEL_PAD).width(width).height(Length::Fill).style(theme::panel).clip(true);
+    let boxed = super::rimmed("right-panel", boxed);
     // The gap before the panel slides with it, so the main panel meets the edge when it's gone.
     let slab = row![edge(super::GAP, Side::Right, width, |pull| Message::PullEdge(true, pull)), boxed];
     Some(drawer(slab, width + super::GAP, shown).into())

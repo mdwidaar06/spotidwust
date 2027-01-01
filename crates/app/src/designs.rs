@@ -44,7 +44,7 @@ pub enum Shelf {
 /// The folders of the themes that come with Spotidwid, by the themes' names.
 pub const BUILT_IN: [(&str, &[&str]); 4] = [
     ("Everyday", &["Liquid Glass", "Acrylic", "Material", "Clean", "Frost"]),
-    ("Calm", &["Plain", "Still", "Midnight", "Space"]),
+    ("Calm", &["Calm Glass", "Calm Material", "Plain", "Still", "Midnight", "Space"]),
     ("Colourful", &["Aurora", "Neon", "Festival", "Bubbles"]),
     ("Retro", &["Arcade", "Squares", "Vinyl", "Terminal", "Stage"]),
 ];

@@ -230,7 +230,12 @@ fn picture<'a>(app: &App, styles: &Styles, height: f32) -> Element<'a, Message> 
         let cover = container(Space::new().width(30).height(30)).style(theme::rounded(theme::radius_cover() * 0.75, album));
         let button = container(Space::new().width(24).height(9)).style(theme::rounded(theme::radius_button().min(4.5), theme::accent()));
         let names = column![line(44.0, 0.85), line(28.0, 0.4), button].spacing(5);
-        let panel_line = if look == Look::Material { Color::TRANSPARENT } else { theme::border() };
+        let panel_line = match look {
+            Look::Material => Color::TRANSPARENT,
+            // The light along a panel's edge, in small.
+            Look::Glass if !theme::fresh() => theme::wash(0.28),
+            _ => theme::border(),
+        };
         let panel = container(row![cover, names].spacing(8).align_y(Alignment::Center))
             .padding(8)
             .width(Length::Fill)

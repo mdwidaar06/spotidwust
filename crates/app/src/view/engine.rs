@@ -194,6 +194,7 @@ pub fn setup(app: &App) -> Element<'_, Message> {
     let e = &app.engine;
     let card = if e.setup { steps(app) } else { welcome() };
     let card = container(card).padding(32).width(Length::Fill).align_x(Alignment::Center).max_width(CARD).style(theme::card);
+    let card = super::rimmed("setup-card", card);
     let mut links = column![].spacing(theme::S2).align_x(Alignment::Center);
     // Those who set it up already, or came here on their own, can turn back.
     if e.setup && e.engine == Engine::BuiltIn && app.auth.playback {
@@ -373,6 +374,7 @@ pub fn banner(app: &App) -> Option<Element<'_, Message>> {
         line = line.push(ghost(label, Some(press.into())));
     }
     let card = container(line).padding([theme::S3, theme::S4]).width(Length::Fill).style(theme::card);
+    let card = super::rimmed("banner", card);
     Some(container(card).padding(iced::Padding { top: theme::S3, right: theme::S4, bottom: 0.0, left: theme::S4 }).into())
 }
 

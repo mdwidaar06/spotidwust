@@ -723,7 +723,12 @@ pub fn rounded(radius: f32, color: Color) -> impl Fn(&Theme) -> container::Style
 /// How thick the line round boxes on a panel is. In the new design their
 /// fill is enough.
 fn boxed() -> f32 {
-    if_fresh(0.0, by_look([0.0, 1.0, 0.0, 1.0]))
+    if_fresh(0.0, by_look([1.0, 1.0, 0.0, 1.0]))
+}
+
+/// Its colour. In the glass look it catches a little of the light the panels' edges have.
+fn box_line() -> Color {
+    if look() == Look::Glass { wash(0.1) } else { border() }
 }
 
 /// A box of related things on a panel: grouped settings, tiles, placeholders.
@@ -731,7 +736,7 @@ pub fn well_box(_: &Theme) -> container::Style {
     let line = boxed();
     container::Style {
         background: Some(Background::Color(well())),
-        border: Border { radius: radius_sm().into(), width: line, color: border() },
+        border: Border { radius: radius_sm().into(), width: line, color: box_line() },
         ..container::Style::default()
     }
 }
@@ -741,7 +746,7 @@ pub fn well_button(_: &Theme, status: button::Status) -> button::Style {
     let lit = matches!(status, button::Status::Hovered | button::Status::Pressed);
     button::Style {
         background: Some(Background::Color(if !lit { well() } else if look() == Look::Material { over(tones().mid, active()) } else { active() })),
-        border: Border { radius: radius_sm().into(), width: boxed(), color: border() },
+        border: Border { radius: radius_sm().into(), width: boxed(), color: box_line() },
         text_color: text(),
         ..button::Style::default()
     }

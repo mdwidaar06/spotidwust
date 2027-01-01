@@ -38,7 +38,7 @@ inside the app: right-click almost anything, press **?** for the shortcuts, or t
 Everything is in Settings, on one page. The tabs take you to its parts, and the one you're in is lit. The settings that most people never need are folded away under **Fine-tune**, and
 **Find a setting** takes you to any of them.
 
-- **Look:** the new design or the classic one, dark, light or the same as your system, and eighteen themes that set everything at once, down to how the visualisers blur and light up, and a **Surprise me** button. The themes are in folders. *Save this design* keeps how it looks now, colours too: name it, and put it in folders of your own. Four kinds
+- **Look:** the new design or the classic one, dark, light or the same as your system, and twenty themes that set everything at once, down to how the visualisers blur and light up, and a **Surprise me** button. The themes are in folders. *Save this design* keeps how it looks now, colours too: name it, and put it in folders of your own. Four kinds
   of surface: *Liquid Glass* bends and blurs what is under it, *Acrylic* is frosted like Windows' own, *Material* is
   round and takes its shades from the cover, and *Clean* is flat. The app's logo is chosen here, too.
 - **Colours:** those of the cover, one colour of your own, or a palette of several. Make as many palettes as you like.

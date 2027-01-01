@@ -68,6 +68,9 @@ Spotidwid are `PRESETS`.
 **The background** is one function in `gfx/glass.wgsl`, `ground`, with a style for each entry of `prefs::Background`, in
 the same order.
 
+**The glass edge** round the panels is the player bar's own, drawn over them as a thin frame (`Mode::Rim`): they have a
+fill of their own, so nothing under them has to be copied or blurred.
+
 **Glass** shows what is under it (`gfx/glass.rs`):
 
 1. The player bar, a menu or a dialog asks for the part of the picture under it before it is drawn itself.

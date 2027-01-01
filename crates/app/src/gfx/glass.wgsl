@@ -409,6 +409,37 @@ fn fs_lens(in: VsOut) -> @location(0) vec4<f32> {
     return laid(on, col + rim_light(n, d));
 }
 
+// A frame along the surface's edge, `RIM` px wide: two triangles a side.
+const RIM: f32 = 24.0;
+
+@vertex
+fn vs_rim(@builtin(vertex_index) index: u32) -> VsOut {
+    // A strip that zigzags between the outer and the inner corners.
+    let at = index / 3u + index % 3u;
+    let corner = (at / 2u) % 4u;
+    let side = vec2<f32>(select(0.0, 1.0, corner == 1u || corner == 2u), select(0.0, 1.0, corner >= 2u));
+    let inset = min(vec2<f32>(RIM) / max(u.rect.zw, vec2<f32>(1.0)), vec2<f32>(0.5)) * f32(at % 2u);
+    let uv = mix(inset, 1.0 - inset, side);
+    var out: VsOut;
+    out.position = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    return out;
+}
+
+// The light and the thickness of the lens's rim, over whatever is there.
+@fragment
+fn fs_rim(in: VsOut) -> @location(0) vec4<f32> {
+    let half_size = u.rect.zw * 0.5;
+    let local = in.position.xy / u.viewport.z - u.rect.xy - half_size;
+    let sd = sd_round_rect(local, half_size, u.params.x);
+    let cover = clamp(0.5 - sd * u.viewport.z, 0.0, 1.0);
+    let d = max(-sd, 0.0);
+    let pale = u.style.x > 0.5;
+    let thick = (smoothstep(0.6, 2.2, d) - smoothstep(2.2, 6.0, d)) * select(0.2, 0.07, pale);
+    let line = select(0.0, -hairline(d), pale);
+    let light = rim_light(outward(local, half_size, u.params.x), d) * select(1.0, 0.5, pale) * u.params.w;
+    return vec4<f32>(vec3<f32>(light), clamp(thick + line, 0.0, 1.0)) * cover;
+}
+
 // How far a pixel is into the area, from 0 at its edge to 1 `u.params.x` px in.
 fn into(at: vec2<f32>) -> f32 {
     let p = at / u.viewport.z - u.rect.xy;
