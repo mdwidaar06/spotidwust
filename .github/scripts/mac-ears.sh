@@ -5,7 +5,7 @@
 set -uo pipefail
 bad=0
 say() { printf '[%s] %s\n' "$1" "$2"; [ "$1" != FAIL ] || bad=1; }
-work="$(mktemp -d)"; id=com.dwidar.spotidwid.eartest; app="$work/Ears.app"
+work="$(mktemp -d)"; id=com.dwidar.spotidwid.eartest; app=/Applications/Ears.app
 sw_vers; csrutil status
 system_profiler SPAudioDataType | head -30
 
@@ -61,7 +61,7 @@ make "$test" "$same"; hear named-updated && say PASS "an update still hears" || 
 deny; hear denied && say FAIL "it hears though it may not" || say PASS "not allowed, it hears nothing"
 asked && say INFO "and it's asked again by itself" || say INFO "and it isn't asked again by itself"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
-(sleep 3; tccutil reset AudioCapture "$id") & hear asked-again EARS_ASK=1; asked && say PASS "Ask again brings the question back while it runs" || say FAIL "Ask again brings no question"
+(sleep 3; tccutil reset AudioCapture "$id"; echo "the reset: $?") & hear asked-again EARS_ASK=1; asked && say PASS "Ask again brings the question back while it runs" || say FAIL "Ask again brings no question"
 calm; make "$test" ""; allow "$(hash)"; make "$test" "$same"
 hear from-old && say INFO "allowed for a version signed the old way: hears" || say INFO "allowed for a version signed the old way: deaf"
 asked && say PASS "and it's asked anew" || say FAIL "and it isn't asked anew"
