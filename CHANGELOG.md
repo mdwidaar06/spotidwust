@@ -4,7 +4,7 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
-## [Next]
+## [0.9.6] - 2027-01-01
 
 Glass all the way round, two calm themes, and every theme gone over with care.
 
