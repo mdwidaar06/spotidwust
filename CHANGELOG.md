@@ -4,7 +4,7 @@ Each version's section here becomes its release notes. Versions follow
 [semantic versioning](https://semver.org): the last number goes up for fixes,
 the middle one for new features.
 
-## [Next]
+## [0.9.5] - 2027-01-01
 
 A player in the Mac's menu bar, the song's name beside it, and visualisers that keep working on a Mac.
 
